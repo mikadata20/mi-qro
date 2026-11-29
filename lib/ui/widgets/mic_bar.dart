@@ -47,6 +47,8 @@ class BottomActionBar extends StatelessWidget {
   final VoidCallback? onIqroTap;
   final bool isAutoTalqin;
   final VoidCallback? onToggleAutoTalqin;
+  final bool isSambungAyat;
+  final VoidCallback? onToggleSambungAyat;
   final VoidCallback? onScanMushafTap;
 
   const BottomActionBar({
@@ -79,6 +81,8 @@ class BottomActionBar extends StatelessWidget {
     this.onIqroTap,
     this.isAutoTalqin = false,
     this.onToggleAutoTalqin,
+    this.isSambungAyat = false,
+    this.onToggleSambungAyat,
     this.onScanMushafTap,
   });
 
@@ -130,7 +134,9 @@ class BottomActionBar extends StatelessWidget {
             final double gap = isNarrow ? 2.5 : (maxW < 400.0 ? 3.5 : 5.0);
             final double maglisGap = isNarrow ? 6.0 : 8.0;
 
-            final int baseRecCount = onToggleAutoTalqin != null ? 3 : 2;
+            final int baseRecCount = (onToggleAutoTalqin != null ? 1 : 0) +
+                (onToggleSambungAyat != null ? 1 : 0) +
+                2;
             final int recBtnCount =
                 onScreenRecordTap != null ? baseRecCount + 1 : baseRecCount;
             final double normalWidth = math.min(maxW - 20.0, 460.0);
@@ -328,6 +334,33 @@ class BottomActionBar extends StatelessWidget {
                                                 height: btnHeight,
                                                 dockHeight: dockHeight,
                                                 onTap: onToggleAutoTalqin!,
+                                              ),
+                                            ],
+                                            if (onToggleSambungAyat != null) ...[
+                                              SizedBox(width: gap),
+                                              _buildActionButton(
+                                                child: Icon(
+                                                  isSambungAyat
+                                                      ? Icons.import_contacts_rounded
+                                                      : Icons.import_contacts_outlined,
+                                                  size: 19.0,
+                                                  color: _btnFg(
+                                                    isDark,
+                                                    isActive: isSambungAyat,
+                                                  ),
+                                                ),
+                                                tooltip: app.isIndonesian
+                                                    ? 'Sambung Ayat (AI Lanjutkan Bacaan)'
+                                                    : (isAr
+                                                        ? 'متابعة الآية'
+                                                        : 'Verse Relay'),
+                                                isActive: isSambungAyat,
+                                                isDark: isDark,
+                                                borderlessWhenInactive: true,
+                                                width: stdBtnWidth,
+                                                height: btnHeight,
+                                                dockHeight: dockHeight,
+                                                onTap: onToggleSambungAyat!,
                                               ),
                                             ],
                                             if (onScreenRecordTap != null) ...[

@@ -964,6 +964,211 @@ class SettingsSheet extends StatelessWidget {
                         ),
                       ],
 
+                      // 5c. Sambung Ayat (AI Lanjutkan Bacaan)
+                      SettingDivider(c: c),
+                      SettingTile(
+                        icon: Icons.import_contacts_rounded,
+                        title: isId
+                            ? 'Sambung Ayat (AI Lanjutkan Bacaan)'
+                            : (isAr
+                                ? 'متابعة الآية'
+                                : 'Verse Relay (AI Continues Reading)'),
+                        c: c,
+                        trailing: ValueListenableBuilder<bool>(
+                          valueListenable: app.sambungAyatNotifier,
+                          builder: (context, enabled, _) {
+                            return Switch.adaptive(
+                              value: enabled,
+                              activeThumbColor: const Color(0xFF6366F1),
+                              onChanged: (val) {
+                                if (val &&
+                                    !SubscriptionService.instance.isPremium) {
+                                  SubscriptionPaywallSheet.show(context);
+                                  return;
+                                }
+                                app.setSambungAyatEnabled(val);
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: app.sambungAyatNotifier,
+                        builder: (context, sambungEnabled, _) {
+                          if (!sambungEnabled) return const SizedBox.shrink();
+                          return Column(
+                            children: [
+                              // Panjang bacaan AI
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 6),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      isId
+                                          ? 'AI Baca:'
+                                          : (isAr ? 'يقرأ الذكاء:' : 'AI Reads:'),
+                                      style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    ValueListenableBuilder<String>(
+                                      valueListenable:
+                                          app.sambungAyatLengthNotifier,
+                                      builder: (context, currentMode, _) {
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: c.surface,
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: const Color(0xFF6366F1)
+                                                  .withValues(alpha: 0.35),
+                                            ),
+                                          ),
+                                          child: DropdownButtonHideUnderline(
+                                            child: DropdownButton<String>(
+                                              value: currentMode,
+                                              isDense: true,
+                                              dropdownColor: c.surfaceHigh,
+                                              icon: const Icon(
+                                                Icons.arrow_drop_down_rounded,
+                                                color: Color(0xFF6366F1),
+                                                size: 20,
+                                              ),
+                                              style: TextStyle(
+                                                fontFamily: 'cairo',
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: isDark
+                                                    ? Colors.white
+                                                    : Colors.black87,
+                                              ),
+                                              items: [
+                                                DropdownMenuItem(
+                                                  value: '1',
+                                                  child: Text(isId
+                                                      ? '1 Kata'
+                                                      : (isAr
+                                                          ? 'كلمة واحدة'
+                                                          : '1 Word')),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: '2',
+                                                  child: Text(isId
+                                                      ? '2 Kata'
+                                                      : (isAr
+                                                          ? 'كلمتان'
+                                                          : '2 Words')),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: '3',
+                                                  child: Text(isId
+                                                      ? '3 Kata'
+                                                      : (isAr
+                                                          ? '٣ كلمات'
+                                                          : '3 Words')),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 'waqaf',
+                                                  child: Text(isId
+                                                      ? 'Tanda Waqaf'
+                                                      : (isAr
+                                                          ? 'علامة الوقف'
+                                                          : 'To Waqaf')),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: 'ayah',
+                                                  child: Text(isId
+                                                      ? '1 Ayat Penuh'
+                                                      : (isAr
+                                                          ? 'آية كاملة'
+                                                          : 'Full Ayah')),
+                                                ),
+                                              ],
+                                              onChanged: (val) {
+                                                if (val != null) {
+                                                  app.setSambungAyatLengthMode(
+                                                      val);
+                                                }
+                                              },
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              // Jeda sebelum AI mulai membaca
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 2),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      isId
+                                          ? 'Jeda Sebelum AI:'
+                                          : (isAr
+                                              ? 'تأخير الذكاء:'
+                                              : 'Delay Before AI:'),
+                                      style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    ValueListenableBuilder<int>(
+                                      valueListenable:
+                                          app.sambungAyatDelayNotifier,
+                                      builder: (context, delay, _) {
+                                        return Row(
+                                          children: [
+                                            Text(
+                                              '$delay detik',
+                                              style: TextStyle(
+                                                fontFamily: 'cairo',
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: const Color(0xFF6366F1),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            SizedBox(
+                                              width: 120,
+                                              child: Slider(
+                                                value: delay.toDouble(),
+                                                min: 1,
+                                                max: 10,
+                                                divisions: 9,
+                                                activeColor:
+                                                    const Color(0xFF6366F1),
+                                                onChanged: (val) {
+                                                  app.setSambungAyatDelaySeconds(
+                                                      val.round());
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+
                       if (controller != null) ...[
                         SettingDivider(c: c),
                         SettingTile(

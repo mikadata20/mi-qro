@@ -650,7 +650,7 @@ class VerseAudioPlayer {
       }
 
       // In ClippingAudioSource, player position starts at 0ms and ends at clipDurationMs!
-      final int clipDurationMs = (endMs - startMs).clamp(200, 30000);
+      final int clipDurationMs = (endMs - startMs).clamp(200, 180000);
       _targetWordEndMs = clipDurationMs;
 
       if (session != _sessionId) {

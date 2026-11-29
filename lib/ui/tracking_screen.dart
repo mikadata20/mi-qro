@@ -82,6 +82,14 @@ class _TrackingScreenState extends State<TrackingScreen>
   Timer? _autoTalqinTimer;
   int _lastProgressWordKey = -1;
   int _lastTalqinWordKey = -1;
+  // Sambung Ayat state
+  Timer? _sambungAyatTimer;
+  int _lastSambungAyatWordKey = -1;
+  int _lastSambungAyatProgressKey = -1;
+  bool _isSambungAyatPlaying = false;
+  int _sambungAyatLastSurah = 0;
+  int _sambungAyatLastAyah = 0;
+  int _sambungAyatLastWordEnd = -1;
   late final Listenable _screenThemeLanguageListenable;
   late final Listenable _bottomBarListenable;
 
@@ -104,6 +112,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.iqroModeNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
+      app.sambungAyatNotifier,
       _surahNotifier,
       MaglisController.instance.sessionListenable,
       ScreenRecordingService.instance.isRecordingNotifier,
@@ -186,6 +195,8 @@ class _TrackingScreenState extends State<TrackingScreen>
   void dispose() {
     _autoTalqinTimer?.cancel();
     _autoTalqinTimer = null;
+    _sambungAyatTimer?.cancel();
+    _sambungAyatTimer = null;
     AppState.instance.isAudioPlaying.removeListener(_onAudioPlayingChanged);
     AppState.instance.stopVerseAudio();
     if (!PlatformCapabilities.isWeb) {
@@ -216,10 +227,15 @@ class _TrackingScreenState extends State<TrackingScreen>
       _lastAyah = targetAyah;
       _lastProgressWordKey = -1;
       _lastTalqinWordKey = -1;
+      _lastSambungAyatWordKey = -1;
+      _lastSambungAyatProgressKey = -1;
       _scheduleAutoTalqinCheck(forceReset: true);
+      _scheduleSambungAyatCheck(forceReset: true);
     } else if (!widget.isRecording && oldWidget.isRecording) {
       _autoTalqinTimer?.cancel();
       _autoTalqinTimer = null;
+      _sambungAyatTimer?.cancel();
+      _sambungAyatTimer = null;
     }
 
     if (widget.isVoiceSearching && !oldWidget.isVoiceSearching) {
@@ -290,12 +306,22 @@ class _TrackingScreenState extends State<TrackingScreen>
   }
 
   void _onAudioPlayingChanged() {
-    if (!widget.isRecording || !AppState.instance.autoTalqinEnabled) return;
+    if (!widget.isRecording) return;
     if (!AppState.instance.isAudioPlaying.value) {
-      // Auto-talqin playback just ended.
-      // Re-arm immediately so the 4-second pause timer restarts right as audio finishes.
-      _lastTalqinWordKey = -1;
-      _scheduleAutoTalqinCheck(forceReset: true);
+      if (AppState.instance.autoTalqinEnabled) {
+        // Auto-talqin playback just ended.
+        // Re-arm immediately so the 4-second pause timer restarts right as audio finishes.
+        _lastTalqinWordKey = -1;
+        _scheduleAutoTalqinCheck(forceReset: true);
+      } else if (AppState.instance.sambungAyatEnabled && _isSambungAyatPlaying) {
+        // Sambung Ayat playback just ended → advance cursor so user picks up from here
+        _isSambungAyatPlaying = false;
+        _advanceCursorAfterSambungAyat(
+          _sambungAyatLastSurah,
+          _sambungAyatLastAyah,
+          _sambungAyatLastWordEnd,
+        );
+      }
     }
   }
 
@@ -457,8 +483,196 @@ class _TrackingScreenState extends State<TrackingScreen>
     });
   }
 
+  /// Jadwalkan pemeriksaan Sambung Ayat — mirip [_scheduleAutoTalqinCheck]
+  /// tapi AI **melanjutkan** bacaan (bukan mengulang) lalu kursor dimajukan.
+  void _scheduleSambungAyatCheck({bool forceReset = false}) {
+    final app = AppState.instance;
+    if (!widget.isRecording ||
+        app.isIqroMode ||
+        !app.sambungAyatEnabled ||
+        MaglisController.instance.inSession) {
+      _sambungAyatTimer?.cancel();
+      _sambungAyatTimer = null;
+      return;
+    }
+
+    int targetS = widget.controller.targetSurah > 0
+        ? widget.controller.targetSurah
+        : app.lastSurah;
+    int targetA = widget.controller.activeAyah.value ?? app.lastAyah;
+    int? leadW = _resolveActiveLeadWordIndex(surah: targetS, ayah: targetA);
+
+    int targetW;
+    if (leadW != null) {
+      targetW = leadW;
+    } else {
+      final maxAyahs = QuranMetadata.getAyahCount(targetS);
+      if (targetA < maxAyahs) {
+        targetA++;
+        targetW = 0;
+      } else if (targetS < 114) {
+        targetS++;
+        targetA = 1;
+        targetW = 0;
+      } else {
+        _sambungAyatTimer?.cancel();
+        _sambungAyatTimer = null;
+        return;
+      }
+    }
+
+    final int progressKey =
+        QuranCoordinate.packWordKey(targetS, targetA, targetW);
+
+    if (!forceReset &&
+        progressKey == _lastSambungAyatProgressKey &&
+        _sambungAyatTimer != null) {
+      return;
+    }
+    _lastSambungAyatProgressKey = progressKey;
+    if (forceReset || progressKey != _lastSambungAyatWordKey) {
+      _lastSambungAyatWordKey = -1;
+    }
+
+    _sambungAyatTimer?.cancel();
+    final int delaySeconds = app.sambungAyatDelaySeconds;
+    _sambungAyatTimer = Timer(Duration(seconds: delaySeconds), () {
+      if (!mounted ||
+          !widget.isRecording ||
+          !AppState.instance.sambungAyatEnabled ||
+          QuranAudioService.instance.isPlaying) {
+        return;
+      }
+
+      int currentS = widget.controller.targetSurah > 0
+          ? widget.controller.targetSurah
+          : AppState.instance.lastSurah;
+      int currentA =
+          widget.controller.activeAyah.value ?? AppState.instance.lastAyah;
+      int? currentLead =
+          _resolveActiveLeadWordIndex(surah: currentS, ayah: currentA);
+
+      int wordToPlay;
+      int ayahToPlay = currentA;
+      int surahToPlay = currentS;
+
+      if (currentLead != null) {
+        wordToPlay = currentLead;
+      } else {
+        final maxAyahs = QuranMetadata.getAyahCount(currentS);
+        if (currentA < maxAyahs) {
+          ayahToPlay = currentA + 1;
+          wordToPlay = 0;
+        } else if (currentS < 114) {
+          surahToPlay = currentS + 1;
+          ayahToPlay = 1;
+          wordToPlay = 0;
+        } else {
+          return;
+        }
+      }
+
+      final int sambungKey =
+          QuranCoordinate.packWordKey(surahToPlay, ayahToPlay, wordToPlay);
+      if (sambungKey == _lastSambungAyatWordKey) return;
+      _lastSambungAyatWordKey = sambungKey;
+
+      // Hitung end word sesuai mode Sambung Ayat
+      int? endWordIndex;
+      final mode = AppState.instance.sambungAyatLengthMode;
+      final verse =
+          widget.controller.repository.getVerse(surahToPlay, ayahToPlay);
+      final int totalWordsInAyah = verse?.uthmaniWords.length ?? 0;
+
+      if (totalWordsInAyah > 0) {
+        if (mode == '2') {
+          endWordIndex = (wordToPlay + 1).clamp(0, totalWordsInAyah - 1);
+        } else if (mode == '3') {
+          endWordIndex = (wordToPlay + 2).clamp(0, totalWordsInAyah - 1);
+        } else if (mode == 'ayah') {
+          endWordIndex = totalWordsInAyah - 1;
+        } else if (mode == 'waqaf') {
+          int foundWaqf = totalWordsInAyah - 1;
+          for (int w = wordToPlay; w < totalWordsInAyah; w++) {
+            final wordStr = verse!.uthmaniWords[w];
+            if (wordStr.contains('\u06D6') ||
+                wordStr.contains('\u06D7') ||
+                wordStr.contains('\u06D8') ||
+                wordStr.contains('\u06D9') ||
+                wordStr.contains('\u06DA') ||
+                wordStr.contains('\u06DB') ||
+                wordStr.contains('\u06DC') ||
+                wordStr.contains('ۚ') ||
+                wordStr.contains('ۗ') ||
+                wordStr.contains('ۖ') ||
+                wordStr.contains('ۘ') ||
+                wordStr.contains('ۙ') ||
+                wordStr.contains('ۛ')) {
+              foundWaqf = w;
+              break;
+            }
+          }
+          endWordIndex = foundWaqf;
+        }
+        // mode '1' → endWordIndex null = only wordToPlay
+      }
+
+      // Simpan info untuk _advanceCursorAfterSambungAyat
+      _isSambungAyatPlaying = true;
+      _sambungAyatLastSurah = surahToPlay;
+      _sambungAyatLastAyah = ayahToPlay;
+      _sambungAyatLastWordEnd = endWordIndex ?? wordToPlay;
+
+      unawaited(QuranAudioService.instance.playWord(
+        surah: surahToPlay,
+        ayah: ayahToPlay,
+        wordIndex: wordToPlay,
+        endWordIndex: endWordIndex,
+      ));
+    });
+  }
+
+  /// Setelah AI selesai membaca, majukan kursor ke kata berikutnya
+  /// sehingga user bisa langsung menyambung bacaan dari sini.
+  void _advanceCursorAfterSambungAyat(
+      int surah, int ayah, int lastWordPlayedIdx) {
+    if (!mounted) return;
+    final verse = widget.controller.repository.getVerse(surah, ayah);
+    if (verse == null) return;
+
+    final int totalWords = verse.uthmaniWords.length;
+
+    // Tandai semua kata yang baru dibacakan AI sebagai neutral
+    // supaya _resolveActiveLeadWordIndex() skip kata-kata tsb.
+    for (int w = 0; w <= lastWordPlayedIdx && w < totalWords; w++) {
+      if (!widget.controller.isWordRead(ayah, w, surah: surah)) {
+        widget.controller.highlightStore.markNeutral(surah, ayah, w);
+      }
+    }
+
+    // Pindahkan kursor engine ke ayah ini — ia akan scan word offset pertama
+    // yang belum dibaca (otomatis melewati kata yg sudah kita mark neutral).
+    if (lastWordPlayedIdx >= totalWords - 1) {
+      // AI sudah membaca sampai akhir ayah → pindah ke ayah berikutnya
+      final maxAyahs = QuranMetadata.getAyahCount(surah);
+      if (ayah < maxAyahs) {
+        widget.controller.setManualAyah(surah, ayah + 1);
+      } else if (surah < 114) {
+        widget.controller.setManualAyah(surah + 1, 1);
+      }
+    } else {
+      widget.controller.setManualAyah(surah, ayah);
+    }
+
+    // Reset state & arm ulang agar menunggu user membaca lagi
+    _lastSambungAyatWordKey = -1;
+    _lastSambungAyatProgressKey = -1;
+    _scheduleSambungAyatCheck(forceReset: true);
+  }
+
   void _onControllerUpdate() {
     _scheduleAutoTalqinCheck();
+    _scheduleSambungAyatCheck();
     if (widget.isRecording && !AppState.instance.isIqroMode) {
       final int s = widget.controller.targetSurah > 0
           ? widget.controller.targetSurah
@@ -781,6 +995,28 @@ class _TrackingScreenState extends State<TrackingScreen>
                                   );
                                   if (next) {
                                     _scheduleAutoTalqinCheck(forceReset: true);
+                                  }
+                                },
+                                isSambungAyat: app.sambungAyatEnabled,
+                                onToggleSambungAyat: () {
+                                  final next = !app.sambungAyatEnabled;
+                                  if (next &&
+                                      !SubscriptionService.instance.isPremium) {
+                                    SubscriptionPaywallSheet.show(context);
+                                    return;
+                                  }
+                                  app.setSambungAyatEnabled(next);
+                                  SemanticsService.sendAnnouncement(
+                                    View.of(context),
+                                    next
+                                        ? 'Sambung Ayat aktif. AI akan melanjutkan bacaan saat Anda berhenti.'
+                                        : 'Sambung Ayat dimatikan.',
+                                    TextDirection.ltr,
+                                  );
+                                  if (next) {
+                                    _lastSambungAyatWordKey = -1;
+                                    _lastSambungAyatProgressKey = -1;
+                                    _scheduleSambungAyatCheck(forceReset: true);
                                   }
                                 },
                                 onSettingsTap: () {

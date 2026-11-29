@@ -258,9 +258,68 @@ class AppState extends ChangeNotifier {
     if (_autoTalqinEnabled == value) return;
     _autoTalqinEnabled = value;
     autoTalqinNotifier.value = value;
+    if (value && _sambungAyatEnabled) {
+      _sambungAyatEnabled = false;
+      sambungAyatNotifier.value = false;
+      final prefs = await _getPrefs();
+      await prefs.setBool('sambung_ayat_enabled', false);
+    }
     notifyListeners();
     final prefs = await _getPrefs();
     await prefs.setBool('auto_talqin_enabled', value);
+  }
+
+  /// Mode cakupan sambung ayat saat pembaca berhenti membaca:
+  /// - `1`: 1 kata
+  /// - `2`: 2 kata
+  /// - `3`: 3 kata
+  /// - `waqaf`: sampai tanda waqaf / tanda berhenti terdekat
+  /// - `ayah`: 1 ayat penuh (sisa ayat)
+  String _sambungAyatLengthMode = '1';
+  String get sambungAyatLengthMode => _sambungAyatLengthMode;
+  final ValueNotifier<String> sambungAyatLengthNotifier =
+      ValueNotifier<String>('1');
+
+  Future<void> setSambungAyatLengthMode(String mode) async {
+    if (_sambungAyatLengthMode == mode) return;
+    _sambungAyatLengthMode = mode;
+    sambungAyatLengthNotifier.value = mode;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('sambung_ayat_length_mode', mode);
+  }
+
+  int _sambungAyatDelaySeconds = 3;
+  int get sambungAyatDelaySeconds => _sambungAyatDelaySeconds;
+  final ValueNotifier<int> sambungAyatDelayNotifier = ValueNotifier<int>(3);
+
+  Future<void> setSambungAyatDelaySeconds(int seconds) async {
+    final clamped = seconds.clamp(1, 10);
+    if (_sambungAyatDelaySeconds == clamped) return;
+    _sambungAyatDelaySeconds = clamped;
+    sambungAyatDelayNotifier.value = clamped;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setInt('sambung_ayat_delay_seconds', clamped);
+  }
+
+  bool _sambungAyatEnabled = false;
+  bool get sambungAyatEnabled => _sambungAyatEnabled;
+  final ValueNotifier<bool> sambungAyatNotifier = ValueNotifier<bool>(false);
+
+  Future<void> setSambungAyatEnabled(bool value) async {
+    if (_sambungAyatEnabled == value) return;
+    _sambungAyatEnabled = value;
+    sambungAyatNotifier.value = value;
+    if (value && _autoTalqinEnabled) {
+      _autoTalqinEnabled = false;
+      autoTalqinNotifier.value = false;
+      final prefs = await _getPrefs();
+      await prefs.setBool('auto_talqin_enabled', false);
+    }
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('sambung_ayat_enabled', value);
   }
 
   /// Global flag tracking whether microphone recording is currently active.
@@ -1026,6 +1085,12 @@ class AppState extends ChangeNotifier {
       autoTalqinNotifier.value = _autoTalqinEnabled;
       _talqinLengthMode = prefs.getString('talqin_length_mode') ?? '1';
       talqinLengthNotifier.value = _talqinLengthMode;
+      _sambungAyatEnabled = prefs.getBool('sambung_ayat_enabled') ?? false;
+      sambungAyatNotifier.value = _sambungAyatEnabled;
+      _sambungAyatLengthMode = prefs.getString('sambung_ayat_length_mode') ?? '1';
+      sambungAyatLengthNotifier.value = _sambungAyatLengthMode;
+      _sambungAyatDelaySeconds = prefs.getInt('sambung_ayat_delay_seconds') ?? 3;
+      sambungAyatDelayNotifier.value = _sambungAyatDelaySeconds;
 
       final seenBanners = prefs.getStringList('seen_banner_ids');
       if (seenBanners != null) {
