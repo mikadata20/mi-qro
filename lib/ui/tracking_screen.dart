@@ -26,6 +26,7 @@ import '../maglis/maglis_controller.dart';
 import '../iqro/iqro_audio_service.dart';
 import '../iqro/iqro_controller.dart';
 import '../iqro/iqro_view.dart';
+import 'prayer_mode_view.dart';
 
 /// Main interactive screen for real-time recitation tracking and reading.
 /// Supports high-performance vector Mushaf and dedicated Verse List modes.
@@ -103,6 +104,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.languageNotifier,
       app.mushafModeNotifier,
       app.iqroModeNotifier,
+      app.prayerModeNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -110,6 +112,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.blurModeNotifier,
       app.modeNotifier,
       app.iqroModeNotifier,
+      app.prayerModeNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
       app.sambungAyatNotifier,
@@ -869,9 +872,11 @@ class _TrackingScreenState extends State<TrackingScreen>
         final c = app.colors;
 
         return PopScope(
-          canPop: !app.isIqroMode,
+          canPop: !app.isIqroMode && !app.isPrayerMode,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && app.isIqroMode) {
+            if (!didPop && app.isPrayerMode) {
+              app.setPrayerMode(false);
+            } else if (!didPop && app.isIqroMode) {
               IqroAudioService.instance.stop();
               app.setIqroMode(false);
             }
@@ -892,7 +897,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                       if (verseContentChild != null) verseContentChild,
 
                       // Real-Time Mad & Ghunnah Duration Meter
-                      if (widget.isRecording && !app.isIqroMode)
+                      if (widget.isRecording && !app.isIqroMode && !app.isPrayerMode)
                         Positioned(
                           bottom: MediaQuery.of(context).padding.bottom + 84,
                           left: 20,
@@ -902,6 +907,7 @@ class _TrackingScreenState extends State<TrackingScreen>
 
                       // Bottom Action Bar (Unified Glassmorphic Command Dock)
                       // Disappears during auto-scroll for zero-distraction teleprompter reading!
+                      if (!app.isPrayerMode)
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 280),
                         curve: Curves.easeOutCubic,
@@ -1127,7 +1133,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                     ),
 
                     // Auto-Scroll / Pause button in Verse List mode (occupies the exact spot as Page Number in Mushaf layout)
-                    if (!app.isIqroMode && !app.isMushafMode && !widget.isRecording && !widget.isVoiceSearching)
+                    if (!app.isIqroMode && !app.isPrayerMode && !app.isMushafMode && !widget.isRecording && !widget.isVoiceSearching)
                       AnimatedPositioned(
                         duration: const Duration(milliseconds: 280),
                         curve: Curves.easeOutCubic,
@@ -1912,6 +1918,17 @@ class _TrackingScreenState extends State<TrackingScreen>
   }
 
   Widget _buildVerseContent(ThemeColors c, AppState app) {
+    if (app.isPrayerMode) {
+      return PrayerModeView(
+        key: const ValueKey('prayer_view_main'),
+        controller: widget.controller,
+        isRecording: widget.isRecording,
+        onToggleRecord: widget.onToggleRecord,
+        onSelectSurahTap: _showSurahPicker,
+        onExit: () => app.setPrayerMode(false),
+      );
+    }
+
     if (app.isIqroMode) {
       return IqroView(
         key: const ValueKey('iqro_view_main'),

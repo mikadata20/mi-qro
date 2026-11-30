@@ -1169,6 +1169,29 @@ class SettingsSheet extends StatelessWidget {
                         },
                       ),
 
+                      // 5d. Sholat Mode (Prayer Mode - Landscape Imam)
+                      SettingDivider(c: c),
+                      SettingTile(
+                        icon: Icons.mosque_rounded,
+                        title: isId
+                            ? 'Sholat Mode (Landscape Imam)'
+                            : (isAr
+                                ? 'وضع الصلاة (أفقي للإمام)'
+                                : 'Prayer Mode (Landscape Imam)'),
+                        subtitle: isId
+                            ? 'Tampilan ayat per ayat, auto-next & backlight perkata'
+                            : 'Ayah-by-ayah landscape view with word backlight',
+                        c: c,
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Color(0xFF10B981),
+                        ),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          app.setPrayerMode(true);
+                        },
+                      ),
+
                       if (controller != null) ...[
                         SettingDivider(c: c),
                         SettingTile(

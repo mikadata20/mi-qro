@@ -435,6 +435,31 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // ── Prayer / Sholat Mode (Landscape Imam Mode) ────────────────────────────
+  bool isPrayerMode = false;
+  final ValueNotifier<bool> prayerModeNotifier = ValueNotifier<bool>(false);
+  bool prayerAutoNext = true;
+  final ValueNotifier<bool> prayerAutoNextNotifier = ValueNotifier<bool>(true);
+
+  Future<void> setPrayerMode(bool value) async {
+    if (isPrayerMode == value) return;
+    isPrayerMode = value;
+    prayerModeNotifier.value = value;
+    if (value && isIqroMode) {
+      await setIqroMode(false);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setPrayerAutoNext(bool value) async {
+    if (prayerAutoNext == value) return;
+    prayerAutoNext = value;
+    prayerAutoNextNotifier.value = value;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('prayer_auto_next', value);
+  }
+
   Future<void> setIqroPosition(int jilid, int page) async {
     final int clampedJilid = jilid.clamp(1, 6);
     final int maxPage = clampedJilid == 1 ? 32 : 30;
@@ -1091,6 +1116,8 @@ class AppState extends ChangeNotifier {
       sambungAyatLengthNotifier.value = _sambungAyatLengthMode;
       _sambungAyatDelaySeconds = prefs.getInt('sambung_ayat_delay_seconds') ?? 3;
       sambungAyatDelayNotifier.value = _sambungAyatDelaySeconds;
+      prayerAutoNext = prefs.getBool('prayer_auto_next') ?? true;
+      prayerAutoNextNotifier.value = prayerAutoNext;
 
       final seenBanners = prefs.getStringList('seen_banner_ids');
       if (seenBanners != null) {
