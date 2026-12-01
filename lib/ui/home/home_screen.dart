@@ -1,0 +1,1892 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../audio/murojaah_audio_mode_sheet.dart';
+import '../../audio/pitch_maqam_sheet.dart';
+import '../../audio/quran_audio_service.dart';
+import '../../audio/quran_timing_service.dart';
+import '../../audio/screen_recording_service.dart';
+import '../../core/app_state.dart';
+import '../../core/highlighting_controller.dart';
+import '../../core/subscription_service.dart';
+import '../../iqro/iqro_progress_service.dart';
+import '../../maglis/maglis_controller.dart';
+import '../../mushaf/mushaf_view.dart';
+import '../prayer_flow_setup_sheet.dart';
+import '../widgets/dialogs/dialog_service.dart';
+import '../widgets/dialogs/mushaf_ocr_scan_sheet.dart';
+import '../widgets/dialogs/subscription_paywall_sheet.dart';
+import '../widgets/dialogs/translation_language_sheet.dart';
+import 'home_tabs.dart';
+import 'home_visuals.dart';
+
+/// Modern Emerald-Glass Home Dashboard for `mi-qro` (ngabar).
+///
+/// Sits cleanly alongside [TrackingScreen] inside an [IndexedStack] in `main.dart`
+/// so that existing ASR, Mushaf, Iqro, Prayer Mode, Audio & Maglis sessions are
+/// never disposed or disrupted.
+class HomeScreen extends StatefulWidget {
+  final HighlightingController controller;
+  final bool isRecording;
+  final VoidCallback onVoiceSearchToggle;
+  final VoidCallback onToggleRecord;
+
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    required this.isRecording,
+    required this.onVoiceSearchToggle,
+    required this.onToggleRecord,
+  });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _tabIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(IqroProgressService.instance.ensureLoaded());
+  }
+
+  String _getSurahName(int surahNum, bool isArabic) {
+    final metadata = widget.controller.repository.surahMetadata;
+    if (surahNum >= 1 && surahNum <= metadata.length) {
+      final s = metadata[surahNum - 1];
+      return isArabic ? s.surahName : s.surahNameEn;
+    }
+    final verse1 = widget.controller.repository.getVerse(surahNum, 1);
+    return isArabic ? (verse1?.surahName ?? '') : (verse1?.surahNameEn ?? '');
+  }
+
+  Future<void> _openQuranReading({required bool mushafMode}) async {
+    final app = AppState.instance;
+    if (app.isIqroMode) await app.setIqroMode(false);
+    if (app.isPrayerMode) await app.setPrayerMode(false);
+    app.setMushafMode(mushafMode);
+    app.setHomeMode(false);
+  }
+
+  Future<void> _jumpToSurahAyah(
+    int surah,
+    int ayah, {
+    bool? forceMushafMode,
+  }) async {
+    final app = AppState.instance;
+    if (app.isIqroMode) await app.setIqroMode(false);
+    if (app.isPrayerMode) await app.setPrayerMode(false);
+    if (forceMushafMode != null) {
+      app.setMushafMode(forceMushafMode);
+    }
+    await widget.controller.setTargetSurah(
+      surah,
+      preserveOtherSurahStates: true,
+      clearTargetSurah: false,
+    );
+    widget.controller.setManualAyah(surah, ayah);
+    app.saveLastPosition(surah, ayah);
+    final mappedPage = MushafView.getPageForAyah(surah, ayah);
+    if (mappedPage != null) {
+      app.saveMushafPage(mappedPage);
+    }
+    unawaited(QuranTimingService.instance.ensureSurahLoaded(surah));
+    app.setHomeMode(false);
+  }
+
+  Future<void> _openIqro({int? jilid}) async {
+    final app = AppState.instance;
+    if (app.isPrayerMode) await app.setPrayerMode(false);
+    if (jilid != null && jilid != app.iqroJilid) {
+      await app.setIqroPosition(jilid, 1);
+    }
+    await app.setIqroMode(true);
+    app.setHomeMode(false);
+  }
+
+  Future<void> _openPrayerMode() async {
+    await AppState.instance.setPrayerMode(true);
+  }
+
+  Future<void> _openImamSetup() async {
+    final app = AppState.instance;
+    final result = await showPrayerFlowSetupDialog(
+      context: context,
+      controller: widget.controller,
+      isDark: app.isDarkMode,
+    );
+    if (result != null && mounted) {
+      await app.setPrayerFlowConfig(result);
+      await app.setPrayerMode(true);
+    }
+  }
+
+  Future<void> _openMaglis() async {
+    final app = AppState.instance;
+    if (MaglisController.instance.inSession) {
+      app.setHomeMode(false);
+      return;
+    }
+    app.recordMaglisTap();
+    if (!app.hasSeenMaglisExplanation) {
+      await DialogService.showMaglisExplanation(context);
+      if (!mounted) return;
+    }
+    DialogService.showMaglisEntry(context);
+  }
+
+  Future<void> _openScanMushaf() async {
+    final app = AppState.instance;
+    final beforeSurah = app.lastSurah;
+    final beforeAyah = app.lastAyah;
+    final beforePage = app.currentMushafPage.value;
+    await MushafOcrScanSheet.show(
+      context,
+      controller: widget.controller,
+    );
+    if (!mounted) return;
+    if (app.lastSurah != beforeSurah ||
+        app.lastAyah != beforeAyah ||
+        app.currentMushafPage.value != beforePage) {
+      if (app.isIqroMode) await app.setIqroMode(false);
+      app.setMushafMode(true);
+      app.setHomeMode(false);
+    }
+  }
+
+  Future<void> _openVoiceSearch() async {
+    final app = AppState.instance;
+    if (app.isIqroMode) await app.setIqroMode(false);
+    if (app.isPrayerMode) await app.setPrayerMode(false);
+    app.setHomeMode(false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.onVoiceSearchToggle();
+    });
+  }
+
+  Future<void> _openTajweedMode() async {
+    final app = AppState.instance;
+    if (!SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    app.setMode(AppMode.tajweed);
+    widget.controller.setTajweedMode(true);
+    await _openQuranReading(mushafMode: app.isMushafMode);
+    app.showTajweedBanner();
+  }
+
+  Future<void> _openAutoTalqin() async {
+    final app = AppState.instance;
+    if (!SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    await app.setAutoTalqinEnabled(true);
+    await _openQuranReading(mushafMode: app.isMushafMode);
+  }
+
+  Future<void> _openSambungAyat() async {
+    final app = AppState.instance;
+    if (!SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    await app.setSambungAyatEnabled(true);
+    await _openQuranReading(mushafMode: app.isMushafMode);
+  }
+
+  Future<void> _openBlurHafalan() async {
+    final app = AppState.instance;
+    if (!app.isBlurMode) {
+      app.toggleBlurMode();
+    }
+    await _openQuranReading(mushafMode: app.isMushafMode);
+    app.showBlurBanner(true);
+  }
+
+  Future<void> _showHafalanQuickSheet(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final isPro = SubscriptionService.instance.isPremium;
+    await _showHomeActionSheet(
+      p: p,
+      title: isId ? 'Hafalan & Murojaah' : 'Memorization & Murojaah',
+      subtitle: isId
+          ? 'Pilih metode latihan hafalan Al-Quran'
+          : 'Choose your memorization practice mode',
+      actions: [
+        _QuickSheetAction(
+          icon: Icons.visibility_off_rounded,
+          gradient: const [Color(0xFF34D399), Color(0xFF059669)],
+          title: isId ? 'Mode Blur (Uji Hafalan)' : 'Blur Mode (Test Memory)',
+          subtitle: isId
+              ? 'Ayat disamarkan & terbuka otomatis saat Anda baca'
+              : 'Verses blur and reveal as you recite accurately',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openBlurHafalan());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.link_rounded,
+          gradient: const [Color(0xFF818CF8), Color(0xFF4F46E5)],
+          title: isId ? 'Sambung Ayat AI' : 'Continue Ayah AI',
+          subtitle: isId
+              ? 'Berhenti sejenak dan AI menyambung potongan ayat berikutnya'
+              : 'Pause and let AI continue the next verse chunk',
+          badge: isPro ? null : 'PRO',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openSambungAyat());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.record_voice_over_rounded,
+          gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+          title: 'Auto-Talqin',
+          subtitle: isId
+              ? 'Qari membacakan ayat terlebih dahulu untuk Anda ikuti'
+              : 'Qari recites first so you can repeat smoothly',
+          badge: isPro ? null : 'PRO',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openAutoTalqin());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.headphones_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
+          title: "Audio-Only Muroja'ah",
+          subtitle: isId
+              ? 'Dengar ayat → jeda baca mandiri → lanjut otomatis'
+              : 'Hands-free listen → recite pause → auto-advance',
+          onTap: () {
+            Navigator.of(context).pop();
+            MurojaahAudioModeSheet.show(context);
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showMurottalQuickSheet(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final player = QuranAudioService.instance;
+    final isPlaying = player.isPlayingNotifier.value;
+
+    await _showHomeActionSheet(
+      p: p,
+      title: isId ? 'Murottal & Audio Tilawah' : 'Murottal & Recitation Audio',
+      subtitle: isId
+          ? 'Dengarkan bacaan Al-Husary, mode hands-free, atau unduh offline'
+          : 'Listen to Al-Husary, hands-free review, or offline cache',
+      actions: [
+        _QuickSheetAction(
+          icon: isPlaying
+              ? Icons.pause_circle_filled_rounded
+              : Icons.play_circle_filled_rounded,
+          gradient: const [Color(0xFF34D399), Color(0xFF059669)],
+          title: isPlaying
+              ? (isId ? 'Jeda Murottal Sekarang' : 'Pause Recitation')
+              : (isId ? 'Putar Murottal Terakhir' : 'Play Last Position'),
+          subtitle:
+              '${_getSurahName(app.lastSurah, app.isArabic)} • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah}',
+          onTap: () async {
+            Navigator.of(context).pop();
+            if (isPlaying) {
+              await player.pause();
+            } else {
+              await player.play(
+                surah: app.lastSurah,
+                ayah: app.lastAyah,
+                continuous: true,
+              );
+            }
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.headphones_rounded,
+          gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+          title: "Audio-Only Muroja'ah (Hands-Free)",
+          subtitle: isId
+              ? 'Putar ayat → jeda baca → lanjut otomatis'
+              : 'Listen → pause to recite → auto-advance',
+          onTap: () {
+            Navigator.of(context).pop();
+            MurojaahAudioModeSheet.show(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.download_for_offline_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
+          title: isId ? 'Unduh Audio Offline' : 'Download Offline Audio',
+          subtitle: isId
+              ? 'Simpan audio surah agar bisa diputar tanpa internet'
+              : 'Cache surah audio for offline playback',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showAudioDownload(context);
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showTajwidTafsirQuickSheet(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final isPro = SubscriptionService.instance.isPremium;
+
+    await _showHomeActionSheet(
+      p: p,
+      title: isId ? 'Tajwid AI & Tafsir' : 'AI Tajweed & Tafsir',
+      subtitle: isId
+          ? 'Periksa hukum bacaan dengan AI atau pilih terjemahan/tafsir 80+ bahasa'
+          : 'Check recitation rules with AI or choose 80+ translation/tafsir editions',
+      actions: [
+        _QuickSheetAction(
+          icon: Icons.auto_awesome_rounded,
+          gradient: const [Color(0xFF34D399), Color(0xFF059669)],
+          title: isId ? 'Mode Tajwid AI' : 'AI Tajweed Mode',
+          subtitle: isId
+              ? 'Analisis kesalahan harakat, mad, ghunnah & makhraj'
+              : 'Analyze harakat, madd, ghunnah & phonetic accuracy',
+          badge: isPro ? null : 'PRO',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openTajweedMode());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.translate_rounded,
+          gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+          title: isId
+              ? 'Pilih Terjemahan & Tafsir (80+ Bahasa)'
+              : 'Choose Translation & Tafsir (80+ Languages)',
+          subtitle: isId
+              ? 'Kemenag RI, Tafsir Jalalayn, Ibn Kathir, dll.'
+              : 'Switch active Quran translation or tafsir edition',
+          onTap: () {
+            Navigator.of(context).pop();
+            TranslationLanguageSheet.show(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.menu_book_rounded,
+          gradient: const [Color(0xFF818CF8), Color(0xFF4F46E5)],
+          title: isId
+              ? 'Buka Mode Ayat & Terjemahan'
+              : 'Open Verse & Translation Mode',
+          subtitle: isId
+              ? 'Baca ayat per baris beserta terjemahan & tafsir'
+              : 'Read ayah-by-ayah with inline translation',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openQuranReading(mushafMode: false));
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showRekamLiveQuickSheet(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final surah = app.lastSurah;
+    final ayah = app.lastAyah;
+
+    await _showHomeActionSheet(
+      p: p,
+      title: isId ? 'Rekam Layar & Live Streaming' : 'Recording & Live Stream',
+      subtitle: isId
+          ? 'Bagikan bacaan Anda atau siarkan langsung ke YouTube / Facebook'
+          : 'Share recordings or broadcast live via RTMP',
+      actions: [
+        _QuickSheetAction(
+          icon: Icons.video_library_rounded,
+          gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+          title: isId ? 'Galeri Rekaman Layar' : 'Screen Recordings Library',
+          subtitle: isId
+              ? 'Putar, kelola & bagikan hasil rekaman tilawah'
+              : 'Preview, manage & share saved videos',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showScreenRecordings(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.live_tv_rounded,
+          gradient: const [Color(0xFFEF4444), Color(0xFF991B1B)],
+          title: isId ? 'Siaran Langsung (RTMP Live)' : 'RTMP Live Streaming',
+          subtitle: isId
+              ? 'Live ke YouTube Live atau Facebook Live'
+              : 'Stream live directly to YouTube or Facebook',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showLiveStream(
+              context,
+              surah: surah,
+              surahName: _getSurahName(surah, app.isArabic),
+              ayah: ayah,
+              isExternalMicActive: widget.isRecording,
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showAllFeaturesSheet(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+
+    await _showHomeActionSheet(
+      p: p,
+      title: isId ? 'Semua Fitur Ngabar' : 'All Ngabar Features',
+      subtitle: isId
+          ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
+          : 'Quick access to every recitation & learning tool',
+      actions: [
+        _QuickSheetAction(
+          icon: Icons.document_scanner_rounded,
+          gradient: const [Color(0xFF34D399), Color(0xFF047857)],
+          title: isId
+              ? 'Scan Mushaf Fisik (OCR Offline)'
+              : 'Scan Physical Mushaf (OCR)',
+          subtitle: isId
+              ? 'Foto halaman Al-Quran cetak untuk loncat ke ayat'
+              : 'Snap printed Quran page to jump right to the ayah',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openScanMushaf());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.mic_rounded,
+          gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+          title: isId ? 'Cari Ayat dengan Suara' : 'Voice Ayah Search',
+          subtitle: isId
+              ? 'Bacakan potongan ayat untuk menemukan surah & halamannya'
+              : 'Recite any snippet to locate its surah & page',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_openVoiceSearch());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.show_chart_rounded,
+          gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
+          title: 'Pitch & Maqam Analyzer (DTW)',
+          subtitle: isId
+              ? 'Latih irama tilawah Bayyati, Hijaz, Nahawand & Rast'
+              : 'Compare pitch contour with tilawah maqams',
+          onTap: () {
+            Navigator.of(context).pop();
+            PitchMaqamSheet.show(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.download_for_offline_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
+          title: isId ? 'Unduh Audio Murottal' : 'Download Murottal Audio',
+          subtitle: isId
+              ? 'Simpan murottal Al-Husary untuk mode offline'
+              : 'Cache Al-Husary audio for offline use',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showAudioDownload(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.video_call_rounded,
+          gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+          title: isId ? 'Rekam Layar & Live RTMP' : 'Screen Record & Live',
+          subtitle: isId
+              ? 'Galeri rekaman tilawah & siaran langsung'
+              : 'Recordings gallery & live broadcasting',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(_showRekamLiveQuickSheet(p));
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.help_outline_rounded,
+          gradient: const [Color(0xFF64748B), Color(0xFF334155)],
+          title: isId ? 'Panduan Penggunaan' : 'How to Use',
+          subtitle: isId
+              ? 'Tutorial lengkap semua fitur aplikasi'
+              : 'Complete guide to all app features',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showAppGuide(context);
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showHomeActionSheet({
+    required HomePalette p,
+    required String title,
+    required String subtitle,
+    required List<_QuickSheetAction> actions,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final safeBottom = MediaQuery.paddingOf(ctx).bottom;
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+          ),
+          decoration: BoxDecoration(
+            color: p.isDark ? const Color(0xFF052419) : Colors.white,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(26)),
+            border: Border(
+              top: BorderSide(color: p.cardBorderStrong, width: 1.2),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: p.textMuted.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, safeBottom + 18),
+                  itemCount: actions.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 9),
+                  itemBuilder: (_, i) {
+                    final a = actions[i];
+                    return HomeTapScale(
+                      onTap: a.onTap,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.tileBg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: p.cardBorder),
+                        ),
+                        child: Row(
+                          children: [
+                            Home3DIconBadge(
+                              icon: a.icon,
+                              gradientColors: a.gradient,
+                              size: 40,
+                              iconSize: 21,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          a.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      if (a.badge != null) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color:
+                                                p.gold.withValues(alpha: 0.2),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            border: Border.all(color: p.gold),
+                                          ),
+                                          child: Text(
+                                            a.badge!,
+                                            style: TextStyle(
+                                              color: p.gold,
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    a.subtitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: p.textMuted,
+                              size: 20,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showEditProfileNameDialog(HomePalette p) async {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final initialText = app.profileDisplayName.isNotEmpty
+        ? app.profileDisplayName
+        : app.maglisUserName;
+    final textCtrl = TextEditingController(text: initialText);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.isDark ? const Color(0xFF06281C) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.cardBorderStrong),
+        ),
+        title: Text(
+          isId ? 'Nama Profil' : 'Profile Name',
+          style: TextStyle(
+            color: p.textPrimary,
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: TextField(
+          controller: textCtrl,
+          maxLength: 24,
+          autofocus: true,
+          style: TextStyle(color: p.textPrimary),
+          decoration: InputDecoration(
+            hintText: isId ? 'Contoh: Zainal A.' : 'e.g. Zainal A.',
+            hintStyle: TextStyle(color: p.textMuted),
+            filled: true,
+            fillColor: p.tileBg,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: p.cardBorder),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: p.cardBorder),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: p.emeraldSoft, width: 1.5),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              isId ? 'Batal' : 'Cancel',
+              style: TextStyle(color: p.textMuted),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: p.emerald),
+            onPressed: () async {
+              await app.setProfileDisplayName(textCtrl.text.trim());
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: Text(
+              isId ? 'Simpan' : 'Save',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    textCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.themeNotifier,
+        app.languageNotifier,
+        app.homeModeNotifier,
+        app,
+        app.lastPositionNotifier,
+        app.currentMushafPage,
+        app.iqroPositionNotifier,
+        MaglisController.instance,
+        QuranAudioService.instance.isPlayingNotifier,
+        ScreenRecordingService.instance.isRecordingNotifier,
+        SubscriptionService.instance.isPremiumNotifier,
+      ]),
+      builder: (context, _) {
+        final p = HomePalette.of(app.isDarkMode);
+        final bool isHomeVisible = app.isHomeMode;
+
+        return PopScope(
+          canPop: !isHomeVisible || _tabIndex == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && isHomeVisible && _tabIndex != 0) {
+              setState(() => _tabIndex = 0);
+            }
+          },
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: p.isDark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark,
+            child: Directionality(
+              textDirection:
+                  app.isArabic ? TextDirection.rtl : TextDirection.ltr,
+              child: Scaffold(
+                backgroundColor: p.bgBottom,
+                body: HomeAmbientBackground(
+                  p: p,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: IndexedStack(
+                            index: _tabIndex,
+                            children: [
+                              _buildBerandaTab(p, app),
+                              HomeBelajarTab(
+                                p: p,
+                                controller: widget.controller,
+                                onOpenIqroJilid: (j) =>
+                                    unawaited(_openIqro(jilid: j)),
+                                onOpenTajweedMode: () =>
+                                    unawaited(_openTajweedMode()),
+                                onOpenAutoTalqin: () =>
+                                    unawaited(_openAutoTalqin()),
+                                onOpenSambungAyat: () =>
+                                    unawaited(_openSambungAyat()),
+                                onOpenJuzAmma: () => unawaited(
+                                  _jumpToSurahAyah(78, 1,
+                                      forceMushafMode: true),
+                                ),
+                              ),
+                              HomeProgressTab(
+                                p: p,
+                                controller: widget.controller,
+                                getSurahName: _getSurahName,
+                                onResumeReading: () => unawaited(
+                                  _openQuranReading(
+                                      mushafMode: app.isMushafMode),
+                                ),
+                                onOpenIqroJilid: (j) =>
+                                    unawaited(_openIqro(jilid: j)),
+                              ),
+                              HomeProfilTab(
+                                p: p,
+                                controller: widget.controller,
+                                onEditProfileName: () =>
+                                    unawaited(_showEditProfileNameDialog(p)),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Floating Active Session Mini-Bar (Maglis / Murottal / Screen Rec)
+                        Positioned(
+                          left: 14,
+                          right: 14,
+                          bottom: MediaQuery.paddingOf(context).bottom + 76,
+                          child: _buildActiveSessionMiniBar(p, app),
+                        ),
+
+                        // Bottom Navigation Bar matching the reference screenshot
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: _buildBottomNav(p, app),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Tab 0: Beranda — Mirrors the attached reference image with 100% real features.
+  Widget _buildBerandaTab(HomePalette p, AppState app) {
+    final bool isId = app.isIndonesian;
+    final bool isAr = app.isArabic;
+    final maglis = MaglisController.instance;
+    final String resolvedName = app.profileDisplayName.isNotEmpty
+        ? app.profileDisplayName
+        : app.maglisUserName;
+    final String userName = resolvedName.isNotEmpty
+        ? resolvedName
+        : (isId ? 'Sahabat Al-Quran' : 'Quran Reader');
+    final String lastSurahName = _getSurahName(app.lastSurah, isAr);
+    final int lastPage = app.currentMushafPage.value.clamp(1, 604);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 134),
+      physics: const BouncingScrollPhysics(),
+      children: [
+        // 1. Top Header Bar
+        Row(
+          children: [
+            // Avatar + Greeting + Name
+            Expanded(
+              child: HomeTapScale(
+                onTap: () => setState(() => _tabIndex = 3),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            p.emerald.withValues(alpha: 0.35),
+                            const Color(0xFF064E3B),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: p.emeraldSoft.withValues(alpha: 0.85),
+                          width: 1.8,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.emerald.withValues(alpha: 0.32),
+                            blurRadius: 10,
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: resolvedName.isNotEmpty
+                            ? Text(
+                                resolvedName
+                                    .substring(
+                                      0,
+                                      resolvedName.length >= 2
+                                          ? 2
+                                          : resolvedName.length,
+                                    )
+                                    .toUpperCase(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.person_rounded,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isAr ? 'السلام عليكم' : "Assalamu'alaikum",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  userName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: p.textMuted,
+                                size: 17,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(width: 8),
+
+            // Notification / App Guide Bell
+            HomeTapScale(
+              onTap: () => DialogService.showAppGuide(context),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: p.cardBgElevated,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.cardBorder, width: 1.0),
+                    ),
+                    child: Icon(
+                      Icons.notifications_rounded,
+                      color: p.isDark ? Colors.white : p.emerald,
+                      size: 20,
+                    ),
+                  ),
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFEF4444),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Center(
+                        child: Text(
+                          '!',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(width: 8),
+
+            // Glowing "Sholat Mode" Pill Button
+            HomeTapScale(
+              onTap: () => unawaited(_openPrayerMode()),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: p.isDark
+                        ? [const Color(0xFF0A3F2B), const Color(0xFF062C1E)]
+                        : [const Color(0xFFECFDF5), const Color(0xFFD1FAE5)],
+                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: p.emeraldSoft.withValues(alpha: 0.72),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.emerald.withValues(alpha: p.isDark ? 0.25 : 0.14),
+                      blurRadius: 10,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.mosque_rounded,
+                      size: 16,
+                      color: p.glowLime,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isAr
+                          ? 'وضع الصلاة'
+                          : (isId ? 'Sholat Mode' : 'Prayer Mode'),
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 14),
+
+        // 2. Hero Banner ("Mari Ngaji Bersama")
+        HeroMosqueBanner(
+          p: p,
+          title: isAr
+              ? 'هيا نقرأ القرآن معًا'
+              : (isId ? 'Mari Ngaji Bersama' : "Let's Recite Together"),
+          subtitle: isAr
+              ? 'تقرّب إلى الله بتلاوة كتابه'
+              : (isId
+                  ? 'Dekatkan diri kepada Allah'
+                  : 'Draw closer to Allah in a live Majlis'),
+          liveBadgeText: maglis.inSession
+              ? (isId
+                  ? 'Majelis Aktif • ${maglis.participantCount} Peserta'
+                  : 'Live Majlis • ${maglis.participantCount} Peers')
+              : null,
+          onTap: () => unawaited(_openMaglis()),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 3. Quick Resume Strip (Pro UX enhancement)
+        HomeTapScale(
+          onTap: () =>
+              unawaited(_openQuranReading(mushafMode: app.isMushafMode)),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            decoration: BoxDecoration(
+              color: p.cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: p.cardBorder),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: p.emerald.withValues(alpha: p.isDark ? 0.24 : 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.bookmark_rounded,
+                    color: p.glowLime,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isId ? 'Terakhir dibaca' : 'Continue reading',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '$lastSurahName • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah} (${isId ? "Hal." : "P."} $lastPage)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: p.emerald,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    isId ? 'Lanjut' : 'Resume',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // 4. Main "Al-Quran" Card with 2x3 Feature Grid
+        HomeGlowCard(
+          p: p,
+          padding: const EdgeInsets.all(15),
+          radius: 24,
+          child: Column(
+            children: [
+              // Card Header (tap to open Mushaf)
+              HomeTapScale(
+                onTap: () => unawaited(_openQuranReading(mushafMode: true)),
+                child: Row(
+                  children: [
+                    const QuranRehalEmblem(size: 62),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isAr ? 'القرآن الكريم' : 'Al-Quran',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            isAr
+                                ? 'اقرأ واستمع وتدبّر كتاب الله الكريم'
+                                : (isId
+                                    ? 'Baca, dengar dan pahami kitab suci Al-Quran'
+                                    : 'Read, listen & master the Noble Quran'),
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12.5,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    HomeArrowCircle(p: p, size: 34),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 14),
+
+              // 2x3 Grid (6 Real App Features)
+              GridView.count(
+                crossAxisCount: 3,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 1.03,
+                children: [
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.headphones_rounded,
+                    gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
+                    label: isId ? 'Murottal' : 'Murottal',
+                    onTap: () => unawaited(_showMurottalQuickSheet(p)),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.menu_book_rounded,
+                    gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                    label: isId ? 'Terjemahan' : 'Translation',
+                    onTap: () =>
+                        unawaited(_openQuranReading(mushafMode: false)),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.star_rounded,
+                    gradient: const [Color(0xFFFDE047), Color(0xFFEAB308)],
+                    label: isId ? 'Hafalan /\nMurojaah' : 'Hafalan /\nReview',
+                    onTap: () => unawaited(_showHafalanQuickSheet(p)),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.mosque_rounded,
+                    gradient: const [Color(0xFF4ADE80), Color(0xFF15803D)],
+                    label: isId ? 'Imam' : 'Imam',
+                    onTap: () => unawaited(_openImamSetup()),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.auto_stories_rounded,
+                    gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
+                    label: isId ? 'Tajwid &\nTafsir' : 'Tajweed &\nTafsir',
+                    onTap: () => unawaited(_showTajwidTafsirQuickSheet(p)),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.groups_rounded,
+                    gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
+                    label: isId ? 'Ngaji Bersama' : 'Live Majlis',
+                    onTap: () => unawaited(_openMaglis()),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 5. Stacked Full-Width Feature Card 1: Iqro
+        HomeTapScale(
+          onTap: () => unawaited(_openIqro()),
+          child: HomeGlowCard(
+            p: p,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            radius: 22,
+            highlightBorder: true,
+            child: Row(
+              children: [
+                const Home3DBookBadge(
+                  labelTop: 'IQRO',
+                  coverColors: [Color(0xFF22C55E), Color(0xFF065F46)],
+                  glowColor: Color(0xFF4ADE80),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Iqro',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isId
+                            ? 'Belajar Iqro 1–6 • Lanjut Jilid ${app.iqroJilid} Hal. ${app.iqroPage}'
+                            : "Learn Iqro 1–6 • Vol. ${app.iqroJilid} Page ${app.iqroPage}",
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                HomeArrowCircle(p: p, size: 34),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 11),
+
+        // 6. Stacked Full-Width Feature Card 2: Juz 'Amma
+        HomeTapScale(
+          onTap: () => unawaited(
+            _jumpToSurahAyah(78, 1, forceMushafMode: true),
+          ),
+          child: HomeGlowCard(
+            p: p,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            radius: 22,
+            highlightBorder: true,
+            child: Row(
+              children: [
+                const Home3DBookBadge(
+                  labelTop: 'Juz',
+                  labelBottom: "'Amma",
+                  coverColors: [Color(0xFF10B981), Color(0xFF064E3B)],
+                  glowColor: Color(0xFF84CC16),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Juz 'Amma",
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isId
+                            ? "Belajar & hafalan Juz 30 (An-Naba' – An-Nas)"
+                            : "Read & memorize Juz 30 (An-Naba' – An-Nas)",
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                HomeArrowCircle(p: p, size: 34),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // 7. "Fitur Lainnya" Section (Opsi A — 100% Real Features)
+        Row(
+          children: [
+            Icon(Icons.star_rounded, color: p.gold, size: 19),
+            const SizedBox(width: 6),
+            Text(
+              isAr
+                  ? 'ميزات أخرى'
+                  : (isId ? 'Fitur Lainnya' : 'More Features'),
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const Spacer(),
+            GestureDetector(
+              onTap: () => unawaited(_showAllFeaturesSheet(p)),
+              child: Row(
+                children: [
+                  Text(
+                    isId ? 'Lihat Semua' : 'See All',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: p.textSecondary,
+                    size: 16,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+
+        // 5 Compact Square Tiles Row (Opsi A Real Features)
+        Row(
+          children: [
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.document_scanner_rounded,
+                gradient: const [Color(0xFF34D399), Color(0xFF047857)],
+                label: isId ? 'Scan\nMushaf' : 'Scan\nMushaf',
+                onTap: () => unawaited(_openScanMushaf()),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.mic_rounded,
+                gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
+                onTap: () => unawaited(_openVoiceSearch()),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.show_chart_rounded,
+                gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                label: isId ? 'Pitch\nMaqam' : 'Pitch\nMaqam',
+                onTap: () => PitchMaqamSheet.show(context),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.videocam_rounded,
+                gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+                label: isId ? 'Rekam /\nLive' : 'Record /\nLive',
+                onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.settings_rounded,
+                gradient: const [Color(0xFF94A3B8), Color(0xFF475569)],
+                label: isId ? 'Pengaturan' : 'Settings',
+                onTap: () => DialogService.showSettings(
+                  context,
+                  controller: widget.controller,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Floating Mini-Bar when Maglis, Murottal, or Screen Recording is running.
+  Widget _buildActiveSessionMiniBar(HomePalette p, AppState app) {
+    final maglis = MaglisController.instance;
+    final audio = QuranAudioService.instance;
+    final sr = ScreenRecordingService.instance;
+    final isId = app.isIndonesian;
+
+    final bool inMaglis = maglis.inSession;
+    final bool isPlayingAudio = audio.isPlayingNotifier.value;
+    final bool isRecordingScreen = sr.isRecordingNotifier.value;
+
+    if (!inMaglis && !isPlayingAudio && !isRecordingScreen) {
+      return const SizedBox.shrink();
+    }
+
+    final String title;
+    final IconData icon;
+    final Color accent;
+    if (inMaglis) {
+      title = isId
+          ? 'Majelis Aktif • Kode ${maglis.roomCode}'
+          : 'Majlis Active • ${maglis.roomCode}';
+      icon = Icons.groups_rounded;
+      accent = const Color(0xFF4ADE80);
+    } else if (isRecordingScreen) {
+      title = isId ? 'Rekam Layar Sedang Berjalan' : 'Screen Recording Active';
+      icon = Icons.fiber_manual_record_rounded;
+      accent = const Color(0xFFF43F5E);
+    } else {
+      title = isId
+          ? 'Murottal Diputar • ${_getSurahName(app.lastSurah, app.isArabic)}:${app.lastAyah}'
+          : 'Playing • ${_getSurahName(app.lastSurah, app.isArabic)}:${app.lastAyah}';
+      icon = Icons.graphic_eq_rounded;
+      accent = const Color(0xFF38BDF8);
+    }
+
+    return HomeTapScale(
+      onTap: () => app.setHomeMode(false),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+        decoration: BoxDecoration(
+          color: p.isDark ? const Color(0xF0073322) : const Color(0xF5FFFFFF),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: accent.withValues(alpha: 0.72),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: p.isDark ? 0.42 : 0.14),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: accent, size: 18),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (isPlayingAudio && !inMaglis)
+              GestureDetector(
+                onTap: () => audio.pause(),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(
+                    Icons.pause_circle_filled_rounded,
+                    color: accent,
+                    size: 24,
+                  ),
+                ),
+              ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.20),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                isId ? 'Buka' : 'Open',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Bottom Navigation Bar faithfully matching the reference screenshot:
+  /// 4 tabs with subtle vertical dividers and glowing lime-emerald active pill.
+  Widget _buildBottomNav(HomePalette p, AppState app) {
+    final isId = app.isIndonesian;
+    final isAr = app.isArabic;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+
+    final items = [
+      (
+        icon: Icons.home_rounded,
+        label: isAr ? 'الرئيسية' : (isId ? 'Beranda' : 'Home'),
+      ),
+      (
+        icon: Icons.menu_book_rounded,
+        label: isAr ? 'تعلّم' : (isId ? 'Belajar' : 'Learn'),
+      ),
+      (
+        icon: Icons.bar_chart_rounded,
+        label: isAr ? 'التقدّم' : (isId ? 'Progress' : 'Progress'),
+      ),
+      (
+        icon: Icons.person_rounded,
+        label: isAr ? 'حسابي' : (isId ? 'Profil' : 'Profile'),
+      ),
+    ];
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(10, 7, 10, safeBottom > 0 ? safeBottom : 10),
+      decoration: BoxDecoration(
+        color: p.navBg,
+        border: Border(
+          top: BorderSide(color: p.cardBorder, width: 1.0),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: p.isDark ? 0.45 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            if (i > 0 && _tabIndex != i && _tabIndex != i - 1)
+              Container(
+                width: 1,
+                height: 24,
+                color: p.navDivider,
+              ),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (_tabIndex != i) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _tabIndex = i);
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  decoration: _tabIndex == i
+                      ? BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: p.isDark
+                                ? const [
+                                    Color(0xFF4ADE80),
+                                    Color(0xFF10B981),
+                                    Color(0xFF047857),
+                                  ]
+                                : const [
+                                    Color(0xFF34D399),
+                                    Color(0xFF059669),
+                                  ],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: const Color(0xFFD9F99D)
+                                .withValues(alpha: 0.85),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF22C55E)
+                                  .withValues(alpha: p.isDark ? 0.38 : 0.24),
+                              blurRadius: 12,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        )
+                      : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        items[i].icon,
+                        size: 21,
+                        color: _tabIndex == i ? Colors.white : p.textMuted,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        items[i].label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _tabIndex == i ? Colors.white : p.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: _tabIndex == i
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AlQuranGridTile extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final List<Color> gradient;
+  final String label;
+  final VoidCallback onTap;
+
+  const _AlQuranGridTile({
+    required this.p,
+    required this.icon,
+    required this.gradient,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HomeTapScale(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        decoration: BoxDecoration(
+          color: p.tileBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: p.cardBorder, width: 0.9),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Home3DIconBadge(
+              icon: icon,
+              gradientColors: gradient,
+              size: 40,
+              iconSize: 22,
+            ),
+            const SizedBox(height: 7),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 11.2,
+                fontWeight: FontWeight.w700,
+                height: 1.15,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniToolTile extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final List<Color> gradient;
+  final String label;
+  final VoidCallback onTap;
+
+  const _MiniToolTile({
+    required this.p,
+    required this.icon,
+    required this.gradient,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HomeTapScale(
+      onTap: onTap,
+      child: Container(
+        height: 82,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        decoration: BoxDecoration(
+          color: p.cardBg,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: p.cardBorder, width: 0.9),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Home3DIconBadge(
+              icon: icon,
+              gradientColors: gradient,
+              size: 32,
+              iconSize: 18,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 9.8,
+                fontWeight: FontWeight.w700,
+                height: 1.12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickSheetAction {
+  final IconData icon;
+  final List<Color> gradient;
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final VoidCallback onTap;
+
+  const _QuickSheetAction({
+    required this.icon,
+    required this.gradient,
+    required this.title,
+    required this.subtitle,
+    this.badge,
+    required this.onTap,
+  });
+}

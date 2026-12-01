@@ -31,6 +31,7 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'core/app_state.dart';
 import 'core/subscription_service.dart';
 import 'core/highlighting_controller.dart';
+import 'ui/home/home_screen.dart';
 import 'ui/tracking_screen.dart';
 import 'mushaf/mushaf_view.dart';
 import 'maglis/maglis_controller.dart';
@@ -447,6 +448,15 @@ class _OrchestratorState extends State<_Orchestrator>
         }
         return;
       }
+      if (AppState.instance.isPrayerMode &&
+          AppState.instance.isPrayerAutoWakeListening &&
+          _isRecording &&
+          mounted) {
+        if (res.text.isNotEmpty) {
+          AppState.instance.onPrayerAutoWakeTranscript?.call(res.text);
+        }
+        return;
+      }
       if (_isVoiceSearching && !_isVoiceSearchPaused && mounted) {
         if (res.text.isNotEmpty) {
           _voiceSearchAsrNotifier.value = res.text;
@@ -481,6 +491,8 @@ class _OrchestratorState extends State<_Orchestrator>
     unawaited(SubscriptionService.instance.init());
     initModelDownloadTracker();
     WidgetsBinding.instance.addObserver(this);
+    AppState.instance.prayerAsrResetNonce
+        .addListener(_onPrayerAsrResetRequested);
     _setupEngineSubscriptions();
     if (!PlatformCapabilities.isWeb) {
       unawaited(ModelAssetManager.instance.ensureModelExtracted().catchError((e) {
@@ -743,8 +755,16 @@ class _OrchestratorState extends State<_Orchestrator>
     }
   }
 
+  void _onPrayerAsrResetRequested() {
+    _engine.resetBuffer();
+    _audio.clearBuffer();
+    _resetStuckWatchdog();
+  }
+
   @override
   void dispose() {
+    AppState.instance.prayerAsrResetNonce
+        .removeListener(_onPrayerAsrResetRequested);
     MaglisLinkService.instance.dispose();
     MaglisController.instance.sessionListenable
         .removeListener(_onMaglisSessionChangedForIdleTimer);
@@ -1032,7 +1052,14 @@ class _OrchestratorState extends State<_Orchestrator>
           if (QuranAudioService.instance.isPlaying ||
               MistakeAudioService.instance.isPlaying ||
               IqroAudioService.instance.isPlaying ||
+              (AppState.instance.isPrayerMode &&
+                  AppState.instance.isPrayerAsrPaused) ||
               !_isRecording) {
+            return;
+          }
+          if (AppState.instance.isPrayerMode &&
+              AppState.instance.isPrayerAutoWakeListening) {
+            _engine.transcribe(chunk, isFinal: isFinal);
             return;
           }
           ScreenRecordingService.instance.appendFloat32MicChunk(chunk);
@@ -1228,7 +1255,18 @@ class _OrchestratorState extends State<_Orchestrator>
               ? activeAyah
               : AppState.instance.lastAyah;
 
-          if (AppState.instance.isMushafMode) {
+          if (AppState.instance.isPrayerMode) {
+            // In Prayer Mode (including Rakaat Flow), preserve the exact active
+            // surah/ayah set by PrayerModeView instead of snapping to Mushaf page.
+            selectedSurah = QuranMetadata.isValidSurah(_ctrl!.targetSurah)
+                ? _ctrl!.targetSurah
+                : AppState.instance.lastSurah;
+            selectedAyah = (activeAyah != null && activeAyah > 0)
+                ? activeAyah
+                : (AppState.instance.lastAyah > 0
+                    ? AppState.instance.lastAyah
+                    : 1);
+          } else if (AppState.instance.isMushafMode) {
             // In a Maglis session, if another peer was reciting or an active verse was established,
             // maintain that exact verse instead of falling back to the first ayah on the page!
             final maglis = MaglisController.instance;
@@ -1707,7 +1745,7 @@ class _OrchestratorState extends State<_Orchestrator>
       );
     }
     if (_isInit) return _loadingScreen();
-    return TrackingScreen(
+    final trackingScreen = TrackingScreen(
       controller: _ctrl!,
       isRecording: _isRecording,
       isLoadingEngine: _isEngineLoading,
@@ -1728,6 +1766,26 @@ class _OrchestratorState extends State<_Orchestrator>
         _engine.resetBuffer();
         MadDurationMeter.instance.reset();
         _audio.clearBuffer();
+      },
+    );
+
+    final homeScreen = HomeScreen(
+      controller: _ctrl!,
+      isRecording: _isRecording,
+      onVoiceSearchToggle: _toggleVoiceSearch,
+      onToggleRecord: _toggleRecord,
+    );
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.homeModeNotifier,
+      builder: (context, isHomeMode, _) {
+        return IndexedStack(
+          index: isHomeMode ? 0 : 1,
+          children: [
+            homeScreen,
+            trackingScreen,
+          ],
+        );
       },
     );
   }

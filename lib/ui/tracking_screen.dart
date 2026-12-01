@@ -105,6 +105,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.mushafModeNotifier,
       app.iqroModeNotifier,
       app.prayerModeNotifier,
+      app.homeModeNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -872,13 +873,17 @@ class _TrackingScreenState extends State<TrackingScreen>
         final c = app.colors;
 
         return PopScope(
-          canPop: !app.isIqroMode && !app.isPrayerMode,
+          canPop: app.isHomeMode,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && app.isPrayerMode) {
+            if (didPop || app.isHomeMode) return;
+            if (app.isPrayerMode) {
               app.setPrayerMode(false);
-            } else if (!didPop && app.isIqroMode) {
+            } else if (app.isIqroMode) {
               IqroAudioService.instance.stop();
               app.setIqroMode(false);
+              app.setHomeMode(true);
+            } else {
+              app.setHomeMode(true);
             }
           },
           child: Directionality(
@@ -1163,6 +1168,77 @@ class _TrackingScreenState extends State<TrackingScreen>
 
                     // Floating Download Progress Pill (appears when download dialog is minimized)
                     _buildMinimizedDownloadPill(c, app, bottom),
+
+                    // Subtle Floating Home Return Pill (top-left safe area)
+                    if (!app.isPrayerMode &&
+                        !widget.isVoiceSearching &&
+                        !(!app.isIqroMode && !app.isMushafMode && isAutoScrolling))
+                      Positioned(
+                        top: MediaQuery.paddingOf(context).top + 8,
+                        left: safeLeft + 10,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              if (app.isIqroMode) {
+                                IqroAudioService.instance.stop();
+                              }
+                              app.setHomeMode(true);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: app.isDarkMode
+                                    ? const Color(0xCC06281C)
+                                    : const Color(0xE8FFFFFF),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: const Color(0xFF10B981).withValues(
+                                    alpha: app.isDarkMode ? 0.45 : 0.30,
+                                  ),
+                                  width: 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: app.isDarkMode ? 0.35 : 0.08,
+                                    ),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.home_rounded,
+                                    size: 16,
+                                    color: app.isDarkMode
+                                        ? const Color(0xFF34D399)
+                                        : const Color(0xFF047857),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    app.isArabic
+                                        ? 'الرئيسية'
+                                        : (app.isIndonesian ? 'Beranda' : 'Home'),
+                                    style: TextStyle(
+                                      color: c.text,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 );
               },

@@ -3,6 +3,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import '../main.dart';
 import '../ui/widgets/dialogs/dialog_service.dart';
+import 'app_state.dart';
 import 'platform_utils.dart';
 
 /// MaglisLinkService
@@ -205,6 +206,7 @@ class MaglisLinkService {
           Navigator.of(ctx, rootNavigator: true).pop();
         } catch (_) {}
       }
+      AppState.instance.setHomeMode(false);
       DialogService.showMaglisEntry(ctx, initialTab: 0, initialCode: code);
     });
   }

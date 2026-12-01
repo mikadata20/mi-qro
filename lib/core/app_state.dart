@@ -8,10 +8,12 @@
 // This keeps the codebase dependency-free and startup instant.
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'highlighting_controller.dart';
+import 'prayer_flow_models.dart';
 import '../audio/quran_audio_service.dart';
 
 // Supported UI international languages: Indonesia, English, Arabic, Malay, Turkish, Urdu, French, Russian.
@@ -220,6 +222,9 @@ class AppState extends ChangeNotifier {
   String _maglisUserName = '';
   String get maglisUserName => _maglisUserName;
 
+  String _profileDisplayName = '';
+  String get profileDisplayName => _profileDisplayName;
+
   bool _mistakeAlertEnabled = true;
   bool get mistakeAlertEnabled => _mistakeAlertEnabled;
 
@@ -344,6 +349,22 @@ class AppState extends ChangeNotifier {
     await prefs.setString('maglis_user_name', _maglisUserName);
   }
 
+  Future<void> setProfileDisplayName(String name) async {
+    final clean = name.trim();
+    final truncated = clean.length > 24 ? clean.substring(0, 24) : clean;
+    if (_profileDisplayName == truncated) return;
+    _profileDisplayName = truncated;
+    if (_maglisUserName.isEmpty && truncated.isNotEmpty) {
+      final compact = truncated.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+      _maglisUserName = compact.length > 4 ? compact.substring(0, 4) : compact;
+      final prefs = await _getPrefs();
+      await prefs.setString('maglis_user_name', _maglisUserName);
+    }
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('profile_display_name', _profileDisplayName);
+  }
+
   Future<void> recordMaglisTap() async {
     if (maglisCommunityTapCount < 5) {
       maglisCommunityTapCount++;
@@ -410,6 +431,29 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('tajweedColoring', val);
   }
 
+  // ── Home Dashboard Navigation ──────────────────────────────────────────────
+  bool isHomeMode = true;
+  final ValueNotifier<bool> homeModeNotifier = ValueNotifier<bool>(true);
+  bool startAtHome = true;
+  final ValueNotifier<bool> startAtHomeNotifier = ValueNotifier<bool>(true);
+  bool _returnToHomeOnPrayerExit = false;
+
+  void setHomeMode(bool value) {
+    if (isHomeMode == value) return;
+    isHomeMode = value;
+    homeModeNotifier.value = value;
+    notifyListeners();
+  }
+
+  Future<void> setStartAtHome(bool value) async {
+    if (startAtHome == value) return;
+    startAtHome = value;
+    startAtHomeNotifier.value = value;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('start_at_home', value);
+  }
+
   // ── Mushaf Layout ──────────────────────────────────────────────────────────
   bool isMushafMode = true;
   final ValueNotifier<bool> mushafModeNotifier = ValueNotifier<bool>(true);
@@ -441,12 +485,64 @@ class AppState extends ChangeNotifier {
   bool prayerAutoNext = true;
   final ValueNotifier<bool> prayerAutoNextNotifier = ValueNotifier<bool>(true);
 
+  PrayerFlowConfig prayerFlowConfig = PrayerFlowConfig.defaultConfig();
+  final ValueNotifier<PrayerFlowConfig> prayerFlowConfigNotifier =
+      ValueNotifier<PrayerFlowConfig>(PrayerFlowConfig.defaultConfig());
+
+  List<PrayerFlowPreset> savedPrayerPresets = const [];
+  final ValueNotifier<List<PrayerFlowPreset>> savedPrayerPresetsNotifier =
+      ValueNotifier<List<PrayerFlowPreset>>(const []);
+
+  /// Software mute gate for Prayer Mode pauses (Amin pause, Rakaat ruku'/sujud
+  /// pause, or Prayer finished). Checked directly by the audio stream callback.
+  bool isPrayerAsrPaused = false;
+
+  /// When true during a Prayer Mode inter-rakaat pause, mic chunks are routed
+  /// to raw ASR transcription to detect Al-Fatihah opening words (Auto-Wake).
+  bool isPrayerAutoWakeListening = false;
+
+  /// Incremented when Prayer Mode transitions sections/rakaats so the audio
+  /// host flushes Sherpa's acoustic buffer and resets the stuck watchdog.
+  final ValueNotifier<int> prayerAsrResetNonce = ValueNotifier<int>(0);
+
+  /// Hook registered by [PrayerModeView] to receive ASR transcripts while
+  /// [isPrayerAutoWakeListening] is active.
+  void Function(String text)? onPrayerAutoWakeTranscript;
+
+  void setPrayerAsrGate({
+    required bool paused,
+    bool autoWakeListening = false,
+  }) {
+    isPrayerAsrPaused = paused;
+    isPrayerAutoWakeListening = paused ? false : autoWakeListening;
+  }
+
+  void requestPrayerAsrReset() {
+    prayerAsrResetNonce.value++;
+  }
+
   Future<void> setPrayerMode(bool value) async {
     if (isPrayerMode == value) return;
     isPrayerMode = value;
     prayerModeNotifier.value = value;
-    if (value && isIqroMode) {
-      await setIqroMode(false);
+    if (value) {
+      _returnToHomeOnPrayerExit = isHomeMode;
+      if (isHomeMode) {
+        isHomeMode = false;
+        homeModeNotifier.value = false;
+      }
+      if (isIqroMode) {
+        await setIqroMode(false);
+      }
+    } else {
+      isPrayerAsrPaused = false;
+      isPrayerAutoWakeListening = false;
+      onPrayerAutoWakeTranscript = null;
+      if (_returnToHomeOnPrayerExit) {
+        _returnToHomeOnPrayerExit = false;
+        isHomeMode = true;
+        homeModeNotifier.value = true;
+      }
     }
     notifyListeners();
   }
@@ -458,6 +554,47 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final prefs = await _getPrefs();
     await prefs.setBool('prayer_auto_next', value);
+  }
+
+  Future<void> setPrayerFlowConfig(PrayerFlowConfig config) async {
+    final normalized = config.normalized();
+    prayerFlowConfig = normalized;
+    prayerFlowConfigNotifier.value = normalized;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('prayer_flow_config', normalized.toJsonString());
+  }
+
+  Future<void> savePrayerPreset(String name, PrayerFlowConfig config) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    final preset = PrayerFlowPreset(
+      id: 'user_${DateTime.now().millisecondsSinceEpoch}',
+      name: trimmed,
+      config: config.copyWith(enabled: true),
+      isBuiltIn: false,
+    );
+    final updated = [preset, ...savedPrayerPresets];
+    savedPrayerPresets = updated;
+    savedPrayerPresetsNotifier.value = List.unmodifiable(updated);
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString(
+      'prayer_flow_presets',
+      jsonEncode(updated.map((p) => p.toJson()).toList()),
+    );
+  }
+
+  Future<void> deletePrayerPreset(String id) async {
+    final updated = savedPrayerPresets.where((p) => p.id != id).toList();
+    savedPrayerPresets = updated;
+    savedPrayerPresetsNotifier.value = List.unmodifiable(updated);
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString(
+      'prayer_flow_presets',
+      jsonEncode(updated.map((p) => p.toJson()).toList()),
+    );
   }
 
   Future<void> setIqroPosition(int jilid, int page) async {
@@ -476,6 +613,9 @@ class AppState extends ChangeNotifier {
   }
 
   void enterMaglisSession([int? mappedPage]) {
+    if (isHomeMode) {
+      setHomeMode(false);
+    }
     if (isIqroMode) {
       setIqroMode(false);
     }
@@ -614,6 +754,8 @@ class AppState extends ChangeNotifier {
 
   int lastSurah = 1;
   int lastAyah = 1;
+  final ValueNotifier<({int surah, int ayah})> lastPositionNotifier =
+      ValueNotifier<({int surah, int ayah})>((surah: 1, ayah: 1));
   Timer? _savePositionDebounce;
 
   Future<void> saveLastPosition(int surah, int ayah) async {
@@ -621,6 +763,7 @@ class AppState extends ChangeNotifier {
     if (lastSurah == surah && lastAyah == ayah) return;
     lastSurah = surah;
     lastAyah = ayah;
+    lastPositionNotifier.value = (surah: surah, ayah: ayah);
     _savePositionDebounce?.cancel();
     _savePositionDebounce = Timer(const Duration(milliseconds: 500), () async {
       try {
@@ -1105,6 +1248,7 @@ class AppState extends ChangeNotifier {
       mushafAudioClickCount = prefs.getInt('mushaf_audio_click_count') ?? 0;
       maglisCommunityTapCount = prefs.getInt('maglis_community_tap_count') ?? 0;
       _maglisUserName = prefs.getString('maglis_user_name') ?? '';
+      _profileDisplayName = prefs.getString('profile_display_name') ?? '';
       _mistakeAlertEnabled = prefs.getBool('mistake_alert_enabled') ?? true;
       _autoTalqinEnabled = prefs.getBool('auto_talqin_enabled') ?? false;
       autoTalqinNotifier.value = _autoTalqinEnabled;
@@ -1119,6 +1263,35 @@ class AppState extends ChangeNotifier {
       prayerAutoNext = prefs.getBool('prayer_auto_next') ?? true;
       prayerAutoNextNotifier.value = prayerAutoNext;
 
+      final savedPrayerCfg = PrayerFlowConfig.tryFromJsonString(
+        prefs.getString('prayer_flow_config'),
+      );
+      if (savedPrayerCfg != null) {
+        prayerFlowConfig = savedPrayerCfg;
+        prayerFlowConfigNotifier.value = savedPrayerCfg;
+      }
+
+      final savedPresetsRaw = prefs.getString('prayer_flow_presets');
+      if (savedPresetsRaw != null && savedPresetsRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(savedPresetsRaw);
+          if (decoded is List) {
+            final parsed = <PrayerFlowPreset>[];
+            for (final item in decoded) {
+              if (item is Map<String, dynamic>) {
+                parsed.add(PrayerFlowPreset.fromJson(item));
+              } else if (item is Map) {
+                parsed.add(
+                  PrayerFlowPreset.fromJson(Map<String, dynamic>.from(item)),
+                );
+              }
+            }
+            savedPrayerPresets = parsed;
+            savedPrayerPresetsNotifier.value = List.unmodifiable(parsed);
+          }
+        } catch (_) {}
+      }
+
       final seenBanners = prefs.getStringList('seen_banner_ids');
       if (seenBanners != null) {
         _seenBannerIds.addAll(seenBanners);
@@ -1126,9 +1299,17 @@ class AppState extends ChangeNotifier {
 
       lastSurah = QuranMetadata.clampSurah(prefs.getInt('last_surah') ?? 1);
       lastAyah = (prefs.getInt('last_ayah') ?? 1).clamp(1, 286);
+      lastPositionNotifier.value = (surah: lastSurah, ayah: lastAyah);
       final savedPage = prefs.getInt('last_mushaf_page');
       if (savedPage != null && QuranMetadata.isValidPage(savedPage)) {
         currentMushafPage.value = savedPage;
+      }
+
+      startAtHome = prefs.getBool('start_at_home') ?? true;
+      startAtHomeNotifier.value = startAtHome;
+      if (!isPrayerMode) {
+        isHomeMode = startAtHome;
+        homeModeNotifier.value = isHomeMode;
       }
 
       isMushafMode = prefs.getBool('mushafMode') ?? true;

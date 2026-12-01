@@ -542,6 +542,29 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
 
+                      // 2.0 Start at Home preference
+                      ValueListenableBuilder<bool>(
+                        valueListenable: app.startAtHomeNotifier,
+                        builder: (context, startHome, _) {
+                          return SettingTile(
+                            icon: Icons.home_rounded,
+                            title: isId
+                                ? 'Mulai dari Beranda'
+                                : (isAr ? 'البدء من الرئيسية' : 'Start at Home'),
+                            subtitle: isId
+                                ? 'Tampilkan halaman Beranda saat membuka aplikasi'
+                                : 'Open Home dashboard on app launch',
+                            c: c,
+                            trailing: Switch.adaptive(
+                              value: startHome,
+                              activeTrackColor: const Color(0xFF10B981),
+                              onChanged: (v) => app.setStartAtHome(v),
+                            ),
+                          );
+                        },
+                      ),
+                      SettingDivider(c: c),
+
                       // 2a. Sensitivitas AI Mushaf
                       ListenableBuilder(
                         listenable: app.trackerConfigNotifier,
@@ -1179,8 +1202,8 @@ class SettingsSheet extends StatelessWidget {
                                 ? 'وضع الصلاة (أفقي للإمام)'
                                 : 'Prayer Mode (Landscape Imam)'),
                         subtitle: isId
-                            ? 'Tampilan ayat per ayat, auto-next & backlight perkata'
-                            : 'Ayah-by-ayah landscape view with word backlight',
+                            ? 'Alur rakaat (Al-Fatihah + surah/ayat & jeda), auto-next & backlight perkata'
+                            : 'Rakaat flow (Al-Fatihah + surah/ayah & pause), auto-next & word backlight',
                         c: c,
                         trailing: const Icon(
                           Icons.chevron_right_rounded,
