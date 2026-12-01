@@ -4,9 +4,10 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
 
-/// Landscape-friendly modal dialog for configuring Prayer Mode Rakaat Flow.
+/// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
+/// Rakaat Flow and Inter-Ayah Countdown settings.
 ///
-/// Returns the saved [PrayerFlowConfig] when the user taps "Simpan & Mulai",
+/// Returns the saved [PrayerFlowConfig] when the user saves,
 /// or `null` if cancelled.
 Future<PrayerFlowConfig?> showPrayerFlowSetupDialog({
   required BuildContext context,
@@ -204,6 +205,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
   @override
   Widget build(BuildContext context) {
     final Size size = MediaQuery.of(context).size;
+    final bool isCompact = size.width < 520;
     final Color surface =
         widget.isDark ? const Color(0xFF11161C) : const Color(0xFFFDFBF7);
     final Color cardBg =
@@ -219,9 +221,35 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
     final builtInPresets = PrayerFlowHelper.builtInPresets(isIndonesian: _id);
 
+    final Widget modeSwitch = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _draft.enabled
+              ? (_id ? 'Alur Rakaat Aktif' : 'Rakaat Flow On')
+              : (_id ? 'Mode Bebas' : 'Free Mode'),
+          style: TextStyle(
+            color: _draft.enabled ? accent : mutedText,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Switch.adaptive(
+          value: _draft.enabled,
+          activeTrackColor: accent,
+          onChanged: (v) =>
+              setState(() => _draft = _draft.copyWith(enabled: v)),
+        ),
+      ],
+    );
+
     return Dialog(
       backgroundColor: surface,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 10 : 18,
+        vertical: 14,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(22),
         side: BorderSide(color: border),
@@ -234,73 +262,90 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // ── Header ────────────────────────────────────────────────────
+            // ── Header (Portrait & Landscape Adaptive) ────────────────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 12, 10),
-              child: Row(
+              padding: EdgeInsets.fromLTRB(
+                isCompact ? 14 : 18,
+                14,
+                isCompact ? 8 : 12,
+                10,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.mosque_rounded,
-                      color: accent,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _id
-                              ? 'Pengaturan Alur Rakaat (Rakaat Flow)'
-                              : 'Rakaat Flow Settings',
-                          style: TextStyle(
-                            color: primaryText,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          _id
-                              ? 'Atur Al-Fatihah, surah & rentang ayat per rakaat, serta jeda ruku\'/sujud'
-                              : 'Configure Al-Fatihah, surah & ayah ranges per rakaat, and pauses',
-                          style: TextStyle(color: mutedText, fontSize: 11.5),
-                        ),
-                      ],
-                    ),
-                  ),
                   Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        _draft.enabled
-                            ? (_id ? 'Aktif' : 'Active')
-                            : (_id ? 'Bebas' : 'Free'),
-                        style: TextStyle(
-                          color: _draft.enabled ? accent : mutedText,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.mosque_rounded,
+                          color: accent,
+                          size: 20,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Switch.adaptive(
-                        value: _draft.enabled,
-                        activeTrackColor: accent,
-                        onChanged: (v) =>
-                            setState(() => _draft = _draft.copyWith(enabled: v)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _id
+                                  ? 'Pengaturan Sholat & Jeda Ayat'
+                                  : 'Prayer & Ayah Pause Settings',
+                              style: TextStyle(
+                                color: primaryText,
+                                fontSize: isCompact ? 14.5 : 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              _id
+                                  ? 'Atur jeda countdown antar ayat, alur rakaat, surah & rentang ayat'
+                                  : 'Configure inter-ayah countdown, rakaat flow, surah & ayah ranges',
+                              style: TextStyle(color: mutedText, fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!isCompact) modeSwitch,
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: mutedText, size: 20),
+                        onPressed: () => Navigator.pop(context),
                       ),
                     ],
                   ),
-                  IconButton(
-                    icon: Icon(Icons.close_rounded, color: mutedText, size: 20),
-                    onPressed: () => Navigator.pop(context),
-                  ),
+                  if (isCompact) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: border),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _id ? 'Mode Rakaat Flow' : 'Rakaat Flow Mode',
+                              style: TextStyle(
+                                color: primaryText,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          modeSwitch,
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -427,12 +472,14 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
                     // 2. Rakaat Count + Auto-Continue
                     Wrap(
-                      spacing: 12,
+                      spacing: 10,
                       runSpacing: 10,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               _id ? 'Jumlah Rakaat:' : 'Rakaat Count:',
@@ -442,38 +489,45 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            const SizedBox(width: 8),
                             for (final count in [2, 3, 4])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(
-                                    '$count ${_id ? "Rakaat" : "R"}',
-                                    style: TextStyle(
-                                      color: _draft.rakaatCount == count
-                                          ? Colors.white
-                                          : primaryText,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  selected: _draft.rakaatCount == count,
-                                  selectedColor: accent,
-                                  backgroundColor: cardBg,
-                                  side: BorderSide(
+                              ChoiceChip(
+                                label: Text(
+                                  '$count ${_id ? "Rakaat" : "R"}',
+                                  style: TextStyle(
                                     color: _draft.rakaatCount == count
-                                        ? accent
-                                        : border,
+                                        ? Colors.white
+                                        : primaryText,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  onSelected: (_) {
-                                    setState(() {
-                                      _draft = _draft.copyWith(
-                                        rakaatCount: count,
-                                        enabled: true,
-                                      );
-                                    });
-                                  },
                                 ),
+                                selected: _draft.rakaatCount == count,
+                                selectedColor: accent,
+                                backgroundColor: cardBg,
+                                side: BorderSide(
+                                  color: _draft.rakaatCount == count
+                                      ? accent
+                                      : border,
+                                ),
+                                onSelected: (_) {
+                                  var nextCfg = _draft.copyWith(
+                                    rakaatCount: count,
+                                    enabled: true,
+                                  );
+                                  if (nextCfg.autoContinueNextRakaat &&
+                                      nextCfg.rakaats.length >= 2) {
+                                    final list = List<RakaatConfig>.from(
+                                      nextCfg.rakaats,
+                                    );
+                                    for (int i = 1; i < list.length; i++) {
+                                      if (!list[i].hasSurah) break;
+                                      list[i] = PrayerFlowHelper
+                                          .computeNextContinuation(list[i - 1]);
+                                    }
+                                    nextCfg = nextCfg.copyWith(rakaats: list);
+                                  }
+                                  setState(() => _draft = nextCfg);
+                                },
                               ),
                           ],
                         ),
@@ -643,8 +697,79 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                           // Sliders / Steppers for durations
                           _durationRow(
                             label: _id
-                                ? 'Jeda "Aamiin" (Al-Fatihah → Surah)'
-                                : '"Ameen" Pause (Al-Fatihah → Surah)',
+                                ? 'Jeda Antar Ayat (Countdown)'
+                                : 'Inter-Ayah Pause (Countdown)',
+                            value: _draft.interAyahDelaySeconds,
+                            min: 0,
+                            max: 15,
+                            step: 1,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: gold,
+                            isCompact: isCompact,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(interAyahDelaySeconds: v)),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final sec in [0, 2, 3, 5, 8])
+                                      ChoiceChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(
+                                          sec == 0
+                                              ? (_id ? 'Langsung (Off)' : 'Off')
+                                              : '$sec ${_id ? "dtk" : "s"}',
+                                          style: TextStyle(
+                                            color:
+                                                _draft.interAyahDelaySeconds ==
+                                                        sec
+                                                    ? Colors.black
+                                                    : primaryText,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        selected:
+                                            _draft.interAyahDelaySeconds == sec,
+                                        selectedColor: gold,
+                                        backgroundColor: surface,
+                                        side: BorderSide(
+                                          color: _draft.interAyahDelaySeconds ==
+                                                  sec
+                                              ? gold
+                                              : border,
+                                        ),
+                                        onSelected: (_) => setState(
+                                          () => _draft = _draft.copyWith(
+                                            interAyahDelaySeconds: sec,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _id
+                                      ? 'Menampilkan angka countdown setiap selesai 1 ayat sebelum otomatis membuka ayat/surah berikutnya (berlaku di Mode Bebas & Alur Rakaat).'
+                                      : 'Shows a countdown after each ayah before automatically opening the next ayah or surah (works in Free Mode & Rakaat Flow).',
+                                  style: TextStyle(
+                                      color: mutedText, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Divider(height: 12, color: border),
+                          _durationRow(
+                            label: _id
+                                ? 'Jeda "Aamiin" / Ganti Surah'
+                                : '"Ameen" / Next Surah Pause',
                             value: _draft.aminDelaySeconds,
                             min: 0,
                             max: 15,
@@ -652,6 +777,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                             primaryText: primaryText,
                             mutedText: mutedText,
                             accent: accent,
+                            isCompact: isCompact,
                             onChanged: (v) => setState(() => _draft =
                                 _draft.copyWith(aminDelaySeconds: v)),
                           ),
@@ -669,6 +795,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                               primaryText: primaryText,
                               mutedText: mutedText,
                               accent: accent,
+                              isCompact: isCompact,
                               onChanged: (v) => setState(() => _draft =
                                   _draft.copyWith(rakaatDelaySeconds: v)),
                             ),
@@ -688,6 +815,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                               primaryText: primaryText,
                               mutedText: mutedText,
                               accent: accent,
+                              isCompact: isCompact,
                               onChanged: (v) => setState(() => _draft =
                                   _draft.copyWith(tasyahudDelaySeconds: v)),
                             ),
@@ -706,6 +834,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                               primaryText: primaryText,
                               mutedText: mutedText,
                               accent: gold,
+                              isCompact: isCompact,
                               onChanged: (v) => setState(() => _draft =
                                   _draft.copyWith(autoWakeGuardSeconds: v)),
                             ),
@@ -813,10 +942,19 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
             Divider(height: 1, color: border),
 
-            // ── Footer Actions ────────────────────────────────────────────
+            // ── Footer Actions (Portrait & Landscape Adaptive) ───────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-              child: Row(
+              padding: EdgeInsets.fromLTRB(
+                isCompact ? 12 : 16,
+                10,
+                isCompact ? 12 : 16,
+                12,
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   TextButton(
                     onPressed: () => Navigator.pop(context),
@@ -825,35 +963,32 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                       style: TextStyle(color: mutedText),
                     ),
                   ),
-                  const Spacer(),
-                  if (_draft.enabled)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: primaryText,
-                        side: BorderSide(color: border),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: () {
-                        Navigator.pop(
-                          context,
-                          _draft.copyWith(enabled: false),
-                        );
-                      },
-                      icon: const Icon(Icons.pause_circle_outline, size: 16),
-                      label: Text(
-                        _id ? 'Mode Bebas' : 'Free Mode',
-                        style: const TextStyle(fontSize: 12.5),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryText,
+                      side: BorderSide(color: border),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                  const SizedBox(width: 10),
+                    onPressed: () {
+                      Navigator.pop(
+                        context,
+                        _draft.copyWith(enabled: false).normalized(),
+                      );
+                    },
+                    icon: const Icon(Icons.menu_book_rounded, size: 16),
+                    label: Text(
+                      _id ? 'Simpan Mode Bebas' : 'Save Free Mode',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 10),
+                          horizontal: 16, vertical: 10),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -866,7 +1001,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                     },
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
                     label: Text(
-                      _id ? 'Simpan & Mulai Rakaat 1' : 'Save & Start Rakaat 1',
+                      _id ? 'Mulai Rakaat 1' : 'Start Rakaat 1',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -1290,8 +1425,63 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     required Color primaryText,
     required Color mutedText,
     required Color accent,
+    required bool isCompact,
     required ValueChanged<int> onChanged,
   }) {
+    final Widget slider = SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        activeTrackColor: accent,
+        thumbColor: accent,
+        inactiveTrackColor: accent.withValues(alpha: 0.2),
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+      ),
+      child: Slider(
+        value: value.toDouble().clamp(min.toDouble(), max.toDouble()),
+        min: min.toDouble(),
+        max: max.toDouble(),
+        divisions: ((max - min) ~/ step).clamp(1, 100),
+        onChanged: (d) => onChanged((d / step).round() * step),
+      ),
+    );
+
+    final Widget valueText = SizedBox(
+      width: 56,
+      child: Text(
+        value == 0 ? 'Off' : '$value ${_id ? "dtk" : "s"}',
+        textAlign: TextAlign.end,
+        style: TextStyle(
+          color: accent,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+
+    if (isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              valueText,
+            ],
+          ),
+          slider,
+        ],
+      );
+    }
+
     return Row(
       children: [
         Expanded(
@@ -1307,37 +1497,9 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
         ),
         Expanded(
           flex: 3,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              activeTrackColor: accent,
-              thumbColor: accent,
-              inactiveTrackColor: accent.withValues(alpha: 0.2),
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-            ),
-            child: Slider(
-              value: value.toDouble().clamp(min.toDouble(), max.toDouble()),
-              min: min.toDouble(),
-              max: max.toDouble(),
-              divisions: ((max - min) ~/ step).clamp(1, 100),
-              onChanged: (d) => onChanged((d / step).round() * step),
-            ),
-          ),
+          child: slider,
         ),
-        SizedBox(
-          width: 56,
-          child: Text(
-            value == 0
-                ? (_id ? 'Off' : 'Off')
-                : '$value ${_id ? "dtk" : "s"}',
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              color: accent,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
+        valueText,
       ],
     );
   }

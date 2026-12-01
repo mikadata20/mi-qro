@@ -1281,16 +1281,6 @@ class HomeProfilTab extends StatelessWidget {
                   _profilDivider(),
                   _ProfilActionRow(
                     p: p,
-                    icon: Icons.volunteer_activism_rounded,
-                    title: isId
-                        ? 'Dukung Pengembangan'
-                        : 'Support Development',
-                    trailingText: 'QRIS',
-                    onTap: () => DialogService.showDonation(context),
-                  ),
-                  _profilDivider(),
-                  _ProfilActionRow(
-                    p: p,
                     icon: Icons.tune_rounded,
                     title: isId ? 'Pengaturan Lengkap' : 'All Settings',
                     trailingText: '',

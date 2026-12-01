@@ -94,6 +94,9 @@ ios/Runner/GeneratedPluginRegistrant.*
 
 # Signing material — never commit
 secrets/
+android/key.properties
+*.jks
+*.keystore
 *.p8
 *.mobileprovision
 *.p12

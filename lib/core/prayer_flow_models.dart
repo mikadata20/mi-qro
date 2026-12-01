@@ -106,6 +106,10 @@ class PrayerFlowConfig {
   final int rakaatCount;
   final List<RakaatConfig> rakaats;
 
+  /// Pause in seconds between ayahs with a visible countdown before opening
+  /// the next ayah/surah (0 = immediate, 1..15 = countdown in seconds).
+  final int interAyahDelaySeconds;
+
   /// Pause in seconds after Al-Fatihah ayah 7 (for "Aamiin") before jumping to Surah.
   final int aminDelaySeconds;
 
@@ -134,6 +138,7 @@ class PrayerFlowConfig {
     this.enabled = false,
     this.rakaatCount = 2,
     required this.rakaats,
+    this.interAyahDelaySeconds = 0,
     this.aminDelaySeconds = 3,
     this.rakaatDelaySeconds = 35,
     this.tasyahudDelaySeconds = 50,
@@ -166,6 +171,7 @@ class PrayerFlowConfig {
           showBasmalah: true,
         ),
       ],
+      interAyahDelaySeconds: 0,
       aminDelaySeconds: 3,
       rakaatDelaySeconds: 35,
       tasyahudDelaySeconds: 50,
@@ -198,6 +204,7 @@ class PrayerFlowConfig {
         );
       }
     }
+    final int interAyah = interAyahDelaySeconds.clamp(0, 15);
     final int amin = aminDelaySeconds.clamp(0, 15);
     final int rakaatDelay = rakaatDelaySeconds.clamp(5, 180);
     final int tasyahudDelay = tasyahudDelaySeconds.clamp(10, 240);
@@ -206,6 +213,7 @@ class PrayerFlowConfig {
       enabled: enabled,
       rakaatCount: count,
       rakaats: list,
+      interAyahDelaySeconds: interAyah,
       aminDelaySeconds: amin,
       rakaatDelaySeconds: rakaatDelay,
       tasyahudDelaySeconds: tasyahudDelay,
@@ -234,6 +242,7 @@ class PrayerFlowConfig {
     bool? enabled,
     int? rakaatCount,
     List<RakaatConfig>? rakaats,
+    int? interAyahDelaySeconds,
     int? aminDelaySeconds,
     int? rakaatDelaySeconds,
     int? tasyahudDelaySeconds,
@@ -247,6 +256,8 @@ class PrayerFlowConfig {
       enabled: enabled ?? this.enabled,
       rakaatCount: rakaatCount ?? this.rakaatCount,
       rakaats: rakaats ?? this.rakaats,
+      interAyahDelaySeconds:
+          interAyahDelaySeconds ?? this.interAyahDelaySeconds,
       aminDelaySeconds: aminDelaySeconds ?? this.aminDelaySeconds,
       rakaatDelaySeconds: rakaatDelaySeconds ?? this.rakaatDelaySeconds,
       tasyahudDelaySeconds: tasyahudDelaySeconds ?? this.tasyahudDelaySeconds,
@@ -263,6 +274,7 @@ class PrayerFlowConfig {
         'enabled': enabled,
         'rakaatCount': rakaatCount,
         'rakaats': rakaats.map((r) => r.toJson()).toList(),
+        'interAyahDelaySeconds': interAyahDelaySeconds,
         'aminDelaySeconds': aminDelaySeconds,
         'rakaatDelaySeconds': rakaatDelaySeconds,
         'tasyahudDelaySeconds': tasyahudDelaySeconds,
@@ -299,6 +311,8 @@ class PrayerFlowConfig {
       enabled: (json['enabled'] as bool?) ?? false,
       rakaatCount: (json['rakaatCount'] as num?)?.toInt() ?? 2,
       rakaats: parsedRakaats,
+      interAyahDelaySeconds:
+          (json['interAyahDelaySeconds'] as num?)?.toInt() ?? 0,
       aminDelaySeconds: (json['aminDelaySeconds'] as num?)?.toInt() ?? 3,
       rakaatDelaySeconds: (json['rakaatDelaySeconds'] as num?)?.toInt() ?? 35,
       tasyahudDelaySeconds:

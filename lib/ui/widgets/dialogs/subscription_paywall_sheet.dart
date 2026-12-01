@@ -43,22 +43,52 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
     final launchedStore = await sub.purchaseStorePlan(productId);
     if (!launchedStore && mounted) {
       // On Android / iOS, never bypass IAP with external payment links.
-      // Prompt user / retry loading store catalog instead.
-      await sub.reloadProducts();
-      if (mounted && sub.productFor(productId) == null) {
-        final app = AppState.instance;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              app.isIndonesian
-                  ? 'Produk langganan Store belum tersedia. Pastikan akun Store aktif atau coba lagi.'
-                  : (app.isArabic
-                      ? 'منتج الاشتراك غير متاح حالياً في المتجر.'
-                      : 'Store subscription product is unavailable right now. Please try again.'),
-            ),
+      final app = AppState.instance;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            !sub.storeAvailable
+                ? (app.isIndonesian
+                    ? 'Google Play Billing belum tersedia. Pastikan aplikasi diinstal dari Play Store & akun Google aktif.'
+                    : (app.isArabic
+                        ? 'خدمة الفوترة غير متوفرة حالياً.'
+                        : 'Store billing is unavailable. Please install from Google Play with an active account.'))
+                : (app.isIndonesian
+                    ? 'Produk langganan ($productId) belum aktif di Play Console.'
+                    : (app.isArabic
+                        ? 'منتج الاشتراك غير متاح حالياً في المتجر.'
+                        : 'Subscription product ($productId) is not yet available in Store.')),
           ),
-        );
-      }
+        ),
+      );
+    }
+  }
+
+  Future<void> _onRestoreTap() async {
+    HapticFeedback.selectionClick();
+    final sub = SubscriptionService.instance;
+    final app = AppState.instance;
+    final restored = await sub.restorePurchases();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          restored
+              ? (app.isIndonesian
+                  ? 'Langganan Premium berhasil dipulihkan!'
+                  : (app.isArabic
+                      ? 'تمت استعادة الاشتراك بنجاح!'
+                      : 'Premium subscription restored!'))
+              : (app.isIndonesian
+                  ? 'Tidak ditemukan langganan aktif pada akun ini.'
+                  : (app.isArabic
+                      ? 'لا يوجد اشتراك نشط في هذا الحساب.'
+                      : 'No active subscription found for this account.')),
+        ),
+      ),
+    );
+    if (restored && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
     }
   }
 
@@ -434,9 +464,8 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                   children: [
                                     if (!kIsWeb)
                                       TextButton(
-                                        onPressed: isBusy
-                                            ? null
-                                            : sub.restorePurchases,
+                                        onPressed:
+                                            isBusy ? null : _onRestoreTap,
                                         child: Text(
                                           isAr
                                               ? 'استعادة المشتريات'
@@ -498,7 +527,7 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                   children: [
                                     GestureDetector(
                                       onTap: () => _openPolicyUrl(
-                                        'https://ngabar.vercel.app/terms',
+                                        'https://mi-qro.vercel.app/terms',
                                       ),
                                       child: Text(
                                         isId ? 'Ketentuan Layanan' : 'Terms of Use',
@@ -515,7 +544,7 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                     const SizedBox(width: 14),
                                     GestureDetector(
                                       onTap: () => _openPolicyUrl(
-                                        'https://ngabar.vercel.app/privacy',
+                                        'https://mi-qro.vercel.app/privacy',
                                       ),
                                       child: Text(
                                         isId ? 'Kebijakan Privasi' : 'Privacy Policy',

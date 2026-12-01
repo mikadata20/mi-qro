@@ -1,0 +1,7 @@
+# Salin file ini menjadi android/key.properties (jangan pernah commit key.properties atau file .jks!)
+# Buat upload keystore terlebih dahulu dengan perintah:
+# keytool -genkey -v -keystore C:/Users/ndens/upload-keystore.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+storePassword=GANTI_PASSWORD_KEYSTORE
+keyPassword=GANTI_PASSWORD_KEY
+keyAlias=upload
+storeFile=C:/Users/ndens/upload-keystore.jks
