@@ -312,7 +312,10 @@ class SettingsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppBottomSheet(
       maxHeightFactor: 0.75,
-      extraListenable: AppState.instance.mushafModeNotifier,
+      extraListenable: Listenable.merge([
+        AppState.instance.mushafModeNotifier,
+        AppState.instance.mushafPageLayoutNotifier,
+      ]),
       headerBuilder: (context, c, isAr, isDark) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
         child: Container(
@@ -542,13 +545,14 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
 
-                      // 2.0 Device Form Factor Layout (Auto / Phone / Tablet / Smart TV)
+                      // 2.0 Device Form Factor Layout (Auto / Phone / Tablet / PC / Smart TV)
                       ValueListenableBuilder<DeviceLayoutPreference>(
                         valueListenable: app.deviceLayoutNotifier,
                         builder: (context, layoutPref, _) {
                           final resolved = app.resolvedFormFactor(context);
                           final IconData iconData = switch (resolved) {
                             DeviceFormFactor.tv => Icons.tv_rounded,
+                            DeviceFormFactor.pc => Icons.computer_rounded,
                             DeviceFormFactor.tablet =>
                               Icons.tablet_android_rounded,
                             DeviceFormFactor.phone => Icons.devices_rounded,
@@ -559,8 +563,8 @@ class SettingsSheet extends StatelessWidget {
                                 ? 'Tampilan Layar Perangkat'
                                 : 'Device Display Mode',
                             subtitle: isId
-                                ? 'Otomatis berganti antara HP, Tablet & Smart TV'
-                                : 'Auto-adapts across Phone, Tablet & Smart TV',
+                                ? 'Otomatis berganti antara HP, Tablet, PC & Smart TV'
+                                : 'Auto-adapts across Phone, Tablet, PC & Smart TV',
                             c: c,
                             trailing: Container(
                               padding: const EdgeInsets.symmetric(
@@ -588,6 +592,50 @@ class SettingsSheet extends StatelessWidget {
                               ),
                             ),
                             onTap: () => showDeviceLayoutPickerSheet(context),
+                          );
+                        },
+                      ),
+                      SettingDivider(c: c),
+
+                      // 2.0b Mushaf 2-Page Spread vs 1-Page preference
+                      ValueListenableBuilder<MushafPageLayoutMode>(
+                        valueListenable: app.mushafPageLayoutNotifier,
+                        builder: (context, spreadMode, _) {
+                          return SettingTile(
+                            icon: Icons.chrome_reader_mode_rounded,
+                            title: isId
+                                ? 'Halaman Mushaf (PC / TV)'
+                                : 'Mushaf Page Spread',
+                            subtitle: isId
+                                ? '2 halaman berdampingan di PC/TV (1 hal. saat portrait)'
+                                : '2-page spread on PC/TV landscape (1 page in portrait)',
+                            c: c,
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: isDark ? 0.18 : 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF10B981)
+                                      .withValues(alpha: isDark ? 0.38 : 0.24),
+                                ),
+                              ),
+                              child: Text(
+                                mushafPageLayoutLabel(
+                                  spreadMode,
+                                  context,
+                                  isId: isId,
+                                ),
+                                style: const TextStyle(
+                                  color: Color(0xFF10B981),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            onTap: () => showMushafPageLayoutPickerSheet(context),
                           );
                         },
                       ),

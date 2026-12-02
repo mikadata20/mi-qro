@@ -773,6 +773,88 @@ class _HomeScreenState extends State<HomeScreen> {
         final p = HomePalette.of(app.isDarkMode);
         final bool isHomeVisible = app.isHomeMode;
         final layout = app.layoutMetrics(context);
+        final bool useSideMenu = layout.useDesktopOrTvMenu;
+
+        final Widget mainStack = Stack(
+          children: [
+            Positioned.fill(
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: layout.isTv ? 20 : 0,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: layout.homeContentMaxWidth,
+                    ),
+                    child: IndexedStack(
+                      index: _tabIndex,
+                      children: [
+                        _buildBerandaTab(p, app, layout),
+                        HomeBelajarTab(
+                          p: p,
+                          controller: widget.controller,
+                          onOpenIqroJilid: (j) =>
+                              unawaited(_openIqro(jilid: j)),
+                          onOpenTajweedMode: () =>
+                              unawaited(_openTajweedMode()),
+                          onOpenAutoTalqin: () =>
+                              unawaited(_openAutoTalqin()),
+                          onOpenSambungAyat: () =>
+                              unawaited(_openSambungAyat()),
+                          onOpenJuzAmma: () => unawaited(
+                            _jumpToSurahAyah(78, 1, forceMushafMode: true),
+                          ),
+                        ),
+                        HomeProgressTab(
+                          p: p,
+                          controller: widget.controller,
+                          getSurahName: _getSurahName,
+                          onResumeReading: () => unawaited(
+                            _openQuranReading(mushafMode: app.isMushafMode),
+                          ),
+                          onOpenIqroJilid: (j) =>
+                              unawaited(_openIqro(jilid: j)),
+                        ),
+                        HomeProfilTab(
+                          p: p,
+                          controller: widget.controller,
+                          onEditProfileName: () =>
+                              unawaited(_showEditProfileNameDialog(p)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Floating Active Session Mini-Bar (Maglis / Murottal / Screen Rec)
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: MediaQuery.paddingOf(context).bottom +
+                  (useSideMenu ? 18 : 76),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: layout.homeContentMaxWidth,
+                  ),
+                  child: _buildActiveSessionMiniBar(p, app),
+                ),
+              ),
+            ),
+
+            // Bottom Navigation Bar (Portrait, Phone, and Tablet)
+            if (!useSideMenu)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _buildBottomNav(p, app),
+              ),
+          ],
+        );
 
         return PopScope(
           canPop: !isHomeVisible || _tabIndex == 0,
@@ -794,86 +876,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   p: p,
                   child: SafeArea(
                     bottom: false,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: layout.isTv ? 28 : 0,
-                            ),
-                            child: Center(
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: layout.homeContentMaxWidth,
-                                ),
-                                child: IndexedStack(
-                                  index: _tabIndex,
-                                  children: [
-                                    _buildBerandaTab(p, app),
-                                    HomeBelajarTab(
-                                      p: p,
-                                      controller: widget.controller,
-                                      onOpenIqroJilid: (j) =>
-                                          unawaited(_openIqro(jilid: j)),
-                                      onOpenTajweedMode: () =>
-                                          unawaited(_openTajweedMode()),
-                                      onOpenAutoTalqin: () =>
-                                          unawaited(_openAutoTalqin()),
-                                      onOpenSambungAyat: () =>
-                                          unawaited(_openSambungAyat()),
-                                      onOpenJuzAmma: () => unawaited(
-                                        _jumpToSurahAyah(78, 1,
-                                            forceMushafMode: true),
-                                      ),
-                                    ),
-                                    HomeProgressTab(
-                                      p: p,
-                                      controller: widget.controller,
-                                      getSurahName: _getSurahName,
-                                      onResumeReading: () => unawaited(
-                                        _openQuranReading(
-                                            mushafMode: app.isMushafMode),
-                                      ),
-                                      onOpenIqroJilid: (j) =>
-                                          unawaited(_openIqro(jilid: j)),
-                                    ),
-                                    HomeProfilTab(
-                                      p: p,
-                                      controller: widget.controller,
-                                      onEditProfileName: () => unawaited(
-                                          _showEditProfileNameDialog(p)),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        // Floating Active Session Mini-Bar (Maglis / Murottal / Screen Rec)
-                        Positioned(
-                          left: 14,
-                          right: 14,
-                          bottom: MediaQuery.paddingOf(context).bottom + 76,
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: layout.homeContentMaxWidth,
-                              ),
-                              child: _buildActiveSessionMiniBar(p, app),
-                            ),
-                          ),
-                        ),
-
-                        // Bottom Navigation Bar matching the reference screenshot
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: _buildBottomNav(p, app),
-                        ),
-                      ],
-                    ),
+                    child: useSideMenu
+                        ? Row(
+                            children: [
+                              _buildDesktopOrTvSideNav(p, app, layout),
+                              Expanded(child: mainStack),
+                            ],
+                          )
+                        : mainStack,
                   ),
                 ),
               ),
@@ -885,9 +895,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// Tab 0: Beranda — Mirrors the attached reference image with 100% real features.
-  Widget _buildBerandaTab(HomePalette p, AppState app) {
+  Widget _buildBerandaTab(
+    HomePalette p,
+    AppState app,
+    DeviceLayoutMetrics layout,
+  ) {
     final bool isId = app.isIndonesian;
     final bool isAr = app.isArabic;
+    final bool wideLandscape = layout.useDesktopOrTvMenu;
     final maglis = MaglisController.instance;
     final String resolvedName = app.profileDisplayName.isNotEmpty
         ? app.profileDisplayName
@@ -899,7 +914,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final int lastPage = app.currentMushafPage.value.clamp(1, 604);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 134),
+      padding: EdgeInsets.fromLTRB(
+        wideLandscape ? 24 : 16,
+        wideLandscape ? 16 : 10,
+        wideLandscape ? 24 : 16,
+        wideLandscape ? 42 : 134,
+      ),
       physics: const BouncingScrollPhysics(),
       children: [
         // 1. Top Header Bar
@@ -1254,14 +1274,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 14),
 
-              // 2x3 Grid (6 Real App Features)
+              // Feature Grid (6 cols in PC/TV Landscape, 2x3 on Portrait/Mobile)
               GridView.count(
-                crossAxisCount: 3,
+                crossAxisCount: wideLandscape ? 6 : 3,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 1.03,
+                childAspectRatio: wideLandscape ? 1.08 : 1.03,
                 children: [
                   _AlQuranGridTile(
                     p: p,
@@ -1314,112 +1334,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 12),
 
-        // 5. Stacked Full-Width Feature Card 1: Iqro
-        HomeTapScale(
-          onTap: () => unawaited(_openIqro()),
-          child: HomeGlowCard(
-            p: p,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            radius: 22,
-            highlightBorder: true,
-            child: Row(
-              children: [
-                const Home3DBookBadge(
-                  labelTop: 'IQRO',
-                  coverColors: [Color(0xFF22C55E), Color(0xFF065F46)],
-                  glowColor: Color(0xFF4ADE80),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Iqro',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isId
-                            ? 'Belajar Iqro 1–6 • Lanjut Jilid ${app.iqroJilid} Hal. ${app.iqroPage}'
-                            : "Learn Iqro 1–6 • Vol. ${app.iqroJilid} Page ${app.iqroPage}",
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12,
-                          height: 1.25,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                HomeArrowCircle(p: p, size: 34),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 11),
-
-        // 6. Stacked Full-Width Feature Card 2: Juz 'Amma
-        HomeTapScale(
-          onTap: () => unawaited(
-            _jumpToSurahAyah(78, 1, forceMushafMode: true),
-          ),
-          child: HomeGlowCard(
-            p: p,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            radius: 22,
-            highlightBorder: true,
-            child: Row(
-              children: [
-                const Home3DBookBadge(
-                  labelTop: 'Juz',
-                  labelBottom: "'Amma",
-                  coverColors: [Color(0xFF10B981), Color(0xFF064E3B)],
-                  glowColor: Color(0xFF84CC16),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "Juz 'Amma",
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isId
-                            ? "Belajar & hafalan Juz 30 (An-Naba' – An-Nas)"
-                            : "Read & memorize Juz 30 (An-Naba' – An-Nas)",
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12,
-                          height: 1.25,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                HomeArrowCircle(p: p, size: 34),
-              ],
-            ),
-          ),
-        ),
+        // 5 & 6. Iqro & Juz 'Amma (Side-by-Side on PC/TV Landscape, Stacked on Portrait)
+        if (wideLandscape)
+          Row(
+            children: [
+              Expanded(child: _buildIqroHeroCard(p, app, isId)),
+              const SizedBox(width: 12),
+              Expanded(child: _buildJuzAmmaHeroCard(p, isId)),
+            ],
+          )
+        else ...[
+          _buildIqroHeroCard(p, app, isId),
+          const SizedBox(height: 11),
+          _buildJuzAmmaHeroCard(p, isId),
+        ],
 
         const SizedBox(height: 16),
 
@@ -1620,14 +1548,117 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// Bottom Navigation Bar faithfully matching the reference screenshot:
-  /// 4 tabs with subtle vertical dividers and glowing lime-emerald active pill.
-  Widget _buildBottomNav(HomePalette p, AppState app) {
+  Widget _buildIqroHeroCard(HomePalette p, AppState app, bool isId) {
+    return HomeTapScale(
+      onTap: () => unawaited(_openIqro()),
+      child: HomeGlowCard(
+        p: p,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        radius: 22,
+        highlightBorder: true,
+        child: Row(
+          children: [
+            const Home3DBookBadge(
+              labelTop: 'IQRO',
+              coverColors: [Color(0xFF22C55E), Color(0xFF065F46)],
+              glowColor: Color(0xFF4ADE80),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Iqro',
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isId
+                        ? 'Belajar Iqro 1–6 • Lanjut Jilid ${app.iqroJilid} Hal. ${app.iqroPage}'
+                        : "Learn Iqro 1–6 • Vol. ${app.iqroJilid} Page ${app.iqroPage}",
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            HomeArrowCircle(p: p, size: 34),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildJuzAmmaHeroCard(HomePalette p, bool isId) {
+    return HomeTapScale(
+      onTap: () => unawaited(
+        _jumpToSurahAyah(78, 1, forceMushafMode: true),
+      ),
+      child: HomeGlowCard(
+        p: p,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        radius: 22,
+        highlightBorder: true,
+        child: Row(
+          children: [
+            const Home3DBookBadge(
+              labelTop: 'Juz',
+              labelBottom: "'Amma",
+              coverColors: [Color(0xFF10B981), Color(0xFF064E3B)],
+              glowColor: Color(0xFF84CC16),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Juz 'Amma",
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isId
+                        ? "Belajar & hafalan Juz 30 (An-Naba' – An-Nas)"
+                        : "Read & memorize Juz 30 (An-Naba' – An-Nas)",
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            HomeArrowCircle(p: p, size: 34),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<({IconData icon, String label})> _navTabItems(AppState app) {
     final isId = app.isIndonesian;
     final isAr = app.isArabic;
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
-
-    final items = [
+    return [
       (
         icon: Icons.home_rounded,
         label: isAr ? 'الرئيسية' : (isId ? 'Beranda' : 'Home'),
@@ -1645,6 +1676,226 @@ class _HomeScreenState extends State<HomeScreen> {
         label: isAr ? 'حسابي' : (isId ? 'Profil' : 'Profile'),
       ),
     ];
+  }
+
+  /// Adaptive PC (compact/wide sidebar) or Smart TV (10-foot D-Pad focusable rail) navigation.
+  Widget _buildDesktopOrTvSideNav(
+    HomePalette p,
+    AppState app,
+    DeviceLayoutMetrics layout,
+  ) {
+    final isId = app.isIndonesian;
+    final isAr = app.isArabic;
+    final bool isTv = layout.isTv;
+    final bool expanded = isTv || layout.viewportSize.width >= 1100;
+    final double width = isTv ? 248.0 : (expanded ? 222.0 : 84.0);
+    final items = _navTabItems(app);
+
+    Widget buildTile({
+      required IconData icon,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      Color? accentColor,
+    }) {
+      return AppFocusableAction(
+        borderRadius: isTv ? 18.0 : 14.0,
+        focusColor: const Color(0xFFFBBF24),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.symmetric(
+            horizontal: expanded ? (isTv ? 16 : 14) : 0,
+            vertical: isTv ? 13 : 10,
+          ),
+          decoration: BoxDecoration(
+            gradient: selected
+                ? LinearGradient(
+                    colors: p.isDark
+                        ? const [Color(0xFF10B981), Color(0xFF047857)]
+                        : const [Color(0xFF34D399), Color(0xFF059669)],
+                  )
+                : null,
+            color: selected
+                ? null
+                : (accentColor != null
+                    ? accentColor.withValues(alpha: p.isDark ? 0.14 : 0.08)
+                    : Colors.transparent),
+            borderRadius: BorderRadius.circular(isTv ? 18.0 : 14.0),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFFD9F99D).withValues(alpha: 0.72)
+                  : (accentColor != null
+                      ? accentColor.withValues(alpha: 0.32)
+                      : Colors.transparent),
+            ),
+          ),
+          child: expanded
+              ? Row(
+                  children: [
+                    Icon(
+                      icon,
+                      size: isTv ? 24 : 20,
+                      color: selected
+                          ? Colors.white
+                          : (accentColor ?? p.textSecondary),
+                    ),
+                    SizedBox(width: isTv ? 14 : 12),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected ? Colors.white : p.textPrimary,
+                          fontSize: isTv ? 15 : 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : Tooltip(
+                  message: label,
+                  child: Center(
+                    child: Icon(
+                      icon,
+                      size: 22,
+                      color: selected
+                          ? Colors.white
+                          : (accentColor ?? p.textMuted),
+                    ),
+                  ),
+                ),
+        ),
+      );
+    }
+
+    return Container(
+      width: width,
+      padding: EdgeInsets.fromLTRB(
+        isTv ? 20 : 12,
+        isTv ? 24 : 16,
+        isTv ? 16 : 12,
+        isTv ? 24 : 16,
+      ),
+      decoration: BoxDecoration(
+        color: p.navBg,
+        border: BorderDirectional(
+          end: BorderSide(color: p.cardBorder, width: 1.0),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: expanded
+                          ? MainAxisAlignment.start
+                          : MainAxisAlignment.center,
+                      children: [
+                        const QuranRehalEmblem(size: 38),
+                        if (expanded) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Mi-Qro',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: isTv ? 18 : 16,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  isTv ? 'Smart TV Edition' : 'Desktop & Web',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.emeraldSoft,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    SizedBox(height: isTv ? 22 : 18),
+                    for (int i = 0; i < items.length; i++) ...[
+                      if (i > 0) SizedBox(height: isTv ? 8 : 5),
+                      buildTile(
+                        icon: items[i].icon,
+                        label: items[i].label,
+                        selected: _tabIndex == i,
+                        onTap: () {
+                          if (_tabIndex != i) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _tabIndex = i);
+                          }
+                        },
+                      ),
+                    ],
+                    const Spacer(),
+                    Divider(color: p.navDivider, height: 22),
+                    buildTile(
+                      icon: Icons.auto_stories_rounded,
+                      label: isAr
+                          ? 'المصحف (صفحتين)'
+                          : (isId ? 'Mushaf 2 Hal.' : '2-Page Mushaf'),
+                      selected: false,
+                      accentColor: p.emeraldSoft,
+                      onTap: () => unawaited(_openQuranReading(mushafMode: true)),
+                    ),
+                    SizedBox(height: isTv ? 8 : 5),
+                    buildTile(
+                      icon: Icons.mosque_rounded,
+                      label: isAr
+                          ? 'وضع الصلاة'
+                          : (isId ? 'Mode Sholat' : 'Prayer Mode'),
+                      selected: false,
+                      accentColor: p.gold,
+                      onTap: () => unawaited(_openPrayerMode()),
+                    ),
+                    SizedBox(height: isTv ? 8 : 5),
+                    buildTile(
+                      icon: Icons.settings_rounded,
+                      label: isAr
+                          ? 'الإعدادات'
+                          : (isId ? 'Pengaturan' : 'Settings'),
+                      selected: false,
+                      onTap: () => DialogService.showSettings(
+                        context,
+                        controller: widget.controller,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Bottom Navigation Bar faithfully matching the reference screenshot:
+  /// 4 tabs with subtle vertical dividers and glowing lime-emerald active pill.
+  Widget _buildBottomNav(HomePalette p, AppState app) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final items = _navTabItems(app);
 
     final layout = app.layoutMetrics(context);
     return Container(

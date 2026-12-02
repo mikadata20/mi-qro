@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Detected or selected device form factor driving responsive layouts & input ergonomics.
-enum DeviceFormFactor { phone, tablet, tv }
+enum DeviceFormFactor { phone, tablet, pc, tv }
 
 /// User preference for layout form factor (`auto` inspects device & screen geometry).
-enum DeviceLayoutPreference { auto, phone, tablet, tv }
+enum DeviceLayoutPreference { auto, phone, tablet, pc, tv }
+
+/// User preference for Mushaf page spread mode when in landscape wide viewpaths.
+enum MushafPageLayoutMode { auto, singlePage, twoPage }
 
 /// Centralized viewport & form-factor tokens shared across Prayer Mode, Reading, Audio & Home.
 @immutable
@@ -21,34 +24,57 @@ class DeviceLayoutMetrics {
 
   bool get isPhone => formFactor == DeviceFormFactor.phone;
   bool get isTablet => formFactor == DeviceFormFactor.tablet;
+  bool get isPc => formFactor == DeviceFormFactor.pc;
   bool get isTv => formFactor == DeviceFormFactor.tv;
+  bool get isPcOrTv => isPc || isTv;
   bool get isWide => formFactor != DeviceFormFactor.phone;
   bool get isLandscape => viewportSize.width > viewportSize.height;
+  bool get isViewportPortrait => viewportSize.height >= viewportSize.width;
   bool get isPortrait =>
       !isWide &&
       (viewportSize.height > viewportSize.width || viewportSize.width < 560);
 
+  /// Whether PC/TV adaptive menus (sidebar / top command dock) should be used.
+  /// Always reverts to classic mobile/portrait navigation when height >= width.
+  bool get useDesktopOrTvMenu =>
+      isPcOrTv && !isViewportPortrait && viewportSize.width >= 840;
+
+  /// Whether Mushaf should display 2 pages side-by-side (RTL book spread).
+  /// Never enables 2-page view in portrait orientation.
+  bool shouldShowTwoPageMushaf(MushafPageLayoutMode mode) {
+    if (isViewportPortrait) return false;
+    if (mode == MushafPageLayoutMode.singlePage) return false;
+    if (mode == MushafPageLayoutMode.twoPage) {
+      return viewportSize.width >= 680;
+    }
+    return isPcOrTv && viewportSize.width >= 900 && viewportSize.height >= 440;
+  }
+
   double get readingContentMaxWidth => switch (formFactor) {
         DeviceFormFactor.phone => double.infinity,
         DeviceFormFactor.tablet => 860.0,
+        DeviceFormFactor.pc => 1120.0,
         DeviceFormFactor.tv => 1180.0,
       };
 
   double get homeContentMaxWidth => switch (formFactor) {
         DeviceFormFactor.phone => double.infinity,
         DeviceFormFactor.tablet => 780.0,
-        DeviceFormFactor.tv => 1060.0,
+        DeviceFormFactor.pc => 1240.0,
+        DeviceFormFactor.tv => 1280.0,
       };
 
   double get sheetMaxWidth => switch (formFactor) {
         DeviceFormFactor.phone => double.infinity,
         DeviceFormFactor.tablet => 580.0,
+        DeviceFormFactor.pc => 620.0,
         DeviceFormFactor.tv => 720.0,
       };
 
   double get fontScaleMultiplier => switch (formFactor) {
         DeviceFormFactor.phone => 1.0,
         DeviceFormFactor.tablet => 1.14,
+        DeviceFormFactor.pc => 1.18,
         DeviceFormFactor.tv => 1.34,
       };
 
@@ -72,6 +98,7 @@ class DeviceLayoutMetrics {
     final DeviceFormFactor factor = switch (preference) {
       DeviceLayoutPreference.phone => DeviceFormFactor.phone,
       DeviceLayoutPreference.tablet => DeviceFormFactor.tablet,
+      DeviceLayoutPreference.pc => DeviceFormFactor.pc,
       DeviceLayoutPreference.tv => DeviceFormFactor.tv,
       DeviceLayoutPreference.auto => PlatformCapabilities.detectFormFactor(size),
     };
@@ -162,14 +189,14 @@ abstract final class PlatformCapabilities {
     }
   }
 
-  /// Automatically resolves whether the current viewport behaves as Phone, Tablet, or Smart TV.
+  /// Automatically resolves whether the current viewport behaves as Phone, Tablet, PC, or Smart TV.
   static DeviceFormFactor detectFormFactor(Size size) {
     if (isAndroidTv) return DeviceFormFactor.tv;
     if (isAndroid && !hasTouchscreen && size.longestSide >= 700) {
       return DeviceFormFactor.tv;
     }
-    if ((kIsWeb || isDesktop) && size.width >= 1600 && size.height >= 850) {
-      return DeviceFormFactor.tv;
+    if ((kIsWeb || isDesktop) && size.width >= 1000 && size.height >= 480) {
+      return DeviceFormFactor.pc;
     }
     if (size.shortestSide >= 600 ||
         ((kIsWeb || isDesktop) && size.width >= 768)) {

@@ -204,7 +204,10 @@ class QuranApp extends StatelessWidget {
                 DeviceLayoutPreference.phone => 480.0,
                 DeviceLayoutPreference.tablet =>
                   media.size.width > 960 ? 960.0 : media.size.width,
-                DeviceLayoutPreference.auto || DeviceLayoutPreference.tv => null,
+                DeviceLayoutPreference.auto ||
+                DeviceLayoutPreference.pc ||
+                DeviceLayoutPreference.tv =>
+                  null,
               };
 
               if (forcedMaxWidth != null) {

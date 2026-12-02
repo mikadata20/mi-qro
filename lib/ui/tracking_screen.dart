@@ -106,6 +106,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.prayerModeNotifier,
       app.homeModeNotifier,
       app.deviceLayoutNotifier,
+      app.mushafPageLayoutNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -115,6 +116,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.iqroModeNotifier,
       app.prayerModeNotifier,
       app.deviceLayoutNotifier,
+      app.mushafPageLayoutNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
       app.sambungAyatNotifier,
@@ -863,6 +865,166 @@ class _TrackingScreenState extends State<TrackingScreen>
     );
   }
 
+  Widget _buildCommandDock(
+    ThemeColors c,
+    AppState app, {
+    required bool isSideRail,
+  }) {
+    return AnimatedBuilder(
+      animation: _bottomBarListenable,
+      builder: (context, _) {
+        final effectiveSurah = _effectiveSurah;
+        final surahName = _getSurahName(effectiveSurah, app.isArabic);
+        final maglis = MaglisController.instance;
+        final int peerCount = maglis.participantCount;
+
+        return BottomActionBar(
+          key: ValueKey(isSideRail ? 'adaptive_side_rail' : 'unified_dock_bar'),
+          isSideRail: isSideRail,
+          onHomeTap: () {
+            if (app.isIqroMode) {
+              IqroAudioService.instance.stop();
+            }
+            app.setHomeMode(true);
+          },
+          isRecording: widget.isRecording,
+          isLoadingEngine: widget.isLoadingEngine,
+          c: c,
+          onMic: () {
+            app.dismissBanner();
+            CamcorderSoundHelper.instance.playRecordChime(
+              isStart: !widget.isRecording,
+            );
+            if (widget.isVoiceSearching) {
+              widget.onVoiceSearchToggle();
+            } else {
+              widget.onToggleRecord();
+            }
+          },
+          isBlur: app.isBlurMode,
+          onToggleBlur: () {
+            app.toggleBlurMode();
+            CamcorderSoundHelper.instance.playToggleClick(
+              isOn: app.isBlurMode,
+            );
+            if (app.isBlurMode) {
+              app.showBlurBanner(true);
+            } else {
+              app.dismissBanner();
+            }
+          },
+          isTajweed: app.currentMode == AppMode.tajweed,
+          onToggleTajweed: _handleToggleTajweed,
+          surahName: app.isIqroMode
+              ? "Iqro' ${app.iqroJilid} • ${app.iqroPage}"
+              : surahName,
+          onSurahTap: app.isIqroMode
+              ? () => IqroPickerSheet.show(context)
+              : _showSurahPicker,
+          isIqroMode: app.isIqroMode,
+          onIqroTap: () {
+            app.dismissBanner();
+            IqroPickerSheet.show(context);
+          },
+          isAutoTalqin: app.autoTalqinEnabled,
+          onToggleAutoTalqin: _handleToggleAutoTalqin,
+          isSambungAyat: app.sambungAyatEnabled,
+          onToggleSambungAyat: _handleToggleSambungAyat,
+          onSettingsTap: () {
+            _showSettingsDialog();
+          },
+          isVoiceSearching: widget.isVoiceSearching,
+          onVoiceSearchTap: () {
+            app.dismissBanner();
+            widget.onVoiceSearchToggle();
+          },
+          isScreenRecording:
+              ScreenRecordingService.instance.isRecordingNotifier.value,
+          onScreenRecordTap: () {
+            app.dismissBanner();
+            if (!ScreenRecordingService.instance.isRecordingNotifier.value &&
+                !SubscriptionService.instance.isPremium) {
+              SubscriptionPaywallSheet.show(context);
+              return;
+            }
+            unawaited(_toggleScreenRecording());
+          },
+          onOpenRecordingsTap: () {
+            DialogService.showScreenRecordings(
+              context,
+              onStartRecordTap: () => unawaited(_toggleScreenRecording()),
+            );
+          },
+          onPlayReciteTap: () async {
+            if (app.isIqroMode) {
+              final iqroAudio = IqroAudioService.instance;
+              if (iqroAudio.isPlaying) {
+                await iqroAudio.stop();
+                return;
+              }
+              final page = IqroController.instance.currentPageData;
+              if (page != null && page.content.isNotEmpty) {
+                final idx = IqroController.instance.activeIndex
+                    .clamp(0, page.content.length - 1);
+                final cell = page.content[idx];
+                await iqroAudio.speakArabic(
+                  cell.arabic,
+                  latinText: cell.latin,
+                );
+              }
+              return;
+            }
+            final player = QuranAudioService.instance;
+            if (player.isPlayingNotifier.value) {
+              await player.pause();
+            } else {
+              final curSurah = effectiveSurah;
+              final curAyah =
+                  widget.controller.activeAyah.value ?? app.lastAyah;
+              await player.play(
+                surah: curSurah,
+                ayah: curAyah,
+                continuous: true,
+              );
+            }
+          },
+          isInMaglis: maglis.inSession,
+          maglisRoomCode: maglis.roomCode,
+          maglisPeerCount: peerCount,
+          isRemoteReciting: maglis.isRemoteReciting,
+          onMaglisChatTap: () {
+            DialogService.showMaglisChat(context);
+          },
+          onMaglisTap: () async {
+            app.recordMaglisTap();
+            if (!app.hasSeenMaglisExplanation) {
+              await DialogService.showMaglisExplanation(context);
+              if (context.mounted) {
+                DialogService.showMaglisEntry(context);
+              }
+            } else {
+              DialogService.showMaglisEntry(context);
+            }
+          },
+          onMaglisExitTap: () async {
+            if (widget.isRecording) {
+              widget.onToggleRecord();
+            }
+            app.exitMaglisSession();
+            await maglis.leaveSession();
+            app.showBanner(AppBannerInfo(
+              id: 'maglis_left',
+              messageAr: 'تمت مغادرة المجلس بنجاح',
+              messageEn: 'Left Majlis session',
+              messageId: 'Berhasil keluar dari sesi Majlis',
+              icon: Icons.exit_to_app_rounded,
+            ));
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -874,6 +1036,10 @@ class _TrackingScreenState extends State<TrackingScreen>
       listenable: _screenThemeLanguageListenable,
       builder: (context, child) {
         final c = app.colors;
+        final layout = app.layoutMetrics(context);
+        final bool useSideRail =
+            !app.isPrayerMode && layout.useDesktopOrTvMenu;
+        final double overlayBottomBase = useSideRail ? (bottom - 52.0) : bottom;
 
         return PopScope(
           canPop: app.isHomeMode,
@@ -898,7 +1064,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                 valueListenable: _isAutoScrolling,
                 child: Positioned.fill(child: _buildVerseContent(c, app)),
                 builder: (context, isAutoScrolling, verseContentChild) {
-                  return Stack(
+                  final Widget contentStack = Stack(
                     fit: StackFit.expand,
                     children: [
                       // Main Verse Content (Mushaf View or Verse List View - preserved across auto-scroll toggles)
@@ -907,290 +1073,164 @@ class _TrackingScreenState extends State<TrackingScreen>
                       // Real-Time Mad & Ghunnah Duration Meter
                       if (widget.isRecording && !app.isIqroMode && !app.isPrayerMode)
                         Positioned(
-                          bottom: MediaQuery.of(context).padding.bottom + 84,
+                          bottom: useSideRail ? bottom + 22 : bottom + 84,
                           left: 20,
                           right: 20,
                           child: const MadMeterPill(),
                         ),
 
-                      // Bottom Action Bar (Unified Glassmorphic Command Dock)
-                      // Disappears during auto-scroll for zero-distraction teleprompter reading!
-                      if (!app.isPrayerMode)
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeOutCubic,
-                        bottom: (!app.isIqroMode && !app.isMushafMode && isAutoScrolling) ? -90.0 : 0,
-                        left: 0,
-                        right: 0,
-                        child: AnimatedOpacity(
-                          duration: const Duration(milliseconds: 220),
-                          opacity: (!app.isIqroMode && !app.isMushafMode && isAutoScrolling) ? 0.0 : 1.0,
-                          child: IgnorePointer(
-                            ignoring: !app.isIqroMode && !app.isMushafMode && isAutoScrolling,
-                          child: AnimatedBuilder(
-                            animation: _bottomBarListenable,
-                            builder: (context, _) {
-                              final effectiveSurah = _effectiveSurah;
-                              final surahName =
-                                  _getSurahName(effectiveSurah, app.isArabic);
-                              final maglis = MaglisController.instance;
-                              final int peerCount = maglis.participantCount;
-
-                              return BottomActionBar(
-                                key: const ValueKey('unified_dock_bar'),
-                                isRecording: widget.isRecording,
-                                isLoadingEngine: widget.isLoadingEngine,
-                                c: c,
-                                onMic: () {
-                                  app.dismissBanner();
-                                  CamcorderSoundHelper.instance.playRecordChime(
-                                    isStart: !widget.isRecording,
-                                  );
-                                  if (widget.isVoiceSearching) {
-                                    widget.onVoiceSearchToggle();
-                                  } else {
-                                    widget.onToggleRecord();
-                                  }
-                                },
-                                isBlur: app.isBlurMode,
-                                onToggleBlur: () {
-                                  app.toggleBlurMode();
-                                  CamcorderSoundHelper.instance.playToggleClick(
-                                    isOn: app.isBlurMode,
-                                  );
-                                  if (app.isBlurMode) {
-                                    app.showBlurBanner(true);
-                                  } else {
-                                    app.dismissBanner();
-                                  }
-                                },
-                                isTajweed: app.currentMode == AppMode.tajweed,
-                                onToggleTajweed: _handleToggleTajweed,
-                                surahName: app.isIqroMode
-                                    ? "Iqro' ${app.iqroJilid} • ${app.iqroPage}"
-                                    : surahName,
-                                onSurahTap: app.isIqroMode
-                                    ? () => IqroPickerSheet.show(context)
-                                    : _showSurahPicker,
-                                isIqroMode: app.isIqroMode,
-                                onIqroTap: () {
-                                  app.dismissBanner();
-                                  IqroPickerSheet.show(context);
-                                },
-                                isAutoTalqin: app.autoTalqinEnabled,
-                                onToggleAutoTalqin: _handleToggleAutoTalqin,
-                                isSambungAyat: app.sambungAyatEnabled,
-                                onToggleSambungAyat: _handleToggleSambungAyat,
-                                onSettingsTap: () {
-                                  _showSettingsDialog();
-                                },
-                                isVoiceSearching: widget.isVoiceSearching,
-                                onVoiceSearchTap: () {
-                                  app.dismissBanner();
-                                  widget.onVoiceSearchToggle();
-                                },
-                                isScreenRecording: ScreenRecordingService
-                                    .instance.isRecordingNotifier.value,
-                                onScreenRecordTap: () {
-                                  app.dismissBanner();
-                                  if (!ScreenRecordingService
-                                          .instance.isRecordingNotifier.value &&
-                                      !SubscriptionService.instance.isPremium) {
-                                    SubscriptionPaywallSheet.show(context);
-                                    return;
-                                  }
-                                  unawaited(_toggleScreenRecording());
-                                },
-                                onOpenRecordingsTap: () {
-                                  DialogService.showScreenRecordings(
-                                    context,
-                                    onStartRecordTap: () =>
-                                        unawaited(_toggleScreenRecording()),
-                                  );
-                                },
-                                onPlayReciteTap: () async {
-                                  if (app.isIqroMode) {
-                                    final iqroAudio = IqroAudioService.instance;
-                                    if (iqroAudio.isPlaying) {
-                                      await iqroAudio.stop();
-                                      return;
-                                    }
-                                    final page =
-                                        IqroController.instance.currentPageData;
-                                    if (page != null && page.content.isNotEmpty) {
-                                      final idx = IqroController
-                                          .instance.activeIndex
-                                          .clamp(0, page.content.length - 1);
-                                      final cell = page.content[idx];
-                                      await iqroAudio.speakArabic(
-                                        cell.arabic,
-                                        latinText: cell.latin,
-                                      );
-                                    }
-                                    return;
-                                  }
-                                  final player = QuranAudioService.instance;
-                                  if (player.isPlayingNotifier.value) {
-                                    await player.pause();
-                                  } else {
-                                    final curSurah = effectiveSurah;
-                                    final curAyah = widget.controller.activeAyah.value ?? app.lastAyah;
-                                    await player.play(
-                                      surah: curSurah,
-                                      ayah: curAyah,
-                                      continuous: true,
-                                    );
-                                  }
-                                },
-                                isInMaglis: maglis.inSession,
-                                maglisRoomCode: maglis.roomCode,
-                                maglisPeerCount: peerCount,
-                                isRemoteReciting: maglis.isRemoteReciting,
-                                onMaglisChatTap: () {
-                                  DialogService.showMaglisChat(context);
-                                },
-                                onMaglisTap: () async {
-                                  app.recordMaglisTap();
-                                  if (!app.hasSeenMaglisExplanation) {
-                                    await DialogService.showMaglisExplanation(context);
-                                    if (context.mounted) {
-                                      DialogService.showMaglisEntry(context);
-                                    }
-                                  } else {
-                                    DialogService.showMaglisEntry(context);
-                                  }
-                                },
-                                onMaglisExitTap: () async {
-                                  if (widget.isRecording) {
-                                    widget.onToggleRecord();
-                                  }
-                                  app.exitMaglisSession();
-                                  await maglis.leaveSession();
-                                  app.showBanner(AppBannerInfo(
-                                    id: 'maglis_left',
-                                    messageAr: 'تمت مغادرة المجلس بنجاح',
-                                    messageEn: 'Left Majlis session',
-                                    messageId: 'Berhasil keluar dari sesi Majlis',
-                                    icon: Icons.exit_to_app_rounded,
-                                  ));
-                                },
-                              );
-                            },
+                      // Bottom Action Bar (Portrait / Phone / Tablet only)
+                      if (!app.isPrayerMode && !useSideRail)
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          bottom: (!app.isIqroMode && !app.isMushafMode && isAutoScrolling) ? -90.0 : 0,
+                          left: 0,
+                          right: 0,
+                          child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 220),
+                            opacity: (!app.isIqroMode && !app.isMushafMode && isAutoScrolling) ? 0.0 : 1.0,
+                            child: IgnorePointer(
+                              ignoring: !app.isIqroMode && !app.isMushafMode && isAutoScrolling,
+                              child: _buildCommandDock(c, app, isSideRail: false),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
 
-                    // Auto-Scroll / Pause button in Verse List mode (occupies the exact spot as Page Number in Mushaf layout)
-                    if (!app.isIqroMode && !app.isPrayerMode && !app.isMushafMode && !widget.isRecording && !widget.isVoiceSearching)
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeOutCubic,
-                        left: pageLabelLeft - 13.0,
-                        bottom: isAutoScrolling ? (bottom + 18.0 - 13.0) : (bottom + 60.0 - 13.0),
-                        child: _AutoScrollFloatingButton(
-                          isAutoScrolling: isAutoScrolling,
-                          c: c,
-                          app: app,
-                          onTap: () {
-                            _verseListKey.currentState?.toggleAutoScroll();
-                          },
-                          onLongPress: _showSpeedSelectionDialog,
+                      // Auto-Scroll / Pause button in Verse List mode
+                      if (!app.isIqroMode && !app.isPrayerMode && !app.isMushafMode && !widget.isRecording && !widget.isVoiceSearching)
+                        AnimatedPositioned(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          left: pageLabelLeft - 13.0,
+                          bottom: (isAutoScrolling || useSideRail)
+                              ? (bottom + 18.0 - 13.0)
+                              : (bottom + 60.0 - 13.0),
+                          child: _AutoScrollFloatingButton(
+                            isAutoScrolling: isAutoScrolling,
+                            c: c,
+                            app: app,
+                            onTap: () {
+                              _verseListKey.currentState?.toggleAutoScroll();
+                            },
+                            onLongPress: _showSpeedSelectionDialog,
+                          ),
+                        ),
+
+                      // Floating Status Pills (Majlis Room Pill + Mistake Comparison Pill)
+                      if (!widget.isVoiceSearching)
+                        _buildFloatingStatusPills(
+                          c,
+                          app,
+                          overlayBottomBase,
+                          pageLabelLeft,
+                        ),
+
+                      // Modern Floating Slide-Up Banner
+                      ValueListenableBuilder<AppBannerInfo?>(
+                        valueListenable: app.bannerNotifier,
+                        builder: (context, activeBanner, _) =>
+                            _buildModernBottomBanner(
+                          c,
+                          app,
+                          overlayBottomBase,
+                          activeBanner,
                         ),
                       ),
 
-                    // Floating Status Pills (Majlis Room Pill + Mistake Comparison Pill)
-                    if (!widget.isVoiceSearching)
-                      _buildFloatingStatusPills(c, app, bottom, pageLabelLeft),
+                      // Floating Download Progress Pill
+                      _buildMinimizedDownloadPill(
+                        c,
+                        app,
+                        useSideRail ? bottom + 12 : bottom,
+                      ),
 
-                    // Modern Floating Slide-Up Banner (Scoped listener prevents full screen rebuilds)
-                    ValueListenableBuilder<AppBannerInfo?>(
-                      valueListenable: app.bannerNotifier,
-                      builder: (context, activeBanner, _) =>
-                          _buildModernBottomBanner(c, app, bottom, activeBanner),
-                    ),
-
-                    // Floating Download Progress Pill (appears when download dialog is minimized)
-                    _buildMinimizedDownloadPill(c, app, bottom),
-
-                    // Subtle Floating Home Return Pill (top-left safe area)
-                    if (!app.isPrayerMode &&
-                        !widget.isVoiceSearching &&
-                        !(!app.isIqroMode && !app.isMushafMode && isAutoScrolling))
-                      Positioned(
-                        top: MediaQuery.paddingOf(context).top +
-                            (app.layoutMetrics(context).isTv ? 20 : 8),
-                        left: safeLeft +
-                            (app.layoutMetrics(context).isTv ? 36 : 10),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () {
-                              if (app.isIqroMode) {
-                                IqroAudioService.instance.stop();
-                              }
-                              app.setHomeMode(true);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: app.isDarkMode
-                                    ? const Color(0xCC06281C)
-                                    : const Color(0xE8FFFFFF),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: const Color(0xFF10B981).withValues(
-                                    alpha: app.isDarkMode ? 0.45 : 0.30,
-                                  ),
-                                  width: 1.0,
+                      // Subtle Floating Home Return Pill (hidden when Side Rail already hosts Home)
+                      if (!useSideRail &&
+                          !app.isPrayerMode &&
+                          !widget.isVoiceSearching &&
+                          !(!app.isIqroMode && !app.isMushafMode && isAutoScrolling))
+                        Positioned(
+                          top: MediaQuery.paddingOf(context).top +
+                              (layout.isTv ? 20 : 8),
+                          left: safeLeft + (layout.isTv ? 36 : 10),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () {
+                                if (app.isIqroMode) {
+                                  IqroAudioService.instance.stop();
+                                }
+                                app.setHomeMode(true);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(
-                                      alpha: app.isDarkMode ? 0.35 : 0.08,
+                                decoration: BoxDecoration(
+                                  color: app.isDarkMode
+                                      ? const Color(0xCC06281C)
+                                      : const Color(0xE8FFFFFF),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: const Color(0xFF10B981).withValues(
+                                      alpha: app.isDarkMode ? 0.45 : 0.30,
                                     ),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
+                                    width: 1.0,
                                   ),
-                                ],
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.home_rounded,
-                                    size: 16,
-                                    color: app.isDarkMode
-                                        ? const Color(0xFF34D399)
-                                        : const Color(0xFF047857),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    app.isArabic
-                                        ? 'الرئيسية'
-                                        : (app.isIndonesian ? 'Beranda' : 'Home'),
-                                    style: TextStyle(
-                                      color: c.text,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: app.isDarkMode ? 0.35 : 0.08,
+                                      ),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.home_rounded,
+                                      size: 16,
+                                      color: app.isDarkMode
+                                          ? const Color(0xFF34D399)
+                                          : const Color(0xFF047857),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      app.isArabic
+                                          ? 'الرئيسية'
+                                          : (app.isIndonesian ? 'Beranda' : 'Home'),
+                                      style: TextStyle(
+                                        color: c.text,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                );
-              },
+                    ],
+                  );
+
+                  if (!useSideRail) return contentStack;
+                  return Row(
+                    children: [
+                      _buildCommandDock(c, app, isSideRail: true),
+                      Expanded(child: contentStack),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
-        ),
         );
       },
     );

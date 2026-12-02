@@ -13,6 +13,7 @@ import '../../audio/murojaah_audio_mode_sheet.dart';
 import '../../audio/pitch_maqam_sheet.dart';
 import '../../iqro/iqro_audio_service.dart';
 import '../../iqro/iqro_picker_sheet.dart';
+import 'dialogs/dialog_base.dart';
 import 'dialogs/live_stream_sheet.dart';
 import 'dialogs/subscription_paywall_sheet.dart';
 
@@ -49,6 +50,8 @@ class BottomActionBar extends StatelessWidget {
   final VoidCallback? onToggleAutoTalqin;
   final bool isSambungAyat;
   final VoidCallback? onToggleSambungAyat;
+  final bool isSideRail;
+  final VoidCallback? onHomeTap;
 
   const BottomActionBar({
     super.key,
@@ -82,6 +85,8 @@ class BottomActionBar extends StatelessWidget {
     this.onToggleAutoTalqin,
     this.isSambungAyat = false,
     this.onToggleSambungAyat,
+    this.isSideRail = false,
+    this.onHomeTap,
   });
 
   MicBarMode get mode => isInMaglis
@@ -107,6 +112,15 @@ class BottomActionBar extends StatelessWidget {
     final app = AppState.instance;
     final bool isDark = app.isDarkMode;
     final bool isAr = app.isArabic;
+
+    if (isSideRail) {
+      return _buildSideActionRail(
+        context,
+        layout: app.layoutMetrics(context),
+        isDark: isDark,
+        isAr: isAr,
+      );
+    }
 
     return SafeArea(
       top: false,
@@ -863,6 +877,303 @@ class BottomActionBar extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// Adaptive vertical command menu for PC (compact icon rail) and Smart TV (10-foot D-Pad rail).
+  Widget _buildSideActionRail(
+    BuildContext context, {
+    required DeviceLayoutMetrics layout,
+    required bool isDark,
+    required bool isAr,
+  }) {
+    final app = AppState.instance;
+    final bool isId = app.isIndonesian;
+    final bool isTv = layout.isTv;
+    final double railWidth = isTv ? 186.0 : 82.0;
+
+    final Color bg = isDark ? const Color(0xF20D141C) : const Color(0xFAFFFFFF);
+    final Color borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.08);
+    final Color textColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+    final Color mutedColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    Widget buildRailBtn({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      bool isActive = false,
+      Color? activeColor,
+      String? badge,
+    }) {
+      final Color accent = activeColor ?? const Color(0xFF10B981);
+      final Color fg = isActive ? accent : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B));
+      final Widget tileContent = Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: isTv ? 12 : 6,
+          vertical: isTv ? 10 : 8,
+        ),
+        decoration: BoxDecoration(
+          color: isActive
+              ? accent.withValues(alpha: isDark ? 0.20 : 0.12)
+              : (isDark
+                  ? Colors.white.withValues(alpha: 0.04)
+                  : Colors.black.withValues(alpha: 0.03)),
+          borderRadius: BorderRadius.circular(isTv ? 15 : 12),
+          border: Border.all(
+            color: isActive
+                ? accent.withValues(alpha: 0.60)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.07)),
+          ),
+        ),
+        child: isTv
+            ? Row(
+                children: [
+                  Icon(icon, size: 22, color: fg),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isActive ? fg : textColor,
+                        fontSize: 13.0,
+                        fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      badge,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 20, color: fg),
+                  const SizedBox(height: 3),
+                  Text(
+                    badge != null ? '$label ($badge)' : label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isActive ? fg : mutedColor,
+                      fontSize: 9.5,
+                      fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+      );
+
+      final Widget interactive = AppFocusableAction(
+        borderRadius: isTv ? 15 : 12,
+        focusColor: const Color(0xFFFBBF24),
+        onTap: onTap,
+        child: tileContent,
+      );
+
+      return Padding(
+        padding: EdgeInsets.only(bottom: isTv ? 7 : 6),
+        child: isTv ? interactive : Tooltip(message: label, child: interactive),
+      );
+    }
+
+    final bool showSpreadToggle = !isIqroMode && app.isMushafMode;
+    final bool isSpreadActive =
+        layout.shouldShowTwoPageMushaf(app.mushafPageLayoutMode);
+
+    return SafeArea(
+      right: false,
+      child: RepaintBoundary(
+        child: Container(
+          width: railWidth,
+          padding: EdgeInsets.fromLTRB(
+            isTv ? 16 : 8,
+            isTv ? 18 : 10,
+            isTv ? 12 : 8,
+            isTv ? 18 : 10,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            border: BorderDirectional(
+              end: BorderSide(color: borderColor, width: 1.0),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+                blurRadius: 14,
+              ),
+            ],
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (onHomeTap != null)
+                            buildRailBtn(
+                              icon: Icons.home_rounded,
+                              label: isAr
+                                  ? 'الرئيسية'
+                                  : (isId ? 'Beranda' : 'Home'),
+                              onTap: onHomeTap!,
+                            ),
+                          // Primary AI Mic Action
+                          Padding(
+                            padding: EdgeInsets.only(bottom: isTv ? 10 : 8),
+                            child: Center(
+                              child: _buildMicButton(
+                                width: isTv ? railWidth - 28 : 62,
+                                height: isTv ? 54 : 52,
+                                isDark: isDark,
+                              ),
+                            ),
+                          ),
+                          buildRailBtn(
+                            icon: Icons.menu_book_rounded,
+                            label: surahName,
+                            isActive: true,
+                            activeColor: const Color(0xFFFBBF24),
+                            onTap: onSurahTap,
+                          ),
+                          if (onPlayReciteTap != null)
+                            ListenableBuilder(
+                              listenable: Listenable.merge([
+                                QuranAudioService.instance.isPlayingNotifier,
+                                IqroAudioService.instance.isPlayingNotifier,
+                              ]),
+                              builder: (context, _) {
+                                final isPlaying = isIqroMode
+                                    ? IqroAudioService
+                                        .instance.isPlayingNotifier.value
+                                    : QuranAudioService
+                                        .instance.isPlayingNotifier.value;
+                                return buildRailBtn(
+                                  icon: isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  label: isPlaying
+                                      ? (isId ? 'Jeda' : 'Pause')
+                                      : (isId ? 'Murottal' : 'Play'),
+                                  isActive: isPlaying,
+                                  onTap: onPlayReciteTap!,
+                                );
+                              },
+                            ),
+                          if (showSpreadToggle)
+                            buildRailBtn(
+                              icon: isSpreadActive
+                                  ? Icons.chrome_reader_mode_rounded
+                                  : Icons.article_rounded,
+                              label: isId ? 'Halaman' : 'Pages',
+                              badge: isSpreadActive ? '2H' : '1H',
+                              isActive: isSpreadActive,
+                              activeColor: const Color(0xFF38BDF8),
+                              onTap: () => showMushafPageLayoutPickerSheet(
+                                context,
+                              ),
+                            ),
+                          if (onVoiceSearchTap != null)
+                            buildRailBtn(
+                              icon: Icons.search_rounded,
+                              label: isId ? 'Cari Ayat' : 'Search',
+                              isActive: isVoiceSearching,
+                              onTap: onVoiceSearchTap!,
+                            ),
+                          buildRailBtn(
+                            icon: isBlur
+                                ? Icons.visibility_off_rounded
+                                : Icons.remove_red_eye_outlined,
+                            label: isId ? 'Samar' : 'Hide',
+                            isActive: isBlur,
+                            onTap: onToggleBlur,
+                          ),
+                          buildRailBtn(
+                            icon: Icons.auto_fix_high_rounded,
+                            label: isId ? 'Tajwid' : 'Tajweed',
+                            isActive: isTajweed,
+                            onTap: onToggleTajweed,
+                          ),
+                          if (onToggleAutoTalqin != null && !isIqroMode)
+                            buildRailBtn(
+                              icon: Icons.hearing_rounded,
+                              label: 'Talqin',
+                              isActive: isAutoTalqin,
+                              activeColor: const Color(0xFF38BDF8),
+                              onTap: onToggleAutoTalqin!,
+                            ),
+                          if (onToggleSambungAyat != null && !isIqroMode)
+                            buildRailBtn(
+                              icon: Icons.import_contacts_rounded,
+                              label: isId ? 'Sambung' : 'Relay',
+                              isActive: isSambungAyat,
+                              activeColor: const Color(0xFF818CF8),
+                              onTap: onToggleSambungAyat!,
+                            ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (isInMaglis && onMaglisChatTap != null)
+                            buildRailBtn(
+                              icon: Icons.chat_bubble_outline_rounded,
+                              label: isId ? 'Obrolan' : 'Chat',
+                              isActive: true,
+                              onTap: onMaglisChatTap!,
+                            ),
+                          if (isInMaglis && onMaglisExitTap != null)
+                            buildRailBtn(
+                              icon: Icons.logout_rounded,
+                              label: isId ? 'Keluar Majlis' : 'Leave',
+                              isActive: true,
+                              activeColor: const Color(0xFFF43F5E),
+                              onTap: onMaglisExitTap!,
+                            )
+                          else if (onMaglisTap != null)
+                            buildRailBtn(
+                              icon: Icons.groups_rounded,
+                              label: isId ? 'Majlis' : 'Majlis',
+                              onTap: onMaglisTap!,
+                            ),
+                          buildRailBtn(
+                            icon: Icons.tune_rounded,
+                            label: isId ? 'Pengaturan' : 'Settings',
+                            onTap: onSettingsTap,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1938,7 +2249,6 @@ class _TapScale extends StatefulWidget {
   final VoidCallback onTap;
 
   const _TapScale({
-    super.key,
     required this.child,
     required this.onTap,
   });

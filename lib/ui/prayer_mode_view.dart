@@ -1047,9 +1047,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
       return (height * 0.068).clamp(26.0, 44.0);
     }
 
-    if (formFactor == DeviceFormFactor.tablet) {
+    if (formFactor == DeviceFormFactor.tablet ||
+        formFactor == DeviceFormFactor.pc) {
+      final double maxFont = formFactor == DeviceFormFactor.pc ? 80.0 : 72.0;
       final double base =
-          math.min(height * 0.145, width * 0.082).clamp(42.0, 72.0);
+          math.min(height * 0.145, width * 0.082).clamp(42.0, maxFont);
       if (wordCount <= 6 && charCount <= 45) return base;
       if (wordCount <= 14 && charCount <= 110) {
         return (base * 0.84).clamp(32.0, 58.0);

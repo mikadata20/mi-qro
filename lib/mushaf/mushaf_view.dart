@@ -80,7 +80,9 @@ class _MushafViewState extends State<MushafView>
     with SingleTickerProviderStateMixin {
   int _currentPage = 1;
   QvpPage? _currentPageObject;
+  QvpPage? _secondaryPageObject;
   bool _isLoading = true;
+  bool _twoPageMode = false;
   final FocusNode _focusNode = FocusNode();
   (int surah, int ayah)? _navigationTargetAyah;
   Timer? _savePositionDebounce;
@@ -97,6 +99,50 @@ class _MushafViewState extends State<MushafView>
   late PageController _pageController;
   bool _isProgrammaticScroll = false;
 
+  static const int _spreadCount = (QuranMetadata.maxPage + 1) ~/ 2;
+
+  int _spreadRightPage(int page) {
+    final clamped = QuranMetadata.clampPage(page);
+    return clamped.isOdd ? clamped : clamped - 1;
+  }
+
+  int _spreadLeftPage(int page) =>
+      (_spreadRightPage(page) + 1).clamp(1, QuranMetadata.maxPage);
+
+  int _spreadIndexForPage(int page) => (_spreadRightPage(page) - 1) ~/ 2;
+
+  bool _isPageVisible(int pageNum) {
+    if (!_twoPageMode) return pageNum == _currentPage;
+    return pageNum == _spreadRightPage(_currentPage) ||
+        pageNum == _spreadLeftPage(_currentPage);
+  }
+
+  int? _findVisiblePageForAyah(int surah, int ayah) {
+    final provider = MushafProvider.instance;
+    if (!_twoPageMode) {
+      return provider.isAyahOnPage(
+        pageNumber: _currentPage,
+        surah: surah,
+        ayah: ayah,
+      )
+          ? _currentPage
+          : null;
+    }
+    final rightP = _spreadRightPage(_currentPage);
+    if (provider.isAyahOnPage(pageNumber: rightP, surah: surah, ayah: ayah)) {
+      return rightP;
+    }
+    final leftP = _spreadLeftPage(_currentPage);
+    if (leftP != rightP &&
+        provider.isAyahOnPage(pageNumber: leftP, surah: surah, ayah: ayah)) {
+      return leftP;
+    }
+    return null;
+  }
+
+  bool _isAyahOnVisiblePages(int surah, int ayah) =>
+      _findVisiblePageForAyah(surah, ayah) != null;
+
   void _onScrollEnd() {
     MushafProvider.instance.isPageScrolling.value = false;
     _settleOnPage(_currentPage);
@@ -111,6 +157,8 @@ class _MushafViewState extends State<MushafView>
   late final Listenable _overlayRepaintListenable;
   final ValueNotifier<List<int>> _yellowWordsNotifier =
       ValueNotifier<List<int>>(const []);
+  final ValueNotifier<List<int>> _secondaryYellowWordsNotifier =
+      ValueNotifier<List<int>>(const []);
 
   ({
     bool onPage,
@@ -124,7 +172,10 @@ class _MushafViewState extends State<MushafView>
       _lastAudioOverlayState;
 
   List<int> _lastHiddenWords = const [];
+  List<int> _lastSecondaryHiddenWords = const [];
   bool _hasMasks = false;
+  bool _hasSecondaryMasks = false;
+  int _spinnerPageNum = 0;
 
   // Keyboard navigation: Left = Next page (+1 in RTL), Right = Prev page (-1 in RTL)
   KeyEventResult _controlRLByKeyboard(FocusNode node, KeyEvent event) {
@@ -191,6 +242,7 @@ class _MushafViewState extends State<MushafView>
       _overlayRepaintTrigger,
       app.hasClickedTajweedNotifier,
       _yellowWordsNotifier,
+      _secondaryYellowWordsNotifier,
     ]);
 
     widget.controller.addListener(_onControllerProgress);
@@ -199,6 +251,8 @@ class _MushafViewState extends State<MushafView>
     app.themeNotifier.addListener(_onVisualSettingsChanged);
     app.blurModeNotifier.addListener(_onVisualSettingsChanged);
     app.modeNotifier.addListener(_onVisualSettingsChanged);
+    app.deviceLayoutNotifier.addListener(_onLayoutPreferencesChanged);
+    app.mushafPageLayoutNotifier.addListener(_onLayoutPreferencesChanged);
     MaglisController.instance.sessionListenable
         .addListener(_onMaglisSessionChanged);
     AppModalRouteObserver.instance.activeModalsNotifier
@@ -252,12 +306,7 @@ class _MushafViewState extends State<MushafView>
     if (!oldWidget.isRecording && widget.isRecording) {
       final active = widget.controller.activeAyah.value;
       final int targetSurah = widget.controller.recitationCoordinate.$1;
-      if (active == null ||
-          !MushafView.isAyahOnPage(
-            pageNumber: _currentPage,
-            surah: targetSurah,
-            ayah: active,
-          )) {
+      if (active == null || !_isAyahOnVisiblePages(targetSurah, active)) {
         MushafView.ensureActiveAyahOnCurrentPage(
           controller: widget.controller,
           pageNumber: _currentPage,
@@ -312,11 +361,14 @@ class _MushafViewState extends State<MushafView>
       _currentPage = initialPage;
       AppState.instance.currentMushafPage.value = _currentPage;
       await _loadCurrentPage(_currentPage);
+      final targetIdx = _twoPageMode
+          ? _spreadIndexForPage(_currentPage)
+          : (_currentPage - 1);
       if (_pageController.hasClients) {
-        _pageController.jumpToPage(_currentPage - 1);
+        _pageController.jumpToPage(targetIdx);
       } else {
         _pageController.dispose();
-        _pageController = PageController(initialPage: _currentPage - 1);
+        _pageController = PageController(initialPage: targetIdx);
       }
       setState(() => _isLoading = false);
     }
@@ -335,15 +387,18 @@ class _MushafViewState extends State<MushafView>
 
   @override
   void dispose() {
-    _clearPageVisuals(_currentPageObject);
+    _clearPageVisuals(_currentPageObject, isSecondary: false);
+    _clearPageVisuals(_secondaryPageObject, isSecondary: true);
     _spinnerController.dispose();
     _spinnerMark.dispose();
     _qvpViewCtrl.dispose();
+    _secondaryViewCtrl.dispose();
     _pageController.dispose();
     _underlayRepaintTrigger.dispose();
     _staticRepaintTrigger.dispose();
     _overlayRepaintTrigger.dispose();
     _yellowWordsNotifier.dispose();
+    _secondaryYellowWordsNotifier.dispose();
     AppModalRouteObserver.instance.activeModalsNotifier
         .removeListener(_onModalStateChanged);
     MaglisController.instance.sessionListenable
@@ -357,8 +412,14 @@ class _MushafViewState extends State<MushafView>
     app.themeNotifier.removeListener(_onVisualSettingsChanged);
     app.blurModeNotifier.removeListener(_onVisualSettingsChanged);
     app.modeNotifier.removeListener(_onVisualSettingsChanged);
+    app.deviceLayoutNotifier.removeListener(_onLayoutPreferencesChanged);
+    app.mushafPageLayoutNotifier.removeListener(_onLayoutPreferencesChanged);
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _onLayoutPreferencesChanged() {
+    if (mounted) setState(() {});
   }
 
   bool _lastMaglisInSession = false;
@@ -542,11 +603,15 @@ class _MushafViewState extends State<MushafView>
     if (!widget.controller.isCoordinateSettled) return;
     final provider = MushafProvider.instance;
     if (surah == 0 || ayah == null || !provider.isReady) return;
-    if (provider.isAyahOnPage(
-      pageNumber: _currentPage,
-      surah: surah,
-      ayah: ayah,
-    )) {
+    final visiblePage = _findVisiblePageForAyah(surah, ayah);
+    if (visiblePage != null) {
+      if (visiblePage != _currentPage) {
+        _currentPage = visiblePage;
+        if (AppState.instance.currentMushafPage.value != visiblePage) {
+          AppState.instance.currentMushafPage.value = visiblePage;
+        }
+        _debouncedSavePosition(visiblePage);
+      }
       return;
     }
     final targetPage = provider.getPageForAyah(surah, ayah);
@@ -559,25 +624,47 @@ class _MushafViewState extends State<MushafView>
     final isBuffering = widget.controller.isAudioBuffering;
     final surah = widget.controller.audioSurah;
     final ayah = widget.controller.audioAyah;
-    final page = _currentPageObject;
 
-    final bool isBufferingOnThisPage = isBuffering &&
-        surah != null &&
-        ayah != null &&
-        page != null &&
-        !page.isDisposed &&
-        MushafProvider.instance.isAyahOnPage(
-          pageNumber: _currentPage,
-          surah: surah,
-          ayah: ayah,
-        );
+    QvpPage? spinnerTargetObj;
+    int spinnerPageNum = 0;
 
-    if (isBufferingOnThisPage) {
+    if (isBuffering && surah != null && ayah != null) {
+      final int primaryNum =
+          _twoPageMode ? _spreadRightPage(_currentPage) : _currentPage;
+      final primary = _currentPageObject;
+      if (primary != null &&
+          !primary.isDisposed &&
+          MushafProvider.instance.isAyahOnPage(
+            pageNumber: primaryNum,
+            surah: surah,
+            ayah: ayah,
+          )) {
+        spinnerTargetObj = primary;
+        spinnerPageNum = primaryNum;
+      } else if (_twoPageMode) {
+        final int secNum = _spreadLeftPage(_currentPage);
+        final sec = _secondaryPageObject;
+        if (sec != null &&
+            !sec.isDisposed &&
+            MushafProvider.instance.isAyahOnPage(
+              pageNumber: secNum,
+              surah: surah,
+              ayah: ayah,
+            )) {
+          spinnerTargetObj = sec;
+          spinnerPageNum = secNum;
+        }
+      }
+    }
+
+    if (spinnerTargetObj != null) {
+      _spinnerPageNum = spinnerPageNum;
       if (!_spinnerController.isAnimating) {
         _spinnerController.repeat();
       }
-      _updateSpinnerMark(page, surah, ayah);
+      _updateSpinnerMark(spinnerTargetObj, surah!, ayah!);
     } else {
+      _spinnerPageNum = 0;
       if (_spinnerController.isAnimating) {
         _spinnerController.stop();
       }
@@ -605,7 +692,7 @@ class _MushafViewState extends State<MushafView>
     final bool coordOnPage = s != 0 &&
         a != null &&
         provider.isReady &&
-        provider.isAyahOnPage(pageNumber: _currentPage, surah: s, ayah: a);
+        _isAyahOnVisiblePages(s, a);
     final int resolvedRev = rev ?? ctrl.globalRevision.value;
     final int? resolvedLead = coordOnPage
         ? (lead ??
@@ -643,11 +730,7 @@ class _MushafViewState extends State<MushafView>
     final bool onThisPage = s != null &&
         a != null &&
         provider.isReady &&
-        provider.isAyahOnPage(
-          pageNumber: _currentPage,
-          surah: s,
-          ayah: a,
-        );
+        _isAyahOnVisiblePages(s, a);
     final nextState = (
       buffering: onThisPage && ctrl.isAudioBuffering,
       playing: onThisPage && ctrl.isAudioPlaying,
@@ -680,6 +763,7 @@ class _MushafViewState extends State<MushafView>
   /// time, so the arc lands exactly on the ayah mark instead of in raw layout
   /// space — the fit transform is part of the page's geometry, not optional.
   final QvpViewController _qvpViewCtrl = QvpViewController();
+  final QvpViewController _secondaryViewCtrl = QvpViewController();
 
   /// Caches the buffering ayah mark's geometry for the spinner layer: zero
   /// FFI and zero allocation per animation tick. The FFI mark scan runs only
@@ -731,6 +815,15 @@ class _MushafViewState extends State<MushafView>
   }
 
   void _stepPage(int dir) {
+    if (_twoPageMode) {
+      final int currentRight = _spreadRightPage(_currentPage);
+      final int target = QuranMetadata.clampPage(currentRight + (dir * 2));
+      if (target == currentRight) return;
+      _savePositionDebounce?.cancel();
+      _navigationTargetAyah = null;
+      _goToPage(target);
+      return;
+    }
     final target = QuranMetadata.clampPage(_currentPage + dir);
     if (target == _currentPage) return;
     _savePositionDebounce?.cancel();
@@ -751,7 +844,11 @@ class _MushafViewState extends State<MushafView>
   void _goToPage(int page, {bool animated = true}) {
     _savePositionDebounce?.cancel();
     final clamped = QuranMetadata.clampPage(page);
-    if (clamped == _currentPage && _currentPageObject != null) return;
+    if (clamped == _currentPage &&
+        _currentPageObject != null &&
+        (!_twoPageMode || _secondaryPageObject != null)) {
+      return;
+    }
 
     _currentPage = clamped;
     if (AppState.instance.currentMushafPage.value != clamped) {
@@ -763,7 +860,8 @@ class _MushafViewState extends State<MushafView>
     );
 
     if (_pageController.hasClients) {
-      final targetIndex = clamped - 1;
+      final targetIndex =
+          _twoPageMode ? _spreadIndexForPage(clamped) : (clamped - 1);
       final currentIndex =
           _pageController.page?.round() ?? _pageController.initialPage;
       if (currentIndex != targetIndex) {
@@ -796,7 +894,7 @@ class _MushafViewState extends State<MushafView>
 
   void _onPageChangedFromScroll(int index) {
     if (_isProgrammaticScroll) return;
-    final targetPage = index + 1;
+    final targetPage = _twoPageMode ? (index * 2 + 1) : (index + 1);
     if (targetPage == _currentPage) return;
     _currentPage = targetPage;
     if (AppState.instance.currentMushafPage.value != targetPage) {
@@ -820,15 +918,33 @@ class _MushafViewState extends State<MushafView>
     QvpPage? oldPage,
     bool notify = true,
   }) async {
-    final bool alreadyLoaded =
-        MushafProvider.instance.getCachedPage(pageNumber) != null;
-    var page = MushafProvider.instance.getCachedPage(pageNumber);
-    if (page == null || page.isDisposed) {
-      page = await MushafProvider.instance.getPage(pageNumber);
-      if (!mounted || pageNumber != _currentPage) return;
+    final int primaryNum = _twoPageMode ? _spreadRightPage(pageNumber) : pageNumber;
+    final int? secondaryNum = _twoPageMode ? _spreadLeftPage(pageNumber) : null;
+
+    final bool primaryCached =
+        MushafProvider.instance.getCachedPage(primaryNum) != null;
+    var primary = MushafProvider.instance.getCachedPage(primaryNum);
+    if (primary == null || primary.isDisposed) {
+      primary = await MushafProvider.instance.getPage(primaryNum);
+      if (!mounted || !_isPageVisible(primaryNum)) return;
     }
-    _clearPageVisuals(oldPage ?? _currentPageObject);
-    _currentPageObject = page;
+
+    QvpPage? secondary;
+    bool secondaryCached = true;
+    if (secondaryNum != null && secondaryNum != primaryNum) {
+      secondaryCached =
+          MushafProvider.instance.getCachedPage(secondaryNum) != null;
+      secondary = MushafProvider.instance.getCachedPage(secondaryNum);
+      if (secondary == null || secondary.isDisposed) {
+        secondary = await MushafProvider.instance.getPage(secondaryNum);
+        if (!mounted || !_isPageVisible(secondaryNum)) return;
+      }
+    }
+
+    _clearPageVisuals(oldPage ?? _currentPageObject, isSecondary: false);
+    _clearPageVisuals(_secondaryPageObject, isSecondary: true);
+    _currentPageObject = primary;
+    _secondaryPageObject = secondary;
     _lastUnderlayState = null;
     _lastAudioOverlayState = null;
     _checkSpinnerAnimation();
@@ -836,20 +952,31 @@ class _MushafViewState extends State<MushafView>
     _notifyUnderlayIfRelevant();
     _syncAudioOverlayState();
 
-    if (notify && mounted && !alreadyLoaded) {
+    if (notify && mounted && (!primaryCached || !secondaryCached)) {
       setState(() {});
     }
   }
 
-  void _clearPageVisuals(QvpPage? page) {
-    if (page == null || page.isDisposed) return;
-    if (_hasMasks) {
-      page.unmask();
-      _hasMasks = false;
+  void _clearPageVisuals(QvpPage? page, {required bool isSecondary}) {
+    if (isSecondary) {
+      if (page != null && !page.isDisposed && _hasSecondaryMasks) {
+        page.unmask();
+      }
+      _hasSecondaryMasks = false;
+      _lastSecondaryHiddenWords = const [];
+      if (_secondaryYellowWordsNotifier.value.isNotEmpty) {
+        _secondaryYellowWordsNotifier.value = const [];
+      }
+      return;
     }
+    if (page != null && !page.isDisposed && _hasMasks) {
+      page.unmask();
+    }
+    _hasMasks = false;
     _lastHiddenWords = const [];
     _spinnerMark.value = null;
     _spinnerMarkKey = null;
+    _spinnerPageNum = 0;
     if (_yellowWordsNotifier.value.isNotEmpty) {
       _yellowWordsNotifier.value = const [];
     }
@@ -879,7 +1006,13 @@ class _MushafViewState extends State<MushafView>
   }
 
   void _syncVisuals() {
-    final page = _currentPageObject;
+    _syncVisualsForPage(_currentPageObject, isSecondary: false);
+    if (_twoPageMode) {
+      _syncVisualsForPage(_secondaryPageObject, isSecondary: true);
+    }
+  }
+
+  void _syncVisualsForPage(QvpPage? page, {required bool isSecondary}) {
     if (page == null || page.isDisposed || !mounted) return;
 
     final app = AppState.instance;
@@ -891,10 +1024,16 @@ class _MushafViewState extends State<MushafView>
     final bool needsTajweedTooltip =
         !app.hasClickedTajweedWord && app.currentMode == AppMode.tajweed;
 
+    final bool currentlyMasked = isSecondary ? _hasSecondaryMasks : _hasMasks;
+    final yellowNotifier =
+        isSecondary ? _secondaryYellowWordsNotifier : _yellowWordsNotifier;
+    final lastHidden =
+        isSecondary ? _lastSecondaryHiddenWords : _lastHiddenWords;
+
     if (!isBlurEffective &&
         !needsTajweedTooltip &&
-        !_hasMasks &&
-        _yellowWordsNotifier.value.isEmpty) {
+        !currentlyMasked &&
+        yellowNotifier.value.isEmpty) {
       return;
     }
 
@@ -920,20 +1059,30 @@ class _MushafViewState extends State<MushafView>
 
     // Hifz Concealing masks (Native vector invisible ink)
     if (hiddenWords.isNotEmpty) {
-      if (!listEquals(_lastHiddenWords, hiddenWords) || !_hasMasks) {
+      if (!listEquals(lastHidden, hiddenWords) || !currentlyMasked) {
         page.mask(T.words(hiddenWords), 'hide');
-        _hasMasks = true;
-        _lastHiddenWords = List<int>.from(hiddenWords);
+        if (isSecondary) {
+          _hasSecondaryMasks = true;
+          _lastSecondaryHiddenWords = List<int>.from(hiddenWords);
+        } else {
+          _hasMasks = true;
+          _lastHiddenWords = List<int>.from(hiddenWords);
+        }
       }
-    } else if (_hasMasks || _lastHiddenWords.isNotEmpty) {
+    } else if (currentlyMasked || lastHidden.isNotEmpty) {
       page.unmask();
-      _hasMasks = false;
-      _lastHiddenWords = const [];
+      if (isSecondary) {
+        _hasSecondaryMasks = false;
+        _lastSecondaryHiddenWords = const [];
+      } else {
+        _hasMasks = false;
+        _lastHiddenWords = const [];
+      }
     }
 
     // Notify Tajweed tooltips
-    if (!listEquals(_yellowWordsNotifier.value, yellowWords)) {
-      _yellowWordsNotifier.value = yellowWords;
+    if (!listEquals(yellowNotifier.value, yellowWords)) {
+      yellowNotifier.value = yellowWords;
     }
   }
 
@@ -1072,8 +1221,13 @@ class _MushafViewState extends State<MushafView>
     );
   }
 
-  void _paintOverlay(
-      ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) {
+  void _paintOverlayForSlot(
+    ui.Canvas canvas,
+    Size size,
+    QvpPage page,
+    QvpLayout? layout, {
+    required bool isSecondary,
+  }) {
     if (page.isDisposed) return;
     final app = AppState.instance;
     final c = app.colors;
@@ -1099,9 +1253,12 @@ class _MushafViewState extends State<MushafView>
       paintActive: true,
     );
 
+    final yellowWords = isSecondary
+        ? _secondaryYellowWordsNotifier.value
+        : _yellowWordsNotifier.value;
     if (!app.hasClickedTajweedWord &&
         app.currentMode == AppMode.tajweed &&
-        _yellowWordsNotifier.value.isNotEmpty) {
+        yellowWords.isNotEmpty) {
       MushafOverlays.paintTajweedTooltip(
         canvas,
         size,
@@ -1109,9 +1266,33 @@ class _MushafViewState extends State<MushafView>
         layout,
         app: app,
         goldColor: c.gold,
-        yellowWords: _yellowWordsNotifier.value,
+        yellowWords: yellowWords,
       );
     }
+  }
+
+  void _paintOverlay(
+          ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) =>
+      _paintOverlayForSlot(canvas, size, page, layout, isSecondary: false);
+
+  void _paintSecondaryOverlay(
+          ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) =>
+      _paintOverlayForSlot(canvas, size, page, layout, isSecondary: true);
+
+  void _switchPagerLayoutMode(bool nextTwoPage) {
+    if (_twoPageMode == nextTwoPage) return;
+    _twoPageMode = nextTwoPage;
+    final oldController = _pageController;
+    final targetIdx = nextTwoPage
+        ? _spreadIndexForPage(_currentPage)
+        : (_currentPage - 1);
+    _pageController = PageController(initialPage: targetIdx);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      oldController.dispose();
+      if (mounted) {
+        _loadCurrentPage(_currentPage, notify: true);
+      }
+    });
   }
 
   @override
@@ -1126,19 +1307,20 @@ class _MushafViewState extends State<MushafView>
       );
     }
 
+    final layout = app.layoutMetrics(context);
+    final bool hasSideRailMenu = layout.useDesktopOrTvMenu;
     final padding = MediaQuery.paddingOf(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final safeTop = math.max(padding.top, viewPadding.top);
     final safeBottom = math.max(padding.bottom, viewPadding.bottom);
     final safeLeft = math.max(padding.left, viewPadding.left);
+    final safeRight = math.max(padding.right, viewPadding.right);
 
     final double topPadding = safeTop > 0 ? safeTop + 4.0 : 8.0;
-
-    // Keep page number clearly positioned ABOVE the bottom dock controls,
-    // as an authentic, integral element of the Mushaf page.
-    final double pageLabelBottom = safeBottom + 70.0;
-
-    final double bottomPadding = safeBottom + 90.0;
+    final double pageLabelBottom =
+        hasSideRailMenu ? (safeBottom + 10.0) : (safeBottom + 70.0);
+    final double bottomPadding =
+        hasSideRailMenu ? (safeBottom + 34.0) : (safeBottom + 90.0);
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1148,15 +1330,32 @@ class _MushafViewState extends State<MushafView>
         onKeyEvent: _controlRLByKeyboard,
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final bool twoPageMode =
+                layout.shouldShowTwoPageMushaf(app.mushafPageLayoutMode);
+            if (_twoPageMode != twoPageMode) {
+              _switchPagerLayoutMode(twoPageMode);
+            }
+
             final double usableHeight = math.max(
                 0.0, constraints.maxHeight - topPadding - bottomPadding);
+            final double usableWidth = math.max(
+              0.0,
+              constraints.maxWidth - (layout.isTv ? 28.0 : 0.0),
+            );
+
             final bool isWideScreen = constraints.maxWidth > 650;
-            final double pageContainerWidth = isWideScreen
-                ? math.min(constraints.maxWidth, usableHeight * 0.72)
-                : constraints.maxWidth;
+            final double singlePageWidth = twoPageMode
+                ? math.min(usableHeight * 0.71, usableWidth * 0.46)
+                : (isWideScreen
+                    ? math.min(constraints.maxWidth, usableHeight * 0.72)
+                    : constraints.maxWidth);
+            const double spineWidth = 10.0;
+            final double pageContainerWidth = twoPageMode
+                ? (singlePageWidth * 2.0 + spineWidth)
+                : singlePageWidth;
 
             final viewportSize = Size(
-              pageContainerWidth,
+              singlePageWidth,
               usableHeight,
             );
             if (MushafProvider.instance.lastViewportSize != viewportSize) {
@@ -1167,10 +1366,15 @@ class _MushafViewState extends State<MushafView>
               });
             }
 
-            final double pageLabelLeft =
-                isWideScreen && constraints.maxWidth > pageContainerWidth
-                    ? ((constraints.maxWidth - pageContainerWidth) / 2 + 16.0)
-                    : (safeLeft + 16.0);
+            final double horizontalMargin =
+                math.max(0.0, (constraints.maxWidth - pageContainerWidth) / 2.0);
+            final double pageLabelLeft = twoPageMode
+                ? (horizontalMargin + 16.0)
+                : (isWideScreen && constraints.maxWidth > pageContainerWidth
+                    ? (horizontalMargin + 16.0)
+                    : (safeLeft + 16.0));
+            final double pageLabelRight =
+                twoPageMode ? (horizontalMargin + 16.0) : (safeRight + 16.0);
 
             return Listener(
               onPointerSignal: _onPointerSignal,
@@ -1202,41 +1406,124 @@ class _MushafViewState extends State<MushafView>
                             return false;
                           },
                           child: PageView.builder(
+                            key: ValueKey<bool>(twoPageMode),
                             controller: _pageController,
-                            itemCount: QuranMetadata.maxPage,
+                            itemCount: twoPageMode
+                                ? _spreadCount
+                                : QuranMetadata.maxPage,
                             padEnds: false,
                             physics: const ClampingScrollPhysics(),
                             onPageChanged: _onPageChangedFromScroll,
-                            itemBuilder: (context, index) =>
-                                _buildPageItem(context, index + 1),
+                            itemBuilder: (context, index) => twoPageMode
+                                ? _buildSpreadItem(context, index)
+                                : _buildPageItem(context, index + 1),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  if (widget.showBottomPageNumber)
+
+                  // Quick Spread Turn Arrows in 2-Page PC / TV Mode
+                  if (twoPageMode && horizontalMargin >= 36.0) ...[
                     Positioned(
-                      left: pageLabelLeft,
-                      bottom: pageLabelBottom,
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: AppState.instance.currentMushafPage,
-                        builder: (context, currentPage, _) {
-                          final int page =
-                              currentPage > 0 ? currentPage : _currentPage;
-                          return Text(
-                            QuranTypography.toArabicDigits(page),
-                            textDirection: TextDirection.rtl,
-                            textScaler: TextScaler.noScaling,
-                            style: TextStyle(
-                              fontFamily: 'cairo',
-                              fontSize: 12.0,
-                              fontWeight: FontWeight.w700,
-                              color: c.textSecondary,
-                              height: 1.0,
+                      right: math.max(8.0, horizontalMargin - 44.0),
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: _SpreadTurnArrowButton(
+                          icon: Icons.chevron_right_rounded,
+                          tooltip: app.isIndonesian
+                              ? 'Halaman Sebelumnya (→)'
+                              : 'Previous Spread (→)',
+                          c: c,
+                          isDark: app.isDarkMode,
+                          isTv: layout.isTv,
+                          onTap: _prevPage,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: math.max(8.0, horizontalMargin - 44.0),
+                      top: 0,
+                      bottom: 0,
+                      child: Center(
+                        child: _SpreadTurnArrowButton(
+                          icon: Icons.chevron_left_rounded,
+                          tooltip: app.isIndonesian
+                              ? 'Halaman Berikutnya (←)'
+                              : 'Next Spread (←)',
+                          c: c,
+                          isDark: app.isDarkMode,
+                          isTv: layout.isTv,
+                          onTap: _nextPage,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  if (widget.showBottomPageNumber)
+                    ValueListenableBuilder<int>(
+                      valueListenable: AppState.instance.currentMushafPage,
+                      builder: (context, currentPage, _) {
+                        final int page =
+                            currentPage > 0 ? currentPage : _currentPage;
+                        if (!twoPageMode) {
+                          return Positioned(
+                            left: pageLabelLeft,
+                            bottom: pageLabelBottom,
+                            child: Text(
+                              QuranTypography.toArabicDigits(page),
+                              textDirection: TextDirection.rtl,
+                              textScaler: TextScaler.noScaling,
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w700,
+                                color: c.textSecondary,
+                                height: 1.0,
+                              ),
                             ),
                           );
-                        },
-                      ),
+                        }
+                        final int rightNum = _spreadRightPage(page);
+                        final int leftNum = _spreadLeftPage(page);
+                        return Stack(
+                          children: [
+                            Positioned(
+                              right: pageLabelRight,
+                              bottom: pageLabelBottom,
+                              child: Text(
+                                QuranTypography.toArabicDigits(rightNum),
+                                textDirection: TextDirection.rtl,
+                                textScaler: TextScaler.noScaling,
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 13.0,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textSecondary,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: pageLabelLeft,
+                              bottom: pageLabelBottom,
+                              child: Text(
+                                QuranTypography.toArabicDigits(leftNum),
+                                textDirection: TextDirection.rtl,
+                                textScaler: TextScaler.noScaling,
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 13.0,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textSecondary,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                 ],
               ),
@@ -1247,19 +1534,94 @@ class _MushafViewState extends State<MushafView>
     );
   }
 
+  /// Builds a 2-page RTL book spread (Odd page on Right, Even page on Left) with center book spine.
+  Widget _buildSpreadItem(BuildContext context, int spreadIndex) {
+    final int rightPage = (spreadIndex * 2) + 1;
+    final int leftPage = (rightPage + 1).clamp(1, QuranMetadata.maxPage);
+    final int activeRight = _spreadRightPage(_currentPage);
+    final bool isActiveSpread = rightPage == activeRight;
+    final isDark = AppState.instance.isDarkMode;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppState.instance.colors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.08),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.10),
+            blurRadius: 24,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          // First child in RTL Directionality renders on the RIGHT (odd page: 1, 3, 5...)
+          Expanded(
+            child: _buildPageItem(
+              context,
+              rightPage,
+              isActiveOverride: isActiveSpread,
+              isSecondarySlot: false,
+            ),
+          ),
+          // Center Book Binding / Spine Seam
+          Container(
+            width: 10.0,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                  Colors.black.withValues(alpha: isDark ? 0.55 : 0.16),
+                  Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+                ],
+              ),
+            ),
+          ),
+          // Second child in RTL Directionality renders on the LEFT (even page: 2, 4, 6...)
+          Expanded(
+            child: _buildPageItem(
+              context,
+              leftPage,
+              isActiveOverride: isActiveSpread,
+              isSecondarySlot: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Builds a single page item inside the horizontal train strip.
-  Widget _buildPageItem(BuildContext context, int pageNum) {
+  Widget _buildPageItem(
+    BuildContext context,
+    int pageNum, {
+    bool? isActiveOverride,
+    bool isSecondarySlot = false,
+  }) {
+    final bool isCurrentPage = isActiveOverride ?? (pageNum == _currentPage);
+    final bool hasSpinner = pageNum == _spinnerPageNum;
     return _MushafPageItem(
-      key: ValueKey<int>(pageNum),
+      key: ValueKey<String>('p_${pageNum}_${isSecondarySlot ? "L" : "R"}'),
       pageNum: pageNum,
-      isCurrent: pageNum == _currentPage,
-      viewCtrl: _qvpViewCtrl,
+      isCurrent: isCurrentPage,
+      showSpinner: hasSpinner,
+      viewCtrl: isSecondarySlot ? _secondaryViewCtrl : _qvpViewCtrl,
       onWordTap: (ctx, page, wordIdx) => _onWordTap(ctx, page, wordIdx),
       onDecorationTap: (dec) => _onDecorationTap(dec),
       staticUnderlay: _paintStaticUnderlay,
       underlay: _paintUnderlay,
       staticOverlay: _paintStaticOverlay,
-      overlay: _paintOverlay,
+      overlay: isSecondarySlot ? _paintSecondaryOverlay : _paintOverlay,
       staticRepaintListenable: _staticRepaintTrigger,
       underlayRepaintListenable: _underlayRepaintListenable,
       overlayRepaintListenable: _overlayRepaintListenable,
@@ -1277,6 +1639,7 @@ class _MushafViewState extends State<MushafView>
 class _MushafPageItem extends StatefulWidget {
   final int pageNum;
   final bool isCurrent;
+  final bool showSpinner;
   final QvpViewController viewCtrl;
   final void Function(BuildContext context, QvpPage page, int wordIndex) onWordTap;
   final void Function(QvpDecorationInfo dec) onDecorationTap;
@@ -1294,6 +1657,7 @@ class _MushafPageItem extends StatefulWidget {
     super.key,
     required this.pageNum,
     required this.isCurrent,
+    this.showSpinner = false,
     required this.viewCtrl,
     required this.onWordTap,
     required this.onDecorationTap,
@@ -1397,7 +1761,7 @@ class _MushafPageItemState extends State<_MushafPageItem> {
           underlayRepaintListenable: widget.underlayRepaintListenable,
           overlayRepaintListenable: widget.overlayRepaintListenable,
         ),
-        if (widget.isCurrent)
+        if (widget.isCurrent && widget.showSpinner)
           ValueListenableBuilder<({Offset center, double radius})?>(
             valueListenable: widget.spinnerMark,
             builder: (context, spinnerMark, _) => spinnerMark == null
@@ -1478,6 +1842,63 @@ class _BufferingSpinnerPainter extends CustomPainter {
   // (new center/radius/color) rebuild the widget instead.
   @override
   bool shouldRepaint(_BufferingSpinnerPainter old) => false;
+}
+
+/// Subtle circular page-turn chevron on wide PC/TV spreads.
+class _SpreadTurnArrowButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final ThemeColors c;
+  final bool isDark;
+  final bool isTv;
+  final VoidCallback onTap;
+
+  const _SpreadTurnArrowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.c,
+    required this.isDark,
+    required this.isTv,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final double size = isTv ? 48.0 : 38.0;
+    return Tooltip(
+      message: tooltip,
+      child: AppFocusableAction(
+        borderRadius: 999,
+        onTap: onTap,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: (isDark ? const Color(0xFF0F172A) : Colors.white)
+                .withValues(alpha: 0.78),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.black.withValues(alpha: 0.10),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                blurRadius: 10,
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: isTv ? 30.0 : 24.0,
+            color: c.text,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Subtle vertical gradient shadow along page edges mimicking physical paper depth (book gutter seam).

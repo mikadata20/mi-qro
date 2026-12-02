@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import '../../../core/app_state.dart';
 import '../../../core/platform_utils.dart';
@@ -887,6 +888,7 @@ String deviceLayoutPreferenceLabel(
   String factorName(DeviceFormFactor f) => switch (f) {
         DeviceFormFactor.phone => isId ? 'HP' : 'Phone',
         DeviceFormFactor.tablet => 'Tablet',
+        DeviceFormFactor.pc => 'PC',
         DeviceFormFactor.tv => 'Smart TV',
       };
   return switch (pref) {
@@ -894,65 +896,58 @@ String deviceLayoutPreferenceLabel(
       '${isId ? "Otomatis" : "Auto"} (${factorName(autoResolved)})',
     DeviceLayoutPreference.phone => isId ? 'Mode HP' : 'Phone Layout',
     DeviceLayoutPreference.tablet => isId ? 'Mode Tablet' : 'Tablet Layout',
+    DeviceLayoutPreference.pc => isId ? 'Mode PC' : 'PC Layout',
     DeviceLayoutPreference.tv => isId ? 'Mode Smart TV' : 'Smart TV Layout',
   };
 }
 
-/// Shows a shared picker sheet to switch between Auto, Phone, Tablet, and Smart TV layouts.
-Future<void> showDeviceLayoutPickerSheet(
+/// Returns concise localized label for Mushaf page spread mode.
+String mushafPageLayoutLabel(
+  MushafPageLayoutMode mode,
   BuildContext context, {
+  required bool isId,
+}) {
+  final layout = AppState.instance.layoutMetrics(context);
+  final bool autoTwoPage =
+      layout.shouldShowTwoPageMushaf(MushafPageLayoutMode.auto);
+  return switch (mode) {
+    MushafPageLayoutMode.auto => isId
+        ? 'Otomatis (${autoTwoPage ? "2 Hal." : "1 Hal."})'
+        : 'Auto (${autoTwoPage ? "2 Pages" : "1 Page"})',
+    MushafPageLayoutMode.singlePage => isId ? '1 Halaman' : '1 Page',
+    MushafPageLayoutMode.twoPage => isId ? '2 Halaman' : '2 Pages',
+  };
+}
+
+class _SheetPickerOption<T> {
+  final T value;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _SheetPickerOption({
+    required this.value,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+}
+
+Future<void> _showSegmentedOptionPickerSheet<T>({
+  required BuildContext context,
+  required IconData headerIcon,
+  required String title,
+  required ValueListenable<T> listenable,
+  required List<_SheetPickerOption<T>> options,
+  required ValueChanged<T> onSelected,
   bool? forceDark,
 }) {
   final app = AppState.instance;
-  final bool isId = app.isIndonesian;
   final bool dark = forceDark ?? app.isDarkMode;
   final Color bg = dark ? const Color(0xFF14181D) : Colors.white;
   final Color fg = dark ? Colors.white : const Color(0xFF111827);
   final Color muted = dark ? Colors.white60 : Colors.black54;
   const Color emerald = Color(0xFF10B981);
-
-  final autoFactor =
-      PlatformCapabilities.detectFormFactor(MediaQuery.sizeOf(context));
-  final autoLabel = switch (autoFactor) {
-    DeviceFormFactor.phone => isId ? 'HP' : 'Phone',
-    DeviceFormFactor.tablet => 'Tablet',
-    DeviceFormFactor.tv => 'Smart TV',
-  };
-
-  final options = [
-    (
-      pref: DeviceLayoutPreference.auto,
-      icon: Icons.auto_awesome_rounded,
-      title: isId ? 'Otomatis (Sesuai Perangkat)' : 'Auto (Match Device)',
-      subtitle: isId
-          ? 'Terdeteksi saat ini: $autoLabel'
-          : 'Currently detected: $autoLabel',
-    ),
-    (
-      pref: DeviceLayoutPreference.phone,
-      icon: Icons.smartphone_rounded,
-      title: isId ? 'Tampilan HP' : 'Phone Layout',
-      subtitle: isId
-          ? 'Tata letak ringkas untuk genggaman tangan'
-          : 'Compact layout for handheld phones',
-    ),
-    (
-      pref: DeviceLayoutPreference.tablet,
-      icon: Icons.tablet_android_rounded,
-      title: isId ? 'Tampilan Tablet / Laptop' : 'Tablet / Laptop Layout',
-      subtitle: isId
-          ? 'Kanvas lebar nyaman dengan huruf lebih besar'
-          : 'Balanced wide canvas with larger typography',
-    ),
-    (
-      pref: DeviceLayoutPreference.tv,
-      icon: Icons.tv_rounded,
-      title: isId ? 'Tampilan Smart TV / PC' : 'Smart TV / PC Layout',
-      subtitle: isId
-          ? 'Huruf ekstra besar (10-foot UI) & fokus D-Pad remote'
-          : 'Extra-large 10-foot reading UI & D-Pad remote focus',
-    ),
-  ];
 
   return showModalBottomSheet<void>(
     context: context,
@@ -978,23 +973,20 @@ Future<void> showDeviceLayoutPickerSheet(
               top: false,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: ValueListenableBuilder<DeviceLayoutPreference>(
-                  valueListenable: app.deviceLayoutNotifier,
-                  builder: (_, currentPref, __) {
+                child: ValueListenableBuilder<T>(
+                  valueListenable: listenable,
+                  builder: (_, currentValue, __) {
                     return Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.devices_rounded,
-                                color: emerald, size: 20),
+                            Icon(headerIcon, color: emerald, size: 20),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                isId
-                                    ? 'Tampilan Layar Perangkat'
-                                    : 'Device Screen Layout',
+                                title,
                                 style: TextStyle(
                                   color: fg,
                                   fontSize: 16,
@@ -1015,7 +1007,7 @@ Future<void> showDeviceLayoutPickerSheet(
                             child: AppFocusableAction(
                               borderRadius: 14,
                               onTap: () {
-                                app.setDeviceLayoutPreference(opt.pref);
+                                onSelected(opt.value);
                                 Navigator.pop(ctx);
                               },
                               child: Container(
@@ -1024,14 +1016,15 @@ Future<void> showDeviceLayoutPickerSheet(
                                   vertical: 10,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: currentPref == opt.pref
+                                  color: currentValue == opt.value
                                       ? emerald.withValues(alpha: 0.14)
                                       : (dark
                                           ? Colors.white.withValues(alpha: 0.04)
-                                          : Colors.black.withValues(alpha: 0.03)),
+                                          : Colors.black
+                                              .withValues(alpha: 0.03)),
                                   borderRadius: BorderRadius.circular(14),
                                   border: Border.all(
-                                    color: currentPref == opt.pref
+                                    color: currentValue == opt.value
                                         ? emerald.withValues(alpha: 0.65)
                                         : (dark
                                             ? Colors.white10
@@ -1043,7 +1036,7 @@ Future<void> showDeviceLayoutPickerSheet(
                                     Icon(
                                       opt.icon,
                                       size: 22,
-                                      color: currentPref == opt.pref
+                                      color: currentValue == opt.value
                                           ? emerald
                                           : muted,
                                     ),
@@ -1071,7 +1064,7 @@ Future<void> showDeviceLayoutPickerSheet(
                                         ],
                                       ),
                                     ),
-                                    if (currentPref == opt.pref)
+                                    if (currentValue == opt.value)
                                       const Icon(
                                         Icons.check_circle_rounded,
                                         color: emerald,
@@ -1092,6 +1085,125 @@ Future<void> showDeviceLayoutPickerSheet(
         ),
       );
     },
+  );
+}
+
+/// Shows a shared picker sheet to switch between Auto, Phone, Tablet, PC, and Smart TV layouts.
+Future<void> showDeviceLayoutPickerSheet(
+  BuildContext context, {
+  bool? forceDark,
+}) {
+  final app = AppState.instance;
+  final bool isId = app.isIndonesian;
+
+  final autoFactor =
+      PlatformCapabilities.detectFormFactor(MediaQuery.sizeOf(context));
+  final autoLabel = switch (autoFactor) {
+    DeviceFormFactor.phone => isId ? 'HP' : 'Phone',
+    DeviceFormFactor.tablet => 'Tablet',
+    DeviceFormFactor.pc => 'PC',
+    DeviceFormFactor.tv => 'Smart TV',
+  };
+
+  final options = [
+    _SheetPickerOption<DeviceLayoutPreference>(
+      value: DeviceLayoutPreference.auto,
+      icon: Icons.auto_awesome_rounded,
+      title: isId ? 'Otomatis (Sesuai Perangkat)' : 'Auto (Match Device)',
+      subtitle: isId
+          ? 'Terdeteksi saat ini: $autoLabel'
+          : 'Currently detected: $autoLabel',
+    ),
+    _SheetPickerOption<DeviceLayoutPreference>(
+      value: DeviceLayoutPreference.phone,
+      icon: Icons.smartphone_rounded,
+      title: isId ? 'Tampilan HP' : 'Phone Layout',
+      subtitle: isId
+          ? 'Tata letak ringkas untuk genggaman tangan'
+          : 'Compact layout for handheld phones',
+    ),
+    _SheetPickerOption<DeviceLayoutPreference>(
+      value: DeviceLayoutPreference.tablet,
+      icon: Icons.tablet_android_rounded,
+      title: isId ? 'Tampilan Tablet' : 'Tablet Layout',
+      subtitle: isId
+          ? 'Kanvas lebar nyaman dengan huruf lebih besar'
+          : 'Balanced wide canvas with larger typography',
+    ),
+    _SheetPickerOption<DeviceLayoutPreference>(
+      value: DeviceLayoutPreference.pc,
+      icon: Icons.computer_rounded,
+      title: isId ? 'Tampilan PC / Laptop' : 'PC / Laptop Layout',
+      subtitle: isId
+          ? 'Sidebar/toolbar desktop & Mushaf 2 halaman (landscape)'
+          : 'Desktop sidebar/toolbar & 2-page Mushaf (landscape)',
+    ),
+    _SheetPickerOption<DeviceLayoutPreference>(
+      value: DeviceLayoutPreference.tv,
+      icon: Icons.tv_rounded,
+      title: isId ? 'Tampilan Smart TV' : 'Smart TV Layout',
+      subtitle: isId
+          ? 'Huruf ekstra besar, fokus D-Pad remote & Mushaf 2 halaman'
+          : 'Extra-large 10-foot UI, D-Pad focus & 2-page Mushaf',
+    ),
+  ];
+
+  return _showSegmentedOptionPickerSheet<DeviceLayoutPreference>(
+    context: context,
+    headerIcon: Icons.devices_rounded,
+    title: isId ? 'Tampilan Layar Perangkat' : 'Device Screen Layout',
+    listenable: app.deviceLayoutNotifier,
+    options: options,
+    onSelected: app.setDeviceLayoutPreference,
+    forceDark: forceDark,
+  );
+}
+
+/// Shows picker sheet for Mushaf 1-page vs 2-page RTL book spread mode.
+Future<void> showMushafPageLayoutPickerSheet(
+  BuildContext context, {
+  bool? forceDark,
+}) {
+  final app = AppState.instance;
+  final bool isId = app.isIndonesian;
+
+  final options = [
+    _SheetPickerOption<MushafPageLayoutMode>(
+      value: MushafPageLayoutMode.auto,
+      icon: Icons.auto_awesome_rounded,
+      title: isId
+          ? 'Otomatis (2 Halaman di PC/TV)'
+          : 'Auto (2 Pages on PC/TV)',
+      subtitle: isId
+          ? '2 halaman terbuka di PC & TV landscape; 1 halaman saat portrait/HP'
+          : '2-page book spread on PC & TV landscape; 1-page in portrait/phone',
+    ),
+    _SheetPickerOption<MushafPageLayoutMode>(
+      value: MushafPageLayoutMode.twoPage,
+      icon: Icons.menu_book_rounded,
+      title: isId ? 'Selalu 2 Halaman (Landscape)' : 'Always 2 Pages (Landscape)',
+      subtitle: isId
+          ? 'Dua halaman berdampingan kanan-kiri (kembali 1 hal. jika portrait)'
+          : 'Open book spread side-by-side (reverts to 1 page in portrait)',
+    ),
+    _SheetPickerOption<MushafPageLayoutMode>(
+      value: MushafPageLayoutMode.singlePage,
+      icon: Icons.article_rounded,
+      title: isId ? 'Selalu 1 Halaman' : 'Always 1 Page',
+      subtitle: isId
+          ? 'Tampilkan satu halaman penuh untuk ukuran teks maksimal'
+          : 'Single full-height page for largest Arabic calligraphy',
+    ),
+  ];
+
+  return _showSegmentedOptionPickerSheet<MushafPageLayoutMode>(
+    context: context,
+    headerIcon: Icons.chrome_reader_mode_rounded,
+    title: isId ? 'Tampilan Halaman Mushaf' : 'Mushaf Page Spread',
+    listenable: app.mushafPageLayoutNotifier,
+    options: options,
+    onSelected: app.setMushafPageLayoutMode,
+    forceDark: forceDark,
   );
 }
 

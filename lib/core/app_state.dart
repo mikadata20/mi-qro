@@ -291,6 +291,21 @@ class AppState extends ChangeNotifier {
   DeviceFormFactor resolvedFormFactor(BuildContext context) =>
       layoutMetrics(context).formFactor;
 
+  /// Mushaf page spread preference (auto = 2-page on PC/TV landscape, 1-page in portrait).
+  MushafPageLayoutMode _mushafPageLayoutMode = MushafPageLayoutMode.auto;
+  MushafPageLayoutMode get mushafPageLayoutMode => _mushafPageLayoutMode;
+  final ValueNotifier<MushafPageLayoutMode> mushafPageLayoutNotifier =
+      ValueNotifier<MushafPageLayoutMode>(MushafPageLayoutMode.auto);
+
+  Future<void> setMushafPageLayoutMode(MushafPageLayoutMode mode) async {
+    if (_mushafPageLayoutMode == mode) return;
+    _mushafPageLayoutMode = mode;
+    mushafPageLayoutNotifier.value = mode;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('mushaf_page_layout_mode', mode.name);
+  }
+
   /// Mode cakupan talqin suara saat pembaca berhenti/lupa.
   /// - `1`: 1 kata (default cepat)
   /// - `2`: 2 kata
@@ -1324,6 +1339,16 @@ class AppState extends ChangeNotifier {
         }
       }
       deviceLayoutNotifier.value = _deviceLayoutPreference;
+      final savedMushafLayout = prefs.getString('mushaf_page_layout_mode');
+      if (savedMushafLayout != null) {
+        try {
+          _mushafPageLayoutMode = MushafPageLayoutMode.values
+              .firstWhere((e) => e.name == savedMushafLayout);
+        } catch (_) {
+          _mushafPageLayoutMode = MushafPageLayoutMode.auto;
+        }
+      }
+      mushafPageLayoutNotifier.value = _mushafPageLayoutMode;
       _autoTalqinEnabled = prefs.getBool('auto_talqin_enabled') ?? false;
       autoTalqinNotifier.value = _autoTalqinEnabled;
       _talqinLengthMode = prefs.getString('talqin_length_mode') ?? '1';
