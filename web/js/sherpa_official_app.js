@@ -5,7 +5,7 @@ var Module = window.Module = window.Module || {};
 
 Module.locateFile = function(path, scriptDirectory = '') {
   if (path.endsWith('.wasm')) {
-    return 'wasm/' + path.replace(/^wasm\//, '');
+    return '/wasm/' + path.replace(/^\/?wasm\//, '');
   }
   return scriptDirectory ? (scriptDirectory + path) : path;
 };
@@ -20,10 +20,14 @@ const SAMPLE_RATE = 16000;
 
 Module.printErr = function(text) {
   console.error('[Sherpa WASM Error]', text);
+  if (!initializationError && text) {
+    initializationError = String(text);
+  }
 };
 
 Module.onAbort = function(what) {
   console.error('[Sherpa WASM Aborted]', what);
+  initializationError = 'WASM aborted: ' + String(what || 'unknown');
 };
 
 Module.onRuntimeInitialized = function() {
@@ -40,8 +44,13 @@ window.loadSherpaWasmRuntime = function() {
   if (isWasmScriptInjected || isWasmLoaded) return;
   isWasmScriptInjected = true;
   const s = document.createElement('script');
-  s.src = 'js/sherpa-onnx-wasm-main-asr.js';
+  s.src = '/js/sherpa-onnx-wasm-main-asr.js';
   s.async = true;
+  s.onerror = function() {
+    isWasmScriptInjected = false;
+    initializationError = 'Failed to load Sherpa WebAssembly runtime script.';
+    console.error('[Sherpa]', initializationError);
+  };
   document.head.appendChild(s);
 };
 
@@ -216,11 +225,34 @@ async function getCachedModel(url) {
   }
 }
 
+function extractModelFilename(url) {
+  const defaultFile = 'zipformer_p_arabic_v3.int8.onnx';
+  if (!url) return defaultFile;
+  try {
+    const u = new URL(url, window.location.origin);
+    const param = u.searchParams.get('model');
+    if (param && param.endsWith('.onnx')) return param.split('/').pop();
+    const lastSeg = u.pathname.split('/').filter(Boolean).pop();
+    if (lastSeg && lastSeg.endsWith('.onnx')) return lastSeg;
+  } catch (_) {}
+  return defaultFile;
+}
+
 async function cacheModel(url, buffer) {
   try {
     const db = await openDB();
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(buffer, url);
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 2500);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.oncomplete = done;
+      tx.onerror = done;
+      tx.onabort = done;
+      tx.objectStore(STORE_NAME).put(buffer, url);
+    });
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
@@ -231,9 +263,17 @@ async function cacheModel(url, buffer) {
 window.isSherpaModelCached = async function(modelFilename) {
   try {
     const filename = modelFilename || 'zipformer_p_arabic_v3.int8.onnx';
-    const targetUrl = '/download-model?model=' + filename;
-    const cached = await getCachedModel(targetUrl);
-    return Boolean(cached && cached.byteLength > 50000000);
+    const keys = [
+      '/download-model?model=' + filename,
+      '/model/' + filename,
+    ];
+    for (const key of keys) {
+      const cached = await getCachedModel(key);
+      if (cached && cached.byteLength > 50000000) {
+        return true;
+      }
+    }
+    return false;
   } catch (_) {
     return false;
   }
@@ -251,6 +291,150 @@ function reportSherpaModelProgress(loaded, total) {
 }
 window.reportSherpaModelProgress = reportSherpaModelProgress;
 
+function buildCandidateUrls(url, filename) {
+  const candidates = [];
+  const encoded = encodeURIComponent(filename);
+  if (url && !url.includes('pythonanywhere') && !url.includes('tathbeet')) {
+    candidates.push(url);
+  }
+  candidates.push('/model/' + encoded);
+  candidates.push('/download-model?model=' + encoded);
+  candidates.push('https://tathbeet.pythonanywhere.com/api/recitation/model/');
+  return [...new Set(candidates)];
+}
+
+function parseContentRangeTotal(headerVal) {
+  if (!headerVal) return 0;
+  const match = /\/\s*(\d+)\s*$/.exec(headerVal);
+  return match ? parseInt(match[1], 10) : 0;
+}
+
+async function probeModelCandidate(candidateUrl) {
+  try {
+    const headRes = await fetch(candidateUrl, { method: 'HEAD', credentials: 'same-origin' });
+    const cType = headRes.headers.get('content-type') || '';
+    const cLen = parseInt(headRes.headers.get('content-length') || '0', 10);
+    if (headRes.ok && !cType.includes('text/html') && (cLen === 0 || cLen > 50000000)) {
+      return {
+        ok: true,
+        totalSize: cLen > 50000000 ? cLen : 72705392,
+        supportsRanges: (headRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes'),
+      };
+    }
+  } catch (_) {}
+
+  // Fallback tiny 1-byte Range GET probe for endpoints rejecting HEAD
+  try {
+    const rangeRes = await fetch(candidateUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      credentials: 'same-origin',
+    });
+    const cType = rangeRes.headers.get('content-type') || '';
+    const rangeTotal = parseContentRangeTotal(rangeRes.headers.get('content-range'));
+    const cLen = parseInt(rangeRes.headers.get('content-length') || '0', 10);
+    await rangeRes.body?.cancel().catch(() => {});
+
+    if (rangeRes.status === 206 && !cType.includes('text/html') && (!rangeTotal || rangeTotal > 50000000)) {
+      return {
+        ok: true,
+        totalSize: rangeTotal > 50000000 ? rangeTotal : 72705392,
+        supportsRanges: true,
+      };
+    }
+    if (rangeRes.ok && !cType.includes('text/html') && cLen > 50000000) {
+      return {
+        ok: true,
+        totalSize: cLen,
+        supportsRanges: (rangeRes.headers.get('accept-ranges') || '').toLowerCase().includes('bytes'),
+      };
+    }
+  } catch (_) {}
+
+  return { ok: false };
+}
+
+function downloadChunks(activeUrl, totalSize) {
+  const numChunks = 4;
+  const chunkSize = Math.ceil(totalSize / numChunks);
+  const chunkLoaded = new Array(numChunks).fill(0);
+
+  const updateProgress = () => {
+    const sum = chunkLoaded.reduce((a, b) => a + b, 0);
+    reportSherpaModelProgress(sum, totalSize);
+  };
+
+  const chunkPromises = Array.from({ length: numChunks }, (_, i) => {
+    const start = i * chunkSize;
+    const end = Math.min(start + chunkSize - 1, totalSize - 1);
+    const expectedSize = end - start + 1;
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', activeUrl, true);
+      xhr.responseType = 'arraybuffer';
+      xhr.setRequestHeader('Range', `bytes=${start}-${end}`);
+
+      xhr.onprogress = (e) => {
+        chunkLoaded[i] = Math.min(e.loaded, expectedSize);
+        updateProgress();
+      };
+
+      xhr.onload = () => {
+        if (xhr.status === 206 && xhr.response) {
+          chunkLoaded[i] = xhr.response.byteLength;
+          updateProgress();
+          resolve({ index: i, buffer: xhr.response });
+        } else if (xhr.status === 200 && xhr.response && xhr.response.byteLength > 50000000) {
+          chunkLoaded[i] = xhr.response.byteLength;
+          updateProgress();
+          resolve({ index: 0, fullBuffer: xhr.response });
+        } else {
+          reject(new Error(`Chunk ${i} HTTP ${xhr.status}`));
+        }
+      };
+      xhr.onerror = () => reject(new Error(`Chunk ${i} network error`));
+      xhr.send();
+    });
+  });
+
+  return Promise.all(chunkPromises).then((results) => {
+    const fullRes = results.find((r) => r && r.fullBuffer);
+    if (fullRes) return fullRes.fullBuffer;
+
+    results.sort((a, b) => a.index - b.index);
+    const assembled = new Uint8Array(totalSize);
+    let offset = 0;
+    for (const r of results) {
+      assembled.set(new Uint8Array(r.buffer), offset);
+      offset += r.buffer.byteLength;
+    }
+    return assembled.buffer;
+  });
+}
+
+function downloadStream(activeUrl, totalSize) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', activeUrl, true);
+    xhr.responseType = 'arraybuffer';
+    xhr.onprogress = (e) => {
+      reportSherpaModelProgress(e.loaded, e.total || totalSize);
+    };
+    xhr.onload = () => {
+      const cType = xhr.getResponseHeader('content-type') || '';
+      if (xhr.status >= 200 && xhr.status < 300 && !cType.includes('text/html') && xhr.response && xhr.response.byteLength > 50000000) {
+        reportSherpaModelProgress(xhr.response.byteLength, xhr.response.byteLength);
+        resolve(xhr.response);
+      } else {
+        reject(new Error(`HTTP ${xhr.status} (${xhr.response ? xhr.response.byteLength : 0} bytes)`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send();
+  });
+}
+
 // --- Multi-Chunk Downloader with Live Progress Tracking ---
 let activeModelDownloadPromise = null;
 
@@ -258,144 +442,73 @@ window.fetchSherpaModel = async function(url) {
   window.loadSherpaWasmRuntime();
   if (activeModelDownloadPromise) return activeModelDownloadPromise;
 
+  initializationError = '';
+  const filename = extractModelFilename(url);
+  const canonicalCacheKey = '/download-model?model=' + filename;
+
   activeModelDownloadPromise = (async () => {
     try {
-      const targetUrl = (url && !url.includes('pythonanywhere') && !url.includes('tathbeet'))
-        ? url
-        : '/download-model?model=zipformer_p_arabic_v3.int8.onnx';
-
-      const cached = await getCachedModel(targetUrl);
-      if (cached && cached.byteLength > 50000000) {
-        reportSherpaModelProgress(cached.byteLength, cached.byteLength);
-        return new Uint8Array(cached);
+      for (const key of [canonicalCacheKey, '/model/' + filename]) {
+        const cached = await getCachedModel(key);
+        if (cached && cached.byteLength > 50000000) {
+          reportSherpaModelProgress(cached.byteLength, cached.byteLength);
+          return new Uint8Array(cached);
+        }
       }
 
       // Initial progress report (0%)
       reportSherpaModelProgress(0, 72705392);
 
-      // Probe size and range support
-      let totalSize = 72705392;
-      let supportsRanges = false;
-      let activeUrl = targetUrl;
-
-      try {
-        let headRes = await fetch(activeUrl, { method: 'HEAD' });
-        const cType = headRes.headers.get('content-type') || '';
-        const cLen = parseInt(headRes.headers.get('content-length') || '0', 10);
-
-        // Fallback for local Flutter dev server (where /download-model serves index.html)
-        if (!headRes.ok || cType.includes('text/html') || (headRes.status === 200 && cLen < 1000000)) {
-          console.warn('[Sherpa] /download-model is not serving ONNX binary. Falling back to direct CDN mirror...');
-          activeUrl = 'https://tathbeet.pythonanywhere.com/api/recitation/model/';
-          headRes = await fetch(activeUrl, { method: 'HEAD' }).catch(() => null);
-        }
-
-        if (headRes && headRes.ok) {
-          const len = headRes.headers.get('content-length');
-          if (len) totalSize = parseInt(len, 10);
-          supportsRanges = headRes.headers.get('accept-ranges') === 'bytes';
-        }
-      } catch (e) {
-        console.warn('[Sherpa] Probe HEAD failed, falling back:', e);
-      }
-
+      const candidates = buildCandidateUrls(url, filename);
       let arrayBuffer = null;
-      if (supportsRanges && totalSize > 10000000) {
-        try {
-          // 4-way parallel chunk download
-          const numChunks = 4;
-          const chunkSize = Math.ceil(totalSize / numChunks);
-          const chunkLoaded = new Array(numChunks).fill(0);
+      let lastErr = '';
 
-          const updateProgress = () => {
-            const sum = chunkLoaded.reduce((a, b) => a + b, 0);
-            reportSherpaModelProgress(sum, totalSize);
-          };
-
-          const chunkPromises = Array.from({ length: numChunks }, (_, i) => {
-            const start = i * chunkSize;
-            const end = Math.min(start + chunkSize - 1, totalSize - 1);
-            const expectedSize = end - start + 1;
-
-            return new Promise((resolve, reject) => {
-              const xhr = new XMLHttpRequest();
-              xhr.open('GET', activeUrl, true);
-              xhr.responseType = 'arraybuffer';
-              xhr.setRequestHeader('Range', `bytes=${start}-${end}`);
-
-              xhr.onprogress = (e) => {
-                chunkLoaded[i] = Math.min(e.loaded, expectedSize);
-                updateProgress();
-              };
-
-              xhr.onload = () => {
-                if (xhr.status === 206) {
-                  chunkLoaded[i] = xhr.response.byteLength;
-                  updateProgress();
-                  resolve({ index: i, buffer: xhr.response });
-                } else if (xhr.status === 200 && xhr.response.byteLength > 50000000) {
-                  // Upstream server returned entire file in this request
-                  chunkLoaded[i] = xhr.response.byteLength;
-                  updateProgress();
-                  resolve({ index: 0, fullBuffer: xhr.response });
-                } else {
-                  reject(new Error(`Chunk ${i} HTTP ${xhr.status}`));
-                }
-              };
-              xhr.onerror = () => reject(new Error(`Chunk ${i} failed`));
-              xhr.send();
-            });
-          });
-
-          const results = await Promise.all(chunkPromises);
-          const fullRes = results.find((r) => r && r.fullBuffer);
-          if (fullRes) {
-            arrayBuffer = fullRes.fullBuffer;
-          } else {
-            results.sort((a, b) => a.index - b.index);
-            const assembled = new Uint8Array(totalSize);
-            let offset = 0;
-            for (const r of results) {
-              assembled.set(new Uint8Array(r.buffer), offset);
-              offset += r.buffer.byteLength;
-            }
-            arrayBuffer = assembled.buffer;
-          }
-        } catch (chunkErr) {
-          console.warn('[Sherpa] Multi-chunk download failed, gracefully falling back to single stream:', chunkErr);
-          arrayBuffer = null;
+      for (const candidateUrl of candidates) {
+        const probe = await probeModelCandidate(candidateUrl);
+        if (!probe.ok) {
+          lastErr = `Mirror ${candidateUrl} unavailable`;
+          continue;
         }
+
+        const totalSize = probe.totalSize || 72705392;
+        if (probe.supportsRanges && totalSize > 10000000) {
+          try {
+            arrayBuffer = await downloadChunks(candidateUrl, totalSize);
+          } catch (chunkErr) {
+            console.warn(`[Sherpa] Chunked download failed on ${candidateUrl}, retrying single stream:`, chunkErr);
+            arrayBuffer = null;
+          }
+        }
+
+        if (!arrayBuffer) {
+          try {
+            arrayBuffer = await downloadStream(candidateUrl, totalSize);
+          } catch (streamErr) {
+            lastErr = streamErr?.message || String(streamErr);
+            console.warn(`[Sherpa] Stream download failed on ${candidateUrl}:`, lastErr);
+            arrayBuffer = null;
+          }
+        }
+
+        if (arrayBuffer && arrayBuffer.byteLength > 50000000) {
+          break;
+        }
+        arrayBuffer = null;
       }
 
-      if (!arrayBuffer) {
-        // Single-stream fallback with live progress
-        arrayBuffer = await new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.open('GET', activeUrl, true);
-          xhr.responseType = 'arraybuffer';
-          xhr.onprogress = (e) => {
-            reportSherpaModelProgress(e.loaded, e.total || totalSize);
-          };
-          xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300 && xhr.response.byteLength > 1000000) {
-              reportSherpaModelProgress(xhr.response.byteLength, xhr.response.byteLength);
-              resolve(xhr.response);
-            } else {
-              reject(new Error(`HTTP ${xhr.status}`));
-            }
-          };
-          xhr.onerror = () => reject(new Error('Network error'));
-          xhr.send();
-        });
+      if (!arrayBuffer || arrayBuffer.byteLength <= 50000000) {
+        throw new Error(lastErr || 'No valid ONNX model mirror responded');
       }
 
-      cacheModel(targetUrl, arrayBuffer);
-      reportSherpaModelProgress(totalSize, totalSize);
+      await cacheModel(canonicalCacheKey, arrayBuffer);
+      reportSherpaModelProgress(arrayBuffer.byteLength, arrayBuffer.byteLength);
       return new Uint8Array(arrayBuffer);
     } catch (err) {
+      initializationError = err?.message || String(err);
       console.error('[Sherpa] Model download failed:', err);
-      activeModelDownloadPromise = null;
       return null;
+    } finally {
+      activeModelDownloadPromise = null;
     }
   })();
 

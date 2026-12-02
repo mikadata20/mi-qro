@@ -987,6 +987,25 @@ class _OrchestratorState extends State<_Orchestrator>
 
   /// Ensures the ASR engine is initialized.
   /// On Web, prompts for user bandwidth consent if the ~72MB model is not yet downloaded.
+  void _resetFailedEngine(String detail) {
+    AppState.instance.resetModelDownload();
+    _engine = SherpaEngine();
+    _setupEngineSubscriptions();
+    DebugLogger.logSimple('ASR', '❌ ENGINE INIT ERROR: $detail');
+    if (mounted) {
+      final suffix = detail.isEmpty ? '' : ' ($detail)';
+      AppState.instance.showBanner(AppBannerInfo(
+        id: 'engine_init_failed',
+        messageAr: 'تعذر تحميل أو تشغيل نموذج الذكاء الاصطناعي$suffix',
+        messageEn: 'Failed to download or initialize AI voice model$suffix',
+        messageId:
+            'Gagal mengunduh atau menjalankan model suara AI. Periksa koneksi lalu coba lagi$suffix',
+        icon: Icons.error_outline_rounded,
+        isWarning: true,
+      ));
+    }
+  }
+
   Future<bool> _ensureEngineReady() async {
     _cancelEnginePrewarm();
 
@@ -1011,22 +1030,14 @@ class _OrchestratorState extends State<_Orchestrator>
         if (_engine.isInitialized) {
           AppState.instance.completeModelDownload();
         } else {
-          AppState.instance.resetModelDownload();
+          final String webErr =
+              PlatformCapabilities.isWeb ? getWebSherpaError() : '';
+          _resetFailedEngine(
+            webErr.isNotEmpty ? webErr : 'Engine initialization incomplete',
+          );
         }
       } catch (e) {
-        AppState.instance.resetModelDownload();
-        _engine = SherpaEngine();
-        _setupEngineSubscriptions();
-        DebugLogger.logSimple('ASR', '❌ ENGINE INIT ERROR: $e');
-        if (mounted) {
-          AppState.instance.showBanner(AppBannerInfo(
-            id: 'engine_init_failed',
-            messageAr: 'تعذر تشغيل محرك التعرف الصوتي: $e',
-            messageEn: 'Speech engine error: $e',
-            icon: Icons.error_outline_rounded,
-            isWarning: true,
-          ));
-        }
+        _resetFailedEngine('$e');
       } finally {
         if (mounted) setState(() => _isEngineLoading = false);
       }

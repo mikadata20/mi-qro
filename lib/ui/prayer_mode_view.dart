@@ -1871,22 +1871,63 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                   ]
                                 : null,
                           ),
-                          child: Icon(
-                            widget.isRecording
-                                ? (AppState.instance.isPrayerAsrPaused
-                                    ? Icons.mic_off_rounded
-                                    : Icons.mic_rounded)
-                                : Icons.mic_none_rounded,
-                            size: isTv
-                                ? 32
-                                : (isTablet ? 28 : (isPortrait ? 24 : 27)),
-                            color: widget.isRecording
-                                ? (AppState.instance.isPrayerAsrPaused
-                                    ? Colors.white54
-                                    : (_autoWakeListeningActive
-                                        ? const Color(0xFF34D399)
-                                        : const Color(0xFFFBBF24)))
-                                : primaryText,
+                          child: ValueListenableBuilder<ModelDownloadProgress>(
+                            valueListenable:
+                                AppState.instance.modelDownloadNotifier,
+                            builder: (context, dl, _) {
+                              if (dl.isDownloading && !widget.isRecording) {
+                                final bool hasProgress = dl.loadedBytes > 0;
+                                final double ringSize =
+                                    isTv ? 42 : (isTablet ? 36 : 30);
+                                return FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      SizedBox(
+                                        width: ringSize,
+                                        height: ringSize,
+                                        child: CircularProgressIndicator(
+                                          value: hasProgress
+                                              ? dl.progress.clamp(0.0, 1.0)
+                                              : null,
+                                          strokeWidth: 2.5,
+                                          color: const Color(0xFFFBBF24),
+                                          backgroundColor: primaryText
+                                              .withValues(alpha: 0.2),
+                                        ),
+                                      ),
+                                      if (hasProgress)
+                                        Text(
+                                          '${dl.percent}%',
+                                          style: TextStyle(
+                                            color: primaryText,
+                                            fontSize: isTv ? 11.5 : 9.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              }
+                              return Icon(
+                                widget.isRecording
+                                    ? (AppState.instance.isPrayerAsrPaused
+                                        ? Icons.mic_off_rounded
+                                        : Icons.mic_rounded)
+                                    : Icons.mic_none_rounded,
+                                size: isTv
+                                    ? 32
+                                    : (isTablet ? 28 : (isPortrait ? 24 : 27)),
+                                color: widget.isRecording
+                                    ? (AppState.instance.isPrayerAsrPaused
+                                        ? Colors.white54
+                                        : (_autoWakeListeningActive
+                                            ? const Color(0xFF34D399)
+                                            : const Color(0xFFFBBF24)))
+                                    : primaryText,
+                              );
+                            },
                           ),
                         ),
                       );

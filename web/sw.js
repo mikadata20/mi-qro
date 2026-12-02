@@ -1,7 +1,7 @@
 // Service Worker for ngabar
 // Provides complete offline caching, dynamic caching, and Cross-Origin Isolation (COOP/COEP) for WebAssembly.
 
-const CACHE_NAME = 'ngabar-pwa-v1.3.9';
+const CACHE_NAME = 'ngabar-pwa-v1.3.10';
 const PERMANENT_CACHE_NAME = 'ngabar-permanent-assets';
 
 const STATIC_PRECACHE = [
@@ -126,8 +126,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Model download endpoint is saved directly to IndexedDB
-  if (url.pathname.includes('/download-model')) return;
+  // Model download endpoint and ONNX binaries are saved directly to IndexedDB
+  if (url.pathname.includes('/download-model') || url.pathname.endsWith('.onnx')) return;
 
   // On-demand Mushaf QVP pages from same-origin proxy or CDN are cached directly in IndexedDB
   if (url.pathname.startsWith('/api/qvp') || url.hostname.includes('cdn.quran.ws')) return;
@@ -160,7 +160,8 @@ self.addEventListener('fetch', (event) => {
   const isBootstrapOrVersion = url.pathname.endsWith('/flutter_bootstrap.js') ||
     url.pathname.endsWith('/version.json') ||
     url.pathname.endsWith('/manifest.json') ||
-    url.pathname.endsWith('/pwa_install.js');
+    url.pathname.endsWith('/pwa_install.js') ||
+    url.pathname.includes('/js/sherpa');
 
   if (event.request.mode === 'navigate' || isBootstrapOrVersion) {
     event.respondWith(

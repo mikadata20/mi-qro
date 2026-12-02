@@ -941,7 +941,8 @@ class BottomActionBar extends StatelessWidget {
                   final double? progressVal =
                       hasProgress ? dl.progress.clamp(0.0, 1.0) : null;
                   final String pctText = '${dl.percent}%';
-                  final String mbText = '${dl.loadedMB.toInt()}/71 MB';
+                  final String mbText =
+                      '${dl.loadedMB.toInt()}/${dl.totalMB.round()} MB';
 
                   return FittedBox(
                     fit: BoxFit.scaleDown,

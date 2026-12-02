@@ -106,3 +106,19 @@ void initModelDownloadTracker() {
 
   globalContext.setProperty('dartOnModelDownloadProgress'.toJS, progressCallback);
 }
+
+/// Returns the latest Web Sherpa-ONNX initialization or model download error, if any.
+String getWebSherpaError() {
+  try {
+    if (globalContext.has('getOfficialSherpaError')) {
+      final jsFn = globalContext['getOfficialSherpaError'] as JSFunction?;
+      if (jsFn != null) {
+        final jsVal = jsFn.callAsFunction();
+        if (jsVal != null && jsVal.isA<JSString>()) {
+          return (jsVal as JSString).toDart.trim();
+        }
+      }
+    }
+  } catch (_) {}
+  return '';
+}
