@@ -1,9 +1,110 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Detected or selected device form factor driving responsive layouts & input ergonomics.
+enum DeviceFormFactor { phone, tablet, tv }
+
+/// User preference for layout form factor (`auto` inspects device & screen geometry).
+enum DeviceLayoutPreference { auto, phone, tablet, tv }
+
+/// Centralized viewport & form-factor tokens shared across Prayer Mode, Reading, Audio & Home.
+@immutable
+class DeviceLayoutMetrics {
+  final DeviceFormFactor formFactor;
+  final Size viewportSize;
+
+  const DeviceLayoutMetrics({
+    required this.formFactor,
+    required this.viewportSize,
+  });
+
+  bool get isPhone => formFactor == DeviceFormFactor.phone;
+  bool get isTablet => formFactor == DeviceFormFactor.tablet;
+  bool get isTv => formFactor == DeviceFormFactor.tv;
+  bool get isWide => formFactor != DeviceFormFactor.phone;
+  bool get isLandscape => viewportSize.width > viewportSize.height;
+  bool get isPortrait =>
+      !isWide &&
+      (viewportSize.height > viewportSize.width || viewportSize.width < 560);
+
+  double get readingContentMaxWidth => switch (formFactor) {
+        DeviceFormFactor.phone => double.infinity,
+        DeviceFormFactor.tablet => 860.0,
+        DeviceFormFactor.tv => 1180.0,
+      };
+
+  double get homeContentMaxWidth => switch (formFactor) {
+        DeviceFormFactor.phone => double.infinity,
+        DeviceFormFactor.tablet => 780.0,
+        DeviceFormFactor.tv => 1060.0,
+      };
+
+  double get sheetMaxWidth => switch (formFactor) {
+        DeviceFormFactor.phone => double.infinity,
+        DeviceFormFactor.tablet => 580.0,
+        DeviceFormFactor.tv => 720.0,
+      };
+
+  double get fontScaleMultiplier => switch (formFactor) {
+        DeviceFormFactor.phone => 1.0,
+        DeviceFormFactor.tablet => 1.14,
+        DeviceFormFactor.tv => 1.34,
+      };
+
+  EdgeInsets get overscanPadding => isTv
+      ? const EdgeInsets.symmetric(horizontal: 36, vertical: 18)
+      : (isTablet
+          ? const EdgeInsets.symmetric(horizontal: 20, vertical: 10)
+          : EdgeInsets.zero);
+
+  static DeviceLayoutMetrics of(
+    BuildContext context, {
+    DeviceLayoutPreference preference = DeviceLayoutPreference.auto,
+  }) {
+    return fromSize(MediaQuery.sizeOf(context), preference: preference);
+  }
+
+  static DeviceLayoutMetrics fromSize(
+    Size size, {
+    DeviceLayoutPreference preference = DeviceLayoutPreference.auto,
+  }) {
+    final DeviceFormFactor factor = switch (preference) {
+      DeviceLayoutPreference.phone => DeviceFormFactor.phone,
+      DeviceLayoutPreference.tablet => DeviceFormFactor.tablet,
+      DeviceLayoutPreference.tv => DeviceFormFactor.tv,
+      DeviceLayoutPreference.auto => PlatformCapabilities.detectFormFactor(size),
+    };
+    return DeviceLayoutMetrics(formFactor: factor, viewportSize: size);
+  }
+}
 
 /// Centralized platform detection and hardware capability abstraction.
 /// Eliminates scattered `kIsWeb` and `defaultTargetPlatform` checks across the app.
 abstract final class PlatformCapabilities {
+  static const MethodChannel _lifecycleChannel =
+      MethodChannel('com.ngabar.app/audio_lifecycle');
+
+  /// Native Android TV / Leanback capabilities cached at startup.
+  static bool isAndroidTv = false;
+  static bool hasLeanbackFeature = false;
+  static bool hasTouchscreen = true;
+  static int androidSmallestWidthDp = 0;
+
+  static Future<void> detectNativeDeviceInfo() async {
+    if (!isAndroid) return;
+    try {
+      final info = await _lifecycleChannel
+          .invokeMethod<Map<dynamic, dynamic>>('getDeviceFormFactorInfo');
+      if (info != null) {
+        isAndroidTv = info['isTv'] == true;
+        hasLeanbackFeature = info['hasLeanback'] == true;
+        hasTouchscreen = info['hasTouchscreen'] != false;
+        final sw = info['smallestScreenWidthDp'];
+        if (sw is int) androidSmallestWidthDp = sw;
+      }
+    } catch (_) {}
+  }
   /// Whether the app is executing inside a web browser.
   static bool get isWeb => kIsWeb;
 
@@ -37,6 +138,148 @@ abstract final class PlatformCapabilities {
 
   /// Whether the platform utilizes MediaKit / LibVLC for native audio streaming.
   static bool get usesMediaKitAudio => isWindows;
+
+  /// True when the native Android device reports tablet screen geometry (`sw >= 600dp`).
+  static bool get isNativeTablet => isAndroid && androidSmallestWidthDp >= 600;
+
+  /// Lock portrait at app launch only on phones; Tablets & Smart TVs stay orientation-free.
+  static bool get shouldLockPortraitOnLaunch =>
+      !isWeb && !isDesktop && !isAndroidTv && !isNativeTablet;
+
+  /// Restores the baseline preferred orientation outside Prayer Mode.
+  static Future<void> restoreDefaultAppOrientations() async {
+    if (isWeb || isDesktop) return;
+    if (shouldLockPortraitOnLaunch) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+  }
+
+  /// Automatically resolves whether the current viewport behaves as Phone, Tablet, or Smart TV.
+  static DeviceFormFactor detectFormFactor(Size size) {
+    if (isAndroidTv) return DeviceFormFactor.tv;
+    if (isAndroid && !hasTouchscreen && size.longestSide >= 700) {
+      return DeviceFormFactor.tv;
+    }
+    if ((kIsWeb || isDesktop) && size.width >= 1600 && size.height >= 850) {
+      return DeviceFormFactor.tv;
+    }
+    if (size.shortestSide >= 600 ||
+        ((kIsWeb || isDesktop) && size.width >= 768)) {
+      return DeviceFormFactor.tablet;
+    }
+    return DeviceFormFactor.phone;
+  }
+}
+
+/// Shared tap + D-Pad/keyboard focusable wrapper for TV remotes & tablets.
+/// Only renders a high-contrast focus ring during traditional (D-Pad/Tab) navigation
+/// or when [alwaysShowFocusRing] is true, keeping touch interactions clean.
+class AppFocusableAction extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final double borderRadius;
+  final Color focusColor;
+  final bool autofocus;
+  final bool alwaysShowFocusRing;
+  final EdgeInsetsGeometry? focusPadding;
+
+  const AppFocusableAction({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.borderRadius = 16.0,
+    this.focusColor = const Color(0xFFFBBF24),
+    this.autofocus = false,
+    this.alwaysShowFocusRing = false,
+    this.focusPadding,
+  });
+
+  @override
+  State<AppFocusableAction> createState() => _AppFocusableActionState();
+}
+
+class _AppFocusableActionState extends State<AppFocusableAction> {
+  bool _isFocused = false;
+  bool _showHighlight = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool activeRing =
+        _isFocused && (_showHighlight || widget.alwaysShowFocusRing);
+
+    Widget content = AnimatedScale(
+      scale: activeRing ? 1.05 : 1.0,
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: widget.focusPadding,
+        foregroundDecoration: activeRing
+            ? BoxDecoration(
+                borderRadius: BorderRadius.circular(widget.borderRadius),
+                border: Border.all(
+                  color: widget.focusColor,
+                  width: 2.6,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.focusColor.withValues(alpha: 0.34),
+                    blurRadius: 14,
+                    spreadRadius: 1,
+                  ),
+                ],
+              )
+            : null,
+        child: widget.child,
+      ),
+    );
+
+    if (widget.onTap != null) {
+      content = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: content,
+      );
+    }
+
+    return FocusableActionDetector(
+      autofocus: widget.autofocus,
+      enabled: widget.onTap != null,
+      onFocusChange: (focused) {
+        if (mounted && _isFocused != focused) {
+          setState(() => _isFocused = focused);
+        }
+      },
+      onShowFocusHighlight: (show) {
+        if (mounted && _showHighlight != show) {
+          setState(() => _showHighlight = show);
+        }
+      },
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+      },
+      child: content,
+    );
+  }
 }
 
 /// AppModalRouteObserver

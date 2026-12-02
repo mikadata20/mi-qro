@@ -694,7 +694,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                           ),
                           const SizedBox(height: 12),
 
-                          // Sliders / Steppers for durations
+                          // ── 1. Jeda Antar Ayat (khusus pindah ayat dalam surat yang sama) ──
                           _durationRow(
                             label: _id
                                 ? 'Jeda Antar Ayat (Countdown)'
@@ -757,8 +757,8 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                                 const SizedBox(height: 4),
                                 Text(
                                   _id
-                                      ? 'Menampilkan angka countdown setiap selesai 1 ayat sebelum otomatis membuka ayat/surah berikutnya (berlaku di Mode Bebas & Alur Rakaat).'
-                                      : 'Shows a countdown after each ayah before automatically opening the next ayah or surah (works in Free Mode & Rakaat Flow).',
+                                      ? 'Khusus jeda pindah antar ayat dalam surat yang sama (terpisah dari jeda antar surat).'
+                                      : 'Only applies between ayahs within the same surah (independent from inter-surah pause).',
                                   style: TextStyle(
                                       color: mutedText, fontSize: 11),
                                 ),
@@ -766,10 +766,87 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                             ),
                           ),
                           Divider(height: 12, color: border),
+
+                          // ── 2. Jeda Antar Surat (khusus selesai surat -> surat berikutnya) ──
                           _durationRow(
                             label: _id
-                                ? 'Jeda "Aamiin" / Ganti Surah'
-                                : '"Ameen" / Next Surah Pause',
+                                ? 'Jeda Antar Surat (Auto-Sambung)'
+                                : 'Inter-Surah Pause (Auto-Continue)',
+                            value: _draft.interSurahDelaySeconds,
+                            min: 0,
+                            max: 30,
+                            step: 1,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: accent,
+                            isCompact: isCompact,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(interSurahDelaySeconds: v)),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final sec in [0, 3, 5, 8, 10, 15])
+                                      ChoiceChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(
+                                          sec == 0
+                                              ? (_id ? 'Langsung (Off)' : 'Off')
+                                              : '$sec ${_id ? "dtk" : "s"}',
+                                          style: TextStyle(
+                                            color:
+                                                _draft.interSurahDelaySeconds ==
+                                                        sec
+                                                    ? Colors.white
+                                                    : primaryText,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        selected:
+                                            _draft.interSurahDelaySeconds ==
+                                                sec,
+                                        selectedColor: accent,
+                                        backgroundColor: surface,
+                                        side: BorderSide(
+                                          color:
+                                              _draft.interSurahDelaySeconds ==
+                                                      sec
+                                                  ? accent
+                                                  : border,
+                                        ),
+                                        onSelected: (_) => setState(
+                                          () => _draft = _draft.copyWith(
+                                            interSurahDelaySeconds: sec,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _id
+                                      ? 'Khusus countdown setelah ayat terakhir selesai sebelum otomatis membuka surat berikutnya (Mode Bebas).'
+                                      : 'Only applies after the final ayah of a surah before automatically opening the next surah (Free Mode).',
+                                  style: TextStyle(
+                                      color: mutedText, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Divider(height: 12, color: border),
+
+                          // ── 3. Jeda "Aamiin" (Al-Fatihah -> Surat Pilihan di Alur Rakaat) ──
+                          _durationRow(
+                            label: _id
+                                ? 'Jeda "Aamiin" (Al-Fatihah → Surat Rakaat)'
+                                : '"Ameen" Pause (Al-Fatihah → Rakaat Surah)',
                             value: _draft.aminDelaySeconds,
                             min: 0,
                             max: 15,

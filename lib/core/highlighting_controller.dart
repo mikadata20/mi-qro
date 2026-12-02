@@ -360,10 +360,12 @@ class HighlightingController extends rq.HighlightingController {
     if (_ingestAyah(surah, ayah)) progressed = true;
 
     // Receive completed-ayah marks too — including the package's bulk
-    // completion of skipped ayahs.
+    // completion of skipped ayahs. Always iterate without checking length
+    // equality, because stale entries in _store could otherwise match length
+    // and hide a newly completed ayah.
     final mine = _store.completedAyahsFor(surah);
     final engineCompleted = super.completedAyahsFor(surah);
-    if (engineCompleted.length != mine.length) {
+    if (engineCompleted.isNotEmpty) {
       for (final a in engineCompleted) {
         if (!mine.contains(a)) {
           _store.markAyahCompleted(surah, a);
@@ -611,6 +613,9 @@ class HighlightingController extends rq.HighlightingController {
     return super.targetSurah;
   }
 
+  /// Whether the underlying `recite_quran` engine is already synchronized to [surah].
+  bool isEngineSyncedToSurah(int surah) => super.targetSurah == surah;
+
   /// Optional hook for reactive reading position persistence without circular state imports.
   static void Function(int surah, int ayah)? onAutoSavePosition;
 
@@ -767,6 +772,17 @@ class HighlightingController extends rq.HighlightingController {
 
     globalRevision.value++;
     notifyListeners();
+  }
+
+  @override
+  void finalize() {
+    // CRITICAL: recite_quran calls finalize() on the very last word of a surah
+    // BEFORE calling notifyListeners(), flipping super.state from tracking ->
+    // discovery. Ingest the final word and completed-ayah verdict here while
+    // super.state is still tracking, otherwise _ingestEngineState() bails out
+    // and isSurahFinished() / completedAyahsFor() never see the final ayah!
+    _ingestEngineState();
+    super.finalize();
   }
 
   @override

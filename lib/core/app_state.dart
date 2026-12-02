@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'highlighting_controller.dart';
+import 'platform_utils.dart';
 import 'prayer_flow_models.dart';
 import '../audio/quran_audio_service.dart';
 
@@ -236,6 +237,60 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('mistake_alert_enabled', value);
   }
 
+  /// Handycam-style click/chime feedback when toggling Mic & feature buttons.
+  bool _buttonSoundEnabled = true;
+  bool get buttonSoundEnabled => _buttonSoundEnabled;
+  final ValueNotifier<bool> buttonSoundNotifier = ValueNotifier<bool>(true);
+
+  /// Whether button click/chime sounds are audible during Prayer / Sholat Mode.
+  /// Defaults to `false` (haptic vibration only) to keep prayer quiet.
+  bool _prayerButtonSoundEnabled = false;
+  bool get prayerButtonSoundEnabled => _prayerButtonSoundEnabled;
+  final ValueNotifier<bool> prayerButtonSoundNotifier =
+      ValueNotifier<bool>(false);
+
+  bool get shouldPlayButtonSound =>
+      _buttonSoundEnabled && (!isPrayerMode || _prayerButtonSoundEnabled);
+
+  Future<void> setButtonSoundEnabled(bool value) async {
+    if (_buttonSoundEnabled == value) return;
+    _buttonSoundEnabled = value;
+    buttonSoundNotifier.value = value;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('button_sound_enabled', value);
+  }
+
+  Future<void> setPrayerButtonSoundEnabled(bool value) async {
+    if (_prayerButtonSoundEnabled == value) return;
+    _prayerButtonSoundEnabled = value;
+    prayerButtonSoundNotifier.value = value;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('prayer_button_sound_enabled', value);
+  }
+
+  /// Adaptive screen layout target (auto-detect Phone/Tablet/TV or manual override).
+  DeviceLayoutPreference _deviceLayoutPreference = DeviceLayoutPreference.auto;
+  DeviceLayoutPreference get deviceLayoutPreference => _deviceLayoutPreference;
+  final ValueNotifier<DeviceLayoutPreference> deviceLayoutNotifier =
+      ValueNotifier<DeviceLayoutPreference>(DeviceLayoutPreference.auto);
+
+  Future<void> setDeviceLayoutPreference(DeviceLayoutPreference pref) async {
+    if (_deviceLayoutPreference == pref) return;
+    _deviceLayoutPreference = pref;
+    deviceLayoutNotifier.value = pref;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('device_layout_pref', pref.name);
+  }
+
+  DeviceLayoutMetrics layoutMetrics(BuildContext context) =>
+      DeviceLayoutMetrics.of(context, preference: _deviceLayoutPreference);
+
+  DeviceFormFactor resolvedFormFactor(BuildContext context) =>
+      layoutMetrics(context).formFactor;
+
   /// Mode cakupan talqin suara saat pembaca berhenti/lupa.
   /// - `1`: 1 kata (default cepat)
   /// - `2`: 2 kata
@@ -331,11 +386,15 @@ class AppState extends ChangeNotifier {
   /// Used across audio services to prevent audio session / audio focus hijacking.
   bool isRecording = false;
   final ValueNotifier<bool> isRecordingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<double> liveMicLevelNotifier = ValueNotifier<double>(0.0);
 
   void setIsRecording(bool value) {
     if (isRecording != value) {
       isRecording = value;
       isRecordingNotifier.value = value;
+      if (!value) {
+        liveMicLevelNotifier.value = 0.0;
+      }
     }
   }
 
@@ -1250,6 +1309,21 @@ class AppState extends ChangeNotifier {
       _maglisUserName = prefs.getString('maglis_user_name') ?? '';
       _profileDisplayName = prefs.getString('profile_display_name') ?? '';
       _mistakeAlertEnabled = prefs.getBool('mistake_alert_enabled') ?? true;
+      _buttonSoundEnabled = prefs.getBool('button_sound_enabled') ?? true;
+      buttonSoundNotifier.value = _buttonSoundEnabled;
+      _prayerButtonSoundEnabled =
+          prefs.getBool('prayer_button_sound_enabled') ?? false;
+      prayerButtonSoundNotifier.value = _prayerButtonSoundEnabled;
+      final savedLayoutPref = prefs.getString('device_layout_pref');
+      if (savedLayoutPref != null) {
+        try {
+          _deviceLayoutPreference = DeviceLayoutPreference.values
+              .firstWhere((e) => e.name == savedLayoutPref);
+        } catch (_) {
+          _deviceLayoutPreference = DeviceLayoutPreference.auto;
+        }
+      }
+      deviceLayoutNotifier.value = _deviceLayoutPreference;
       _autoTalqinEnabled = prefs.getBool('auto_talqin_enabled') ?? false;
       autoTalqinNotifier.value = _autoTalqinEnabled;
       _talqinLengthMode = prefs.getString('talqin_length_mode') ?? '1';

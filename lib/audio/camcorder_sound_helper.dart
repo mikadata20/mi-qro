@@ -13,7 +13,8 @@ import '../core/app_state.dart';
 ///
 /// Generates and plays:
 /// 1. The iconic retro handycam/camcorder "cling/beep" sound when recording starts or stops.
-/// 2. Haptic and acoustic warning feedback (sound + vibration) when a recitation error is detected.
+/// 2. Crisp mechanical click/toggle sounds (high click when ON, low click when OFF) for feature buttons.
+/// 3. Haptic and acoustic warning feedback (sound + vibration) when a recitation error is detected.
 ///
 /// Synthesized dynamically using pure PCM 16-bit WAV so:
 /// - Zero external assets required (zero APK size increase).
@@ -25,10 +26,14 @@ class CamcorderSoundHelper {
 
   AudioPlayer? _startPlayer;
   AudioPlayer? _stopPlayer;
+  AudioPlayer? _toggleOnPlayer;
+  AudioPlayer? _toggleOffPlayer;
   AudioPlayer? _mistakePlayer;
 
   Uint8List? _startChimeWav;
   Uint8List? _stopChimeWav;
+  Uint8List? _toggleOnWav;
+  Uint8List? _toggleOffWav;
   Uint8List? _mistakeAlertWav;
 
   bool _initialized = false;
@@ -42,64 +47,80 @@ class CamcorderSoundHelper {
     try {
       _startChimeWav = _synthesizeCamcorderChime(isStart: true);
       _stopChimeWav = _synthesizeCamcorderChime(isStart: false);
+      _toggleOnWav = _synthesizeToggleClick(isOn: true);
+      _toggleOffWav = _synthesizeToggleClick(isOn: false);
       _mistakeAlertWav = _synthesizeMistakeAlert();
 
-      // Never hijack Android AudioFocus / AudioSession from active mic or Maglis WebRTC
-      _startPlayer = AudioPlayer(
-        handleInterruptions: false,
-        handleAudioSessionActivation: false,
-        androidApplyAudioAttributes: false,
+      final String? tempPath =
+          kIsWeb ? null : (await getTemporaryDirectory()).path;
+
+      _startPlayer = await _createPlayerFromWav(
+        _startChimeWav!,
+        filePath: tempPath != null ? '$tempPath/camcorder_start_v3.wav' : null,
+        volume: 0.85,
       );
-      _stopPlayer = AudioPlayer(
-        handleInterruptions: false,
-        handleAudioSessionActivation: false,
-        androidApplyAudioAttributes: false,
+      _stopPlayer = await _createPlayerFromWav(
+        _stopChimeWav!,
+        filePath: tempPath != null ? '$tempPath/camcorder_stop_v3.wav' : null,
+        volume: 0.85,
       );
-      _mistakePlayer = AudioPlayer(
-        handleInterruptions: false,
-        handleAudioSessionActivation: false,
-        androidApplyAudioAttributes: false,
+      _toggleOnPlayer = await _createPlayerFromWav(
+        _toggleOnWav!,
+        filePath: tempPath != null ? '$tempPath/camcorder_click_on_v1.wav' : null,
+        volume: 0.55,
       );
-
-      if (!kIsWeb) {
-        final tempDir = await getTemporaryDirectory();
-        final startPath = '${tempDir.path}/camcorder_start_v3.wav';
-        final stopPath = '${tempDir.path}/camcorder_stop_v3.wav';
-        final mistakePath = '${tempDir.path}/mistake_alert_v3.wav';
-
-        await io.File(startPath).writeAsBytes(_startChimeWav!, flush: true);
-        await io.File(stopPath).writeAsBytes(_stopChimeWav!, flush: true);
-        await io.File(mistakePath).writeAsBytes(_mistakeAlertWav!, flush: true);
-
-        await _startPlayer!.setFilePath(startPath);
-        await _stopPlayer!.setFilePath(stopPath);
-        await _mistakePlayer!.setFilePath(mistakePath);
-      } else {
-        await _startPlayer!.setAudioSource(_InMemoryAudioSource(_startChimeWav!));
-        await _stopPlayer!.setAudioSource(_InMemoryAudioSource(_stopChimeWav!));
-        await _mistakePlayer!.setAudioSource(_InMemoryAudioSource(_mistakeAlertWav!));
-      }
-
-      await _startPlayer!.setVolume(1.0);
-      await _stopPlayer!.setVolume(1.0);
-      await _mistakePlayer!.setVolume(1.0);
+      _toggleOffPlayer = await _createPlayerFromWav(
+        _toggleOffWav!,
+        filePath: tempPath != null ? '$tempPath/camcorder_click_off_v1.wav' : null,
+        volume: 0.50,
+      );
+      _mistakePlayer = await _createPlayerFromWav(
+        _mistakeAlertWav!,
+        filePath: tempPath != null ? '$tempPath/mistake_alert_v3.wav' : null,
+        volume: 1.0,
+      );
     } catch (e) {
       debugPrint('[CamcorderSoundHelper] init error: $e');
     }
   }
 
+  Future<AudioPlayer> _createPlayerFromWav(
+    Uint8List wavBytes, {
+    required String? filePath,
+    required double volume,
+  }) async {
+    // Never hijack Android AudioFocus / AudioSession from active mic or Maglis WebRTC
+    final player = AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
+      androidApplyAudioAttributes: false,
+    );
+    if (!kIsWeb && filePath != null) {
+      await io.File(filePath).writeAsBytes(wavBytes, flush: true);
+      await player.setFilePath(filePath);
+    } else {
+      await player.setAudioSource(_InMemoryAudioSource(wavBytes));
+    }
+    await player.setVolume(volume);
+    return player;
+  }
+
   /// Plays the iconic camcorder recording "cling" sound with tactile feedback.
-  Future<void> playRecordChime({required bool isStart}) async {
+  /// Respects [AppState.shouldPlayButtonSound] unless [forceSound] is true.
+  Future<void> playRecordChime({
+    required bool isStart,
+    bool forceSound = false,
+  }) async {
     try {
-      // 1. Tactile haptic feedback
       if (isStart) {
         HapticFeedback.mediumImpact();
       } else {
         HapticFeedback.lightImpact();
       }
 
-      // Also trigger system click sound as backup
-      SystemSound.play(SystemSoundType.click);
+      if (!forceSound && !AppState.instance.shouldPlayButtonSound) {
+        return;
+      }
 
       if (!_initialized) {
         await init();
@@ -109,13 +130,54 @@ class CamcorderSoundHelper {
       if (player != null) {
         await player.seek(Duration.zero);
         await player.play();
+      } else {
+        SystemSound.play(SystemSoundType.click);
       }
     } catch (_) {
-      SystemSound.play(SystemSoundType.click);
+      if (forceSound || AppState.instance.shouldPlayButtonSound) {
+        SystemSound.play(SystemSoundType.click);
+      }
+    }
+  }
+
+  /// Plays a crisp handycam-style mechanical click for ON/OFF feature toggles.
+  /// Always triggers haptic feedback; plays audio when [AppState.shouldPlayButtonSound]
+  /// is enabled (or [forceSound] is true).
+  Future<void> playToggleClick({
+    required bool isOn,
+    bool forceSound = false,
+  }) async {
+    try {
+      if (isOn) {
+        HapticFeedback.mediumImpact();
+      } else {
+        HapticFeedback.lightImpact();
+      }
+
+      if (!forceSound && !AppState.instance.shouldPlayButtonSound) {
+        return;
+      }
+
+      if (!_initialized) {
+        await init();
+      }
+
+      final player = isOn ? _toggleOnPlayer : _toggleOffPlayer;
+      if (player != null) {
+        await player.seek(Duration.zero);
+        await player.play();
+      } else {
+        SystemSound.play(SystemSoundType.click);
+      }
+    } catch (_) {
+      if (forceSound || AppState.instance.shouldPlayButtonSound) {
+        SystemSound.play(SystemSoundType.click);
+      }
     }
   }
 
   /// Plays mistake alert (sound + vibration) when an error (red word) is detected.
+  /// In Prayer Mode, stays vibration-only so audible tones do not disturb prayer.
   Future<void> playMistakeAlert() async {
     if (!AppState.instance.mistakeAlertEnabled) return;
 
@@ -128,6 +190,8 @@ class CamcorderSoundHelper {
       // 1. Physical tactile vibration
       HapticFeedback.heavyImpact();
       HapticFeedback.vibrate();
+
+      if (AppState.instance.isPrayerMode) return;
 
       if (!_initialized) {
         await init();
@@ -166,6 +230,33 @@ class CamcorderSoundHelper {
       final double sample = math.sin(2 * math.pi * tone2Freq * t) * env;
       pcmSamples[samplesPerTone + i] =
           (sample * 28000).clamp(-32768, 32767).toInt();
+    }
+
+    return _createWavContainer(pcmSamples, sampleRate);
+  }
+
+  /// Synthesizes a short ~24ms handycam mechanical click/toggle sound:
+  /// - [isOn == true]: crisp upward tactile click (1480Hz + quick transient)
+  /// - [isOn == false]: softer downward release click (740Hz)
+  static Uint8List _synthesizeToggleClick({required bool isOn}) {
+    const int sampleRate = 44100;
+    const double durationSec = 0.024;
+    final int totalSamples = (sampleRate * durationSec).toInt();
+    final Int16List pcmSamples = Int16List(totalSamples);
+
+    final double baseFreq = isOn ? 1480.0 : 740.0;
+    final double harmonicFreq = isOn ? 2960.0 : 1110.0;
+
+    for (int i = 0; i < totalSamples; i++) {
+      final double t = i / sampleRate;
+      final double env = math.exp(-i / (totalSamples * 0.24));
+      final double snapEnv = math.exp(-i / (sampleRate * 0.0018));
+      final double wave =
+          (math.sin(2 * math.pi * baseFreq * t) * 0.72 +
+                  math.sin(2 * math.pi * harmonicFreq * t) * 0.28) *
+              env +
+          (math.sin(2 * math.pi * 3600.0 * t) * 0.25 * snapEnv);
+      pcmSamples[i] = (wave * 22000).clamp(-32768, 32767).toInt();
     }
 
     return _createWavContainer(pcmSamples, sampleRate);

@@ -4,7 +4,6 @@ import '../../../core/highlighting_controller.dart';
 import '../../../maglis/maglis_controller.dart';
 import '../../../iqro/iqro_picker_sheet.dart';
 import 'dialog_base.dart';
-import 'mushaf_ocr_scan_sheet.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. SURAH LIST TILE (120 FPS Zero-Allocation Item)
@@ -506,42 +505,6 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AppScaleButton(
-                  onTap: () {
-                    if (Navigator.of(context).canPop()) {
-                      Navigator.pop(context);
-                    }
-                    MushafOcrScanSheet.show(
-                      context,
-                      controller: widget.controller,
-                    );
-                  },
-                  child: Tooltip(
-                    message: app.isIndonesian
-                        ? 'Scan Mushaf Fisik (OCR Offline)'
-                        : 'Scan Physical Mushaf (Offline OCR)',
-                    child: Container(
-                      height: 46,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : Colors.black.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(
-                          color: const Color(0xFF10B981).withValues(alpha: 0.35),
-                          width: 1,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.document_scanner_rounded,
-                        color: Color(0xFF10B981),
-                        size: 20,
-                      ),
                     ),
                   ),
                 ),

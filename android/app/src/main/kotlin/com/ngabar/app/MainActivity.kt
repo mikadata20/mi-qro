@@ -2,6 +2,7 @@ package com.ngabar.app
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -11,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -78,7 +80,11 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        requestedOrientation = if (isTelevisionDevice() || isTabletOrLargeDevice()) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         super.onCreate(savedInstanceState)
         // Keep screen awake continuously while app is in foreground (Standard Android Window Flag)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -148,14 +154,25 @@ class MainActivity : FlutterActivity() {
         }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LIFECYCLE_CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method == "isScreenOffOrLocked") {
-                val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                val isInteractive = powerManager?.isInteractive ?: true
-                val isLocked = keyguardManager?.isKeyguardLocked ?: false
-                result.success((!isInteractive) || isLocked || isScreenOff)
-            } else {
-                result.notImplemented()
+            when (call.method) {
+                "isScreenOffOrLocked" -> {
+                    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    val isInteractive = powerManager?.isInteractive ?: true
+                    val isLocked = keyguardManager?.isKeyguardLocked ?: false
+                    result.success((!isInteractive) || isLocked || isScreenOff)
+                }
+                "getDeviceFormFactorInfo" -> {
+                    result.success(
+                        mapOf(
+                            "isTv" to isTelevisionDevice(),
+                            "hasLeanback" to packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
+                            "hasTouchscreen" to packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN),
+                            "smallestScreenWidthDp" to resources.configuration.smallestScreenWidthDp
+                        )
+                    )
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -642,6 +659,19 @@ class MainActivity : FlutterActivity() {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val uiType = uiModeManager?.currentModeType
+            ?: (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK)
+        if (uiType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+        return packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) &&
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
+
+    private fun isTabletOrLargeDevice(): Boolean {
+        return resources.configuration.smallestScreenWidthDp >= 600
     }
 
     private fun isPackageInstalled(packageName: String): Boolean {

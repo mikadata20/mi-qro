@@ -49,7 +49,6 @@ class BottomActionBar extends StatelessWidget {
   final VoidCallback? onToggleAutoTalqin;
   final bool isSambungAyat;
   final VoidCallback? onToggleSambungAyat;
-  final VoidCallback? onScanMushafTap;
 
   const BottomActionBar({
     super.key,
@@ -83,7 +82,6 @@ class BottomActionBar extends StatelessWidget {
     this.onToggleAutoTalqin,
     this.isSambungAyat = false,
     this.onToggleSambungAyat,
-    this.onScanMushafTap,
   });
 
   MicBarMode get mode => isInMaglis
@@ -116,34 +114,53 @@ class BottomActionBar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final double maxW = constraints.maxWidth;
-            final bool isNarrow = maxW < 360.0;
+            final layout = app.layoutMetrics(context);
+            final bool isTv = layout.isTv;
+            final bool isTablet = layout.isTablet;
+            final bool isNarrow = !layout.isWide && maxW < 360.0;
 
-            final double dockHeight = isNarrow ? 46.0 : 48.0;
-            const double dockRadius = 20.0;
+            final double dockHeight = isTv
+                ? 58.0
+                : (isTablet ? 52.0 : (isNarrow ? 46.0 : 48.0));
+            final double dockRadius = isTv ? 24.0 : 20.0;
             const double hPad = 8.0;
             const double borderW = 1.1;
             const double rightTuck = 4.0;
-            final double btnHeight = isNarrow ? 36.0 : 38.0;
+            final double btnHeight = isTv
+                ? 46.0
+                : (isTablet ? 41.0 : (isNarrow ? 36.0 : 38.0));
 
             const double protrusion = 4.0;
             final double recHeight = dockHeight + (protrusion * 2.0);
-            final double micWidth = isNarrow ? 56.0 : 62.0;
+            final double micWidth = isTv
+                ? 74.0
+                : (isTablet ? 68.0 : (isNarrow ? 56.0 : 62.0));
 
-            final double stdBtnWidth =
-                isNarrow ? 30.0 : (maxW < 400.0 ? 33.5 : 37.0);
-            final double gap = isNarrow ? 2.5 : (maxW < 400.0 ? 3.5 : 5.0);
-            final double maglisGap = isNarrow ? 6.0 : 8.0;
+            final double stdBtnWidth = isTv
+                ? 46.0
+                : (isTablet
+                    ? 41.0
+                    : (isNarrow ? 30.0 : (maxW < 400.0 ? 33.5 : 37.0)));
+            final double gap = isTv
+                ? 8.0
+                : (isTablet ? 6.5 : (isNarrow ? 2.5 : (maxW < 400.0 ? 3.5 : 5.0)));
+            final double maglisGap =
+                isTv ? 10.0 : (isTablet ? 9.0 : (isNarrow ? 6.0 : 8.0));
 
             final int baseRecCount = (onToggleAutoTalqin != null ? 1 : 0) +
                 (onToggleSambungAyat != null ? 1 : 0) +
                 2;
             final int recBtnCount =
                 onScreenRecordTap != null ? baseRecCount + 1 : baseRecCount;
-            final double normalWidth = math.min(maxW - 20.0, 460.0);
+            final double maxNormalCap =
+                isTv ? 620.0 : (isTablet ? 540.0 : 460.0);
+            final double normalWidth = math.min(maxW - 20.0, maxNormalCap);
             final double recordingWidth =
                 micWidth + (stdBtnWidth * recBtnCount) + (gap * recBtnCount) + 22.0;
 
-            final double maglisWidth = math.min(maxW - 28.0, 344.0);
+            final double maxMaglisCap =
+                isTv ? 460.0 : (isTablet ? 400.0 : 344.0);
+            final double maglisWidth = math.min(maxW - 28.0, maxMaglisCap);
             final double maglisRightMargin =
                 math.max(14.0, (maxW - maglisWidth) / 2.0);
 
@@ -1081,7 +1098,14 @@ class BottomActionBar extends StatelessWidget {
             final Color subCol =
                 isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
-            return Container(
+            return Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: 1.0,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: app.layoutMetrics(sheetCtx).sheetMaxWidth,
+                ),
+                child: Container(
               margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
               constraints: BoxConstraints(
@@ -1311,26 +1335,6 @@ class BottomActionBar extends StatelessWidget {
                         PitchMaqamSheet.show(context);
                       },
                     ),
-                    if (onScanMushafTap != null) ...[
-                      const SizedBox(height: 8),
-                      _buildToolsTile(
-                        icon: Icons.document_scanner_rounded,
-                        title: isId
-                            ? 'Scan Mushaf Fisik (OCR Offline)'
-                            : 'Scan Physical Mushaf (Offline OCR)',
-                        subtitle: isId
-                            ? 'Foto Al-Qur\'an cetak untuk loncat ke ayat'
-                            : 'Photo printed Quran page to jump to ayah',
-                        isActive: false,
-                        isDark: isDark,
-                        textCol: textCol,
-                        subCol: subCol,
-                        onTap: () {
-                          Navigator.of(sheetCtx).pop();
-                          onScanMushafTap!();
-                        },
-                      ),
-                    ],
                     const SizedBox(height: 8),
                     _buildToolsTile(
                       icon: blurActive
@@ -1393,6 +1397,8 @@ class BottomActionBar extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ),
               ),
             );
           },
@@ -1951,23 +1957,26 @@ class _TapScaleState extends State<_TapScale> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _down.value = true,
-      onTapUp: (_) => _down.value = false,
-      onTapCancel: () => _down.value = false,
-      onTap: widget.onTap,
-      child: ValueListenableBuilder<bool>(
-        valueListenable: _down,
-        builder: (context, isDown, child) {
-          return AnimatedScale(
-            scale: isDown ? 0.94 : 1.0,
-            duration: const Duration(milliseconds: 60),
-            curve: Curves.easeOutCubic,
-            child: child,
-          );
-        },
-        child: widget.child,
+      onPointerDown: (_) => _down.value = true,
+      onPointerUp: (_) => _down.value = false,
+      onPointerCancel: (_) => _down.value = false,
+      child: AppFocusableAction(
+        borderRadius: 14,
+        onTap: widget.onTap,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _down,
+          builder: (context, isDown, child) {
+            return AnimatedScale(
+              scale: isDown ? 0.94 : 1.0,
+              duration: const Duration(milliseconds: 60),
+              curve: Curves.easeOutCubic,
+              child: child,
+            );
+          },
+          child: widget.child,
+        ),
       ),
     );
   }

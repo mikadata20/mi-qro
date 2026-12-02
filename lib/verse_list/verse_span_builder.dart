@@ -42,7 +42,9 @@ class VerseSpanBuilder {
     required List<TapGestureRecognizer> recognizersSink,
     required void Function(int ayah, int wordIndex, String word) onWordErrorTap,
     void Function(int ayah, int wordIndex)? onWordAudioTap,
+    double? fontSizeOverride,
   }) {
+    final double targetFontSize = fontSizeOverride ?? app.fontSize;
     final List<InlineSpan> spans = [];
     final bool enableGestures = !isAutoScrolling;
     final bool isBlurEffective = app.isBlurEffective(isRecording: isRecording);
@@ -70,7 +72,7 @@ class VerseSpanBuilder {
             text: words.join(' '),
             style: TextStyle(
               fontFamily: QuranTypography.quranWordsFont,
-              fontSize: app.fontSize,
+              fontSize: targetFontSize,
               height: 2.6,
               wordSpacing: 5.0,
               color: colors.text,
@@ -82,7 +84,7 @@ class VerseSpanBuilder {
 
     final TextStyle defaultStyle = TextStyle(
       fontFamily: QuranTypography.quranWordsFont,
-      fontSize: app.fontSize,
+      fontSize: targetFontSize,
       height: 2.6,
       wordSpacing: 5.0,
       color: colors.text,

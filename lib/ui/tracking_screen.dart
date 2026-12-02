@@ -16,7 +16,6 @@ import '../audio/screen_recording_service.dart';
 import '../core/platform_utils.dart';
 import '../core/subscription_service.dart';
 import 'widgets/dialogs/dialog_service.dart';
-import 'widgets/dialogs/mushaf_ocr_scan_sheet.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
 import '../core/app_state.dart';
 import 'widgets/mic_bar.dart';
@@ -106,6 +105,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.iqroModeNotifier,
       app.prayerModeNotifier,
       app.homeModeNotifier,
+      app.deviceLayoutNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -114,6 +114,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.modeNotifier,
       app.iqroModeNotifier,
       app.prayerModeNotifier,
+      app.deviceLayoutNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
       app.sambungAyatNotifier,
@@ -493,6 +494,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     final app = AppState.instance;
     if (!widget.isRecording ||
         app.isIqroMode ||
+        app.isPrayerMode ||
         !app.sambungAyatEnabled ||
         MaglisController.instance.inSession) {
       _sambungAyatTimer?.cancel();
@@ -543,6 +545,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     _sambungAyatTimer = Timer(Duration(seconds: delaySeconds), () {
       if (!mounted ||
           !widget.isRecording ||
+          AppState.instance.isPrayerMode ||
           !AppState.instance.sambungAyatEnabled ||
           QuranAudioService.instance.isPlaying) {
         return;
@@ -952,6 +955,9 @@ class _TrackingScreenState extends State<TrackingScreen>
                                 isBlur: app.isBlurMode,
                                 onToggleBlur: () {
                                   app.toggleBlurMode();
+                                  CamcorderSoundHelper.instance.playToggleClick(
+                                    isOn: app.isBlurMode,
+                                  );
                                   if (app.isBlurMode) {
                                     app.showBlurBanner(true);
                                   } else {
@@ -959,24 +965,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                                   }
                                 },
                                 isTajweed: app.currentMode == AppMode.tajweed,
-                                onToggleTajweed: () {
-                                  final bool newIsTajweed =
-                                      app.currentMode != AppMode.tajweed;
-                                  if (newIsTajweed &&
-                                      !SubscriptionService.instance.isPremium) {
-                                    SubscriptionPaywallSheet.show(context);
-                                    return;
-                                  }
-                                  if (newIsTajweed) {
-                                    app.setMode(AppMode.tajweed);
-                                    widget.controller.setTajweedMode(true);
-                                    app.showTajweedBanner();
-                                  } else {
-                                    app.setMode(AppMode.wordChecker);
-                                    widget.controller.setTajweedMode(false);
-                                    app.dismissTajweedBanner();
-                                  }
-                                },
+                                onToggleTajweed: _handleToggleTajweed,
                                 surahName: app.isIqroMode
                                     ? "Iqro' ${app.iqroJilid} • ${app.iqroPage}"
                                     : surahName,
@@ -989,56 +978,11 @@ class _TrackingScreenState extends State<TrackingScreen>
                                   IqroPickerSheet.show(context);
                                 },
                                 isAutoTalqin: app.autoTalqinEnabled,
-                                onToggleAutoTalqin: () {
-                                  final next = !app.autoTalqinEnabled;
-                                  if (next &&
-                                      !SubscriptionService.instance.isPremium) {
-                                    SubscriptionPaywallSheet.show(context);
-                                    return;
-                                  }
-                                  app.setAutoTalqinEnabled(next);
-                                  SemanticsService.sendAnnouncement(
-                                    View.of(context),
-                                    next
-                                        ? 'Auto-Talqin aktif. Ketuk dua kali untuk mulai atau jeda.'
-                                        : 'Auto-Talqin dimatikan.',
-                                    TextDirection.ltr,
-                                  );
-                                  if (next) {
-                                    _scheduleAutoTalqinCheck(forceReset: true);
-                                  }
-                                },
+                                onToggleAutoTalqin: _handleToggleAutoTalqin,
                                 isSambungAyat: app.sambungAyatEnabled,
-                                onToggleSambungAyat: () {
-                                  final next = !app.sambungAyatEnabled;
-                                  if (next &&
-                                      !SubscriptionService.instance.isPremium) {
-                                    SubscriptionPaywallSheet.show(context);
-                                    return;
-                                  }
-                                  app.setSambungAyatEnabled(next);
-                                  SemanticsService.sendAnnouncement(
-                                    View.of(context),
-                                    next
-                                        ? 'Sambung Ayat aktif. AI akan melanjutkan bacaan saat Anda berhenti.'
-                                        : 'Sambung Ayat dimatikan.',
-                                    TextDirection.ltr,
-                                  );
-                                  if (next) {
-                                    _lastSambungAyatWordKey = -1;
-                                    _lastSambungAyatProgressKey = -1;
-                                    _scheduleSambungAyatCheck(forceReset: true);
-                                  }
-                                },
+                                onToggleSambungAyat: _handleToggleSambungAyat,
                                 onSettingsTap: () {
                                   _showSettingsDialog();
-                                },
-                                onScanMushafTap: () {
-                                  app.dismissBanner();
-                                  MushafOcrScanSheet.show(
-                                    context,
-                                    controller: widget.controller,
-                                  );
                                 },
                                 isVoiceSearching: widget.isVoiceSearching,
                                 onVoiceSearchTap: () {
@@ -1174,8 +1118,10 @@ class _TrackingScreenState extends State<TrackingScreen>
                         !widget.isVoiceSearching &&
                         !(!app.isIqroMode && !app.isMushafMode && isAutoScrolling))
                       Positioned(
-                        top: MediaQuery.paddingOf(context).top + 8,
-                        left: safeLeft + 10,
+                        top: MediaQuery.paddingOf(context).top +
+                            (app.layoutMetrics(context).isTv ? 20 : 8),
+                        left: safeLeft +
+                            (app.layoutMetrics(context).isTv ? 36 : 10),
                         child: Material(
                           color: Colors.transparent,
                           child: InkWell(
@@ -1993,6 +1939,69 @@ class _TrackingScreenState extends State<TrackingScreen>
     );
   }
 
+  void _handleToggleTajweed() {
+    final app = AppState.instance;
+    final bool newIsTajweed = app.currentMode != AppMode.tajweed;
+    if (newIsTajweed && !SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    CamcorderSoundHelper.instance.playToggleClick(isOn: newIsTajweed);
+    if (newIsTajweed) {
+      app.setMode(AppMode.tajweed);
+      widget.controller.setTajweedMode(true);
+      app.showTajweedBanner();
+    } else {
+      app.setMode(AppMode.wordChecker);
+      widget.controller.setTajweedMode(false);
+      app.dismissTajweedBanner();
+    }
+  }
+
+  void _handleToggleAutoTalqin() {
+    final app = AppState.instance;
+    final next = !app.autoTalqinEnabled;
+    if (next && !SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    CamcorderSoundHelper.instance.playToggleClick(isOn: next);
+    app.setAutoTalqinEnabled(next);
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      next
+          ? 'Auto-Talqin aktif. Ketuk dua kali untuk mulai atau jeda.'
+          : 'Auto-Talqin dimatikan.',
+      TextDirection.ltr,
+    );
+    if (next) {
+      _scheduleAutoTalqinCheck(forceReset: true);
+    }
+  }
+
+  void _handleToggleSambungAyat() {
+    final app = AppState.instance;
+    final next = !app.sambungAyatEnabled;
+    if (next && !SubscriptionService.instance.isPremium) {
+      SubscriptionPaywallSheet.show(context);
+      return;
+    }
+    CamcorderSoundHelper.instance.playToggleClick(isOn: next);
+    app.setSambungAyatEnabled(next);
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      next
+          ? 'Sambung Ayat aktif. AI akan melanjutkan bacaan saat Anda berhenti.'
+          : 'Sambung Ayat dimatikan.',
+      TextDirection.ltr,
+    );
+    if (next) {
+      _lastSambungAyatWordKey = -1;
+      _lastSambungAyatProgressKey = -1;
+      _scheduleSambungAyatCheck(forceReset: true);
+    }
+  }
+
   Widget _buildVerseContent(ThemeColors c, AppState app) {
     if (app.isPrayerMode) {
       return PrayerModeView(
@@ -2001,6 +2010,9 @@ class _TrackingScreenState extends State<TrackingScreen>
         isRecording: widget.isRecording,
         onToggleRecord: widget.onToggleRecord,
         onSelectSurahTap: _showSurahPicker,
+        onToggleTajweed: _handleToggleTajweed,
+        onToggleAutoTalqin: _handleToggleAutoTalqin,
+        onToggleSambungAyat: _handleToggleSambungAyat,
         onExit: () => app.setPrayerMode(false),
       );
     }

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:record/record.dart';
 
+import '../audio/camcorder_sound_helper.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/prayer_flow_models.dart';
 import 'prayer_flow_setup_sheet.dart';
+import 'widgets/dialogs/dialog_base.dart';
 
 enum _PrayerPhase {
   fatihah,
@@ -36,6 +40,9 @@ class PrayerModeView extends StatefulWidget {
   final bool isRecording;
   final VoidCallback onToggleRecord;
   final VoidCallback onSelectSurahTap;
+  final VoidCallback? onToggleTajweed;
+  final VoidCallback? onToggleAutoTalqin;
+  final VoidCallback? onToggleSambungAyat;
   final VoidCallback onExit;
 
   const PrayerModeView({
@@ -44,6 +51,9 @@ class PrayerModeView extends StatefulWidget {
     required this.isRecording,
     required this.onToggleRecord,
     required this.onSelectSurahTap,
+    this.onToggleTajweed,
+    this.onToggleAutoTalqin,
+    this.onToggleSambungAyat,
     required this.onExit,
   });
 
@@ -73,6 +83,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
   int _currentRakaatIndex = 0;
   _PrayerPhase _phase = _PrayerPhase.fatihah;
   _PrayerPhase _phaseBeforeAyahPause = _PrayerPhase.surah;
+  int _pendingFromSurah = 1;
   int _pendingNextSurah = 1;
   int _pendingNextAyah = 1;
   bool _pendingIsSurahTransition = false;
@@ -82,6 +93,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
   int _pauseTotalSeconds = 0;
   bool _autoWakeListeningActive = false;
   bool _isTransitioningPhase = false;
+  bool _isAwaitingSurahLoad = false;
   int _transitionGuardEpoch = 0;
 
   // Brief DND tip banner on entering Prayer Mode
@@ -150,6 +162,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
     AppState.instance.onPrayerAutoWakeTranscript = _handleAutoWakeTranscript;
     AppState.instance.prayerFlowConfigNotifier
         .addListener(_onFlowConfigChanged);
+    AppState.instance.prayerAutoNextNotifier
+        .addListener(_onAutoNextChanged);
     widget.controller.addListener(_onControllerChanged);
     widget.controller.activeAyah.addListener(_onControllerChanged);
 
@@ -171,6 +185,15 @@ class _PrayerModeViewState extends State<PrayerModeView>
     }
   }
 
+  void _onAutoNextChanged() {
+    if (!mounted) return;
+    if (AppState.instance.prayerAutoNext) {
+      _onControllerChanged();
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void didUpdateWidget(PrayerModeView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -178,6 +201,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
       _recSeconds = 0;
       _waveController.repeat();
       _startRecTimer();
+      _isTransitioningPhase = false;
+      _isAwaitingSurahLoad = false;
       if (_flowActive && _phase == _PrayerPhase.finished) {
         _restartFlowFromBeginning();
       } else if (_flowActive && _phase == _PrayerPhase.rakaatPause) {
@@ -188,6 +213,21 @@ class _PrayerModeViewState extends State<PrayerModeView>
       } else if (_phase == _PrayerPhase.aminPause ||
           _phase == _PrayerPhase.ayahPause) {
         AppState.instance.setPrayerAsrGate(paused: true);
+      } else {
+        // Actively reading (fatihah or surah): ensure ASR gate is open
+        // and locked coordinates match the active controller coordinate.
+        AppState.instance.setPrayerAsrGate(
+          paused: false,
+          autoWakeListening: false,
+        );
+        if (!_flowActive) {
+          final int s = widget.controller.targetSurah;
+          final int? a = widget.controller.activeAyah.value;
+          if (s > 0) _lockedSurah = s;
+          if (a != null && a > 0) {
+            _lockedAyah = a.clamp(1, QuranMetadata.getAyahCount(_lockedSurah));
+          }
+        }
       }
     } else if (!widget.isRecording && oldWidget.isRecording) {
       _waveController.stop();
@@ -243,25 +283,40 @@ class _PrayerModeViewState extends State<PrayerModeView>
     _isTransitioningPhase = true;
     final int epoch = ++_transitionGuardEpoch;
 
-    final bool switchingSurah = widget.controller.targetSurah != targetSurah;
+    // Pause ASR gate during the entire retargeting + session restart so audio
+    // frames from the previous ayah/surah never race into the new target.
+    AppState.instance.setPrayerAsrGate(paused: true, autoWakeListening: false);
+
+    final bool switchingSurah =
+        widget.controller.targetSurah != targetSurah ||
+            !widget.controller.isEngineSyncedToSurah(targetSurah);
     if (switchingSurah) {
-      AppState.instance.setPrayerAsrGate(paused: true, autoWakeListening: false);
+      _isAwaitingSurahLoad = true;
       await widget.controller.setTargetSurah(
         targetSurah,
         preserveOtherSurahStates: false,
         clearTargetSurah: clearSurah,
       );
       if (!mounted || _transitionGuardEpoch != epoch) return;
+      _isAwaitingSurahLoad = false;
     } else if (clearSurah) {
       widget.controller.clearHighlightsForSurah(targetSurah);
+    } else {
+      // Clear target ayah and forward highlights in the local HighlightStore
+      // so a revisited/next ayah starts clean without stale completed flags.
+      widget.controller.clearHighlightsForwardFrom(targetSurah, targetAyah);
     }
 
-    widget.controller.setManualAyah(targetSurah, targetAyah);
-    AppState.instance.setPrayerAsrGate(paused: false, autoWakeListening: false);
+    // Flush audio buffer & stuck watchdog BEFORE starting the new verse session
     AppState.instance.requestPrayerAsrReset();
+    widget.controller.setManualAyah(targetSurah, targetAyah);
     if (widget.isRecording) {
+      // Revives TrackerState.tracking (critical after recite_quran calls
+      // finalize() on the final word of the previous surah!) and aligns the
+      // phoneme isolate cleanly to targetAyah word 0.
       widget.controller.startRecordingSession();
     }
+    AppState.instance.setPrayerAsrGate(paused: false, autoWakeListening: false);
 
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
@@ -325,6 +380,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
     _pauseTimer?.cancel();
     _autoWakeListeningActive = false;
     _phaseBeforeAyahPause = returnPhase;
+    _pendingFromSurah = _lockedSurah;
     _pendingNextSurah = nextSurah;
     _pendingNextAyah = nextAyah;
     _pendingIsSurahTransition = isSurahTransition;
@@ -522,6 +578,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
   void _onControllerChanged() {
     if (!mounted) return;
+    final bool activeReciting =
+        widget.isRecording || widget.controller.isAudioActive;
 
     if (_flowActive) {
       // Ignore controller ticks while paused or finished
@@ -533,8 +591,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
       }
 
       if (_isTransitioningPhase) {
-        // Release guard early once controller catches up to our target
-        if (widget.controller.targetSurah == _lockedSurah &&
+        // Never release guard while async setTargetSurah is still loading
+        if (!_isAwaitingSurahLoad &&
+            widget.controller.targetSurah == _lockedSurah &&
             widget.controller.activeAyah.value == _lockedAyah) {
           _isTransitioningPhase = false;
         } else {
@@ -550,14 +609,21 @@ class _PrayerModeViewState extends State<PrayerModeView>
       final int endAyah =
           _phase == _PrayerPhase.fatihah ? 7 : r.endAyah;
 
-      if (AppState.instance.prayerAutoNext &&
+      if (activeReciting &&
+          AppState.instance.prayerAutoNext &&
           widget.controller.targetSurah == expectedSurah) {
         final int? ctrlAyah = widget.controller.activeAyah.value;
 
         // Check if current section reached or crossed its configured endAyah
         final bool crossedEnd = ctrlAyah != null && ctrlAyah > endAyah;
-        final bool finishedEnd = _lockedAyah >= endAyah &&
-            _isAyahFinishedInController(expectedSurah, endAyah);
+        final bool endIsLastOfSurah =
+            endAyah == QuranMetadata.getAyahCount(expectedSurah);
+        final bool nearOrAtEnd = _lockedAyah >= endAyah ||
+            (ctrlAyah != null && ctrlAyah >= endAyah);
+        final bool finishedEnd = nearOrAtEnd &&
+            (_isAyahFinishedInController(expectedSurah, endAyah) ||
+                (endIsLastOfSurah &&
+                    widget.controller.isSurahFinished(expectedSurah)));
 
         if (crossedEnd || finishedEnd) {
           if (_phase == _PrayerPhase.fatihah) {
@@ -615,7 +681,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
     }
 
     if (_isTransitioningPhase) {
-      if (widget.controller.targetSurah == _lockedSurah &&
+      if (!_isAwaitingSurahLoad &&
+          widget.controller.targetSurah == _lockedSurah &&
           widget.controller.activeAyah.value == _lockedAyah) {
         _isTransitioningPhase = false;
       } else {
@@ -629,36 +696,49 @@ class _PrayerModeViewState extends State<PrayerModeView>
     // Adopt external surah picks (e.g., user picked a surah via Surah selector)
     if (ctrlSurah > 0 && ctrlSurah != _lockedSurah) {
       _lockedSurah = ctrlSurah;
-      _lockedAyah = (ctrlAyah ?? 1).clamp(1, QuranMetadata.getAyahCount(ctrlSurah));
+      _lockedAyah =
+          (ctrlAyah ?? 1).clamp(1, QuranMetadata.getAyahCount(ctrlSurah));
       setState(() {});
       return;
     }
 
-    if (AppState.instance.prayerAutoNext) {
+    // When idle (not recording / not playing audio), adopt external ayah picks
+    // within the same surah (e.g., Surah Picker jumped to Surah 2 Ayah 255).
+    if (!activeReciting && ctrlAyah != null) {
+      final int clamped =
+          ctrlAyah.clamp(1, QuranMetadata.getAyahCount(_lockedSurah));
+      if (clamped != _lockedAyah) {
+        _lockedAyah = clamped;
+      }
+      setState(() {});
+      return;
+    }
+
+    if (activeReciting && AppState.instance.prayerAutoNext) {
       final int s = _lockedSurah;
       final int maxAyah = QuranMetadata.getAyahCount(s);
-      final bool onLastAyah = _lockedAyah >= maxAyah;
 
-      // Auto-Sambung across Surah boundary: show countdown then open next Surah!
-      final bool reachedSurahEnd =
-          (onLastAyah && _isAyahFinishedInController(s, maxAyah)) ||
-              (ctrlAyah != null && ctrlAyah > maxAyah);
+      // 1. Auto-Sambung across Surah boundary: uses ONLY interSurahDelaySeconds
+      //    (independent from interAyahDelaySeconds!).
+      final bool nearOrAtEnd =
+          _lockedAyah >= maxAyah || (ctrlAyah != null && ctrlAyah >= maxAyah);
+      final bool reachedSurahEnd = (ctrlAyah != null && ctrlAyah > maxAyah) ||
+          (nearOrAtEnd &&
+              (widget.controller.isSurahFinished(s) ||
+                  _isAyahFinishedInController(s, maxAyah)));
       if (reachedSurahEnd && s < QuranMetadata.maxSurah) {
-        final int delay = _flow.interAyahDelaySeconds > 0
-            ? _flow.interAyahDelaySeconds
-            : (_flow.aminDelaySeconds > 0 ? _flow.aminDelaySeconds : 3);
         _startAyahPause(
           nextSurah: s + 1,
           nextAyah: 1,
           isSurahTransition: true,
-          delaySeconds: delay,
+          delaySeconds: _flow.interSurahDelaySeconds,
           returnPhase: _PrayerPhase.surah,
         );
         return;
       }
 
-      // Auto-Sambung between Ayahs within Surah (with optional countdown)
-      if (!onLastAyah) {
+      // 2. Auto-Sambung between Ayahs within Surah: uses ONLY interAyahDelaySeconds
+      if (_lockedAyah < maxAyah) {
         final bool finishedCurrent =
             _isAyahFinishedInController(s, _lockedAyah) ||
                 (ctrlAyah != null && ctrlAyah > _lockedAyah);
@@ -694,6 +774,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void dispose() {
     AppState.instance.prayerFlowConfigNotifier
         .removeListener(_onFlowConfigChanged);
+    AppState.instance.prayerAutoNextNotifier
+        .removeListener(_onAutoNextChanged);
     AppState.instance.onPrayerAutoWakeTranscript = null;
     AppState.instance.setPrayerAsrGate(paused: false, autoWakeListening: false);
     widget.controller.removeListener(_onControllerChanged);
@@ -704,9 +786,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
     _waveController.dispose();
     _scrollController.dispose();
     if (!PlatformCapabilities.isWeb && !PlatformCapabilities.isDesktop) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-      ]);
+      unawaited(PlatformCapabilities.restoreDefaultAppOrientations());
     }
     super.dispose();
   }
@@ -726,6 +806,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
   }
 
   void _stepAyah(int delta) {
+    CamcorderSoundHelper.instance.playToggleClick(isOn: delta > 0);
     if (_flowActive) {
       _stepInFlow(delta);
       return;
@@ -757,6 +838,18 @@ class _PrayerModeViewState extends State<PrayerModeView>
       }
     } else if (nextA > maxAyahs) {
       if (s < 114) {
+        // Stepping forward across a Surah boundary honors Jeda Antar Surat
+        // (tap Next again or "Buka Surah Sekarang" to skip immediately).
+        if (_flow.interSurahDelaySeconds > 0) {
+          _startAyahPause(
+            nextSurah: s + 1,
+            nextAyah: 1,
+            isSurahTransition: true,
+            delaySeconds: _flow.interSurahDelaySeconds,
+            returnPhase: _PrayerPhase.surah,
+          );
+          return;
+        }
         nextS = s + 1;
         nextA = 1;
       } else {
@@ -938,8 +1031,35 @@ class _PrayerModeViewState extends State<PrayerModeView>
     int wordCount,
     int charCount,
     double width,
-    double height,
-  ) {
+    double height, {
+    required DeviceFormFactor formFactor,
+  }) {
+    if (formFactor == DeviceFormFactor.tv) {
+      if (wordCount <= 6 && charCount <= 45) {
+        return (height * 0.145).clamp(52.0, 92.0);
+      }
+      if (wordCount <= 14 && charCount <= 110) {
+        return (height * 0.105).clamp(40.0, 72.0);
+      }
+      if (wordCount <= 28 && charCount <= 220) {
+        return (height * 0.082).clamp(32.0, 56.0);
+      }
+      return (height * 0.068).clamp(26.0, 44.0);
+    }
+
+    if (formFactor == DeviceFormFactor.tablet) {
+      final double base =
+          math.min(height * 0.145, width * 0.082).clamp(42.0, 72.0);
+      if (wordCount <= 6 && charCount <= 45) return base;
+      if (wordCount <= 14 && charCount <= 110) {
+        return (base * 0.84).clamp(32.0, 58.0);
+      }
+      if (wordCount <= 28 && charCount <= 220) {
+        return (base * 0.72).clamp(26.0, 46.0);
+      }
+      return (base * 0.62).clamp(23.0, 38.0);
+    }
+
     final bool isPortrait = height > width || width < 560;
     final double base = isPortrait
         ? (width * 0.095).clamp(28.0, 42.0)
@@ -1046,21 +1166,47 @@ class _PrayerModeViewState extends State<PrayerModeView>
         !isPauseOrFinished &&
         PrayerFlowHelper.isSajdahAyah(surah, ayah);
 
-    return Scaffold(
-      backgroundColor: bg,
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final bool isPortrait = constraints.maxHeight > constraints.maxWidth ||
-                constraints.maxWidth < 560;
-            final int charCount =
-                words.fold<int>(0, (sum, w) => sum + w.length);
-            final double fontSize = _computeDynamicFontSize(
-              words.length,
-              charCount,
-              constraints.maxWidth,
-              constraints.maxHeight,
-            );
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
+            widget.onToggleRecord,
+        const SingleActivator(LogicalKeyboardKey.mediaRecord):
+            widget.onToggleRecord,
+        const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () =>
+            _stepAyah(-1),
+        const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () =>
+            _stepAyah(1),
+        const SingleActivator(LogicalKeyboardKey.channelDown): () =>
+            _stepAyah(-1),
+        const SingleActivator(LogicalKeyboardKey.channelUp): () =>
+            _stepAyah(1),
+      },
+      child: ValueListenableBuilder<DeviceLayoutPreference>(
+        valueListenable: app.deviceLayoutNotifier,
+        builder: (context, layoutPref, _) {
+          return Scaffold(
+            backgroundColor: bg,
+            body: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final DeviceLayoutMetrics layout =
+                      DeviceLayoutMetrics.fromSize(
+                    Size(constraints.maxWidth, constraints.maxHeight),
+                    preference: layoutPref,
+                  );
+                  final bool isTv = layout.isTv;
+                  final bool isTablet = layout.isTablet;
+                  final bool isWide = layout.isWide;
+                  final bool isPortrait = layout.isPortrait;
+                  final int charCount =
+                      words.fold<int>(0, (sum, w) => sum + w.length);
+                  final double fontSize = _computeDynamicFontSize(
+                    words.length,
+                    charCount,
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                    formFactor: layout.formFactor,
+                  );
 
             final Widget sholatMenuPill = _TopPill(
               compact: isPortrait,
@@ -1133,15 +1279,42 @@ class _PrayerModeViewState extends State<PrayerModeView>
               ),
             );
 
-            final bool hasInterAyahDelay = _flow.interAyahDelaySeconds > 0;
+            final int ayahSec = _flow.interAyahDelaySeconds;
+            final int surahSec = _flow.interSurahDelaySeconds;
+            final bool hasAnyDelay = ayahSec > 0 || surahSec > 0;
+            final String u = isId ? 'd' : 's';
+            final String delayPillText = (ayahSec > 0 && surahSec > 0)
+                ? (isPortrait
+                    ? 'A:$ayahSec$u S:$surahSec$u'
+                    : (isId
+                        ? 'Ayat $ayahSec$u • Surat $surahSec$u'
+                        : 'Ayah $ayahSec$u • Surah $surahSec$u'))
+                : ayahSec > 0
+                    ? (isPortrait
+                        ? 'A:$ayahSec$u'
+                        : (isId
+                            ? 'Ayat: $ayahSec$u'
+                            : 'Ayah: $ayahSec$u'))
+                    : surahSec > 0
+                        ? (isPortrait
+                            ? 'S:$surahSec$u'
+                            : (isId
+                                ? 'Surat: $surahSec$u'
+                                : 'Surah: $surahSec$u'))
+                        : (isPortrait
+                            ? (isId ? 'Jeda' : '0s')
+                            : (isId ? 'Jeda: Off' : 'Pause: Off'));
+            final Color delayAccent = surahSec > 0 && ayahSec == 0
+                ? const Color(0xFF10B981)
+                : const Color(0xFFD4AF37);
             final Widget interAyahPill = _TopPill(
               compact: isPortrait,
               onTap: () => _showInterAyahDelaySheet(context),
-              bg: hasInterAyahDelay
-                  ? const Color(0xFFD4AF37).withValues(alpha: 0.16)
+              bg: hasAnyDelay
+                  ? delayAccent.withValues(alpha: 0.16)
                   : pillBg,
-              border: hasInterAyahDelay
-                  ? const Color(0xFFD4AF37).withValues(alpha: 0.55)
+              border: hasAnyDelay
+                  ? delayAccent.withValues(alpha: 0.55)
                   : pillBorder,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1149,22 +1322,20 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   Icon(
                     Icons.timer_outlined,
                     size: 13.5,
-                    color: hasInterAyahDelay
-                        ? const Color(0xFFD4AF37)
-                        : mutedText,
+                    color: hasAnyDelay ? delayAccent : mutedText,
                   ),
                   const SizedBox(width: 3),
                   Text(
-                    hasInterAyahDelay
-                        ? '${_flow.interAyahDelaySeconds}${isId ? "d" : "s"}'
-                        : (isPortrait
-                            ? (isId ? 'Jeda' : '0s')
-                            : (isId ? 'Jeda: Off' : 'Pause: Off')),
+                    delayPillText,
                     style: TextStyle(
-                      color: hasInterAyahDelay
+                      color: hasAnyDelay
                           ? (effectiveDark
-                              ? const Color(0xFFFDE68A)
-                              : const Color(0xFF92400E))
+                              ? (surahSec > 0 && ayahSec == 0
+                                  ? const Color(0xFF6EE7B7)
+                                  : const Color(0xFFFDE68A))
+                              : (surahSec > 0 && ayahSec == 0
+                                  ? const Color(0xFF065F46)
+                                  : const Color(0xFF92400E)))
                           : primaryText,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -1176,7 +1347,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
             final Widget darkTogglePill = _TopPill(
               compact: isPortrait,
-              onTap: () => setState(() => _localDark = !_localDark),
+              onTap: () {
+                final nextDark = !_localDark;
+                CamcorderSoundHelper.instance.playToggleClick(isOn: nextDark);
+                setState(() => _localDark = nextDark);
+              },
               bg: pillBg,
               border: pillBorder,
               child: Row(
@@ -1209,7 +1384,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
               builder: (context, autoNext, _) {
                 return _TopPill(
                   compact: isPortrait,
-                  onTap: () => app.setPrayerAutoNext(!autoNext),
+                  onTap: () {
+                    final next = !autoNext;
+                    CamcorderSoundHelper.instance.playToggleClick(isOn: next);
+                    app.setPrayerAutoNext(next);
+                  },
                   bg: autoNext
                       ? const Color(0xFF064E3B).withValues(alpha: 0.45)
                       : pillBg,
@@ -1242,50 +1421,104 @@ class _PrayerModeViewState extends State<PrayerModeView>
               },
             );
 
-            final Widget surahTitleBanner = GestureDetector(
-              onTap: _flowActive ? _openFlowSetup : widget.onSelectSurahTap,
-              child: Column(
+            final Widget deviceBadgePill = _TopPill(
+              compact: isPortrait,
+              large: isTv,
+              onTap: () => showDeviceLayoutPickerSheet(
+                context,
+                forceDark: _localDark,
+              ),
+              bg: isWide
+                  ? const Color(0xFF064E3B).withValues(alpha: 0.35)
+                  : pillBg,
+              border: isWide
+                  ? const Color(0xFF10B981).withValues(alpha: 0.45)
+                  : pillBorder,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: isPortrait ? 44 : 36,
-                        height: 1,
-                        color:
-                            const Color(0xFFD4AF37).withValues(alpha: 0.5),
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 6),
-                        child: Icon(Icons.auto_awesome,
-                            size: 13, color: Color(0xFFD4AF37)),
-                      ),
-                      Container(
-                        width: isPortrait ? 44 : 36,
-                        height: 1,
-                        color:
-                            const Color(0xFFD4AF37).withValues(alpha: 0.5),
-                      ),
-                    ],
+                  Icon(
+                    isTv
+                        ? Icons.tv_rounded
+                        : (isTablet
+                            ? Icons.tablet_android_rounded
+                            : Icons.devices_rounded),
+                    size: isTv ? 16 : 13.5,
+                    color: isWide ? const Color(0xFF34D399) : mutedText,
                   ),
-                  const SizedBox(height: 1),
-                  Text(
-                    'سورة $surahAr',
-                    textDirection: TextDirection.rtl,
-                    style: TextStyle(
-                      fontFamily: QuranTypography.quranWordsFont,
-                      fontSize: isPortrait ? 19 : 17,
-                      color: primaryText,
+                  if (isWide) ...[
+                    const SizedBox(width: 5),
+                    Text(
+                      isTv ? 'Smart TV' : 'Tablet',
+                      style: TextStyle(
+                        color: effectiveDark
+                            ? const Color(0xFF6EE7B7)
+                            : const Color(0xFF065F46),
+                        fontSize: isTv ? 12.5 : 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             );
 
-            return Column(
+            final Widget surahTitleBanner = AppFocusableAction(
+              borderRadius: 14,
+              onTap: _flowActive ? _openFlowSetup : widget.onSelectSurahTap,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isWide ? 10 : 4,
+                  vertical: 2,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: isPortrait ? 44 : (isTv ? 54 : 36),
+                          height: 1,
+                          color:
+                              const Color(0xFFD4AF37).withValues(alpha: 0.5),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Icon(Icons.auto_awesome,
+                              size: isTv ? 16 : 13,
+                              color: const Color(0xFFD4AF37)),
+                        ),
+                        Container(
+                          width: isPortrait ? 44 : (isTv ? 54 : 36),
+                          height: 1,
+                          color:
+                              const Color(0xFFD4AF37).withValues(alpha: 0.5),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      'سورة $surahAr',
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        fontFamily: QuranTypography.quranWordsFont,
+                        fontSize: isTv
+                            ? 26
+                            : (isTablet ? 22 : (isPortrait ? 19 : 17)),
+                        color: primaryText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+
+            return Padding(
+              padding: layout.overscanPadding,
+              child: Column(
               children: [
-                // ── Top Bar (Portrait 2-row & Landscape 1-row Adaptive) ────
+                // ── Top Bar (Phone Portrait/Landscape, Tablet & Smart TV) ────
                 AnimatedOpacity(
                   duration: const Duration(milliseconds: 250),
                   opacity: useUltraDimBg
@@ -1293,8 +1526,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       : (_subtleControls ? 0.35 : 1.0),
                   child: Padding(
                     padding: EdgeInsets.symmetric(
-                      horizontal: isPortrait ? 10 : 14,
-                      vertical: isPortrait ? 6 : 7,
+                      horizontal: isPortrait ? 10 : (isWide ? 18 : 14),
+                      vertical: isPortrait ? 6 : (isTv ? 10 : 7),
                     ),
                     child: isPortrait
                         ? Column(
@@ -1302,15 +1535,37 @@ class _PrayerModeViewState extends State<PrayerModeView>
                             children: [
                               Row(
                                 children: [
-                                  sholatMenuPill,
-                                  const SizedBox(width: 5),
-                                  Flexible(child: rakaatFlowPill),
-                                  const SizedBox(width: 5),
-                                  interAyahPill,
-                                  const Spacer(),
-                                  darkTogglePill,
-                                  const SizedBox(width: 5),
-                                  autoNextPill,
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            sholatMenuPill,
+                                            const SizedBox(width: 5),
+                                            rakaatFlowPill,
+                                            const SizedBox(width: 5),
+                                            interAyahPill,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        darkTogglePill,
+                                        const SizedBox(width: 5),
+                                        autoNextPill,
+                                      ],
+                                    ),
+                                  ),
                                 ],
                               ),
                               if (!isPauseOrFinished) ...[
@@ -1321,23 +1576,57 @@ class _PrayerModeViewState extends State<PrayerModeView>
                           )
                         : Row(
                             children: [
-                              sholatMenuPill,
-                              const SizedBox(width: 6),
-                              rakaatFlowPill,
-                              const SizedBox(width: 6),
-                              interAyahPill,
-                              const Spacer(),
-                              if (!isPauseOrFinished) surahTitleBanner,
-                              const Spacer(),
-                              darkTogglePill,
-                              const SizedBox(width: 6),
-                              autoNextPill,
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        sholatMenuPill,
+                                        const SizedBox(width: 6),
+                                        rakaatFlowPill,
+                                        const SizedBox(width: 6),
+                                        interAyahPill,
+                                        if (isWide) ...[
+                                          const SizedBox(width: 6),
+                                          deviceBadgePill,
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (!isPauseOrFinished) ...[
+                                const SizedBox(width: 8),
+                                surahTitleBanner,
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        darkTogglePill,
+                                        const SizedBox(width: 6),
+                                        autoNextPill,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                   ),
                 ),
 
-                // Subtle dismissible DND reminder chip (portrait-safe wrap)
+                // Subtle dismissible DND / TV Remote reminder chip
                 if (_showDndTip && !isPauseOrFinished)
                   GestureDetector(
                     onTap: () => setState(() => _showDndTip = false),
@@ -1355,19 +1644,27 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.do_not_disturb_on_rounded,
-                              size: 13, color: Color(0xFFD4AF37)),
+                          Icon(
+                              isTv
+                                  ? Icons.settings_remote_rounded
+                                  : Icons.do_not_disturb_on_rounded,
+                              size: isTv ? 15 : 13,
+                              color: const Color(0xFFD4AF37)),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              isId
-                                  ? 'Aktifkan Mode Hening / DND agar tidak terganggu notifikasi • Layar tetap menyala'
-                                  : 'Tip: Enable Do Not Disturb (DND) during prayer • Screen stays awake',
+                              isTv
+                                  ? (isId
+                                      ? 'Mode Smart TV Aktif • Gunakan Remote ◄ ► untuk navigasi & OK untuk Mic/Pilih'
+                                      : 'Smart TV Mode • Use Remote D-Pad to navigate & OK to select')
+                                  : (isId
+                                      ? 'Aktifkan Mode Hening / DND agar tidak terganggu notifikasi • Layar tetap menyala'
+                                      : 'Tip: Enable Do Not Disturb (DND) during prayer • Screen stays awake'),
                               maxLines: 2,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: primaryText.withValues(alpha: 0.8),
-                                fontSize: 10.5,
+                                fontSize: isTv ? 12.5 : 10.5,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -1379,49 +1676,64 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
                 // ── Center Stage: Countdown / Pause / Finished OR Ayah ─────
                 Expanded(
-                  child: isAyahPause
-                      ? _buildAyahPauseView(
-                          isId: isId,
-                          primaryText: primaryText,
-                          mutedText: mutedText,
-                          isPortrait: isPortrait,
-                        )
-                      : _flowActive && _phase == _PrayerPhase.aminPause
-                          ? _buildAminPauseView(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: layout.readingContentMaxWidth,
+                      ),
+                      child: isAyahPause
+                          ? _buildAyahPauseView(
                               isId: isId,
                               primaryText: primaryText,
                               mutedText: mutedText,
+                              isPortrait: isPortrait,
+                              layout: layout,
                             )
-                          : _flowActive && _phase == _PrayerPhase.rakaatPause
-                              ? _buildRakaatPauseView(
+                          : _flowActive && _phase == _PrayerPhase.aminPause
+                              ? _buildAminPauseView(
                                   isId: isId,
                                   primaryText: primaryText,
                                   mutedText: mutedText,
-                                  useUltraDim: useUltraDimBg,
+                                  layout: layout,
                                 )
-                              : _flowActive && _phase == _PrayerPhase.finished
-                                  ? _buildFinishedView(
+                              : _flowActive &&
+                                      _phase == _PrayerPhase.rakaatPause
+                                  ? _buildRakaatPauseView(
                                       isId: isId,
                                       primaryText: primaryText,
                                       mutedText: mutedText,
+                                      useUltraDim: useUltraDimBg,
+                                      layout: layout,
                                     )
-                                  : _buildAyahDisplay(
-                                      surah: surah,
-                                      ayah: ayah,
-                                      surahEn: surahEn,
-                                      words: words,
-                                      activeWordIdx: activeWordIdx,
-                                      fontSize: fontSize,
-                                      readText: readText,
-                                      unreadText: unreadText,
-                                      activeBacklight: activeBacklight,
-                                      activeWordColor: activeWordColor,
-                                      mutedText: mutedText,
-                                      showBasmalahBanner: showBasmalahBanner,
-                                      showSajdahBadge: showSajdahBadge,
-                                      isId: isId,
-                                      isPortrait: isPortrait,
-                                    ),
+                                  : _flowActive &&
+                                          _phase == _PrayerPhase.finished
+                                      ? _buildFinishedView(
+                                          isId: isId,
+                                          primaryText: primaryText,
+                                          mutedText: mutedText,
+                                          layout: layout,
+                                        )
+                                      : _buildAyahDisplay(
+                                          surah: surah,
+                                          ayah: ayah,
+                                          surahEn: surahEn,
+                                          words: words,
+                                          activeWordIdx: activeWordIdx,
+                                          fontSize: fontSize,
+                                          readText: readText,
+                                          unreadText: unreadText,
+                                          activeBacklight: activeBacklight,
+                                          activeWordColor: activeWordColor,
+                                          mutedText: mutedText,
+                                          showBasmalahBanner:
+                                              showBasmalahBanner,
+                                          showSajdahBadge: showSajdahBadge,
+                                          isId: isId,
+                                          isPortrait: isPortrait,
+                                          layout: layout,
+                                        ),
+                    ),
+                  ),
                 ),
 
                 // ── Bottom Control Bar (Portrait & Landscape Adaptive) ─────
@@ -1430,151 +1742,348 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   opacity: useUltraDimBg
                       ? 0.30
                       : (_subtleControls ? 0.28 : 1.0),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      isPortrait ? 12 : 20,
-                      4,
-                      isPortrait ? 12 : 20,
-                      isPortrait ? 10 : 12,
-                    ),
-                    child: Row(
-                      children: [
-                        _NavButton(
-                          compact: isPortrait,
-                          icon: Icons.fast_rewind_rounded,
-                          label: 'Prev',
-                          bg: pillBg,
-                          border: pillBorder,
-                          fg: primaryText,
-                          onTap: () => _stepAyah(-1),
-                        ),
-                        const Spacer(),
-                        // Subtle Timer
-                        Text(
-                          _formatTimer(_recSeconds),
-                          style: TextStyle(
-                            color: mutedText,
-                            fontSize: isPortrait ? 15 : 18,
-                            fontWeight: FontWeight.w500,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        SizedBox(width: isPortrait ? 12 : 20),
-                        // Central Mic Button
-                        GestureDetector(
-                          onTap: widget.onToggleRecord,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            width: isPortrait ? 56 : 62,
-                            height: isPortrait ? 56 : 62,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: widget.isRecording
-                                  ? (AppState.instance.isPrayerAsrPaused
-                                      ? Colors.white10
-                                      : const Color(0xFFD4AF37)
-                                          .withValues(alpha: 0.18))
-                                  : pillBg,
-                              border: Border.all(
-                                color: widget.isRecording
-                                    ? (AppState.instance.isPrayerAsrPaused
-                                        ? Colors.white38
-                                        : (_autoWakeListeningActive
-                                            ? const Color(0xFF10B981)
-                                            : const Color(0xFFF59E0B)))
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([
+                      app.modeNotifier,
+                      app.autoTalqinNotifier,
+                      app.sambungAyatNotifier,
+                      app.liveMicLevelNotifier,
+                    ]),
+                    builder: (context, _) {
+                      final bool isTajweedActive =
+                          app.currentMode == AppMode.tajweed;
+                      final bool isTalqinActive = app.autoTalqinEnabled;
+                      final bool isSambungActive = app.sambungAyatEnabled;
+                      final double liveLevel = app.liveMicLevelNotifier.value;
+
+                      final Widget tajwidBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: isTajweedActive
+                            ? Icons.record_voice_over_rounded
+                            : Icons.record_voice_over_outlined,
+                        label: isId ? 'Tajwid' : 'Tajweed',
+                        isActive: isTajweedActive,
+                        activeColor: const Color(0xFF10B981),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: widget.onToggleTajweed ?? () {},
+                      );
+
+                      final Widget talqinBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: isTalqinActive
+                            ? Icons.hearing_rounded
+                            : Icons.hearing_outlined,
+                        label: 'Talqin',
+                        isActive: isTalqinActive,
+                        activeColor: const Color(0xFF38BDF8),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: widget.onToggleAutoTalqin ?? () {},
+                      );
+
+                      final Widget sambungBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: isSambungActive
+                            ? Icons.import_contacts_rounded
+                            : Icons.import_contacts_outlined,
+                        label: isId ? 'Sambung' : 'Relay',
+                        isActive: isSambungActive,
+                        activeColor: const Color(0xFF818CF8),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: widget.onToggleSambungAyat ?? () {},
+                      );
+
+                      final Widget tesMicBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: Icons.graphic_eq_rounded,
+                        label: isId ? 'Tes Mic' : 'Test Mic',
+                        isActive: widget.isRecording && liveLevel >= 0.14,
+                        activeColor: const Color(0xFFF59E0B),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: () {
+                          CamcorderSoundHelper.instance.playToggleClick(isOn: true);
+                          _showMicTestSheet(context);
+                        },
+                      );
+
+                      final double micSize = isTv
+                          ? 72
+                          : (isTablet ? 64 : (isPortrait ? 54 : 60));
+                      final Widget micButton = AppFocusableAction(
+                        autofocus: isTv,
+                        borderRadius: 999,
+                        focusColor: const Color(0xFFFBBF24),
+                        onTap: () {
+                          CamcorderSoundHelper.instance.playRecordChime(
+                            isStart: !widget.isRecording,
+                          );
+                          widget.onToggleRecord();
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          width: micSize,
+                          height: micSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: widget.isRecording
+                                ? (AppState.instance.isPrayerAsrPaused
+                                    ? Colors.white10
                                     : const Color(0xFFD4AF37)
-                                        .withValues(alpha: 0.75),
-                                width: 2.2,
-                              ),
-                              boxShadow: (widget.isRecording &&
-                                      !AppState.instance.isPrayerAsrPaused)
-                                  ? [
-                                      BoxShadow(
-                                        color: (_autoWakeListeningActive
-                                                ? const Color(0xFF10B981)
-                                                : const Color(0xFFF59E0B))
-                                            .withValues(alpha: 0.30),
-                                        blurRadius: 16,
-                                        spreadRadius: 1,
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: Icon(
-                              widget.isRecording
-                                  ? (AppState.instance.isPrayerAsrPaused
-                                      ? Icons.mic_off_rounded
-                                      : Icons.mic_rounded)
-                                  : Icons.mic_none_rounded,
-                              size: isPortrait ? 25 : 28,
+                                        .withValues(alpha: 0.18))
+                                : pillBg,
+                            border: Border.all(
                               color: widget.isRecording
                                   ? (AppState.instance.isPrayerAsrPaused
-                                      ? Colors.white54
+                                      ? Colors.white38
                                       : (_autoWakeListeningActive
-                                          ? const Color(0xFF34D399)
-                                          : const Color(0xFFFBBF24)))
-                                  : primaryText,
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFFF59E0B)))
+                                  : const Color(0xFFD4AF37)
+                                      .withValues(alpha: 0.75),
+                              width: isTv ? 2.8 : 2.2,
                             ),
+                            boxShadow: (widget.isRecording &&
+                                    !AppState.instance.isPrayerAsrPaused)
+                                ? [
+                                    BoxShadow(
+                                      color: (_autoWakeListeningActive
+                                              ? const Color(0xFF10B981)
+                                              : const Color(0xFFF59E0B))
+                                          .withValues(alpha: 0.30),
+                                      blurRadius: 16,
+                                      spreadRadius: 1,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Icon(
+                            widget.isRecording
+                                ? (AppState.instance.isPrayerAsrPaused
+                                    ? Icons.mic_off_rounded
+                                    : Icons.mic_rounded)
+                                : Icons.mic_none_rounded,
+                            size: isTv
+                                ? 32
+                                : (isTablet ? 28 : (isPortrait ? 24 : 27)),
+                            color: widget.isRecording
+                                ? (AppState.instance.isPrayerAsrPaused
+                                    ? Colors.white54
+                                    : (_autoWakeListeningActive
+                                        ? const Color(0xFF34D399)
+                                        : const Color(0xFFFBBF24)))
+                                : primaryText,
                           ),
                         ),
-                        SizedBox(width: isPortrait ? 12 : 20),
-                        // Subtle Waveform (6 bars in portrait, 12 in landscape)
-                        AnimatedBuilder(
-                          animation: _waveController,
-                          builder: (context, _) {
-                            final bool activeWave = widget.isRecording &&
-                                !AppState.instance.isPrayerAsrPaused;
-                            final int barCount = isPortrait ? 6 : 12;
-                            return Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: List.generate(barCount, (idx) {
-                                final double phase =
-                                    (_waveController.value * 2 * math.pi) +
-                                        (idx * 0.55);
-                                final double h = activeWave
-                                    ? 8.0 + (math.sin(phase).abs() * 16.0)
-                                    : (idx < 4 ? 10.0 - idx * 1.1 : 4.0);
-                                return Container(
-                                  width: isPortrait ? 3.0 : 3.5,
-                                  height: h,
-                                  margin: EdgeInsets.symmetric(
-                                      horizontal: isPortrait ? 1.5 : 2),
-                                  decoration: BoxDecoration(
-                                    color: activeWave
-                                        ? (_autoWakeListeningActive
-                                            ? const Color(0xFF10B981)
-                                                .withValues(alpha: 0.70)
-                                            : const Color(0xFFF59E0B)
-                                                .withValues(alpha: 0.65))
-                                        : (idx < 4
-                                            ? const Color(0xFFD4AF37)
-                                                .withValues(alpha: 0.35)
-                                            : mutedText.withValues(alpha: 0.25)),
-                                    borderRadius: BorderRadius.circular(3),
+                      );
+
+                      final Widget timerText = Text(
+                        _formatTimer(_recSeconds),
+                        style: TextStyle(
+                          color: mutedText,
+                          fontSize:
+                              isTv ? 18 : (isTablet ? 16.5 : (isPortrait ? 14 : 15.5)),
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      );
+
+                      final Widget waveform = AnimatedBuilder(
+                        animation: _waveController,
+                        builder: (context, _) {
+                          final bool activeWave = widget.isRecording &&
+                              !AppState.instance.isPrayerAsrPaused;
+                          final int barCount = isPortrait ? 6 : 8;
+                          final double boost =
+                              activeWave ? (0.35 + liveLevel * 0.65) : 0.0;
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(barCount, (idx) {
+                              final double phase =
+                                  (_waveController.value * 2 * math.pi) +
+                                      (idx * 0.55);
+                              final double h = activeWave
+                                  ? 6.0 +
+                                      (math.sin(phase).abs() * 16.0 * boost)
+                                  : (idx < 4 ? 9.0 - idx * 1.1 : 4.0);
+                              return Container(
+                                width: isPortrait ? 3.0 : 3.2,
+                                height: h,
+                                margin: EdgeInsets.symmetric(
+                                    horizontal: isPortrait ? 1.5 : 1.8),
+                                decoration: BoxDecoration(
+                                  color: activeWave
+                                      ? (_autoWakeListeningActive
+                                          ? const Color(0xFF10B981)
+                                              .withValues(alpha: 0.78)
+                                          : const Color(0xFFF59E0B)
+                                              .withValues(alpha: 0.72))
+                                      : (idx < 4
+                                          ? const Color(0xFFD4AF37)
+                                              .withValues(alpha: 0.35)
+                                          : mutedText.withValues(alpha: 0.25)),
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              );
+                            }),
+                          );
+                        },
+                      );
+
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          isPortrait ? 12 : 18,
+                          4,
+                          isPortrait ? 12 : 18,
+                          isPortrait ? 10 : 12,
+                        ),
+                        child: isPortrait
+                            ? Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        tajwidBtn,
+                                        const SizedBox(width: 8),
+                                        talqinBtn,
+                                        const SizedBox(width: 8),
+                                        sambungBtn,
+                                        const SizedBox(width: 8),
+                                        tesMicBtn,
+                                      ],
+                                    ),
                                   ),
-                                );
-                              }),
-                            );
-                          },
-                        ),
-                        const Spacer(),
-                        _NavButton(
-                          compact: isPortrait,
-                          icon: Icons.fast_forward_rounded,
-                          label: 'Next',
-                          bg: pillBg,
-                          border: pillBorder,
-                          fg: primaryText,
-                          onTap: () => _stepAyah(1),
-                        ),
-                      ],
-                    ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      _NavButton(
+                                        compact: true,
+                                        icon: Icons.fast_rewind_rounded,
+                                        label: 'Prev',
+                                        bg: pillBg,
+                                        border: pillBorder,
+                                        fg: primaryText,
+                                        onTap: () => _stepAyah(-1),
+                                      ),
+                                      const Spacer(),
+                                      timerText,
+                                      const SizedBox(width: 12),
+                                      micButton,
+                                      const SizedBox(width: 12),
+                                      waveform,
+                                      const Spacer(),
+                                      _NavButton(
+                                        compact: true,
+                                        icon: Icons.fast_forward_rounded,
+                                        label: 'Next',
+                                        bg: pillBg,
+                                        border: pillBorder,
+                                        fg: primaryText,
+                                        onTap: () => _stepAyah(1),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              )
+                            : Center(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: isTv
+                                        ? 1080
+                                        : (isTablet ? 860 : double.infinity),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      _NavButton(
+                                        compact: false,
+                                        large: isWide,
+                                        icon: Icons.fast_rewind_rounded,
+                                        label: 'Prev',
+                                        bg: pillBg,
+                                        border: pillBorder,
+                                        fg: primaryText,
+                                        onTap: () => _stepAyah(-1),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerRight,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              tajwidBtn,
+                                              const SizedBox(width: 8),
+                                              talqinBtn,
+                                              const SizedBox(width: 12),
+                                              timerText,
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      SizedBox(width: isTv ? 18 : 14),
+                                      micButton,
+                                      SizedBox(width: isTv ? 18 : 14),
+                                      Expanded(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              waveform,
+                                              const SizedBox(width: 12),
+                                              sambungBtn,
+                                              const SizedBox(width: 8),
+                                              tesMicBtn,
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      _NavButton(
+                                        compact: false,
+                                        large: isWide,
+                                        icon: Icons.fast_forward_rounded,
+                                        label: 'Next',
+                                        bg: pillBg,
+                                        border: pillBorder,
+                                        fg: primaryText,
+                                        onTap: () => _stepAyah(1),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                      );
+                    },
                   ),
                 ),
               ],
+            ),
             );
           },
         ),
+      ),
+    );
+        },
       ),
     );
   }
@@ -1595,10 +2104,13 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required bool showSajdahBadge,
     required bool isId,
     required bool isPortrait,
+    required DeviceLayoutMetrics layout,
   }) {
     final String footerText = _flowActive && _phase == _PrayerPhase.surah
         ? '$surahEn  •  Ayat $ayah / ${_currentRakaat.endAyah}'
         : '$surahEn  •  Ayat $ayah / ${QuranMetadata.getAyahCount(surah)}';
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1616,8 +2128,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
             key: ValueKey('prayer_${_currentRakaatIndex}_${_phase.name}_${surah}_$ayah'),
             controller: _scrollController,
             padding: EdgeInsets.symmetric(
-              horizontal: isPortrait ? 18 : 32,
-              vertical: 6,
+              horizontal: isTv ? 40 : (isWide ? 36 : (isPortrait ? 18 : 32)),
+              vertical: isTv ? 10 : 6,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1629,12 +2141,13 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontFamily: QuranTypography.quranWordsFont,
-                      fontSize: (fontSize * 0.62).clamp(20.0, 30.0),
+                      fontSize: (fontSize * 0.62)
+                          .clamp(20.0, isTv ? 42.0 : (isWide ? 36.0 : 30.0)),
                       color: const Color(0xFFD4AF37).withValues(alpha: 0.90),
                       height: 1.5,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  SizedBox(height: isTv ? 12 : 8),
                 ],
                 Directionality(
                   textDirection: TextDirection.rtl,
@@ -1706,7 +2219,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
                         footerText,
                         style: TextStyle(
                           color: mutedText,
-                          fontSize: 14,
+                          fontSize: isTv ? 18 : (isWide ? 16 : 14),
                           fontWeight: FontWeight.w500,
                           letterSpacing: 0.3,
                         ),
@@ -1822,7 +2335,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required Color primaryText,
     required Color mutedText,
     required bool isPortrait,
+    required DeviceLayoutMetrics layout,
   }) {
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
     final String nextSurahAr =
         QuranMetadata.getSurahNameArabic(_pendingNextSurah);
     final String nextSurahEn = _surahNameEn(_pendingNextSurah);
@@ -1868,8 +2384,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   Text(
                     _pendingIsSurahTransition
                         ? (isId
-                            ? 'Membuka Surah Selanjutnya'
-                            : 'Opening Next Surah')
+                            ? 'Jeda Antar Surat • Ganti Surah'
+                            : 'Inter-Surah Pause • Next Surah')
                         : (isId ? 'Jeda Antar Ayat' : 'Inter-Ayah Pause'),
                     style: TextStyle(
                       color: accentColor,
@@ -1888,10 +2404,22 @@ class _PrayerModeViewState extends State<PrayerModeView>
               numberColor: primaryText,
               mutedText: mutedText,
               isId: isId,
-              size: isPortrait ? 132 : 118,
+              size: isTv ? 160 : (isWide ? 142 : (isPortrait ? 132 : 118)),
             ),
             const SizedBox(height: 14),
             if (_pendingIsSurahTransition) ...[
+              Text(
+                isId
+                    ? 'Selesai: ${_surahNameEn(_pendingFromSurah)}'
+                    : 'Finished: ${_surahNameEn(_pendingFromSurah)}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: mutedText,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
               Text(
                 'سورة $nextSurahAr',
                 textDirection: TextDirection.rtl,
@@ -1905,8 +2433,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
               const SizedBox(height: 4),
               Text(
                 isId
-                    ? 'Surah $nextSurahEn • Ayat 1'
-                    : '$nextSurahEn • Ayah 1',
+                    ? 'Membuka: Surah $nextSurahEn • Ayat 1'
+                    : 'Opening: $nextSurahEn • Ayah 1',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: primaryText.withValues(alpha: 0.88),
@@ -1996,11 +2524,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required bool isId,
     required Color primaryText,
     required Color mutedText,
+    required DeviceLayoutMetrics layout,
   }) {
     final r = _currentRakaat;
     final String nextSurahAr = QuranMetadata.getSurahNameArabic(r.surahNumber);
     final String nextSurahLabel =
         '${_surahNameEn(r.surahNumber)} (${r.startAyah}–${r.endAyah})';
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
 
     return Center(
       child: SingleChildScrollView(
@@ -2013,7 +2544,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
               textDirection: TextDirection.rtl,
               style: TextStyle(
                 fontFamily: QuranTypography.quranWordsFont,
-                fontSize: 40,
+                fontSize: isTv ? 56 : (isWide ? 48 : 40),
                 color: const Color(0xFFD4AF37).withValues(alpha: 0.92),
               ),
             ),
@@ -2025,7 +2556,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
               numberColor: primaryText,
               mutedText: mutedText,
               isId: isId,
-              size: 112,
+              size: isTv ? 152 : (isWide ? 134 : 112),
             ),
             const SizedBox(height: 10),
             Text(
@@ -2103,7 +2634,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required Color primaryText,
     required Color mutedText,
     required bool useUltraDim,
+    required DeviceLayoutMetrics layout,
   }) {
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
     final bool isTasyahudAwal = _flow.isTasyahudAwalAfter(_currentRakaatIndex);
     final bool isManual = _flow.transitionMode == PrayerTransitionMode.manual;
     final bool isAutoWake =
@@ -2151,14 +2685,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
               // Center Countdown or Manual Tap indicator
               if (!isManual)
                 SizedBox(
-                  width: 110,
-                  height: 110,
+                  width: isTv ? 150 : (isWide ? 132 : 110),
+                  height: isTv ? 150 : (isWide ? 132 : 110),
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
                       SizedBox(
-                        width: 106,
-                        height: 106,
+                        width: isTv ? 144 : (isWide ? 126 : 106),
+                        height: isTv ? 144 : (isWide ? 126 : 106),
                         child: CircularProgressIndicator(
                           value: progress,
                           strokeWidth: 4,
@@ -2354,7 +2888,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required bool isId,
     required Color primaryText,
     required Color mutedText,
+    required DeviceLayoutMetrics layout,
   }) {
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -2367,7 +2904,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: QuranTypography.quranWordsFont,
-                fontSize: 42,
+                fontSize: isTv ? 60 : (isWide ? 50 : 42),
                 color: const Color(0xFFD4AF37).withValues(alpha: 0.9),
               ),
             ),
@@ -2440,11 +2977,15 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
   void _showInterAyahDelaySheet(BuildContext context) {
     final bool isId = AppState.instance.isIndonesian;
-    int draftDelay = _flow.interAyahDelaySeconds;
-    int draftSurahDelay = _flow.aminDelaySeconds;
+    int draftAyahDelay = _flow.interAyahDelaySeconds;
+    int draftSurahDelay = _flow.interSurahDelaySeconds;
+    int draftAminDelay = _flow.aminDelaySeconds;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
+      ),
       backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
@@ -2453,12 +2994,137 @@ class _PrayerModeViewState extends State<PrayerModeView>
         builder: (ctx, setModalState) {
           final Color fg = _localDark ? Colors.white : const Color(0xFF1A1F24);
           final Color muted = _localDark ? Colors.white60 : Colors.black54;
+          final Color cardBg = _localDark
+              ? const Color(0xFF1B2129)
+              : const Color(0xFFF8F9FA);
+          final Color cardBorder = _localDark
+              ? Colors.white.withValues(alpha: 0.10)
+              : Colors.black.withValues(alpha: 0.08);
+          final Color chipBg = _localDark
+              ? const Color(0xFF252D38)
+              : const Color(0xFFEAECEF);
           const Color gold = Color(0xFFD4AF37);
           const Color emerald = Color(0xFF10B981);
+          const Color sky = Color(0xFF38BDF8);
+
+          Widget buildDelayCard({
+            required IconData icon,
+            required Color accent,
+            required Color selectedLabelColor,
+            required String title,
+            required String subtitle,
+            required int value,
+            required int max,
+            required List<int> presets,
+            required ValueChanged<int> onChanged,
+          }) {
+            return Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: value > 0
+                      ? accent.withValues(alpha: 0.45)
+                      : cardBorder,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(icon, color: accent, size: 17),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle,
+                              style: TextStyle(color: muted, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          value == 0
+                              ? (isId ? 'Off' : 'Off')
+                              : '$value ${isId ? "dtk" : "s"}',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: value.toDouble(),
+                    min: 0,
+                    max: max.toDouble(),
+                    divisions: max,
+                    activeColor: accent,
+                    onChanged: (v) => onChanged(v.round()),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final sec in presets)
+                        ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            sec == 0 ? 'Off' : '$sec${isId ? "d" : "s"}',
+                            style: TextStyle(
+                              color: value == sec ? selectedLabelColor : fg,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                          selected: value == sec,
+                          selectedColor: accent,
+                          backgroundColor: chipBg,
+                          side: BorderSide(
+                            color: value == sec ? accent : cardBorder,
+                          ),
+                          onSelected: (_) => onChanged(sec),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
 
           return SafeArea(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2470,8 +3136,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       Expanded(
                         child: Text(
                           isId
-                              ? 'Jeda Antar Ayat & Ganti Surah'
-                              : 'Inter-Ayah & Surah Countdown',
+                              ? 'Pengaturan Jeda Ayat & Surat'
+                              : 'Ayah & Surah Pause Settings',
                           style: TextStyle(
                             color: fg,
                             fontSize: 16,
@@ -2485,90 +3151,61 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isId ? 'Jeda Antar Ayat (Countdown)' : 'Inter-Ayah Countdown',
-                          style: TextStyle(
-                              color: fg, fontSize: 13, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Text(
-                        draftDelay == 0
-                            ? (isId ? 'Off (Langsung)' : 'Off')
-                            : '$draftDelay ${isId ? "detik" : "sec"}',
-                        style: const TextStyle(
-                            color: gold, fontSize: 13, fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    value: draftDelay.toDouble(),
-                    min: 0,
+                  const SizedBox(height: 8),
+
+                  // ── Card 1: Jeda Antar Ayat ────────────────────────────
+                  buildDelayCard(
+                    icon: Icons.short_text_rounded,
+                    accent: gold,
+                    selectedLabelColor: Colors.black,
+                    title: isId ? '1. Jeda Antar Ayat' : '1. Inter-Ayah Pause',
+                    subtitle: isId
+                        ? 'Countdown setiap pindah ayat dalam surat yang sama'
+                        : 'Countdown between ayahs within the same surah',
+                    value: draftAyahDelay,
                     max: 15,
-                    divisions: 15,
-                    activeColor: gold,
-                    onChanged: (v) => setModalState(() => draftDelay = v.round()),
+                    presets: const [0, 2, 3, 5, 8, 10],
+                    onChanged: (v) => setModalState(() => draftAyahDelay = v),
                   ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final sec in [0, 2, 3, 5, 8, 10])
-                        ChoiceChip(
-                          label: Text(
-                            sec == 0 ? 'Off' : '${sec}d',
-                            style: TextStyle(
-                              color: draftDelay == sec ? Colors.black : fg,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                          ),
-                          selected: draftDelay == sec,
-                          selectedColor: gold,
-                          backgroundColor: _localDark
-                              ? const Color(0xFF1F2630)
-                              : const Color(0xFFF3F4F6),
-                          onSelected: (_) =>
-                              setModalState(() => draftDelay = sec),
-                        ),
-                    ],
+                  const SizedBox(height: 12),
+
+                  // ── Card 2: Jeda Antar Surat ───────────────────────────
+                  buildDelayCard(
+                    icon: Icons.auto_stories_rounded,
+                    accent: emerald,
+                    selectedLabelColor: Colors.white,
+                    title:
+                        isId ? '2. Jeda Antar Surat' : '2. Inter-Surah Pause',
+                    subtitle: isId
+                        ? 'Countdown selesai 1 surat sebelum membuka surat berikutnya'
+                        : 'Countdown after finishing a surah before opening the next',
+                    value: draftSurahDelay,
+                    max: 30,
+                    presets: const [0, 3, 5, 8, 10, 15],
+                    onChanged: (v) => setModalState(() => draftSurahDelay = v),
                   ),
+
+                  // ── Card 3: Jeda Aamiin (Rakaat Flow only) ─────────────
+                  if (_flowActive) ...[
+                    const SizedBox(height: 12),
+                    buildDelayCard(
+                      icon: Icons.mosque_rounded,
+                      accent: sky,
+                      selectedLabelColor: Colors.black,
+                      title: isId
+                          ? '3. Jeda "Aamiin" (Al-Fatihah → Surat)'
+                          : '3. "Ameen" Pause (Al-Fatihah → Surah)',
+                      subtitle: isId
+                          ? 'Khusus Alur Rakaat setelah ayat 7 Al-Fatihah'
+                          : 'Rakaat Flow only, after Al-Fatihah ayah 7',
+                      value: draftAminDelay,
+                      max: 15,
+                      presets: const [0, 2, 3, 5, 8],
+                      onChanged: (v) => setModalState(() => draftAminDelay = v),
+                    ),
+                  ],
+
                   const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          isId
-                              ? 'Jeda Ganti Surah / Aamiin'
-                              : 'Next Surah / Ameen Countdown',
-                          style: TextStyle(
-                              color: fg, fontSize: 13, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Text(
-                        draftSurahDelay == 0
-                            ? 'Off'
-                            : '$draftSurahDelay ${isId ? "detik" : "sec"}',
-                        style: const TextStyle(
-                            color: emerald,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    value: draftSurahDelay.toDouble(),
-                    min: 0,
-                    max: 15,
-                    divisions: 15,
-                    activeColor: emerald,
-                    onChanged: (v) =>
-                        setModalState(() => draftSurahDelay = v.round()),
-                  ),
-                  const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
@@ -2583,8 +3220,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       onPressed: () async {
                         await AppState.instance.setPrayerFlowConfig(
                           _flow.copyWith(
-                            interAyahDelaySeconds: draftDelay,
-                            aminDelaySeconds: draftSurahDelay,
+                            interAyahDelaySeconds: draftAyahDelay,
+                            interSurahDelaySeconds: draftSurahDelay,
+                            aminDelaySeconds: draftAminDelay,
                           ),
                         );
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -2627,12 +3265,39 @@ class _PrayerModeViewState extends State<PrayerModeView>
     setState(() => _applyOrientationPref(next));
   }
 
+  void _showMicTestSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
+      ),
+      backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => _PrayerMicTestSheet(
+        isDark: _localDark,
+        isCurrentlyRecording: widget.isRecording,
+        onStartRecording: () {
+          if (!widget.isRecording) {
+            CamcorderSoundHelper.instance.playRecordChime(isStart: true);
+            widget.onToggleRecord();
+          }
+        },
+      ),
+    );
+  }
+
   void _showModeMenu(BuildContext context) {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
+      ),
       backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -2675,20 +3340,16 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     color: Color(0xFFD4AF37)),
                 title: Text(
                   isId
-                      ? 'Jeda Antar Ayat & Ganti Surah'
-                      : 'Inter-Ayah & Surah Countdown',
+                      ? 'Pengaturan Jeda Ayat & Surat'
+                      : 'Ayah & Surah Pause Settings',
                   style: TextStyle(
                       color: _localDark ? Colors.white : Colors.black87,
                       fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-                  _flow.interAyahDelaySeconds > 0
-                      ? (isId
-                          ? 'Countdown ${_flow.interAyahDelaySeconds} detik antar ayat'
-                          : '${_flow.interAyahDelaySeconds}s countdown between ayahs')
-                      : (isId
-                          ? 'Antar ayat: Langsung • Ganti surah: ${_flow.aminDelaySeconds} dtk'
-                          : 'Inter-ayah: Off • Next surah: ${_flow.aminDelaySeconds}s'),
+                  isId
+                      ? 'Ayat: ${_flow.interAyahDelaySeconds == 0 ? "Off" : "${_flow.interAyahDelaySeconds} dtk"} • Surat: ${_flow.interSurahDelaySeconds == 0 ? "Off" : "${_flow.interSurahDelaySeconds} dtk"}'
+                      : 'Ayah: ${_flow.interAyahDelaySeconds == 0 ? "Off" : "${_flow.interAyahDelaySeconds}s"} • Surah: ${_flow.interSurahDelaySeconds == 0 ? "Off" : "${_flow.interSurahDelaySeconds}s"}',
                   style: TextStyle(
                     color: _localDark ? Colors.white60 : Colors.black54,
                     fontSize: 12,
@@ -2726,6 +3387,88 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 onTap: () {
                   Navigator.pop(ctx);
                   _cycleOrientation();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.devices_rounded,
+                    color: Color(0xFF38BDF8)),
+                title: Text(
+                  isId ? 'Tampilan Layar Perangkat' : 'Device Display Mode',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  deviceLayoutPreferenceLabel(
+                    app.deviceLayoutPreference,
+                    context,
+                    isId: isId,
+                  ),
+                  style: TextStyle(
+                    color: _localDark ? Colors.white60 : Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: Text(
+                  isId ? 'Pilih' : 'Choose',
+                  style: const TextStyle(
+                    color: Color(0xFF38BDF8),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showDeviceLayoutPickerSheet(
+                    context,
+                    forceDark: _localDark,
+                  );
+                },
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: app.prayerButtonSoundNotifier,
+                builder: (context, soundOn, _) {
+                  return SwitchListTile.adaptive(
+                    secondary: Icon(
+                      soundOn
+                          ? Icons.volume_up_rounded
+                          : Icons.volume_off_rounded,
+                      color: soundOn
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFFD4AF37),
+                    ),
+                    title: Text(
+                      isId
+                          ? 'Suara Klik di Sholat Mode'
+                          : 'Button Sound in Prayer Mode',
+                      style: TextStyle(
+                        color: _localDark ? Colors.white : Colors.black87,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      soundOn
+                          ? (isId
+                              ? 'Aktif (bunyi klik & chime saat tombol ditekan)'
+                              : 'Audible click & chime enabled')
+                          : (isId
+                              ? 'Senyap / Getar saja (aman untuk sholat berjamaah)'
+                              : 'Silent / Vibrate only (recommended for prayer)'),
+                      style: TextStyle(
+                        color: _localDark ? Colors.white60 : Colors.black54,
+                        fontSize: 12,
+                      ),
+                    ),
+                    value: soundOn,
+                    activeThumbColor: const Color(0xFF10B981),
+                    onChanged: (val) {
+                      app.setPrayerButtonSoundEnabled(val);
+                      CamcorderSoundHelper.instance.playToggleClick(
+                        isOn: val,
+                        forceSound: val,
+                      );
+                    },
+                  );
                 },
               ),
               if (_flowActive)
@@ -2789,6 +3532,7 @@ class _TopPill extends StatelessWidget {
   final Color border;
   final VoidCallback onTap;
   final bool compact;
+  final bool large;
 
   const _TopPill({
     required this.child,
@@ -2796,16 +3540,18 @@ class _TopPill extends StatelessWidget {
     required this.border,
     required this.onTap,
     this.compact = false,
+    this.large = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return AppFocusableAction(
+      borderRadius: 20,
       onTap: onTap,
       child: Container(
         padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 11,
-          vertical: compact ? 5 : 6,
+          horizontal: compact ? 8 : (large ? 14 : 11),
+          vertical: compact ? 5 : (large ? 8 : 6),
         ),
         decoration: BoxDecoration(
           color: bg,
@@ -2826,6 +3572,7 @@ class _NavButton extends StatelessWidget {
   final Color fg;
   final VoidCallback onTap;
   final bool compact;
+  final bool large;
 
   const _NavButton({
     required this.icon,
@@ -2835,32 +3582,449 @@ class _NavButton extends StatelessWidget {
     required this.fg,
     required this.onTap,
     this.compact = false,
+    this.large = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final double radius = compact ? 14 : (large ? 18 : 16);
+    return AppFocusableAction(
+      borderRadius: radius,
       onTap: onTap,
       child: Container(
-        width: compact ? 56 : 68,
-        height: compact ? 50 : 58,
+        width: compact ? 56 : (large ? 84 : 68),
+        height: compact ? 50 : (large ? 66 : 58),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(compact ? 14 : 16),
+          borderRadius: BorderRadius.circular(radius),
           border: Border.all(color: border),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: fg, size: compact ? 19 : 22),
+            Icon(icon, color: fg, size: compact ? 19 : (large ? 26 : 22)),
             const SizedBox(height: 2),
             Text(
               label,
               style: TextStyle(
                 color: fg.withValues(alpha: 0.85),
-                fontSize: compact ? 10.5 : 11.5,
+                fontSize: compact ? 10.5 : (large ? 13 : 11.5),
                 fontWeight: FontWeight.w600,
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MicSideFeatureButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final Color activeColor;
+  final Color pillBg;
+  final Color pillBorder;
+  final Color fg;
+  final Color muted;
+  final bool compact;
+  final bool large;
+  final VoidCallback onTap;
+
+  const _MicSideFeatureButton({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    required this.activeColor,
+    required this.pillBg,
+    required this.pillBorder,
+    required this.fg,
+    required this.muted,
+    required this.onTap,
+    this.compact = false,
+    this.large = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppFocusableAction(
+      borderRadius: large ? 16 : 14,
+      focusColor: activeColor,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 10 : (large ? 15 : 12),
+          vertical: compact ? 7 : (large ? 11 : 9),
+        ),
+        decoration: BoxDecoration(
+          color: isActive ? activeColor.withValues(alpha: 0.18) : pillBg,
+          borderRadius: BorderRadius.circular(large ? 16 : 14),
+          border: Border.all(
+            color: isActive ? activeColor.withValues(alpha: 0.65) : pillBorder,
+            width: isActive ? 1.3 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: compact ? 16 : (large ? 21 : 18),
+              color: isActive ? activeColor : muted,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: isActive ? activeColor : fg.withValues(alpha: 0.88),
+                fontSize: compact ? 11.5 : (large ? 14 : 12),
+                fontWeight: isActive ? FontWeight.w800 : FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Real-time microphone voice detection tester for Prayer Mode.
+/// - When idle: streams PCM16 temporarily via `record` and measures amplitude.
+/// - When already recording: passively reads [AppState.liveMicLevelNotifier]
+///   so the active Sherpa-ONNX audio stream is never interrupted.
+class _PrayerMicTestSheet extends StatefulWidget {
+  final bool isDark;
+  final bool isCurrentlyRecording;
+  final VoidCallback onStartRecording;
+
+  const _PrayerMicTestSheet({
+    required this.isDark,
+    required this.isCurrentlyRecording,
+    required this.onStartRecording,
+  });
+
+  @override
+  State<_PrayerMicTestSheet> createState() => _PrayerMicTestSheetState();
+}
+
+class _PrayerMicTestSheetState extends State<_PrayerMicTestSheet> {
+  AudioRecorder? _recorder;
+  StreamSubscription<Uint8List>? _streamSub;
+  bool _starting = true;
+  bool _permissionDenied = false;
+  String? _errorText;
+  double _currentLevel = 0.0;
+  double _peakLevel = 0.0;
+  bool _voiceDetected = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isCurrentlyRecording) {
+      _starting = false;
+      _onPassiveMicLevel();
+      AppState.instance.liveMicLevelNotifier.addListener(_onPassiveMicLevel);
+    } else {
+      unawaited(_startTestMic());
+    }
+  }
+
+  void _onPassiveMicLevel() {
+    if (!mounted) return;
+    final lvl = AppState.instance.liveMicLevelNotifier.value;
+    setState(() {
+      _currentLevel = lvl;
+      if (lvl > _peakLevel) _peakLevel = lvl;
+      if (lvl >= 0.14) _voiceDetected = true;
+    });
+  }
+
+  Future<void> _startTestMic() async {
+    setState(() {
+      _starting = true;
+      _permissionDenied = false;
+      _errorText = null;
+    });
+
+    try {
+      await _stopTestMic();
+      final rec = AudioRecorder();
+      _recorder = rec;
+      final hasPerm = await rec.hasPermission();
+      if (!mounted) return;
+      if (!hasPerm) {
+        setState(() {
+          _starting = false;
+          _permissionDenied = true;
+        });
+        return;
+      }
+
+      final stream = await rec.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+          autoGain: false,
+          echoCancel: false,
+          noiseSuppress: false,
+        ),
+      );
+      if (!mounted) {
+        await _stopTestMic();
+        return;
+      }
+
+      setState(() => _starting = false);
+
+      _streamSub = stream.listen(
+        (Uint8List rawBytes) {
+          if (!mounted || rawBytes.length < 2) return;
+          final int sampleCount = rawBytes.length ~/ 2;
+          final byteData = ByteData.sublistView(rawBytes);
+          double sumAbs = 0.0;
+          double peak = 0.0;
+          int count = 0;
+          for (int i = 0; i < sampleCount; i += 4) {
+            final double v =
+                (byteData.getInt16(i * 2, Endian.little).abs()) / 32768.0;
+            sumAbs += v;
+            if (v > peak) peak = v;
+            count++;
+          }
+          if (count == 0) return;
+          final double meanAbs = sumAbs / count;
+          final double level = (meanAbs * 14.0).clamp(0.0, 1.0);
+          final bool heardVoice = meanAbs >= 0.011 || peak >= 0.035;
+          setState(() {
+            _currentLevel = level;
+            if (level > _peakLevel) _peakLevel = level;
+            if (heardVoice) _voiceDetected = true;
+          });
+        },
+        onError: (Object err) {
+          if (mounted) {
+            setState(() {
+              _starting = false;
+              _errorText = err.toString();
+            });
+          }
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _starting = false;
+          _errorText = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _stopTestMic() async {
+    await _streamSub?.cancel();
+    _streamSub = null;
+    try {
+      if (_recorder != null && await _recorder!.isRecording()) {
+        await _recorder!.stop();
+      }
+    } catch (_) {}
+    try {
+      await _recorder?.dispose();
+    } catch (_) {}
+    _recorder = null;
+  }
+
+  @override
+  void dispose() {
+    if (widget.isCurrentlyRecording) {
+      AppState.instance.liveMicLevelNotifier.removeListener(_onPassiveMicLevel);
+    }
+    unawaited(_stopTestMic());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isId = AppState.instance.isIndonesian;
+    final Color fg = widget.isDark ? Colors.white : const Color(0xFF1A1F24);
+    final Color muted = widget.isDark ? Colors.white60 : Colors.black54;
+    const Color emerald = Color(0xFF10B981);
+    const Color amber = Color(0xFFF59E0B);
+
+    final Color statusColor = _permissionDenied || _errorText != null
+        ? const Color(0xFFEF4444)
+        : (_voiceDetected ? emerald : amber);
+
+    final String statusText;
+    if (_starting) {
+      statusText = isId ? 'Menyiapkan mikrofon...' : 'Preparing microphone...';
+    } else if (_permissionDenied) {
+      statusText = isId
+          ? 'Izin mikrofon ditolak. Aktifkan izin mic di pengaturan perangkat.'
+          : 'Microphone permission denied. Please enable it in device settings.';
+    } else if (_errorText != null) {
+      statusText = isId
+          ? 'Gagal mengakses mic: $_errorText'
+          : 'Mic access failed: $_errorText';
+    } else if (_voiceDetected) {
+      statusText = isId
+          ? 'Suara terdeteksi jelas! Mikrofon siap dipakai Sholat.'
+          : 'Voice detected clearly! Microphone is ready.';
+    } else {
+      statusText = isId
+          ? 'Silakan bicara atau baca "Bismillah" untuk mengetes mic...'
+          : 'Speak or recite "Bismillah" to test your microphone...';
+    }
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.mic_rounded, color: statusColor, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isId
+                        ? 'Tes Mikrofon (Deteksi Suara)'
+                        : 'Microphone Voice Test',
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.close_rounded, color: muted),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // 16-bar Live Audio Level Meter
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              decoration: BoxDecoration(
+                color: widget.isDark
+                    ? const Color(0xFF1B2129)
+                    : const Color(0xFFF3F4F6),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: statusColor.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 44,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(16, (idx) {
+                        final double threshold = (idx + 1) / 16.0;
+                        final bool lit = _currentLevel >= threshold * 0.85;
+                        final Color barColor = idx >= 12
+                            ? const Color(0xFFF59E0B)
+                            : emerald;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 90),
+                          width: 8,
+                          height: lit ? (16.0 + idx * 1.7) : 10.0,
+                          margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                          decoration: BoxDecoration(
+                            color: lit
+                                ? barColor
+                                : muted.withValues(alpha: 0.22),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _voiceDetected
+                            ? Icons.check_circle_rounded
+                            : Icons.hearing_rounded,
+                        size: 18,
+                        color: statusColor,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          statusText,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: _voiceDetected ? emerald : fg,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Level: ${(_currentLevel * 100).round()}%  •  ${isId ? "Puncak" : "Peak"}: ${(_peakLevel * 100).round()}%',
+                    style: TextStyle(
+                      color: muted,
+                      fontSize: 11.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                if (_permissionDenied || _errorText != null)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _startTestMic,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(isId ? 'Coba Lagi' : 'Retry'),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(isId ? 'Tutup' : 'Close'),
+                    ),
+                  ),
+                if (!widget.isCurrentlyRecording) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: emerald,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () async {
+                        await _stopTestMic();
+                        if (!context.mounted) return;
+                        Navigator.pop(context);
+                        widget.onStartRecording();
+                      },
+                      icon: const Icon(Icons.mic_rounded, size: 18),
+                      label: Text(
+                        isId ? 'Mulai Rekam' : 'Start Mic',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),

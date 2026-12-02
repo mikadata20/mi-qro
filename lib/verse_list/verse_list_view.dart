@@ -466,10 +466,17 @@ class VerseListViewState extends State<VerseListView>
     final top = MediaQuery.paddingOf(context).top;
     final displayVerses = _displayVerses;
     final bool isFullscreenMode = widget.isRecording || _isAutoScrolling;
-    final topPadding = isFullscreenMode ? top + 10.0 : top + 16.0;
+    final layout = app.layoutMetrics(context);
+    final double maxW = MediaQuery.sizeOf(context).width;
+    final double columnPad =
+        layout.isWide && maxW > layout.readingContentMaxWidth
+            ? (maxW - layout.readingContentMaxWidth) / 2.0
+            : (layout.isTv ? 32.0 : (layout.isTablet ? 16.0 : 0.0));
+    final topPadding = (isFullscreenMode ? top + 10.0 : top + 16.0) +
+        (layout.isTv ? 12.0 : 0.0);
     final double bottomSafeArea = MediaQuery.paddingOf(context).bottom;
     final double bottomClearance =
-        bottomSafeArea + (isFullscreenMode ? 72.0 : 96.0);
+        bottomSafeArea + (isFullscreenMode ? 72.0 : 96.0) + (layout.isTv ? 18.0 : 0.0);
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -500,30 +507,36 @@ class VerseListViewState extends State<VerseListView>
                   }
 
                   if (i == displayVerses.length + 1) {
-                    return _buildEndOfSurahSection(c, app);
+                    return Padding(
+                      padding: EdgeInsets.symmetric(horizontal: columnPad),
+                      child: _buildEndOfSurahSection(c, app),
+                    );
                   }
 
                   final v = displayVerses[i - 1];
 
-                  return RepaintBoundary(
-                    key: _keys.putIfAbsent(v.ayah, () => GlobalKey()),
-                    child: VerseRow(
-                      key: ValueKey('verse_${v.surah}_${v.ayah}'),
-                      verse: v,
-                      controller: widget.controller,
-                      isRecording: widget.isRecording,
-                      isAutoScrolling: _isAutoScrolling,
-                      onTap: () {
-                        _lastAyah = v.ayah;
-                        final mapped = MushafProvider.instance
-                            .getPageForAyah(v.surah, v.ayah);
-                        if (mapped != null) {
-                          AppState.instance.saveMushafPage(mapped);
-                        }
-                        _ensureAyahVisibleSmart(v.ayah, isManualTap: true);
-                      },
-                      onWordErrorTap: null,
-                      onActiveWordPositioned: _maintainWordInEyeView,
+                  return Padding(
+                    padding: EdgeInsets.symmetric(horizontal: columnPad),
+                    child: RepaintBoundary(
+                      key: _keys.putIfAbsent(v.ayah, () => GlobalKey()),
+                      child: VerseRow(
+                        key: ValueKey('verse_${v.surah}_${v.ayah}'),
+                        verse: v,
+                        controller: widget.controller,
+                        isRecording: widget.isRecording,
+                        isAutoScrolling: _isAutoScrolling,
+                        onTap: () {
+                          _lastAyah = v.ayah;
+                          final mapped = MushafProvider.instance
+                              .getPageForAyah(v.surah, v.ayah);
+                          if (mapped != null) {
+                            AppState.instance.saveMushafPage(mapped);
+                          }
+                          _ensureAyahVisibleSmart(v.ayah, isManualTap: true);
+                        },
+                        onWordErrorTap: null,
+                        onActiveWordPositioned: _maintainWordInEyeView,
+                      ),
                     ),
                   );
                 },

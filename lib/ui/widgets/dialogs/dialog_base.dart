@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/app_state.dart';
+import '../../../core/platform_utils.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. DESIGN TOKENS
@@ -773,8 +774,17 @@ class AppBottomSheet extends StatelessWidget {
     final app = AppState.instance;
 
     final listenables = extraListenable != null
-        ? [app.themeNotifier, app.languageNotifier, extraListenable!]
-        : [app.themeNotifier, app.languageNotifier];
+        ? [
+            app.themeNotifier,
+            app.languageNotifier,
+            app.deviceLayoutNotifier,
+            extraListenable!,
+          ]
+        : [
+            app.themeNotifier,
+            app.languageNotifier,
+            app.deviceLayoutNotifier,
+          ];
 
     return RepaintBoundary(
       child: ListenableBuilder(
@@ -784,6 +794,7 @@ class AppBottomSheet extends StatelessWidget {
           final isAr = app.isArabic;
           final isDark = app.isDarkMode;
           final screenHeight = MediaQuery.sizeOf(context).height;
+          final layout = app.layoutMetrics(context);
 
           final effectiveHeader = headerBuilder != null
               ? headerBuilder!(context, c, isAr, isDark)
@@ -795,57 +806,64 @@ class AppBottomSheet extends StatelessWidget {
 
           return Directionality(
             textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
-            child: Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: Container(
-                height: isFixed ? screenHeight * maxHeightFactor : null,
-                constraints: isFixed
-                    ? null
-                    : BoxConstraints(
-                        maxHeight: screenHeight * maxHeightFactor,
-                      ),
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(DialogTokens.sheetRadius),
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: 1.0,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: layout.sheetMaxWidth),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.viewInsetsOf(context).bottom,
                   ),
-                  border: Border.fromBorderSide(
-                    DialogTokens.sheetBorderSide(c, isDark),
-                  ),
-                  boxShadow: DialogTokens.sheetShadow(isDark),
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: SafeArea(
-                    top: false,
-                    child: isFixed
-                        ? Column(
-                            children: [
-                              if (showHandle) const AppDragHandle(),
-                              if (effectiveHeader != null) effectiveHeader,
-                              Expanded(
-                                child: Padding(
-                                  padding: padding,
-                                  child: effectiveChild,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (showHandle) const AppDragHandle(),
-                              if (effectiveHeader != null) effectiveHeader,
-                              Flexible(
-                                child: Padding(
-                                  padding: padding,
-                                  child: effectiveChild,
-                                ),
-                              ),
-                            ],
+                  child: Container(
+                    height: isFixed ? screenHeight * maxHeightFactor : null,
+                    constraints: isFixed
+                        ? null
+                        : BoxConstraints(
+                            maxHeight: screenHeight * maxHeightFactor,
                           ),
+                    decoration: BoxDecoration(
+                      color: c.surface,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(DialogTokens.sheetRadius),
+                      ),
+                      border: Border.fromBorderSide(
+                        DialogTokens.sheetBorderSide(c, isDark),
+                      ),
+                      boxShadow: DialogTokens.sheetShadow(isDark),
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: SafeArea(
+                        top: false,
+                        child: isFixed
+                            ? Column(
+                                children: [
+                                  if (showHandle) const AppDragHandle(),
+                                  if (effectiveHeader != null) effectiveHeader,
+                                  Expanded(
+                                    child: Padding(
+                                      padding: padding,
+                                      child: effectiveChild,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (showHandle) const AppDragHandle(),
+                                  if (effectiveHeader != null) effectiveHeader,
+                                  Flexible(
+                                    child: Padding(
+                                      padding: padding,
+                                      child: effectiveChild,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -855,5 +873,225 @@ class AppBottomSheet extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shared labels for resolved/preferred device layout modes.
+String deviceLayoutPreferenceLabel(
+  DeviceLayoutPreference pref,
+  BuildContext context, {
+  required bool isId,
+}) {
+  final autoResolved = PlatformCapabilities.detectFormFactor(
+    MediaQuery.sizeOf(context),
+  );
+  String factorName(DeviceFormFactor f) => switch (f) {
+        DeviceFormFactor.phone => isId ? 'HP' : 'Phone',
+        DeviceFormFactor.tablet => 'Tablet',
+        DeviceFormFactor.tv => 'Smart TV',
+      };
+  return switch (pref) {
+    DeviceLayoutPreference.auto =>
+      '${isId ? "Otomatis" : "Auto"} (${factorName(autoResolved)})',
+    DeviceLayoutPreference.phone => isId ? 'Mode HP' : 'Phone Layout',
+    DeviceLayoutPreference.tablet => isId ? 'Mode Tablet' : 'Tablet Layout',
+    DeviceLayoutPreference.tv => isId ? 'Mode Smart TV' : 'Smart TV Layout',
+  };
+}
+
+/// Shows a shared picker sheet to switch between Auto, Phone, Tablet, and Smart TV layouts.
+Future<void> showDeviceLayoutPickerSheet(
+  BuildContext context, {
+  bool? forceDark,
+}) {
+  final app = AppState.instance;
+  final bool isId = app.isIndonesian;
+  final bool dark = forceDark ?? app.isDarkMode;
+  final Color bg = dark ? const Color(0xFF14181D) : Colors.white;
+  final Color fg = dark ? Colors.white : const Color(0xFF111827);
+  final Color muted = dark ? Colors.white60 : Colors.black54;
+  const Color emerald = Color(0xFF10B981);
+
+  final autoFactor =
+      PlatformCapabilities.detectFormFactor(MediaQuery.sizeOf(context));
+  final autoLabel = switch (autoFactor) {
+    DeviceFormFactor.phone => isId ? 'HP' : 'Phone',
+    DeviceFormFactor.tablet => 'Tablet',
+    DeviceFormFactor.tv => 'Smart TV',
+  };
+
+  final options = [
+    (
+      pref: DeviceLayoutPreference.auto,
+      icon: Icons.auto_awesome_rounded,
+      title: isId ? 'Otomatis (Sesuai Perangkat)' : 'Auto (Match Device)',
+      subtitle: isId
+          ? 'Terdeteksi saat ini: $autoLabel'
+          : 'Currently detected: $autoLabel',
+    ),
+    (
+      pref: DeviceLayoutPreference.phone,
+      icon: Icons.smartphone_rounded,
+      title: isId ? 'Tampilan HP' : 'Phone Layout',
+      subtitle: isId
+          ? 'Tata letak ringkas untuk genggaman tangan'
+          : 'Compact layout for handheld phones',
+    ),
+    (
+      pref: DeviceLayoutPreference.tablet,
+      icon: Icons.tablet_android_rounded,
+      title: isId ? 'Tampilan Tablet / Laptop' : 'Tablet / Laptop Layout',
+      subtitle: isId
+          ? 'Kanvas lebar nyaman dengan huruf lebih besar'
+          : 'Balanced wide canvas with larger typography',
+    ),
+    (
+      pref: DeviceLayoutPreference.tv,
+      icon: Icons.tv_rounded,
+      title: isId ? 'Tampilan Smart TV / PC' : 'Smart TV / PC Layout',
+      subtitle: isId
+          ? 'Huruf ekstra besar (10-foot UI) & fokus D-Pad remote'
+          : 'Extra-large 10-foot reading UI & D-Pad remote focus',
+    ),
+  ];
+
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      final maxW = app.layoutMetrics(ctx).sheetMaxWidth;
+      return Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxW),
+          child: Container(
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(22)),
+              border: Border.all(
+                color: dark ? Colors.white12 : Colors.black12,
+              ),
+            ),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: ValueListenableBuilder<DeviceLayoutPreference>(
+                  valueListenable: app.deviceLayoutNotifier,
+                  builder: (_, currentPref, __) {
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.devices_rounded,
+                                color: emerald, size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isId
+                                    ? 'Tampilan Layar Perangkat'
+                                    : 'Device Screen Layout',
+                                style: TextStyle(
+                                  color: fg,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: Icon(Icons.close_rounded, color: muted),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        for (final opt in options)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: AppFocusableAction(
+                              borderRadius: 14,
+                              onTap: () {
+                                app.setDeviceLayoutPreference(opt.pref);
+                                Navigator.pop(ctx);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: currentPref == opt.pref
+                                      ? emerald.withValues(alpha: 0.14)
+                                      : (dark
+                                          ? Colors.white.withValues(alpha: 0.04)
+                                          : Colors.black.withValues(alpha: 0.03)),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: currentPref == opt.pref
+                                        ? emerald.withValues(alpha: 0.65)
+                                        : (dark
+                                            ? Colors.white10
+                                            : Colors.black12),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      opt.icon,
+                                      size: 22,
+                                      color: currentPref == opt.pref
+                                          ? emerald
+                                          : muted,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            opt.title,
+                                            style: TextStyle(
+                                              color: fg,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            opt.subtitle,
+                                            style: TextStyle(
+                                              color: muted,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (currentPref == opt.pref)
+                                      const Icon(
+                                        Icons.check_circle_rounded,
+                                        color: emerald,
+                                        size: 20,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 

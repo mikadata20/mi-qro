@@ -183,6 +183,10 @@ class _VerseRowState extends State<VerseRow> {
 
   int _lastPositionedWordIndex = -1;
   double _lastPositionedWidth = -1;
+  double _layoutFontScale = 1.0;
+
+  double get _effectiveFontSize =>
+      (AppState.instance.fontSize * _layoutFontScale).clamp(18.0, 52.0);
 
   @override
   void initState() {
@@ -190,6 +194,7 @@ class _VerseRowState extends State<VerseRow> {
     widget.controller.activeAyah.addListener(_onActiveAyahChanged);
     AppState.instance.blurModeNotifier.addListener(_onStateChanged);
     AppState.instance.fontSizeNotifier.addListener(_onFontSizeChanged);
+    AppState.instance.deviceLayoutNotifier.addListener(_onFontSizeChanged);
     _updateSubscription();
     if (_getActiveTargetIndex() >= 0) {
       _scheduleWordPositionCheck();
@@ -197,7 +202,24 @@ class _VerseRowState extends State<VerseRow> {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final double nextScale =
+        AppState.instance.layoutMetrics(context).fontScaleMultiplier;
+    if ((nextScale - _layoutFontScale).abs() > 0.01) {
+      _layoutFontScale = nextScale;
+      _wordLayout?.dispose();
+      _wordLayout = null;
+      _cachedSpans = null;
+    }
+  }
+
   void _onFontSizeChanged() {
+    if (mounted) {
+      _layoutFontScale =
+          AppState.instance.layoutMetrics(context).fontScaleMultiplier;
+    }
     _wordLayout?.dispose();
     _wordLayout = null;
     _onStateChanged();
@@ -248,6 +270,7 @@ class _VerseRowState extends State<VerseRow> {
     }
     AppState.instance.blurModeNotifier.removeListener(_onStateChanged);
     AppState.instance.fontSizeNotifier.removeListener(_onFontSizeChanged);
+    AppState.instance.deviceLayoutNotifier.removeListener(_onFontSizeChanged);
     _delayedWordPositionTimer?.cancel();
     _disposeRecognizers();
     _wordLayout?.dispose();
@@ -421,7 +444,7 @@ class _VerseRowState extends State<VerseRow> {
 
   _AyahWordLayout? _getOrCreateWordLayout(double maxWidth) {
     if (maxWidth <= 0) return null;
-    final double currentFontSize = AppState.instance.fontSize;
+    final double currentFontSize = _effectiveFontSize;
     if (_wordLayout != null &&
         (_wordLayout!.width - maxWidth).abs() < 0.5 &&
         (_wordLayout!.fontSize - currentFontSize).abs() < 0.1) {
@@ -542,7 +565,7 @@ class _VerseRowState extends State<VerseRow> {
     hash = hash * 31 + wordColorsHash;
     hash = hash * 31 + (isBlurEffective ? 1 : 0);
     hash = hash * 31 + (isBlurEffective && widget.isAutoScrolling ? 1 : 0);
-    hash = hash * 31 + app.fontSize.hashCode;
+    hash = hash * 31 + _effectiveFontSize.hashCode;
     hash = hash * 31 + app.theme.index;
     hash = hash * 31 + (app.hasClickedTajweedWord ? 1 : 0);
     hash = hash * 31 + (widget.isAutoScrolling ? 1 : 0);
@@ -594,6 +617,7 @@ class _VerseRowState extends State<VerseRow> {
         controller: widget.controller,
         app: app,
         colors: c,
+        fontSizeOverride: _effectiveFontSize,
         recognizersSink: _recognizers,
         onWordErrorTap: (ayah, wordIdx, word) {
           VerseRow.handleWordTap(

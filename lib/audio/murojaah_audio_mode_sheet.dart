@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/platform_utils.dart';
 import 'camcorder_sound_helper.dart';
 import 'quran_audio_service.dart';
 
@@ -136,11 +137,24 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
     final app = AppState.instance;
     final c = app.colors;
     final isDark = app.isDarkMode;
+    final layout = app.layoutMetrics(context);
+    final bool isWide = layout.isWide;
+    final bool isTv = layout.isTv;
     final surahName = QuranMetadata.getSurahNameArabic(_surah);
     final maxAyah = QuranMetadata.getAyahCount(_surah);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+    return Align(
+      alignment: Alignment.bottomCenter,
+      heightFactor: 1.0,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: layout.sheetMaxWidth),
+        child: Container(
+      padding: EdgeInsets.fromLTRB(
+        isWide ? 26 : 20,
+        isWide ? 16 : 12,
+        isWide ? 26 : 20,
+        isWide ? 28 : 24,
+      ),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
@@ -313,7 +327,9 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
                   icon: const Icon(Icons.skip_previous_rounded),
                 ),
                 const SizedBox(width: 18),
-                GestureDetector(
+                AppFocusableAction(
+                  autofocus: isTv,
+                  borderRadius: 999,
                   onTap: () {
                     HapticFeedback.mediumImpact();
                     if (_isRunning) {
@@ -323,8 +339,8 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
                     }
                   },
                   child: Container(
-                    width: 68,
-                    height: 68,
+                    width: isTv ? 80 : (isWide ? 74 : 68),
+                    height: isTv ? 80 : (isWide ? 74 : 68),
                     decoration: BoxDecoration(
                       color: _isRunning
                           ? const Color(0xFFEF4444)
@@ -346,7 +362,7 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
                           ? Icons.stop_rounded
                           : Icons.play_arrow_rounded,
                       color: Colors.white,
-                      size: 36,
+                      size: isTv ? 42 : 36,
                     ),
                   ),
                 ),
@@ -365,6 +381,8 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
             ),
           ],
         ),
+      ),
+    ),
       ),
     );
   }

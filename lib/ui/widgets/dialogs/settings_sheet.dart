@@ -8,11 +8,11 @@ import '../../../audio/quran_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
+import '../../../core/platform_utils.dart';
 import '../../../core/subscription_service.dart';
 import '../../../core/quran_translation_service.dart';
 import 'app_language_sheet.dart';
 import 'dialog_service.dart';
-import 'mushaf_ocr_scan_sheet.dart';
 import 'subscription_paywall_sheet.dart';
 import 'translation_language_sheet.dart';
 
@@ -542,6 +542,57 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
 
+                      // 2.0 Device Form Factor Layout (Auto / Phone / Tablet / Smart TV)
+                      ValueListenableBuilder<DeviceLayoutPreference>(
+                        valueListenable: app.deviceLayoutNotifier,
+                        builder: (context, layoutPref, _) {
+                          final resolved = app.resolvedFormFactor(context);
+                          final IconData iconData = switch (resolved) {
+                            DeviceFormFactor.tv => Icons.tv_rounded,
+                            DeviceFormFactor.tablet =>
+                              Icons.tablet_android_rounded,
+                            DeviceFormFactor.phone => Icons.devices_rounded,
+                          };
+                          return SettingTile(
+                            icon: iconData,
+                            title: isId
+                                ? 'Tampilan Layar Perangkat'
+                                : 'Device Display Mode',
+                            subtitle: isId
+                                ? 'Otomatis berganti antara HP, Tablet & Smart TV'
+                                : 'Auto-adapts across Phone, Tablet & Smart TV',
+                            c: c,
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF38BDF8)
+                                    .withValues(alpha: isDark ? 0.18 : 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF38BDF8)
+                                      .withValues(alpha: isDark ? 0.38 : 0.24),
+                                ),
+                              ),
+                              child: Text(
+                                deviceLayoutPreferenceLabel(
+                                  layoutPref,
+                                  context,
+                                  isId: isId,
+                                ),
+                                style: const TextStyle(
+                                  color: Color(0xFF38BDF8),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            onTap: () => showDeviceLayoutPickerSheet(context),
+                          );
+                        },
+                      ),
+                      SettingDivider(c: c),
+
                       // 2.0 Start at Home preference
                       ValueListenableBuilder<bool>(
                         valueListenable: app.startAtHomeNotifier,
@@ -821,6 +872,71 @@ class SettingsSheet extends StatelessWidget {
                             }
                           },
                         ),
+                      ),
+
+                      // 6b. Efek Suara Tombol (Klik Handycam ON/OFF)
+                      SettingDivider(c: c),
+                      SettingTile(
+                        icon: Icons.volume_up_rounded,
+                        title: isId
+                            ? 'Efek Suara Tombol (Klik Handycam)'
+                            : 'Button Click Sound (Camcorder FX)',
+                        subtitle: isId
+                            ? 'Bunyi klik saat tombol fitur aktif / nonaktif'
+                            : 'Audible click/chime when toggling Mic & features',
+                        c: c,
+                        trailing: ValueListenableBuilder<bool>(
+                          valueListenable: app.buttonSoundNotifier,
+                          builder: (context, enabled, _) {
+                            return Switch.adaptive(
+                              value: enabled,
+                              activeThumbColor: const Color(0xFF10B981),
+                              onChanged: (val) {
+                                app.setButtonSoundEnabled(val);
+                                if (val) {
+                                  CamcorderSoundHelper.instance.playToggleClick(
+                                    isOn: true,
+                                    forceSound: true,
+                                  );
+                                }
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: app.buttonSoundNotifier,
+                        builder: (context, btnSoundOn, _) {
+                          if (!btnSoundOn) return const SizedBox.shrink();
+                          return ValueListenableBuilder<bool>(
+                            valueListenable: app.prayerButtonSoundNotifier,
+                            builder: (context, prayerSoundOn, _) {
+                              return SettingTile(
+                                icon: Icons.do_not_disturb_on_rounded,
+                                title: isId
+                                    ? 'Senyap di Sholat Mode (Getar Saja)'
+                                    : 'Silent in Prayer Mode (Vibrate Only)',
+                                subtitle: isId
+                                    ? 'Menjaga kekhusyukan jamaah saat sholat'
+                                    : 'Keeps speaker quiet while leading prayer',
+                                c: c,
+                                trailing: Switch.adaptive(
+                                  value: !prayerSoundOn,
+                                  activeThumbColor: const Color(0xFFD4AF37),
+                                  onChanged: (silentInPrayer) {
+                                    app.setPrayerButtonSoundEnabled(
+                                        !silentInPrayer);
+                                    CamcorderSoundHelper.instance
+                                        .playToggleClick(
+                                      isOn: !silentInPrayer,
+                                      forceSound: !silentInPrayer,
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          );
+                        },
                       ),
 
                       // 5b. Auto-Talqin (Bantu Saat Lupa)
@@ -1171,32 +1287,6 @@ class SettingsSheet extends StatelessWidget {
                         },
                       ),
 
-                      if (controller != null) ...[
-                        SettingDivider(c: c),
-                        SettingTile(
-                          icon: Icons.document_scanner_rounded,
-                          title: isId
-                              ? 'Scan Mushaf Fisik (OCR Offline)'
-                              : (isAr
-                                  ? 'مسح المصحف الورقي بالكاميرا'
-                                  : 'Scan Physical Mushaf (Offline OCR)'),
-                          subtitle: isId
-                              ? 'Foto Al-Qur\'an cetak untuk loncat ke ayat'
-                              : 'Photo printed Quran page to jump to ayah',
-                          c: c,
-                          trailing: const Icon(
-                            Icons.chevron_right_rounded,
-                            color: Color(0xFF10B981),
-                          ),
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            MushafOcrScanSheet.show(
-                              context,
-                              controller: controller!,
-                            );
-                          },
-                        ),
-                      ],
                       SettingDivider(c: c),
                       SettingTile(
                         icon: Icons.headphones_rounded,

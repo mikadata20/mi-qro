@@ -107,11 +107,11 @@ void main() async {
         };
       }
 
+      await PlatformCapabilities.detectNativeDeviceInfo();
+
       if (!PlatformCapabilities.isWeb) {
-        // Lock app strictly to Portrait orientation regardless of device sensor
-        await SystemChrome.setPreferredOrientations([
-          DeviceOrientation.portraitUp,
-        ]);
+        // Lock portrait only on phones; Tablets & Smart TVs support free/landscape layout
+        await PlatformCapabilities.restoreDefaultAppOrientations();
         // Transparent system bars for immersive experience
         SystemChrome.setSystemUIOverlayStyle(
           const SystemUiOverlayStyle(
@@ -148,10 +148,14 @@ class QuranApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: AppState.instance.themeNotifier,
+      listenable: Listenable.merge([
+        AppState.instance.themeNotifier,
+        AppState.instance.deviceLayoutNotifier,
+      ]),
       builder: (context, child) {
         final ThemeColors c = AppState.instance.colors;
         final isDark = AppState.instance.isDarkMode;
+        final layoutPref = AppState.instance.deviceLayoutPreference;
         return MaterialApp(
           navigatorKey: QuranApp.navigatorKey,
           debugShowCheckedModeBanner: false,
@@ -196,39 +200,48 @@ class QuranApp extends StatelessWidget {
             Widget appWidget = child ?? const SizedBox.shrink();
             if (kIsWeb) {
               final media = MediaQuery.of(context);
-              final isWide = media.size.width > 480;
-              final constrainedWidth = isWide ? 480.0 : media.size.width;
+              final double? forcedMaxWidth = switch (layoutPref) {
+                DeviceLayoutPreference.phone => 480.0,
+                DeviceLayoutPreference.tablet =>
+                  media.size.width > 960 ? 960.0 : media.size.width,
+                DeviceLayoutPreference.auto || DeviceLayoutPreference.tv => null,
+              };
 
-              appWidget = Scaffold(
-                backgroundColor:
-                    isDark ? Colors.black : const Color(0xFFE5E7EB),
-                body: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: c.bg,
-                        boxShadow: isWide
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.18),
-                                  blurRadius: 25,
-                                  spreadRadius: 5,
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: MediaQuery(
-                        data: media.copyWith(
-                          size: Size(constrainedWidth, media.size.height),
+              if (forcedMaxWidth != null) {
+                final bool isWide = media.size.width > forcedMaxWidth;
+                final double constrainedWidth =
+                    isWide ? forcedMaxWidth : media.size.width;
+                appWidget = Scaffold(
+                  backgroundColor:
+                      isDark ? Colors.black : const Color(0xFFE5E7EB),
+                  body: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: forcedMaxWidth),
+                      child: Container(
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: c.bg,
+                          boxShadow: isWide
+                              ? [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.18),
+                                    blurRadius: 25,
+                                    spreadRadius: 5,
+                                  ),
+                                ]
+                              : null,
                         ),
-                        child: appWidget,
+                        child: MediaQuery(
+                          data: media.copyWith(
+                            size: Size(constrainedWidth, media.size.height),
+                          ),
+                          child: appWidget,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              );
+                );
+              }
             }
             return appWidget;
           },
@@ -383,6 +396,11 @@ class _OrchestratorState extends State<_Orchestrator>
     }
     if (samples == 0) return;
     final double meanAbs = sumAbs / samples;
+    final double micLevel = (meanAbs * 14.0).clamp(0.0, 1.0);
+    if ((AppState.instance.liveMicLevelNotifier.value - micLevel).abs() > 0.02 ||
+        (micLevel == 0.0 && AppState.instance.liveMicLevelNotifier.value != 0.0)) {
+      AppState.instance.liveMicLevelNotifier.value = micLevel;
+    }
     if (meanAbs < 0.011 && peak < 0.035) return;
 
     final int chunkMs = ((chunk.length * 1000) / 16000).round().clamp(10, 400);
@@ -1310,7 +1328,8 @@ class _OrchestratorState extends State<_Orchestrator>
                     : 1);
           }
 
-          if (_ctrl!.targetSurah != selectedSurah) {
+          if (_ctrl!.targetSurah != selectedSurah ||
+              !_ctrl!.isEngineSyncedToSurah(selectedSurah)) {
             await _ctrl!.setTargetSurah(
               selectedSurah,
               preserveOtherSurahStates: true,

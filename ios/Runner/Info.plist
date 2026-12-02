@@ -35,9 +35,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app requires microphone access to listen to your recitation and track your Tajweed in real-time.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Camera access is used for video participation in collaborative recitation circles and scanning physical Mushaf for OCR.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Digunakan untuk memilih foto mushaf fisik dari galeri untuk fitur Scan Mushaf.</string>
+	<string>Camera access is used for video participation and QR scanning in collaborative recitation circles.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

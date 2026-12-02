@@ -39,8 +39,6 @@ dependencies:
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.5.0
   in_app_purchase: ^3.2.0
-  image_picker: ^1.1.2
-  tesseract_ocr: ^0.5.1
 
 # PINNED, do not loosen without testing an iOS archive.
 # sherpa_onnx_ios 1.13.6 renamed the bundle to sherpa-onnx.xcframework but left
@@ -73,8 +71,6 @@ flutter:
     - assets/iqro/iqro_quran_snippets.json
     - assets/iqro/audio/
     - assets/audio/
-    - assets/tessdata_config.json
-    - assets/tessdata/ara.traineddata
 
 
   fonts:

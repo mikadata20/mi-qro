@@ -9,13 +9,13 @@ import '../../audio/quran_timing_service.dart';
 import '../../audio/screen_recording_service.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/platform_utils.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../widgets/dialogs/dialog_service.dart';
-import '../widgets/dialogs/mushaf_ocr_scan_sheet.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
 import 'home_tabs.dart';
@@ -136,25 +136,6 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
     }
     DialogService.showMaglisEntry(context);
-  }
-
-  Future<void> _openScanMushaf() async {
-    final app = AppState.instance;
-    final beforeSurah = app.lastSurah;
-    final beforeAyah = app.lastAyah;
-    final beforePage = app.currentMushafPage.value;
-    await MushafOcrScanSheet.show(
-      context,
-      controller: widget.controller,
-    );
-    if (!mounted) return;
-    if (app.lastSurah != beforeSurah ||
-        app.lastAyah != beforeAyah ||
-        app.currentMushafPage.value != beforePage) {
-      if (app.isIqroMode) await app.setIqroMode(false);
-      app.setMushafMode(true);
-      app.setHomeMode(false);
-    }
   }
 
   Future<void> _openVoiceSearch() async {
@@ -453,20 +434,6 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Quick access to every recitation & learning tool',
       actions: [
         _QuickSheetAction(
-          icon: Icons.document_scanner_rounded,
-          gradient: const [Color(0xFF34D399), Color(0xFF047857)],
-          title: isId
-              ? 'Scan Mushaf Fisik (OCR Offline)'
-              : 'Scan Physical Mushaf (OCR)',
-          subtitle: isId
-              ? 'Foto halaman Al-Quran cetak untuk loncat ke ayat'
-              : 'Snap printed Quran page to jump right to the ayah',
-          onTap: () {
-            Navigator.of(context).pop();
-            unawaited(_openScanMushaf());
-          },
-        ),
-        _QuickSheetAction(
           icon: Icons.mic_rounded,
           gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
           title: isId ? 'Cari Ayat dengan Suara' : 'Voice Ayah Search',
@@ -542,10 +509,17 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
-        return Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
-          ),
+        return Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: AppState.instance.layoutMetrics(ctx).sheetMaxWidth,
+            ),
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+              ),
           decoration: BoxDecoration(
             color: p.isDark ? const Color(0xFF052419) : Colors.white,
             borderRadius:
@@ -694,6 +668,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+            ),
+          ),
         );
       },
     );
@@ -783,6 +759,7 @@ class _HomeScreenState extends State<HomeScreen> {
         app.themeNotifier,
         app.languageNotifier,
         app.homeModeNotifier,
+        app.deviceLayoutNotifier,
         app,
         app.lastPositionNotifier,
         app.currentMushafPage,
@@ -795,6 +772,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, _) {
         final p = HomePalette.of(app.isDarkMode);
         final bool isHomeVisible = app.isHomeMode;
+        final layout = app.layoutMetrics(context);
 
         return PopScope(
           canPop: !isHomeVisible || _tabIndex == 0,
@@ -819,44 +797,56 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: IndexedStack(
-                            index: _tabIndex,
-                            children: [
-                              _buildBerandaTab(p, app),
-                              HomeBelajarTab(
-                                p: p,
-                                controller: widget.controller,
-                                onOpenIqroJilid: (j) =>
-                                    unawaited(_openIqro(jilid: j)),
-                                onOpenTajweedMode: () =>
-                                    unawaited(_openTajweedMode()),
-                                onOpenAutoTalqin: () =>
-                                    unawaited(_openAutoTalqin()),
-                                onOpenSambungAyat: () =>
-                                    unawaited(_openSambungAyat()),
-                                onOpenJuzAmma: () => unawaited(
-                                  _jumpToSurahAyah(78, 1,
-                                      forceMushafMode: true),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: layout.isTv ? 28 : 0,
+                            ),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: layout.homeContentMaxWidth,
+                                ),
+                                child: IndexedStack(
+                                  index: _tabIndex,
+                                  children: [
+                                    _buildBerandaTab(p, app),
+                                    HomeBelajarTab(
+                                      p: p,
+                                      controller: widget.controller,
+                                      onOpenIqroJilid: (j) =>
+                                          unawaited(_openIqro(jilid: j)),
+                                      onOpenTajweedMode: () =>
+                                          unawaited(_openTajweedMode()),
+                                      onOpenAutoTalqin: () =>
+                                          unawaited(_openAutoTalqin()),
+                                      onOpenSambungAyat: () =>
+                                          unawaited(_openSambungAyat()),
+                                      onOpenJuzAmma: () => unawaited(
+                                        _jumpToSurahAyah(78, 1,
+                                            forceMushafMode: true),
+                                      ),
+                                    ),
+                                    HomeProgressTab(
+                                      p: p,
+                                      controller: widget.controller,
+                                      getSurahName: _getSurahName,
+                                      onResumeReading: () => unawaited(
+                                        _openQuranReading(
+                                            mushafMode: app.isMushafMode),
+                                      ),
+                                      onOpenIqroJilid: (j) =>
+                                          unawaited(_openIqro(jilid: j)),
+                                    ),
+                                    HomeProfilTab(
+                                      p: p,
+                                      controller: widget.controller,
+                                      onEditProfileName: () => unawaited(
+                                          _showEditProfileNameDialog(p)),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              HomeProgressTab(
-                                p: p,
-                                controller: widget.controller,
-                                getSurahName: _getSurahName,
-                                onResumeReading: () => unawaited(
-                                  _openQuranReading(
-                                      mushafMode: app.isMushafMode),
-                                ),
-                                onOpenIqroJilid: (j) =>
-                                    unawaited(_openIqro(jilid: j)),
-                              ),
-                              HomeProfilTab(
-                                p: p,
-                                controller: widget.controller,
-                                onEditProfileName: () =>
-                                    unawaited(_showEditProfileNameDialog(p)),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
 
@@ -865,7 +855,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           left: 14,
                           right: 14,
                           bottom: MediaQuery.paddingOf(context).bottom + 76,
-                          child: _buildActiveSessionMiniBar(p, app),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: layout.homeContentMaxWidth,
+                              ),
+                              child: _buildActiveSessionMiniBar(p, app),
+                            ),
+                          ),
                         ),
 
                         // Bottom Navigation Bar matching the reference screenshot
@@ -1468,19 +1465,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 10),
 
-        // 5 Compact Square Tiles Row (Opsi A Real Features)
+        // Compact Quick Tools Row (Opsi A Real Features)
         Row(
           children: [
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.document_scanner_rounded,
-                gradient: const [Color(0xFF34D399), Color(0xFF047857)],
-                label: isId ? 'Scan\nMushaf' : 'Scan\nMushaf',
-                onTap: () => unawaited(_openScanMushaf()),
-              ),
-            ),
-            const SizedBox(width: 7),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -1659,8 +1646,14 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     ];
 
+    final layout = app.layoutMetrics(context);
     return Container(
-      padding: EdgeInsets.fromLTRB(10, 7, 10, safeBottom > 0 ? safeBottom : 10),
+      padding: EdgeInsets.fromLTRB(
+        layout.isTv ? 32 : 10,
+        7,
+        layout.isTv ? 32 : 10,
+        safeBottom > 0 ? safeBottom : 10,
+      ),
       decoration: BoxDecoration(
         color: p.navBg,
         border: Border(
@@ -1674,25 +1667,32 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          for (int i = 0; i < items.length; i++) ...[
-            if (i > 0 && _tabIndex != i && _tabIndex != i - 1)
-              Container(
-                width: 1,
-                height: 24,
-                color: p.navDivider,
-              ),
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (_tabIndex != i) {
-                    HapticFeedback.selectionClick();
-                    setState(() => _tabIndex = i);
-                  }
-                },
-                child: AnimatedContainer(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: layout.isTv
+                ? 680.0
+                : (layout.isTablet ? 580.0 : double.infinity),
+          ),
+          child: Row(
+            children: [
+              for (int i = 0; i < items.length; i++) ...[
+                if (i > 0 && _tabIndex != i && _tabIndex != i - 1)
+                  Container(
+                    width: 1,
+                    height: 24,
+                    color: p.navDivider,
+                  ),
+                Expanded(
+                  child: AppFocusableAction(
+                    borderRadius: 20,
+                    onTap: () {
+                      if (_tabIndex != i) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _tabIndex = i);
+                      }
+                    },
+                    child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
                   margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -1757,6 +1757,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ],
+          ),
+        ),
       ),
     );
   }
