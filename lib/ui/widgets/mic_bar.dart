@@ -1374,10 +1374,9 @@ class BottomActionBar extends StatelessWidget {
     final bool isAr = app.isArabic;
     final sr = ScreenRecordingService.instance;
 
-    showModalBottomSheet<void>(
+    showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 22,
       builder: (sheetCtx) {
         return ListenableBuilder(
           listenable: Listenable.merge([
@@ -1409,17 +1408,23 @@ class BottomActionBar extends StatelessWidget {
                 isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
             final Color subCol =
                 isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+            final bool asCentered = DialogTokens.isWideModal(sheetCtx);
 
             return Align(
-              alignment: Alignment.bottomCenter,
+              alignment:
+                  asCentered ? Alignment.center : Alignment.bottomCenter,
               heightFactor: 1.0,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: app.layoutMetrics(sheetCtx).sheetMaxWidth,
                 ),
                 child: Container(
-              margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              margin: asCentered
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              padding: asCentered
+                  ? const EdgeInsets.all(16)
+                  : const EdgeInsets.fromLTRB(16, 10, 16, 16),
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.78,
               ),
@@ -1431,7 +1436,7 @@ class BottomActionBar extends StatelessWidget {
                   BoxShadow(
                     color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.12),
                     blurRadius: 24,
-                    offset: const Offset(0, -4),
+                    offset: asCentered ? const Offset(0, 6) : const Offset(0, -4),
                   ),
                 ],
               ),
@@ -1439,15 +1444,16 @@ class BottomActionBar extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: subCol.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(2),
+                    if (!asCentered)
+                      Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: subCol.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
-                    ),
                     if (MaglisController.instance.inSession) ...[
                       _buildToolsTile(
                         icon: Icons.share_rounded,

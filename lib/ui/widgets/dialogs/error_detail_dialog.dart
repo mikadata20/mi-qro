@@ -45,10 +45,8 @@ class ErrorDetailDialog extends StatelessWidget {
     int? wordIndex,
   }) {
     if (errors.isEmpty) return;
-    showModalBottomSheet(
+    showAdaptiveModalSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
       builder: (_) => ErrorDetailDialog(
         word: word,
         errors: errors,

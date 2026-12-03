@@ -12,6 +12,7 @@ import 'iqro_progress_service.dart';
 import 'iqro_repository.dart';
 import 'iqro_tajweed_service.dart';
 import 'iqro_tajweed_sheet.dart';
+import '../ui/widgets/dialogs/dialog_base.dart';
 
 /// Digital Iqro Mushaf view replacing MushafView when Iqro mode is active.
 /// Displays structured rows & columns from dyazincahya/iqro-json with
@@ -1227,14 +1228,14 @@ class _IqroViewState extends State<IqroView>
       );
     }
 
-    showModalBottomSheet<void>(
+    showAdaptiveModalSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      clipRadius: 24,
       builder: (ctx) => Container(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
         decoration: BoxDecoration(
           color: c.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: DialogTokens.modalBorderRadius(ctx, 24),
           border: Border.all(color: c.border.withValues(alpha: 0.5)),
         ),
         child: SafeArea(

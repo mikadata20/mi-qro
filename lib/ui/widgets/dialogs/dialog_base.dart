@@ -62,6 +62,93 @@ abstract final class DialogTokens {
           offset: const Offset(0, -4),
         ),
       ];
+
+  /// Returns true when modal sheets should render as centered floating dialogs
+  /// instead of bottom-edge sheets (wide viewports, tablets, PCs, and Smart TVs).
+  static bool isWideModal(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width > 600 || AppState.instance.layoutMetrics(context).isPcOrTv;
+  }
+
+  /// Rounds all four corners for centered wide dialogs and top corners only on phones.
+  static BorderRadius modalBorderRadius(
+    BuildContext context, [
+    double radius = sheetRadius,
+  ]) {
+    return isWideModal(context)
+        ? BorderRadius.circular(radius)
+        : BorderRadius.vertical(top: Radius.circular(radius));
+  }
+}
+
+/// Presents a bottom sheet on compact phone screens and a centered floating
+/// modal dialog on wider screens (Tablet, PC, Desktop, Smart TV).
+Future<T?> showAdaptiveModalSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool isScrollControlled = true,
+  Color? barrierColor,
+  bool enableDrag = true,
+  bool isDismissible = true,
+  bool useRootNavigator = false,
+  double? maxWidth,
+  double clipRadius = DialogTokens.dialogRadius,
+}) {
+  final effectiveBarrier = barrierColor ?? DialogTokens.barrierColor;
+  if (DialogTokens.isWideModal(context)) {
+    return showDialog<T>(
+      context: context,
+      barrierColor: effectiveBarrier,
+      barrierDismissible: isDismissible,
+      useRootNavigator: useRootNavigator,
+      builder: (ctx) {
+        final layout = AppState.instance.layoutMetrics(ctx);
+        final resolvedMaxW = maxWidth ?? layout.sheetMaxWidth;
+        final viewBottom = MediaQuery.viewInsetsOf(ctx).bottom;
+        return SafeArea(
+          child: AnimatedPadding(
+            duration: const Duration(milliseconds: 120),
+            padding: EdgeInsets.fromLTRB(24, 20, 24, 20 + viewBottom),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: resolvedMaxW,
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.90,
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(clipRadius),
+                  clipBehavior: Clip.antiAlias,
+                  child: MediaQuery.removeViewInsets(
+                    context: ctx,
+                    removeBottom: true,
+                    child: MediaQuery.removePadding(
+                      context: ctx,
+                      removeTop: true,
+                      removeBottom: true,
+                      child: builder(ctx),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: isScrollControlled,
+    backgroundColor: Colors.transparent,
+    barrierColor: effectiveBarrier,
+    elevation: 0,
+    enableDrag: enableDrag,
+    isDismissible: isDismissible,
+    useRootNavigator: useRootNavigator,
+    builder: builder,
+  );
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -796,6 +883,7 @@ class AppBottomSheet extends StatelessWidget {
           final isDark = app.isDarkMode;
           final screenHeight = MediaQuery.sizeOf(context).height;
           final layout = app.layoutMetrics(context);
+          final asCenteredDialog = DialogTokens.isWideModal(context);
 
           final effectiveHeader = headerBuilder != null
               ? headerBuilder!(context, c, isAr, isDark)
@@ -808,13 +896,16 @@ class AppBottomSheet extends StatelessWidget {
           return Directionality(
             textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
             child: Align(
-              alignment: Alignment.bottomCenter,
+              alignment:
+                  asCenteredDialog ? Alignment.center : Alignment.bottomCenter,
               heightFactor: 1.0,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: layout.sheetMaxWidth),
                 child: Padding(
                   padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(context).bottom,
+                    bottom: asCenteredDialog
+                        ? 0.0
+                        : MediaQuery.viewInsetsOf(context).bottom,
                   ),
                   child: Container(
                     height: isFixed ? screenHeight * maxHeightFactor : null,
@@ -825,22 +916,32 @@ class AppBottomSheet extends StatelessWidget {
                           ),
                     decoration: BoxDecoration(
                       color: c.surface,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(DialogTokens.sheetRadius),
-                      ),
+                      borderRadius: asCenteredDialog
+                          ? BorderRadius.circular(DialogTokens.dialogRadius)
+                          : const BorderRadius.vertical(
+                              top: Radius.circular(DialogTokens.sheetRadius),
+                            ),
                       border: Border.fromBorderSide(
-                        DialogTokens.sheetBorderSide(c, isDark),
+                        asCenteredDialog
+                            ? DialogTokens.borderSide(c, isDark)
+                            : DialogTokens.sheetBorderSide(c, isDark),
                       ),
-                      boxShadow: DialogTokens.sheetShadow(isDark),
+                      boxShadow: asCenteredDialog
+                          ? DialogTokens.dialogShadow(isDark)
+                          : DialogTokens.sheetShadow(isDark),
                     ),
                     child: Material(
                       color: Colors.transparent,
                       child: SafeArea(
                         top: false,
+                        bottom: !asCenteredDialog,
                         child: isFixed
                             ? Column(
                                 children: [
-                                  if (showHandle) const AppDragHandle(),
+                                  if (showHandle && !asCenteredDialog)
+                                    const AppDragHandle()
+                                  else if (asCenteredDialog)
+                                    const SizedBox(height: 14),
                                   if (effectiveHeader != null) effectiveHeader,
                                   Expanded(
                                     child: Padding(
@@ -853,7 +954,10 @@ class AppBottomSheet extends StatelessWidget {
                             : Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (showHandle) const AppDragHandle(),
+                                  if (showHandle && !asCenteredDialog)
+                                    const AppDragHandle()
+                                  else if (asCenteredDialog)
+                                    const SizedBox(height: 14),
                                   if (effectiveHeader != null) effectiveHeader,
                                   Flexible(
                                     child: Padding(
@@ -949,22 +1053,22 @@ Future<void> _showSegmentedOptionPickerSheet<T>({
   final Color muted = dark ? Colors.white60 : Colors.black54;
   const Color emerald = Color(0xFF10B981);
 
-  return showModalBottomSheet<void>(
+  return showAdaptiveModalSheet<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+    clipRadius: 22,
     builder: (ctx) {
       final maxW = app.layoutMetrics(ctx).sheetMaxWidth;
+      final asCenteredDialog = DialogTokens.isWideModal(ctx);
       return Align(
-        alignment: Alignment.bottomCenter,
+        alignment:
+            asCenteredDialog ? Alignment.center : Alignment.bottomCenter,
         heightFactor: 1.0,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxW),
           child: Container(
             decoration: BoxDecoration(
               color: bg,
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(22)),
+              borderRadius: DialogTokens.modalBorderRadius(ctx, 22),
               border: Border.all(
                 color: dark ? Colors.white12 : Colors.black12,
               ),

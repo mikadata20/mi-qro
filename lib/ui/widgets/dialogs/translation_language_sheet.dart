@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/app_state.dart';
 import '../../../core/quran_translation_service.dart';
+import 'dialog_base.dart';
 
 /// Modal sheet for selecting international Quran translation editions.
 class TranslationLanguageSheet extends StatefulWidget {
@@ -15,10 +16,9 @@ class TranslationLanguageSheet extends StatefulWidget {
     BuildContext context, {
     VoidCallback? onLanguageChanged,
   }) {
-    return showModalBottomSheet(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 24,
       builder: (ctx) => TranslationLanguageSheet(
         onLanguageChanged: onLanguageChanged,
       ),
@@ -75,7 +75,7 @@ class _TranslationLanguageSheetState extends State<TranslationLanguageSheet> {
       ),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 24),
         border: Border.all(
           color: c.border.withValues(alpha: 0.6),
           width: 1,

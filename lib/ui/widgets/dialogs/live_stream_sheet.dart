@@ -38,12 +38,9 @@ class LiveStreamSheet extends StatefulWidget {
             : 'Surah $s');
     final a = ayah ?? app.lastAyah;
 
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: DialogTokens.barrierColor,
-      elevation: 0,
       builder: (_) => LiveStreamSheet(
         surah: s,
         surahName: sName,

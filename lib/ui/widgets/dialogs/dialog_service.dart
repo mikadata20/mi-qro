@@ -202,12 +202,9 @@ abstract final class DialogService {
     BuildContext context, {
     HighlightingController? controller,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: barrierColor,
-      elevation: 0,
       builder: (_) => SettingsSheet(controller: controller),
     );
   }
@@ -241,12 +238,9 @@ abstract final class DialogService {
     required VoidCallback onVoiceSearchToggle,
     required void Function(int surah, {int? ayah}) onPick,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: barrierColor,
-      elevation: 0,
       enableDrag: true,
       builder: (_) => SurahPickerSheet(
         current: current,

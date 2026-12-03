@@ -14,12 +14,9 @@ class IqroPickerSheet extends StatefulWidget {
   const IqroPickerSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: DialogTokens.barrierColor,
-      elevation: 0,
       builder: (_) => const IqroPickerSheet(),
     );
   }

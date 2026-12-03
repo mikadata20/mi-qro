@@ -23,10 +23,8 @@ class MistakeCompareDialog extends StatefulWidget {
     BuildContext context, {
     required MistakeAudioClip clip,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
       builder: (_) => MistakeCompareDialog(initialClip: clip),
     ).then((_) {
       unawaited(MistakeAudioService.instance.stopPlayback());

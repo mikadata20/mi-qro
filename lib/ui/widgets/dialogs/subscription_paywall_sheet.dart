@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/app_state.dart';
 import '../../../core/subscription_service.dart';
+import 'dialog_base.dart';
 
 /// Tarteel-inspired Premium Paywall compliant with Google Play Billing
 /// and Apple App Store (StoreKit) guidelines on mobile, plus verified
@@ -13,10 +14,9 @@ class SubscriptionPaywallSheet extends StatefulWidget {
   const SubscriptionPaywallSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 26,
       builder: (_) => const SubscriptionPaywallSheet(),
     );
   }
@@ -341,16 +341,17 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                 ? "Ngabar Premium membantu Anda menghafal, murojaah Al-Qur'an, dan belajar Iqro' lebih cepat dan akurat!"
                 : 'Ngabar Premium helps you memorize, review the Quran, and master Iqro faster with real-time AI!');
 
+        final modalRadius = DialogTokens.modalBorderRadius(context, 26);
         return Container(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.of(context).size.height * 0.92,
           ),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF0B1118) : const Color(0xFFF8FAFC),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+            borderRadius: modalRadius,
           ),
           child: ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+            borderRadius: modalRadius,
             child: SingleChildScrollView(
               child: Directionality(
                 textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,

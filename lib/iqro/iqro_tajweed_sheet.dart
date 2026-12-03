@@ -4,6 +4,7 @@ import '../core/app_state.dart';
 import 'iqro_audio_service.dart';
 import 'iqro_repository.dart';
 import 'iqro_tajweed_service.dart';
+import '../ui/widgets/dialogs/dialog_base.dart';
 
 /// Modal bottom sheet showing Tajweed rule guidance for an Iqro cell
 /// (especially when flagged yellow for timing/tajweed by AI, or inspected by user).
@@ -25,10 +26,9 @@ class IqroTajweedSheet extends StatelessWidget {
     required IqroTajweedRule rule,
     VoidCallback? onRetryCell,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
+      clipRadius: 24,
       builder: (_) => IqroTajweedSheet(
         cell: cell,
         rule: rule,
@@ -50,7 +50,7 @@ class IqroTajweedSheet extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 24),
         border: Border.all(color: c.border.withValues(alpha: 0.5)),
       ),
       child: SafeArea(

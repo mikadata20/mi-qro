@@ -504,14 +504,14 @@ class _HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     required List<_QuickSheetAction> actions,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 26,
       builder: (ctx) {
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
+        final asCentered = DialogTokens.isWideModal(ctx);
         return Align(
-          alignment: Alignment.bottomCenter,
+          alignment: asCentered ? Alignment.center : Alignment.bottomCenter,
           heightFactor: 1.0,
           child: ConstrainedBox(
             constraints: BoxConstraints(
@@ -521,26 +521,30 @@ class _HomeScreenState extends State<HomeScreen> {
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
               ),
-          decoration: BoxDecoration(
-            color: p.isDark ? const Color(0xFF052419) : Colors.white,
-            borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(26)),
-            border: Border(
-              top: BorderSide(color: p.cardBorderStrong, width: 1.2),
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: p.textMuted.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(4),
-                ),
+              decoration: BoxDecoration(
+                color: p.isDark ? const Color(0xFF052419) : Colors.white,
+                borderRadius: DialogTokens.modalBorderRadius(ctx, 26),
+                border: asCentered
+                    ? Border.all(color: p.cardBorderStrong, width: 1.2)
+                    : Border(
+                        top: BorderSide(color: p.cardBorderStrong, width: 1.2),
+                      ),
               ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!asCentered) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: p.textMuted.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ] else
+                    const SizedBox(height: 6),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
                 child: Align(

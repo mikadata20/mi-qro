@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/app_state.dart';
 import 'pitch_maqam_analyzer.dart';
+import '../ui/widgets/dialogs/dialog_base.dart';
 import 'quran_audio_service.dart';
 
 /// Interactive Pitch & Maqam Tilawah Analyzer sheet using DTW contour matching.
@@ -9,10 +10,9 @@ class PitchMaqamSheet extends StatefulWidget {
   const PitchMaqamSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 26,
       builder: (_) => const PitchMaqamSheet(),
     );
   }
@@ -39,7 +39,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 26),
         border: Border.all(color: c.border.withValues(alpha: 0.5)),
       ),
       child: SafeArea(

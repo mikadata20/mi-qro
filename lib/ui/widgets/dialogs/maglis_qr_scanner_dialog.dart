@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../core/app_state.dart';
+import 'dialog_base.dart';
 
 /// Modal dialog pemindai QR Code untuk bergabung ke dalam Maglis secara instan.
 class MaglisQrScannerDialog extends StatefulWidget {
@@ -10,10 +11,9 @@ class MaglisQrScannerDialog extends StatefulWidget {
   const MaglisQrScannerDialog({super.key, required this.isId});
 
   static Future<String?> show(BuildContext context, {required bool isId}) {
-    return showModalBottomSheet<String>(
+    return showAdaptiveModalSheet<String>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 28,
       builder: (_) => MaglisQrScannerDialog(isId: isId),
     );
   }
@@ -69,7 +69,7 @@ class _MaglisQrScannerDialogState extends State<MaglisQrScannerDialog> {
       height: MediaQuery.of(context).size.height * 0.78,
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 28),
       ),
       child: Column(
         children: [

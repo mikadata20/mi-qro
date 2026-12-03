@@ -5,6 +5,7 @@ import '../core/app_state.dart';
 import 'iqro_audio_service.dart';
 import 'iqro_repository.dart';
 import 'makhraj_visualizer.dart';
+import '../ui/widgets/dialogs/dialog_base.dart';
 
 /// Bottom sheet shown when tapping a RED (mistake) Iqro' cell, allowing the
 /// user to compare their recorded voice against the correct offline pronunciation.
@@ -29,9 +30,9 @@ class IqroMistakeSheet extends StatelessWidget {
     required IqroCellData cell,
     required VoidCallback onRetryCell,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
+      clipRadius: 24,
       builder: (_) => IqroMistakeSheet(
         jilid: jilid,
         page: page,
@@ -66,7 +67,7 @@ class IqroMistakeSheet extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
           decoration: BoxDecoration(
             color: c.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: DialogTokens.modalBorderRadius(context, 24),
             border: Border.all(color: c.border.withValues(alpha: 0.5)),
           ),
           child: SafeArea(

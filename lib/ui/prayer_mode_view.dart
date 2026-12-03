@@ -3018,21 +3018,44 @@ class _PrayerModeViewState extends State<PrayerModeView>
     );
   }
 
+  Future<void> _showPrayerAdaptiveSheet(
+    BuildContext context, {
+    required WidgetBuilder builder,
+    double radius = 22,
+  }) {
+    return showAdaptiveModalSheet<void>(
+      context: context,
+      clipRadius: radius,
+      builder: (ctx) {
+        final bool asCentered = DialogTokens.isWideModal(ctx);
+        return Align(
+          alignment: asCentered ? Alignment.center : Alignment.bottomCenter,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: AppState.instance.layoutMetrics(ctx).sheetMaxWidth,
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.86,
+            ),
+            child: Material(
+              color: _localDark ? const Color(0xFF14181D) : Colors.white,
+              borderRadius: DialogTokens.modalBorderRadius(ctx, radius),
+              clipBehavior: Clip.antiAlias,
+              child: builder(ctx),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showInterAyahDelaySheet(BuildContext context) {
     final bool isId = AppState.instance.isIndonesian;
     int draftAyahDelay = _flow.interAyahDelaySeconds;
     int draftSurahDelay = _flow.interSurahDelaySeconds;
     int draftAminDelay = _flow.aminDelaySeconds;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
-      ),
-      backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
+    _showPrayerAdaptiveSheet(
+      context,
+      radius: 22,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final Color fg = _localDark ? Colors.white : const Color(0xFF1A1F24);
@@ -3309,16 +3332,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
   }
 
   void _showMicTestSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
-      ),
-      backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
+    _showPrayerAdaptiveSheet(
+      context,
+      radius: 22,
       builder: (ctx) => _PrayerMicTestSheet(
         isDark: _localDark,
         isCurrentlyRecording: widget.isRecording,
@@ -3335,16 +3351,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void _showModeMenu(BuildContext context) {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      constraints: BoxConstraints(
-        maxWidth: AppState.instance.layoutMetrics(context).sheetMaxWidth,
-      ),
-      backgroundColor: _localDark ? const Color(0xFF14181D) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+    _showPrayerAdaptiveSheet(
+      context,
+      radius: 20,
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),

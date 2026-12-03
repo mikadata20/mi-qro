@@ -5,6 +5,7 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import 'camcorder_sound_helper.dart';
+import '../ui/widgets/dialogs/dialog_base.dart';
 import 'quran_audio_service.dart';
 
 /// Hands-free Audio-Only Muroja'ah sheet.
@@ -15,10 +16,9 @@ class MurojaahAudioModeSheet extends StatefulWidget {
   const MurojaahAudioModeSheet({super.key});
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 26,
       builder: (_) => const MurojaahAudioModeSheet(),
     ).then((_) {
       unawaited(QuranAudioService.instance.stop());
@@ -157,7 +157,7 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
       ),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 26),
         border: Border.all(color: c.border.withValues(alpha: 0.5)),
       ),
       child: SafeArea(

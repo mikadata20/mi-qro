@@ -24,12 +24,9 @@ class AppGuideDialog extends StatefulWidget {
     BuildContext context, {
     int initialTab = 0,
   }) async {
-    await showModalBottomSheet<void>(
+    await showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: DialogTokens.barrierColor,
-      elevation: 0,
       builder: (_) => AppGuideDialog(initialTab: initialTab),
     );
     final prefs = await SharedPreferences.getInstance();

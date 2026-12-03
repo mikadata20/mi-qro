@@ -7,6 +7,7 @@ import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/quran_translation_service.dart';
 import 'translation_language_sheet.dart';
+import 'dialog_base.dart';
 
 /// Modal bottom sheet presenting authentic international Translation and Tafsir
 /// for any selected Quranic Ayah, with audio audition and sharing affordances.
@@ -32,10 +33,9 @@ class AyahDetailSheet extends StatefulWidget {
     String? surahName,
   }) {
     HapticFeedback.lightImpact();
-    return showModalBottomSheet(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 24,
       builder: (ctx) => AyahDetailSheet(
         surah: surah,
         ayah: ayah,
@@ -251,7 +251,7 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
       ),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 24),
         border: Border.all(
           color: c.border.withValues(alpha: 0.6),
           width: 1,

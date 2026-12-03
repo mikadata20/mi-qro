@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/app_state.dart';
 import '../../../core/app_strings.dart';
+import 'dialog_base.dart';
 
 class AppLanguageOption {
   final AppLanguage language;
@@ -72,10 +73,9 @@ class AppLanguageSheet extends StatelessWidget {
   ];
 
   static Future<void> show(BuildContext context) {
-    return showModalBottomSheet(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      clipRadius: 24,
       builder: (ctx) => const AppLanguageSheet(),
     );
   }
@@ -93,7 +93,7 @@ class AppLanguageSheet extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: DialogTokens.modalBorderRadius(context, 24),
         border: Border.all(
           color: c.border.withValues(alpha: 0.6),
           width: 1,

@@ -22,12 +22,9 @@ class ScreenRecordingsSheet extends StatefulWidget {
     BuildContext context, {
     VoidCallback? onStartRecordTap,
   }) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: DialogTokens.barrierColor,
-      elevation: 0,
       builder: (_) => ScreenRecordingsSheet(
         onStartRecordTap: onStartRecordTap,
       ),
@@ -1304,12 +1301,9 @@ class _SocialShareSheet extends StatefulWidget {
     BuildContext context,
     SavedScreenRecording recording,
   ) {
-    return showModalBottomSheet<void>(
+    return showAdaptiveModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       barrierColor: DialogTokens.barrierColor,
-      elevation: 0,
       builder: (_) => _SocialShareSheet(recording: recording),
     );
   }
