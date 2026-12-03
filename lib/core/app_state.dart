@@ -26,6 +26,9 @@ enum AppMode { wordChecker, tajweed }
 // Available color themes: White and Black.
 enum AppTheme { white, black }
 
+// Action taken when pressing the TV remote dedicated Voice/Mic key.
+enum TvRemoteMicAction { auto, recite, search }
+
 // Failure reasons for audio streaming & API fetch.
 enum AudioFailureReason {
   networkOffline,
@@ -290,6 +293,62 @@ class AppState extends ChangeNotifier {
 
   DeviceFormFactor resolvedFormFactor(BuildContext context) =>
       layoutMetrics(context).formFactor;
+
+  /// True when either native Android TV / Leanback is detected or the user forced Smart TV layout.
+  bool get isTvLayoutActive =>
+      PlatformCapabilities.isAndroidTv ||
+      _deviceLayoutPreference == DeviceLayoutPreference.tv;
+
+  /// Preferred microphone input ID for Smart TV Remote Voice Capture (`null` = Auto-prioritize Remote).
+  String? _tvPreferredMicId;
+  String? get tvPreferredMicId => _tvPreferredMicId;
+  final ValueNotifier<String?> tvPreferredMicIdNotifier =
+      ValueNotifier<String?>(null);
+
+  Future<void> setTvPreferredMicId(String? deviceId) async {
+    final normalized =
+        (deviceId != null && deviceId.trim().isNotEmpty) ? deviceId.trim() : null;
+    if (_tvPreferredMicId == normalized) return;
+    _tvPreferredMicId = normalized;
+    tvPreferredMicIdNotifier.value = normalized;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    if (normalized == null) {
+      await prefs.remove('tv_preferred_mic_id');
+    } else {
+      await prefs.setString('tv_preferred_mic_id', normalized);
+    }
+  }
+
+  /// Prefer AndroidAudioSource.voiceRecognition on Smart TV to capture BLE/BT remote mics.
+  bool _tvPreferVoiceRecognitionSource = true;
+  bool get tvPreferVoiceRecognitionSource => _tvPreferVoiceRecognitionSource;
+  final ValueNotifier<bool> tvPreferVoiceRecognitionSourceNotifier =
+      ValueNotifier<bool>(true);
+
+  Future<void> setTvPreferVoiceRecognitionSource(bool value) async {
+    if (_tvPreferVoiceRecognitionSource == value) return;
+    _tvPreferVoiceRecognitionSource = value;
+    tvPreferVoiceRecognitionSourceNotifier.value = value;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('tv_prefer_voice_rec_source', value);
+  }
+
+  /// Behavior when pressing the Smart TV remote dedicated Voice/Mic button.
+  TvRemoteMicAction _tvRemoteMicAction = TvRemoteMicAction.auto;
+  TvRemoteMicAction get tvRemoteMicAction => _tvRemoteMicAction;
+  final ValueNotifier<TvRemoteMicAction> tvRemoteMicActionNotifier =
+      ValueNotifier<TvRemoteMicAction>(TvRemoteMicAction.auto);
+
+  Future<void> setTvRemoteMicAction(TvRemoteMicAction action) async {
+    if (_tvRemoteMicAction == action) return;
+    _tvRemoteMicAction = action;
+    tvRemoteMicActionNotifier.value = action;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setString('tv_remote_mic_action', action.name);
+  }
 
   /// Mushaf page spread preference (auto = 2-page on PC/TV landscape, 1-page in portrait).
   MushafPageLayoutMode _mushafPageLayoutMode = MushafPageLayoutMode.auto;
@@ -633,6 +692,9 @@ class AppState extends ChangeNotifier {
   // ── Prayer / Sholat Mode (Landscape Imam Mode) ────────────────────────────
   bool isPrayerMode = false;
   final ValueNotifier<bool> prayerModeNotifier = ValueNotifier<bool>(false);
+  bool isPrayerRakaatContext = false;
+  final ValueNotifier<bool> prayerRakaatContextNotifier =
+      ValueNotifier<bool>(false);
   bool prayerAutoNext = true;
   final ValueNotifier<bool> prayerAutoNextNotifier = ValueNotifier<bool>(true);
 
@@ -672,12 +734,18 @@ class AppState extends ChangeNotifier {
     prayerAsrResetNonce.value++;
   }
 
-  Future<void> setPrayerMode(bool value) async {
-    if (isPrayerMode == value) return;
-    isPrayerMode = value;
-    prayerModeNotifier.value = value;
+  Future<void> setPrayerMode(bool value, {bool fromPrayerMenu = true}) async {
     if (value) {
-      _returnToHomeOnPrayerExit = isHomeMode;
+      final bool contextChanged = isPrayerRakaatContext != fromPrayerMenu;
+      isPrayerRakaatContext = fromPrayerMenu;
+      prayerRakaatContextNotifier.value = fromPrayerMenu;
+      if (isPrayerMode) {
+        if (contextChanged) notifyListeners();
+        return;
+      }
+      isPrayerMode = true;
+      prayerModeNotifier.value = true;
+      _returnToHomeOnPrayerExit = fromPrayerMenu && isHomeMode;
       if (isHomeMode) {
         isHomeMode = false;
         homeModeNotifier.value = false;
@@ -686,6 +754,11 @@ class AppState extends ChangeNotifier {
         await setIqroMode(false);
       }
     } else {
+      if (!isPrayerMode) return;
+      isPrayerMode = false;
+      prayerModeNotifier.value = false;
+      isPrayerRakaatContext = false;
+      prayerRakaatContextNotifier.value = false;
       isPrayerAsrPaused = false;
       isPrayerAutoWakeListening = false;
       onPrayerAutoWakeTranscript = null;
@@ -696,6 +769,21 @@ class AppState extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  /// Switches from Prayer / Teleprompter View directly to Reading View
+  /// (Mushaf page layout when [enableMushaf] is true, or Verse List when false),
+  /// keeping any active Majlis session and current reading position intact.
+  Future<void> switchPrayerToMushaf({bool enableMushaf = true}) async {
+    _returnToHomeOnPrayerExit = false;
+    setMushafMode(enableMushaf);
+    if (isPrayerMode) {
+      await setPrayerMode(false);
+    } else if (isHomeMode) {
+      isHomeMode = false;
+      homeModeNotifier.value = false;
+      notifyListeners();
+    }
   }
 
   Future<void> setPrayerAutoNext(bool value) async {
@@ -1416,6 +1504,24 @@ class AppState extends ChangeNotifier {
         }
       }
       deviceLayoutNotifier.value = _deviceLayoutPreference;
+      final savedTvMicId = prefs.getString('tv_preferred_mic_id');
+      _tvPreferredMicId =
+          (savedTvMicId != null && savedTvMicId.isNotEmpty) ? savedTvMicId : null;
+      tvPreferredMicIdNotifier.value = _tvPreferredMicId;
+      _tvPreferVoiceRecognitionSource =
+          prefs.getBool('tv_prefer_voice_rec_source') ?? true;
+      tvPreferVoiceRecognitionSourceNotifier.value =
+          _tvPreferVoiceRecognitionSource;
+      final savedTvMicAction = prefs.getString('tv_remote_mic_action');
+      if (savedTvMicAction != null) {
+        try {
+          _tvRemoteMicAction = TvRemoteMicAction.values
+              .firstWhere((e) => e.name == savedTvMicAction);
+        } catch (_) {
+          _tvRemoteMicAction = TvRemoteMicAction.auto;
+        }
+      }
+      tvRemoteMicActionNotifier.value = _tvRemoteMicAction;
       final savedMushafLayout = prefs.getString('mushaf_page_layout_mode');
       if (savedMushafLayout != null) {
         try {

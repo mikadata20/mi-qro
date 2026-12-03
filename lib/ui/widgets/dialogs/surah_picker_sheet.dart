@@ -277,28 +277,18 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!MaglisController.instance.inSession) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-              child: AppSegmentedPillSelector(
-                icons: const [
-                  Icons.format_list_bulleted_rounded,
-                  Icons.auto_stories_rounded,
-                ],
-                labels: app.isIndonesian
-                    ? const ['Daftar Ayat', 'Tampilan Mushaf']
-                    : const ['List View', 'Mushaf Layout'],
-                selected: app.isMushafMode ? 1 : 0,
-                c: c,
-                onSelected: (i) {
-                  final enableMushaf = (i == 1);
-                  if (app.isMushafMode != enableMushaf) {
-                    app.setMushafMode(enableMushaf);
-                    setState(() {});
-                  }
-                },
-              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            child: QuranReadingViewSelector(
+              c: c,
+              popOnPrayerSelect: true,
+              popOnMushafOrListSelect: app.isPrayerMode,
+              onChanged: () {
+                if (mounted) setState(() {});
+              },
             ),
+          ),
+          if (!MaglisController.instance.inSession) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: Material(

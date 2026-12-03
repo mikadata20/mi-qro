@@ -3,9 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:recite_quran/recite_quran.dart';
 import '../../../core/app_state.dart';
+import '../../../core/tv_voice_remote_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
 import '../../../verse_list/verse_span_builder.dart';
 import 'dialog_base.dart';
+import 'tv_remote_voice_sheet.dart';
 
 /// Production-ready Voice Search modal dialog for reciting any Ayah across the Quran.
 ///
@@ -536,6 +538,77 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
               ],
             ),
           ),
+        if (AppState.instance.isTvLayoutActive ||
+            AppState.instance.layoutMetrics(context).isTv) ...[
+          const SizedBox(height: 10),
+          ListenableBuilder(
+            listenable: Listenable.merge([
+              TvVoiceRemoteService.instance.signalLevelNotifier,
+              TvVoiceRemoteService.instance.activeSourceLabelNotifier,
+              TvVoiceRemoteService.instance.isSilentWarningNotifier,
+            ]),
+            builder: (context, _) {
+              final tv = TvVoiceRemoteService.instance;
+              final double signal = tv.signalLevelNotifier.value;
+              final bool silentWarn = tv.isSilentWarningNotifier.value;
+              final String sourceLabel = tv.activeSourceLabelNotifier.value;
+              const Color amber = Color(0xFFF59E0B);
+              final Color accent = silentWarn ? amber : c.green;
+
+              return GestureDetector(
+                onTap: () => TvRemoteVoiceSheet.show(context),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 340),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: accent.withValues(alpha: 0.28)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.settings_voice_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '$sourceLabel • ${silentWarn ? (isId ? "Tahan tombol Mic remote" : "Hold Remote Mic key") : (isId ? "Sinyal Remote" : "Remote Signal")}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: accent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: signal,
+                          minHeight: 4,
+                          backgroundColor: c.primary.withValues(alpha: 0.12),
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ],
     );
   }

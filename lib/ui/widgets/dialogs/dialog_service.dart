@@ -14,6 +14,7 @@ import 'maglis_chat_dialog.dart';
 import 'mistake_compare_dialog.dart';
 import 'screen_recordings_sheet.dart';
 import 'live_stream_sheet.dart';
+import 'tv_remote_voice_sheet.dart';
 import 'dialog_base.dart';
 import '../../../audio/mistake_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
@@ -27,6 +28,7 @@ export 'mistake_compare_dialog.dart' show MistakeCompareDialog;
 export 'screen_recordings_sheet.dart'
     show ScreenRecordingsSheet, RecordingPreviewDialog;
 export 'live_stream_sheet.dart' show LiveStreamSheet;
+export 'tv_remote_voice_sheet.dart' show TvRemoteVoiceSheet;
 export '../../../iqro/iqro_picker_sheet.dart' show IqroPickerSheet;
 export 'dialog_base.dart';
 
@@ -257,6 +259,11 @@ abstract final class DialogService {
   /// Displays the Maglis Chat modal bottom sheet.
   static Future<void> showMaglisChat(BuildContext context) {
     return MaglisChatSheet.show(context);
+  }
+
+  /// Opens the Smart TV Remote Voice Capture & Diagnostics modal.
+  static Future<void> showTvRemoteVoice(BuildContext context) {
+    return TvRemoteVoiceSheet.show(context);
   }
 
   /// Opens the Iqro (Jilid 1–6) picker bottom sheet.

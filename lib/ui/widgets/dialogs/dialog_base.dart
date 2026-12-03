@@ -410,28 +410,34 @@ class AppSegmentedPillSelector extends StatelessWidget {
                       },
                       behavior: HitTestBehavior.opaque,
                       child: Center(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (icons != null && i < icons!.length) ...[
-                              Icon(
-                                icons![i],
-                                size: 16,
-                                color: isSel ? activeColor : c.muted,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            AnimatedDefaultTextStyle(
-                              duration: const Duration(milliseconds: 180),
-                              style: TextStyle(
-                                color: isSel ? activeColor : c.muted,
-                                fontSize: 13,
-                                fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                              ),
-                              child: Text(labels[i]),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (icons != null && i < icons!.length) ...[
+                                  Icon(
+                                    icons![i],
+                                    size: 16,
+                                    color: isSel ? activeColor : c.muted,
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 180),
+                                  style: TextStyle(
+                                    color: isSel ? activeColor : c.muted,
+                                    fontSize: 13,
+                                    fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                  ),
+                                  child: Text(labels[i]),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -442,6 +448,74 @@ class AppSegmentedPillSelector extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Shared 3-way view switcher across reading Al-Qur'an and Majlis sessions:
+/// Verse List <-> Mushaf Page <-> Mode Prayer (teleprompter without Rakaat UI).
+class QuranReadingViewSelector extends StatelessWidget {
+  final ThemeColors c;
+  final bool popOnPrayerSelect;
+  final bool popOnMushafOrListSelect;
+  final VoidCallback? onChanged;
+
+  const QuranReadingViewSelector({
+    super.key,
+    required this.c,
+    this.popOnPrayerSelect = true,
+    this.popOnMushafOrListSelect = false,
+    this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final bool isId = app.isIndonesian;
+    final bool isAr = app.isArabic;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.mushafModeNotifier,
+        app.prayerModeNotifier,
+      ]),
+      builder: (context, _) {
+        final int selected =
+            app.isPrayerMode ? 2 : (app.isMushafMode ? 1 : 0);
+        return AppSegmentedPillSelector(
+          icons: const [
+            Icons.format_list_bulleted_rounded,
+            Icons.auto_stories_rounded,
+            Icons.center_focus_strong_rounded,
+          ],
+          labels: isAr
+              ? const ['الآيات', 'المصحف', 'التركيز']
+              : (isId
+                  ? const ['Daftar Ayat', 'Mushaf', 'Mode Prayer']
+                  : const ['Verse List', 'Mushaf', 'Prayer View']),
+          selected: selected,
+          c: c,
+          onSelected: (i) {
+            if (i == 2) {
+              if (popOnPrayerSelect && Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+              app.setPrayerMode(true, fromPrayerMenu: false);
+            } else {
+              final bool enableMushaf = (i == 1);
+              if (app.isPrayerMode) {
+                app.switchPrayerToMushaf(enableMushaf: enableMushaf);
+              } else if (app.isMushafMode != enableMushaf) {
+                app.setMushafMode(enableMushaf);
+              }
+              if (popOnMushafOrListSelect && Navigator.of(context).canPop()) {
+                Navigator.of(context).pop();
+              }
+            }
+            onChanged?.call();
+          },
+        );
+      },
     );
   }
 }

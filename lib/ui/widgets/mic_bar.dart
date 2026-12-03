@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/platform_utils.dart';
 import '../../core/app_state.dart';
+import '../../core/tv_voice_remote_service.dart';
 import '../../core/subscription_service.dart';
 import '../../core/maglis_link_service.dart';
 import '../../maglis/maglis_controller.dart';
@@ -16,6 +17,7 @@ import '../../iqro/iqro_picker_sheet.dart';
 import 'dialogs/dialog_base.dart';
 import 'dialogs/live_stream_sheet.dart';
 import 'dialogs/subscription_paywall_sheet.dart';
+import 'dialogs/tv_remote_voice_sheet.dart';
 
 enum MicBarMode { recording, maglis, maglisRecording, normal }
 
@@ -52,6 +54,7 @@ class BottomActionBar extends StatelessWidget {
   final VoidCallback? onToggleSambungAyat;
   final bool isSideRail;
   final VoidCallback? onHomeTap;
+  final VoidCallback? onPrayerViewTap;
 
   const BottomActionBar({
     super.key,
@@ -87,6 +90,7 @@ class BottomActionBar extends StatelessWidget {
     this.onToggleSambungAyat,
     this.isSideRail = false,
     this.onHomeTap,
+    this.onPrayerViewTap,
   });
 
   MicBarMode get mode => isInMaglis
@@ -1054,6 +1058,17 @@ class BottomActionBar extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (isTv)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _buildTvRemoteSignalTile(
+                                context,
+                                isDark: isDark,
+                                isId: isId,
+                                textColor: textColor,
+                                mutedColor: mutedColor,
+                              ),
+                            ),
                           buildRailBtn(
                             icon: Icons.menu_book_rounded,
                             label: surahName,
@@ -1061,6 +1076,15 @@ class BottomActionBar extends StatelessWidget {
                             activeColor: const Color(0xFFFBBF24),
                             onTap: onSurahTap,
                           ),
+                          if (onPrayerViewTap != null && !isIqroMode)
+                            buildRailBtn(
+                              icon: Icons.center_focus_strong_rounded,
+                              label: isId
+                                  ? 'Mode Prayer'
+                                  : (isAr ? 'التركيز' : 'Prayer View'),
+                              activeColor: const Color(0xFF10B981),
+                              onTap: onPrayerViewTap!,
+                            ),
                           if (onPlayReciteTap != null)
                             ListenableBuilder(
                               listenable: Listenable.merge([
@@ -1176,6 +1200,119 @@ class BottomActionBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildTvRemoteSignalTile(
+    BuildContext context, {
+    required bool isDark,
+    required bool isId,
+    required Color textColor,
+    required Color mutedColor,
+  }) {
+    final tv = TvVoiceRemoteService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        tv.signalLevelNotifier,
+        tv.hasVoiceActivityNotifier,
+        tv.isSilentWarningNotifier,
+        tv.activeSourceLabelNotifier,
+      ]),
+      builder: (context, _) {
+        final bool isListening = isRecording || isVoiceSearching;
+        final double signal = tv.signalLevelNotifier.value;
+        final bool hasSpeech = tv.hasVoiceActivityNotifier.value;
+        final bool silentWarn = tv.isSilentWarningNotifier.value;
+        final String srcLabel = tv.activeSourceLabelNotifier.value;
+        const Color emerald = Color(0xFF10B981);
+        const Color amber = Color(0xFFF59E0B);
+        final Color statusColor = isListening
+            ? (hasSpeech ? emerald : (silentWarn ? amber : const Color(0xFF38BDF8)))
+            : emerald;
+
+        return AppFocusableAction(
+          borderRadius: 14,
+          focusColor: const Color(0xFFFBBF24),
+          onTap: () => TvRemoteVoiceSheet.show(context),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: isListening
+                  ? statusColor.withValues(alpha: isDark ? 0.16 : 0.10)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.04)
+                      : Colors.black.withValues(alpha: 0.03)),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isListening
+                    ? statusColor.withValues(alpha: 0.55)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.10)
+                        : Colors.black.withValues(alpha: 0.08)),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.settings_voice_rounded,
+                      size: 16,
+                      color: statusColor,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        srcLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: textColor,
+                          fontSize: 11.2,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                if (isListening) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: signal,
+                      minHeight: 4,
+                      backgroundColor: isDark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.08),
+                      valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                ],
+                Text(
+                  isListening
+                      ? (silentWarn
+                          ? (isId ? 'Tekan Mic Remote' : 'Hold Remote Mic')
+                          : (hasSpeech
+                              ? (isId ? 'Sinyal Masuk' : 'Voice Active')
+                              : (isId ? 'Siap Tangkap...' : 'Listening...')))
+                      : (isId ? 'Atur Mic Remote' : 'Remote Mic Setup'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isListening && silentWarn ? amber : mutedColor,
+                    fontSize: 10.0,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1454,6 +1591,36 @@ class BottomActionBar extends StatelessWidget {
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
+                    if (!isIqroMode) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4, bottom: 6),
+                              child: Text(
+                                isId
+                                    ? 'Tampilan Bacaan (Mushaf / Mode Prayer)'
+                                    : (isAr
+                                        ? 'وضع عرض الآيات'
+                                        : 'Reading View (Mushaf / Prayer View)'),
+                                style: TextStyle(
+                                  color: subCol,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            QuranReadingViewSelector(
+                              c: c,
+                              popOnPrayerSelect: true,
+                              popOnMushafOrListSelect: true,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (MaglisController.instance.inSession) ...[
                       _buildToolsTile(
                         icon: Icons.share_rounded,

@@ -42,6 +42,7 @@ import 'maglis/maglis_core.dart';
 import 'core/maglis_link_service.dart';
 import 'core/app_audio_processor.dart';
 import 'core/platform_utils.dart';
+import 'core/tv_voice_remote_service.dart';
 import 'core/model_asset_manager.dart';
 import 'mushaf/web/mushaf_web_storage.dart'
     if (dart.library.js_interop) 'mushaf/web/mushaf_web_storage_web.dart';
@@ -527,6 +528,41 @@ class _OrchestratorState extends State<_Orchestrator>
     WidgetsBinding.instance.addObserver(this);
     AppState.instance.prayerAsrResetNonce
         .addListener(_onPrayerAsrResetRequested);
+    TvVoiceRemoteService.instance.init(
+      onTriggerRecite: () {
+        if (_isToggling) return;
+        if (_isVoiceSearching) {
+          unawaited(_stopVoiceSearch().then((_) => _toggleRecord()));
+          return;
+        }
+        if (!_isRecording) {
+          unawaited(_toggleRecord());
+        }
+      },
+      onTriggerSearch: () {
+        if (_isToggling) return;
+        if (_isRecording) {
+          unawaited(_toggleRecord().then((_) => _startVoiceSearch()));
+          return;
+        }
+        if (!_isVoiceSearching) {
+          unawaited(_startVoiceSearch());
+        }
+      },
+      onStopActiveVoice: () {
+        if (_isToggling) return;
+        if (_isVoiceSearching) {
+          unawaited(_stopVoiceSearch());
+        } else if (_isRecording) {
+          unawaited(_toggleRecord());
+        }
+      },
+      isReciting: () => _isRecording,
+      isSearching: () => _isVoiceSearching,
+      isHomeScreen: () =>
+          AppState.instance.isHomeMode && !AppState.instance.isPrayerMode,
+    );
+    HardwareKeyboard.instance.addHandler(_handleGlobalTvVoiceShortcut);
     _setupEngineSubscriptions();
     if (!PlatformCapabilities.isWeb) {
       unawaited(ModelAssetManager.instance.ensureModelExtracted().catchError((e) {
@@ -827,6 +863,7 @@ class _OrchestratorState extends State<_Orchestrator>
         .removeListener(_onWebXenditRedirectResult);
     AppState.instance.prayerAsrResetNonce
         .removeListener(_onPrayerAsrResetRequested);
+    HardwareKeyboard.instance.removeHandler(_handleGlobalTvVoiceShortcut);
     MaglisLinkService.instance.dispose();
     MaglisController.instance.sessionListenable
         .removeListener(_onMaglisSessionChangedForIdleTimer);
@@ -1112,13 +1149,56 @@ class _OrchestratorState extends State<_Orchestrator>
     return false;
   }
 
-  Future<void> _startAudioRecordingStream() async {
+  bool _handleGlobalTvVoiceShortcut(KeyEvent event) {
+    if (!AppState.instance.isTvLayoutActive) return false;
+    final key = event.logicalKey;
+    final bool isSearchKey = key == LogicalKeyboardKey.find ||
+        key == LogicalKeyboardKey.browserSearch ||
+        key == LogicalKeyboardKey.f9;
+    final bool isAssistKey = key == LogicalKeyboardKey.launchAssistant;
+    final bool isRecordKey = key == LogicalKeyboardKey.mediaRecord ||
+        key == LogicalKeyboardKey.f10;
+    if (!isSearchKey && !isAssistKey && !isRecordKey) return false;
+
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return false;
+    }
+
+    if (event is KeyRepeatEvent) return true;
+    final String action;
+    if (event is KeyDownEvent) {
+      action = 'down';
+    } else if (event is KeyUpEvent) {
+      action = 'up';
+    } else {
+      return false;
+    }
+
+    TvVoiceRemoteService.instance.handleRemoteVoiceTrigger(
+      keyCode: key.keyId,
+      action: action,
+      isSearchKey: isSearchKey,
+      isRecordKey: isRecordKey,
+      deviceName: 'Remote Keyboard',
+    );
+    return true;
+  }
+
+  Future<void> _startAudioRecordingStream({
+    bool resetTvFailoverCursor = true,
+  }) async {
     try {
       await ScreenRecordingService.instance.setExternalMicActive(
         true,
         inMaglis: MaglisController.instance.inSession,
       );
       await _audio.start(
+        resetTvFailoverCursor: resetTvFailoverCursor,
+        onTvSilenceFailover: () {
+          if (!mounted || !_isRecording) return;
+          unawaited(_startAudioRecordingStream(resetTvFailoverCursor: false));
+        },
         onChunk: (chunk, isFinal) {
           // Software mute: drop mic frames while verse/comparison audio is playing or recording is inactive
           // so the AI model never hears the phone speaker or accepts input!
@@ -1635,14 +1715,7 @@ class _OrchestratorState extends State<_Orchestrator>
         true,
         inMaglis: MaglisController.instance.inSession,
       );
-      await _audio.start(
-        onChunk: (chunk, isFinal) {
-          if (!_isVoiceSearchPaused) {
-            ScreenRecordingService.instance.appendFloat32MicChunk(chunk);
-            _engine.transcribe(chunk, isFinal: isFinal);
-          }
-        },
-      );
+      await _startVoiceSearchAudioStream(resetTvFailoverCursor: true);
     } catch (e) {
       unawaited(ScreenRecordingService.instance.setExternalMicActive(
         false,
@@ -1653,6 +1726,24 @@ class _OrchestratorState extends State<_Orchestrator>
     } finally {
       _isToggling = false;
     }
+  }
+
+  Future<void> _startVoiceSearchAudioStream({
+    bool resetTvFailoverCursor = true,
+  }) async {
+    await _audio.start(
+      resetTvFailoverCursor: resetTvFailoverCursor,
+      onTvSilenceFailover: () {
+        if (!mounted || !_isVoiceSearching || _isVoiceSearchPaused) return;
+        unawaited(_startVoiceSearchAudioStream(resetTvFailoverCursor: false));
+      },
+      onChunk: (chunk, isFinal) {
+        if (!_isVoiceSearchPaused) {
+          ScreenRecordingService.instance.appendFloat32MicChunk(chunk);
+          _engine.transcribe(chunk, isFinal: isFinal);
+        }
+      },
+    );
   }
 
   Future<void> _stopVoiceSearch({AnchorResult? precalculatedResult}) async {

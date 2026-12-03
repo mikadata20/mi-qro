@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -26,6 +27,7 @@ import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.DisplayMetrics
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -49,6 +51,7 @@ class MainActivity : FlutterActivity() {
     private val LIFECYCLE_CHANNEL = "com.ngabar.app/audio_lifecycle"
     private val SCREEN_RECORD_CHANNEL = "com.ngabar.app/screen_record"
     private val IQRO_TTS_CHANNEL = "com.ngabar.app/iqro_tts"
+    private val TV_REMOTE_CHANNEL = "com.ngabar.app/tv_remote"
 
     companion object {
         private const val REQ_SCREEN_RECORD = 9401
@@ -56,6 +59,9 @@ class MainActivity : FlutterActivity() {
 
     private var screenRecordChannel: MethodChannel? = null
     private var iqroTtsChannel: MethodChannel? = null
+    private var tvRemoteChannel: MethodChannel? = null
+    private var tvModeOverrideFromFlutter: Boolean = false
+    private var tvScoStartedByBridge: Boolean = false
     private var iqroTts: TextToSpeech? = null
     private var iqroTtsReady: Boolean = false
     private var iqroTtsInitializing: Boolean = false
@@ -171,6 +177,29 @@ class MainActivity : FlutterActivity() {
                             "smallestScreenWidthDp" to resources.configuration.smallestScreenWidthDp
                         )
                     )
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val tvChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TV_REMOTE_CHANNEL)
+        tvRemoteChannel = tvChannel
+        tvChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setTvModeActive" -> {
+                    tvModeOverrideFromFlutter = call.argument<Boolean>("enabled") ?: false
+                    result.success(true)
+                }
+                "getAudioInputDiagnostics" -> {
+                    result.success(collectAudioInputDiagnostics())
+                }
+                "prepareRemoteVoiceRoute" -> {
+                    val preferSco = call.argument<Boolean>("preferSco") ?: false
+                    result.success(prepareTvRemoteAudioRoute(preferSco))
+                }
+                "releaseRemoteVoiceRoute" -> {
+                    releaseTvRemoteAudioRoute()
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }
@@ -658,6 +687,192 @@ class MainActivity : FlutterActivity() {
             }
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    private fun isRemoteVoiceCaptureActive(): Boolean {
+        return tvModeOverrideFromFlutter || isTelevisionDevice()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isVoiceKey = event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST ||
+            event.keyCode == KeyEvent.KEYCODE_ASSIST ||
+            event.keyCode == KeyEvent.KEYCODE_SEARCH ||
+            event.keyCode == KeyEvent.KEYCODE_MEDIA_RECORD
+        if (isRemoteVoiceCaptureActive() &&
+            isVoiceKey &&
+            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+                return true
+            }
+            tvRemoteChannel?.invokeMethod(
+                "onRemoteVoiceKey",
+                mapOf(
+                    "keyCode" to event.keyCode,
+                    "action" to (if (event.action == KeyEvent.ACTION_DOWN) "down" else "up"),
+                    "repeatCount" to event.repeatCount,
+                    "deviceName" to (event.device?.name ?: ""),
+                    "isSearch" to (event.keyCode == KeyEvent.KEYCODE_SEARCH),
+                    "isRecordKey" to (event.keyCode == KeyEvent.KEYCODE_MEDIA_RECORD)
+                )
+            )
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onSearchRequested(): Boolean {
+        if (isRemoteVoiceCaptureActive()) {
+            tvRemoteChannel?.invokeMethod(
+                "onRemoteVoiceKey",
+                mapOf(
+                    "keyCode" to KeyEvent.KEYCODE_SEARCH,
+                    "action" to "tap",
+                    "repeatCount" to 0,
+                    "deviceName" to "tv_search_intent",
+                    "isSearch" to true,
+                    "isRecordKey" to false
+                )
+            )
+            return true
+        }
+        return super.onSearchRequested()
+    }
+
+    private fun collectAudioInputDiagnostics(): Map<String, Any> {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val inputs = try {
+            am?.getDevices(AudioManager.GET_DEVICES_INPUTS)?.toList() ?: emptyList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        val mapped = inputs.map { dev ->
+            val typeName = audioDeviceTypeToString(dev.type)
+            val label = (dev.productName ?: "").toString()
+            val lower = label.lowercase(Locale.ROOT)
+            val isBle = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    dev.type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
+            val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            val isSco = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            val hasRemoteHint = lower.contains("remote") ||
+                lower.contains("atv") ||
+                lower.contains("voice") ||
+                lower.contains("ble") ||
+                lower.contains("xiaomi") ||
+                lower.contains("sony") ||
+                lower.contains("tcl") ||
+                lower.contains("hisense") ||
+                lower.contains("shield") ||
+                lower.contains("chromecast") ||
+                lower.contains("dongle") ||
+                lower.contains("airmouse") ||
+                lower.contains("rc")
+            val persistentId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                dev.address.isNotEmpty()
+            ) {
+                "${dev.type}:${dev.address}"
+            } else {
+                "${dev.id}"
+            }
+
+            mapOf(
+                "id" to dev.id.toString(),
+                "persistentId" to persistentId,
+                "productName" to label,
+                "type" to dev.type,
+                "typeName" to typeName,
+                "sampleRates" to dev.sampleRates.toList(),
+                "isRemoteCandidate" to (isBle || isUsb || isSco || hasRemoteHint)
+            )
+        }
+
+        return mapOf(
+            "isTv" to isTelevisionDevice(),
+            "hasMicrophoneFeature" to packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE),
+            "isBluetoothScoAvailableOffCall" to (am?.isBluetoothScoAvailableOffCall ?: false),
+            "isBluetoothScoOn" to @Suppress("DEPRECATION") (am?.isBluetoothScoOn ?: false),
+            "inputs" to mapped
+        )
+    }
+
+    private fun audioDeviceTypeToString(type: Int): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+            ) {
+                return "bluetoothLe"
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            type == AudioDeviceInfo.TYPE_USB_HEADSET
+        ) {
+            return "usb"
+        }
+        return when (type) {
+            AudioDeviceInfo.TYPE_BUILTIN_MIC -> "builtIn"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wiredHeadset"
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bluetoothSco"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bluetoothA2dp"
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "usb"
+            AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "lineIn"
+            AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC -> "hdmi"
+            AudioDeviceInfo.TYPE_REMOTE_SUBMIX -> "remoteSubmix"
+            else -> "unknown"
+        }
+    }
+
+    private fun prepareTvRemoteAudioRoute(preferSco: Boolean): Boolean {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            if (preferSco && am.isBluetoothScoAvailableOffCall) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val commDev = am.availableCommunicationDevices.firstOrNull { dev ->
+                        dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    }
+                    if (commDev != null) {
+                        am.setCommunicationDevice(commDev)
+                        tvScoStartedByBridge = true
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    if (!am.isBluetoothScoOn) {
+                        am.startBluetoothSco()
+                        am.isBluetoothScoOn = true
+                        tvScoStartedByBridge = true
+                    }
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun releaseTvRemoteAudioRoute() {
+        if (!tvScoStartedByBridge) return
+        tvScoStartedByBridge = false
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoOn) {
+                    am.stopBluetoothSco()
+                    am.isBluetoothScoOn = false
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 

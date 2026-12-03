@@ -11,6 +11,7 @@ import '../../../core/highlighting_controller.dart';
 import '../../../core/platform_utils.dart';
 import '../../../core/subscription_service.dart';
 import '../../../core/quran_translation_service.dart';
+import '../../../core/tv_voice_remote_service.dart';
 import 'app_language_sheet.dart';
 import 'dialog_service.dart';
 import 'subscription_paywall_sheet.dart';
@@ -595,6 +596,62 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
+                      ValueListenableBuilder<DeviceLayoutPreference>(
+                        valueListenable: app.deviceLayoutNotifier,
+                        builder: (context, _, __) {
+                          if (!app.isTvLayoutActive &&
+                              !app.layoutMetrics(context).isTv) {
+                            return const SizedBox.shrink();
+                          }
+                          return ValueListenableBuilder<String>(
+                            valueListenable: TvVoiceRemoteService
+                                .instance.activeSourceLabelNotifier,
+                            builder: (context, micLabel, _) {
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SettingDivider(c: c),
+                                  SettingTile(
+                                    icon: Icons.settings_voice_rounded,
+                                    title: isId
+                                        ? 'Suara Remote Smart TV'
+                                        : 'Smart TV Remote Voice',
+                                    subtitle: isId
+                                        ? 'Sumber: $micLabel • Uji & pilih mic remote'
+                                        : 'Source: $micLabel • Test & select remote mic',
+                                    c: c,
+                                    trailing: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 9, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF10B981)
+                                            .withValues(
+                                                alpha: isDark ? 0.18 : 0.10),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: const Color(0xFF10B981)
+                                              .withValues(
+                                                  alpha: isDark ? 0.38 : 0.24),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        isId ? 'Atur' : 'Setup',
+                                        style: const TextStyle(
+                                          color: Color(0xFF10B981),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    onTap: () =>
+                                        TvRemoteVoiceSheet.show(context),
+                                  ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      ),
                       SettingDivider(c: c),
 
                       // 2.0b Mushaf 2-Page Spread vs 1-Page preference
@@ -638,6 +695,47 @@ class SettingsSheet extends StatelessWidget {
                             onTap: () => showMushafPageLayoutPickerSheet(context),
                           );
                         },
+                      ),
+                      SettingDivider(c: c),
+
+                      // 2.0c Reading View Selector (Daftar Ayat / Mushaf / Mode Prayer without Rakaat)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.view_carousel_rounded,
+                                  size: 18,
+                                  color: c.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    isId
+                                        ? 'Tampilan Baca Al-Qur\'an'
+                                        : (isAr
+                                            ? 'طريقة العرض'
+                                            : 'Quran Reading View'),
+                                    style: TextStyle(
+                                      color: c.text,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            QuranReadingViewSelector(
+                              c: c,
+                              popOnPrayerSelect: true,
+                              popOnMushafOrListSelect: true,
+                            ),
+                          ],
+                        ),
                       ),
                       SettingDivider(c: c),
 

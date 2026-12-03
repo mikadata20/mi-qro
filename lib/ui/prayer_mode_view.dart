@@ -101,7 +101,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
   Timer? _dndTipTimer;
 
   PrayerFlowConfig get _flow => AppState.instance.prayerFlowConfig;
-  bool get _flowActive => _flow.enabled;
+  bool get _isRakaatContext => AppState.instance.isPrayerRakaatContext;
+  bool get _flowActive => _isRakaatContext && _flow.enabled;
 
   RakaatConfig _rakaatAt(int index) {
     final list = _flow.rakaats;
@@ -161,6 +162,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
     AppState.instance.onPrayerAutoWakeTranscript = _handleAutoWakeTranscript;
     AppState.instance.prayerFlowConfigNotifier
+        .addListener(_onFlowConfigChanged);
+    AppState.instance.prayerRakaatContextNotifier
         .addListener(_onFlowConfigChanged);
     AppState.instance.prayerAutoNextNotifier
         .addListener(_onAutoNextChanged);
@@ -774,6 +777,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void dispose() {
     AppState.instance.prayerFlowConfigNotifier
         .removeListener(_onFlowConfigChanged);
+    AppState.instance.prayerRakaatContextNotifier
+        .removeListener(_onFlowConfigChanged);
     AppState.instance.prayerAutoNextNotifier
         .removeListener(_onAutoNextChanged);
     AppState.instance.onPrayerAutoWakeTranscript = null;
@@ -1218,11 +1223,20 @@ class _PrayerModeViewState extends State<PrayerModeView>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.mosque_rounded,
-                      size: 14, color: Color(0xFF10B981)),
+                  Icon(
+                    _isRakaatContext
+                        ? Icons.mosque_rounded
+                        : Icons.center_focus_strong_rounded,
+                    size: 14,
+                    color: const Color(0xFF10B981),
+                  ),
                   const SizedBox(width: 4),
                   Text(
-                    isId ? 'Sholat' : 'Prayer',
+                    _isRakaatContext
+                        ? (isId ? 'Sholat' : 'Prayer')
+                        : (isPortrait
+                            ? 'Prayer'
+                            : (isId ? 'Mode Prayer' : 'Prayer View')),
                     style: TextStyle(
                       color: effectiveDark
                           ? Colors.white
@@ -1237,6 +1251,39 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       color: effectiveDark
                           ? Colors.white70
                           : const Color(0xFF065F46)),
+                ],
+              ),
+            );
+
+            final Widget mushafSwitchPill = _TopPill(
+              compact: isPortrait,
+              onTap: () {
+                CamcorderSoundHelper.instance.playToggleClick(isOn: false);
+                unawaited(
+                  AppState.instance.switchPrayerToMushaf(enableMushaf: true),
+                );
+              },
+              bg: pillBg,
+              border: const Color(0xFF10B981).withValues(alpha: 0.42),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.auto_stories_rounded,
+                    size: 13.5,
+                    color: Color(0xFF10B981),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    isPortrait
+                        ? 'Mushaf'
+                        : (isId ? 'Ke Mushaf' : 'Mushaf'),
+                    style: TextStyle(
+                      color: primaryText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ],
               ),
             );
@@ -1547,8 +1594,12 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             sholatMenuPill,
+                                            if (_isRakaatContext) ...[
+                                              const SizedBox(width: 5),
+                                              rakaatFlowPill,
+                                            ],
                                             const SizedBox(width: 5),
-                                            rakaatFlowPill,
+                                            mushafSwitchPill,
                                             const SizedBox(width: 5),
                                             interAyahPill,
                                           ],
@@ -1588,8 +1639,12 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         sholatMenuPill,
+                                        if (_isRakaatContext) ...[
+                                          const SizedBox(width: 6),
+                                          rakaatFlowPill,
+                                        ],
                                         const SizedBox(width: 6),
-                                        rakaatFlowPill,
+                                        mushafSwitchPill,
                                         const SizedBox(width: 6),
                                         interAyahPill,
                                         if (isWide) ...[
@@ -3361,22 +3416,18 @@ class _PrayerModeViewState extends State<PrayerModeView>
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: const Icon(Icons.format_list_numbered_rounded,
-                    color: Color(0xFFD4AF37)),
+                leading: const Icon(Icons.auto_stories_rounded,
+                    color: Color(0xFF10B981)),
                 title: Text(
-                  isId
-                      ? 'Atur Alur Rakaat (Rakaat Flow)'
-                      : 'Configure Rakaat Flow',
+                  isId ? 'Beralih ke Tampilan Mushaf' : 'Switch to Mushaf View',
                   style: TextStyle(
                       color: _localDark ? Colors.white : Colors.black87,
                       fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-                  _flowActive
-                      ? (isId
-                          ? 'Aktif • ${_flow.rakaatCount} Rakaat'
-                          : 'Active • ${_flow.rakaatCount} Rakaats')
-                      : (isId ? 'Mode Bebas (belum aktif)' : 'Free Mode (off)'),
+                  isId
+                      ? 'Baca tampilan halaman Mushaf tanpa memutus bacaan / Majlis'
+                      : 'Read full Mushaf pages keeping current position & Majlis',
                   style: TextStyle(
                     color: _localDark ? Colors.white60 : Colors.black54,
                     fontSize: 12,
@@ -3384,9 +3435,57 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 ),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _openFlowSetup();
+                  unawaited(
+                    AppState.instance.switchPrayerToMushaf(enableMushaf: true),
+                  );
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.format_list_bulleted_rounded,
+                    color: Color(0xFF10B981)),
+                title: Text(
+                  isId
+                      ? 'Beralih ke Daftar Ayat'
+                      : 'Switch to Verse List View',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w700),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    AppState.instance.switchPrayerToMushaf(enableMushaf: false),
+                  );
+                },
+              ),
+              if (_isRakaatContext)
+                ListTile(
+                  leading: const Icon(Icons.format_list_numbered_rounded,
+                      color: Color(0xFFD4AF37)),
+                  title: Text(
+                    isId
+                        ? 'Atur Alur Rakaat (Rakaat Flow)'
+                        : 'Configure Rakaat Flow',
+                    style: TextStyle(
+                        color: _localDark ? Colors.white : Colors.black87,
+                        fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    _flowActive
+                        ? (isId
+                            ? 'Aktif • ${_flow.rakaatCount} Rakaat'
+                            : 'Active • ${_flow.rakaatCount} Rakaats')
+                        : (isId ? 'Mode Bebas (belum aktif)' : 'Free Mode (off)'),
+                    style: TextStyle(
+                      color: _localDark ? Colors.white60 : Colors.black54,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openFlowSetup();
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.timer_outlined,
                     color: Color(0xFFD4AF37)),
@@ -3523,7 +3622,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   );
                 },
               ),
-              if (_flowActive)
+              if (_isRakaatContext && _flowActive)
                 ListTile(
                   leading: const Icon(Icons.replay_rounded,
                       color: Color(0xFF10B981)),
@@ -3560,7 +3659,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 leading: const Icon(Icons.exit_to_app_rounded,
                     color: Color(0xFFEF4444)),
                 title: Text(
-                  isId ? 'Keluar dari Sholat Mode' : 'Exit Prayer Mode',
+                  _isRakaatContext
+                      ? (isId ? 'Keluar dari Sholat Mode' : 'Exit Prayer Mode')
+                      : (isId
+                          ? 'Kembali ke Tampilan Baca'
+                          : 'Back to Reading View'),
                   style: TextStyle(
                       color: _localDark ? Colors.white : Colors.black87,
                       fontWeight: FontWeight.w600),

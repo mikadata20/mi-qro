@@ -1957,6 +1957,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       onTap: () => unawaited(_openPrayerMode()),
                     ),
                     SizedBox(height: isTv ? 8 : 5),
+                    if (isTv) ...[
+                      buildTile(
+                        icon: Icons.settings_voice_rounded,
+                        label: isAr
+                            ? 'صوت الريموت'
+                            : (isId ? 'Suara Remote' : 'Remote Voice'),
+                        selected: false,
+                        accentColor: p.emeraldSoft,
+                        onTap: () => DialogService.showTvRemoteVoice(context),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     buildTile(
                       icon: Icons.settings_rounded,
                       label: isAr

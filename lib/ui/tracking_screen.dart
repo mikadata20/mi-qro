@@ -925,6 +925,9 @@ class _TrackingScreenState extends State<TrackingScreen>
             app.dismissBanner();
             IqroPickerSheet.show(context);
           },
+          onPrayerViewTap: app.isIqroMode
+              ? null
+              : () => app.setPrayerMode(true, fromPrayerMenu: false),
           isAutoTalqin: app.autoTalqinEnabled,
           onToggleAutoTalqin: _handleToggleAutoTalqin,
           isSambungAyat: app.sambungAyatEnabled,
@@ -1834,9 +1837,62 @@ class _TrackingScreenState extends State<TrackingScreen>
           );
         }
 
+        Widget? prayerViewWidget;
+        if (showMaglisPill && !app.isPrayerMode && !app.isIqroMode) {
+          final Color emerald =
+              isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+          prayerViewWidget = Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(22),
+              onTap: () {
+                CamcorderSoundHelper.instance.playToggleClick(isOn: true);
+                unawaited(app.setPrayerMode(true, fromPrayerMenu: false));
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: emerald.withValues(alpha: isDark ? 0.50 : 0.36),
+                    width: 1.0,
+                  ),
+                  boxShadow: pillShadow,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.center_focus_strong_rounded,
+                      size: 14,
+                      color: emerald,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isId
+                          ? 'Mode Prayer'
+                          : (isAr ? 'وضع التركيز' : 'Prayer View'),
+                      style: TextStyle(
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF0F172A),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
         final List<Widget> pills = [
           if (screenRecWidget != null) screenRecWidget,
           if (maglisWidget != null) maglisWidget,
+          if (prayerViewWidget != null) prayerViewWidget,
           if (mistakeWidget != null) mistakeWidget,
         ];
 
