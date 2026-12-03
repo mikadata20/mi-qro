@@ -693,7 +693,7 @@ class _OrchestratorState extends State<_Orchestrator>
       _maglisSoloSince = null;
       _maglisPausedAutoMuted = false;
       if (MaglisController.instance.inSession) {
-        unawaited(MaglisController.instance.leaveSession());
+        unawaited(MaglisController.instance.leaveSession(explicitUserExit: false));
       }
       return;
     }
@@ -710,7 +710,7 @@ class _OrchestratorState extends State<_Orchestrator>
             MaglisController.instance.participantCount <= 1) {
           leftSoloTimeout = true;
           _maglisPausedAutoMuted = false;
-          unawaited(MaglisController.instance.leaveSession());
+          unawaited(MaglisController.instance.leaveSession(explicitUserExit: false));
         }
         _maglisSoloSince = null;
       }
@@ -783,7 +783,7 @@ class _OrchestratorState extends State<_Orchestrator>
         if (_isBackgrounded &&
             MaglisController.instance.inSession &&
             MaglisController.instance.participantCount <= 1) {
-          unawaited(MaglisController.instance.leaveSession());
+          unawaited(MaglisController.instance.leaveSession(explicitUserExit: false));
         }
       });
     }

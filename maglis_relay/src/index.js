@@ -11,6 +11,17 @@ export class MaglisRelay extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
+    // WhatsApp-style Store-and-Forward buffer: keeps recent encrypted signaling
+    // frames (60s TTL) so peers joining or reconnecting seconds later never miss offers/ICE.
+    this.eventBuffer = [];
+  }
+
+  _pruneEventBuffer(nowMs) {
+    const cutoff = nowMs - 60000;
+    this.eventBuffer = this.eventBuffer.filter((item) => item.ts >= cutoff);
+    if (this.eventBuffer.length > 40) {
+      this.eventBuffer = this.eventBuffer.slice(this.eventBuffer.length - 40);
+    }
   }
 
   async fetch(request) {
@@ -64,15 +75,34 @@ export class MaglisRelay extends DurableObject {
       if (type === "REQ") {
         const subId = String(data[1]).substring(0, 48);
         const filter = data[2] || {};
-        const tags = filter["#t"] || [];
+        const rawTags = filter["#t"] || [];
+        const tags = Array.isArray(rawTags)
+          ? rawTags.map((t) => String(t).substring(0, 64))
+          : [String(rawTags).substring(0, 64)];
+        const limit = typeof filter.limit === "number" ? filter.limit : 40;
+        const sinceSec = typeof filter.since === "number" ? filter.since : 0;
 
-        // Cap active subscriptions per socket to 10
-        if (Object.keys(attachment.subs).length < 10) {
-          attachment.subs[subId] = Array.isArray(tags)
-            ? tags.map((t) => String(t).substring(0, 64))
-            : [String(tags).substring(0, 64)];
+        // Cap active subscriptions per socket to 10 (skipping 0-limit ping checks)
+        if (limit > 0 && tags.length > 0 && Object.keys(attachment.subs).length < 10) {
+          attachment.subs[subId] = tags;
           ws.serializeAttachment(attachment);
+
+          // Store-and-Forward replay: immediately flush matching recent signals
+          this._pruneEventBuffer(now);
+          for (const item of this.eventBuffer) {
+            if (sinceSec > 0 && (item.event.created_at || 0) < sinceSec) {
+              continue;
+            }
+            if (tags.some((t) => item.tags.has(t))) {
+              try {
+                ws.send(JSON.stringify(["EVENT", subId, item.event]));
+              } catch (_) {}
+            }
+          }
         }
+        try {
+          ws.send(JSON.stringify(["EOSE", subId]));
+        } catch (_) {}
       } else if (type === "CLOSE") {
         const subId = String(data[1]);
         delete attachment.subs[subId];
@@ -88,6 +118,17 @@ export class MaglisRelay extends DurableObject {
             .map((t) => t[1])
         );
         if (eventTags.size === 0) return;
+
+        // Store in room Store-and-Forward ring-buffer for late joiners & reconnects
+        this._pruneEventBuffer(now);
+        if (event.id && !this.eventBuffer.some((item) => item.id === event.id)) {
+          this.eventBuffer.push({
+            id: event.id,
+            ts: now,
+            tags: eventTags,
+            event,
+          });
+        }
 
         // Broadcast ONLY within this room's isolated peer pool (2-4 peers)
         for (const peer of this.ctx.getWebSockets()) {
@@ -124,20 +165,19 @@ export class MaglisRelay extends DurableObject {
 }
 
 const FLEET_CONFIG = {
-  version: 6,
-  updated_at: "2026-11-02",
+  version: 7,
+  updated_at: "2026-12-03",
   relays: [
-    "wss://quran-maglis.recitequrankarem.workers.dev",
-    "wss://relay.damus.io",
+    "wss://nos.lol",
     "wss://relay.primal.net",
-    "wss://relay.snort.social",
+    "wss://nostr.oxtr.dev",
+    "wss://offchain.pub",
   ],
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
     { urls: "stun:stun.relay.metered.ca:80" },
-    { urls: "stun:free.expressturn.com:3478" },
     {
       urls: "turn:global.relay.metered.ca:80",
       username: "44f9116bb80fac8c92b6bd6c",
@@ -157,16 +197,6 @@ const FLEET_CONFIG = {
       urls: "turns:global.relay.metered.ca:443?transport=tcp",
       username: "44f9116bb80fac8c92b6bd6c",
       credential: "YunizT++uS0H1GRg",
-    },
-    {
-      urls: "turn:free.expressturn.com:3478",
-      username: "000000002109057653",
-      credential: "mtGI2hInpxcwhvd4+cP1mdqXcSo=",
-    },
-    {
-      urls: "turn:free.expressturn.com:3478?transport=tcp",
-      username: "000000002109057653",
-      credential: "mtGI2hInpxcwhvd4+cP1mdqXcSo=",
     },
   ],
 };

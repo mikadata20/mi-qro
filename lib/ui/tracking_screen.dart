@@ -1248,6 +1248,9 @@ class _TrackingScreenState extends State<TrackingScreen>
       listenable: Listenable.merge([
         MistakeAudioService.instance.clipCountNotifier,
         maglis,
+        maglis.connectionHealthNotifier,
+        maglis.isRejoiningNotifier,
+        app.maglisContinuityNotifier,
         app.bannerNotifier,
         sr.isRecordingNotifier,
         sr.elapsedSecondsNotifier,
@@ -1266,6 +1269,10 @@ class _TrackingScreenState extends State<TrackingScreen>
         final bool showMistakePill =
             !widget.isRecording && clips.isNotEmpty;
         final bool showMaglisPill = maglis.inSession;
+        final MaglisContinuityInfo? continuity =
+            !showMaglisPill ? app.maglisContinuity : null;
+        final bool showRejoinPill =
+            !showMaglisPill && continuity != null && !continuity.isExpired;
         final bool showLivePill = sr.isLiveStreamingNotifier.value;
         final bool showScreenRecPill =
             !showLivePill && sr.isRecordingNotifier.value;
@@ -1276,6 +1283,7 @@ class _TrackingScreenState extends State<TrackingScreen>
 
         if (!showMistakePill &&
             !showMaglisPill &&
+            !showRejoinPill &&
             !showLivePill &&
             !showScreenRecPill &&
             completedRec == null) {
@@ -1366,8 +1374,15 @@ class _TrackingScreenState extends State<TrackingScreen>
               maglis.participantCount > 0 ? maglis.participantCount : 1;
           final bool activeRecite =
               maglis.isRemoteReciting || widget.isRecording;
+          final MaglisConnectionHealth health = maglis.connectionHealth;
+          final int rttMs = maglis.bestRttMs;
+          final bool isReconnecting =
+              health == MaglisConnectionHealth.reconnecting ||
+              health == MaglisConnectionHealth.connecting;
           final Color emerald =
               isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+          final Color amber = const Color(0xFFF59E0B);
+          final Color statusDotColor = isReconnecting ? amber : emerald;
           final Color nameColor = userName.isNotEmpty
               ? (isDark ? const Color(0xFF34D399) : const Color(0xFF047857))
               : (isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A));
@@ -1377,6 +1392,20 @@ class _TrackingScreenState extends State<TrackingScreen>
             child: InkWell(
               borderRadius: BorderRadius.circular(22),
               onTap: () {
+                if (isReconnecting) {
+                  unawaited(maglis.retryConnections());
+                  app.showBanner(
+                    AppBannerInfo(
+                      id: 'maglis_manual_retry',
+                      messageAr: 'جاري إعادة الاتصال بالمجلس...',
+                      messageEn: 'Reconnecting to Majlis peers...',
+                      messageId: 'Menyambung ulang koneksi Majlis...',
+                      icon: Icons.sync_rounded,
+                      customDuration: const Duration(seconds: 2),
+                    ),
+                  );
+                  return;
+                }
                 if (rawCode.isNotEmpty) {
                   Clipboard.setData(ClipboardData(text: rawCode));
                   app.showBanner(
@@ -1398,11 +1427,14 @@ class _TrackingScreenState extends State<TrackingScreen>
                   color: pillBg,
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(
-                    color: activeRecite
-                        ? emerald.withValues(alpha: isDark ? 0.55 : 0.38)
-                        : (isDark
-                            ? Colors.white.withValues(alpha: 0.14)
-                            : const Color(0xFFCBD5E1).withValues(alpha: 0.85)),
+                    color: isReconnecting
+                        ? amber.withValues(alpha: isDark ? 0.65 : 0.55)
+                        : activeRecite
+                            ? emerald.withValues(alpha: isDark ? 0.55 : 0.38)
+                            : (isDark
+                                ? Colors.white.withValues(alpha: 0.14)
+                                : const Color(0xFFCBD5E1)
+                                    .withValues(alpha: 0.85)),
                     width: 1.0,
                   ),
                   boxShadow: pillShadow,
@@ -1417,7 +1449,8 @@ class _TrackingScreenState extends State<TrackingScreen>
                         width: 13,
                         height: 13,
                         decoration: BoxDecoration(
-                          color: emerald.withValues(alpha: isDark ? 0.22 : 0.16),
+                          color: statusDotColor.withValues(
+                              alpha: isDark ? 0.22 : 0.16),
                           shape: BoxShape.circle,
                         ),
                         alignment: Alignment.center,
@@ -1425,7 +1458,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                           width: 6.5,
                           height: 6.5,
                           decoration: BoxDecoration(
-                            color: emerald,
+                            color: statusDotColor,
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -1491,10 +1524,115 @@ class _TrackingScreenState extends State<TrackingScreen>
                           fontWeight: FontWeight.w800,
                         ),
                       ),
+                      if (isReconnecting) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          isId ? '• Ulang' : '• Retry',
+                          style: TextStyle(
+                            color: amber,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ] else if (health == MaglisConnectionHealth.connected &&
+                          rttMs > 0) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '${rttMs}ms',
+                          style: TextStyle(
+                            color: emerald,
+                            fontSize: 10.2,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
+            ),
+          );
+        } else if (showRejoinPill) {
+          final bool isRejoining = maglis.isRejoiningNotifier.value;
+          final Color emerald =
+              isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+          final String rejoinLabel = isRejoining
+              ? (isId ? 'Menyambung...' : 'Rejoining...')
+              : (continuity.isHost
+                  ? (isId
+                      ? 'Buka Lagi · ${continuity.roomCode}'
+                      : 'Reopen · ${continuity.roomCode}')
+                  : (isId
+                      ? 'Gabung Lagi · ${continuity.roomCode}'
+                      : 'Rejoin · ${continuity.roomCode}'));
+
+          maglisWidget = Container(
+            padding: const EdgeInsets.fromLTRB(10, 5, 7, 5),
+            decoration: BoxDecoration(
+              color: pillBg,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: emerald.withValues(alpha: isDark ? 0.55 : 0.42),
+                width: 1.0,
+              ),
+              boxShadow: pillShadow,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: isRejoining
+                      ? null
+                      : () => unawaited(
+                            MaglisController.instance
+                                .rejoinSavedSessionWithBanner(),
+                          ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isRejoining)
+                        SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(emerald),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.wifi_calling_3_rounded,
+                          size: 14.5,
+                          color: emerald,
+                        ),
+                      const SizedBox(width: 6),
+                      Text(
+                        rejoinLabel,
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFFF8FAFC)
+                              : const Color(0xFF0F172A),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!isRejoining) ...[
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () => unawaited(app.clearMaglisContinuity()),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 15,
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ],
             ),
           );
         }

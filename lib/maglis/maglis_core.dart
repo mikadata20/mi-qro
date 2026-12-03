@@ -607,6 +607,37 @@ class MaglisCrypto {
         privHex, () => bip340.getPublicKey(privHex));
   }
 
+  /// Signs a cryptographic host authority proof binding [peerId] and [roomCode]
+  /// to the room creator's persistent Schnorr key [hostPrivHex].
+  static String signHostProof({
+    required String hostPrivHex,
+    required String roomCode,
+    required String peerId,
+  }) {
+    final cleanCode = normalizeArabicDigits(roomCode.trim());
+    final msgHash =
+        sha256.convert(utf8.encode('maglis_v2_host_${cleanCode}_$peerId')).toString();
+    return bip340.sign(hostPrivHex, msgHash, randomHex32());
+  }
+
+  /// Verifies a host authority proof signature against [hostPubHex].
+  static bool verifyHostProof({
+    required String hostPubHex,
+    required String roomCode,
+    required String peerId,
+    required String sigHex,
+  }) {
+    try {
+      if (hostPubHex.length != 64 || sigHex.length != 128) return false;
+      final cleanCode = normalizeArabicDigits(roomCode.trim());
+      final msgHash =
+          sha256.convert(utf8.encode('maglis_v2_host_${cleanCode}_$peerId')).toString();
+      return bip340.verify(hostPubHex, msgHash, sigHex);
+    } catch (_) {
+      return false;
+    }
+  }
+
   static String signNostrEvent({
     required String privHex,
     String? pubHex,

@@ -528,12 +528,89 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('start_at_home', value);
   }
 
-  // ── Mushaf Layout ──────────────────────────────────────────────────────────
+  // ── Maglis Layout & Continuity Persistence (WhatsApp-style Rejoin) ────────
   bool isMushafMode = true;
   final ValueNotifier<bool> mushafModeNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<int> currentMushafPage = ValueNotifier<int>(1);
   bool wasInVerseListBeforeMaglis = false;
   bool hasSeenMaglisExplanation = false;
+  final ValueNotifier<MaglisContinuityInfo?> maglisContinuityNotifier =
+      ValueNotifier<MaglisContinuityInfo?>(null);
+
+  MaglisContinuityInfo? get maglisContinuity {
+    final val = maglisContinuityNotifier.value;
+    if (val != null && val.isExpired) {
+      maglisContinuityNotifier.value = null;
+      return null;
+    }
+    return val;
+  }
+
+  Future<void> saveMaglisContinuity({
+    required String roomCode,
+    required bool isHost,
+    String? hostPrivHex,
+    int page = 1,
+    int surah = 1,
+    int ayah = 1,
+  }) async {
+    final cleanCode = QuranTypography.toWesternDigits(roomCode.trim());
+    if (cleanCode.length != 5) return;
+    final existing = maglisContinuityNotifier.value;
+    final String? effectiveHostPriv = (hostPrivHex != null &&
+            hostPrivHex.isNotEmpty)
+        ? hostPrivHex
+        : (existing != null && existing.roomCode == cleanCode
+            ? existing.hostPrivHex
+            : null);
+    final info = MaglisContinuityInfo(
+      roomCode: cleanCode,
+      isHost: isHost ||
+          (existing != null &&
+              existing.roomCode == cleanCode &&
+              existing.isHost),
+      hostPrivHex: effectiveHostPriv,
+      page: page,
+      surah: surah,
+      ayah: ayah,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    maglisContinuityNotifier.value = info;
+    notifyListeners();
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setString('maglis_continuity_v1', jsonEncode(info.toJson()));
+    } catch (_) {}
+  }
+
+  Future<void> touchMaglisContinuity({int? page, int? surah, int? ayah}) async {
+    final current = maglisContinuityNotifier.value;
+    if (current == null) return;
+    final updated = MaglisContinuityInfo(
+      roomCode: current.roomCode,
+      isHost: current.isHost,
+      hostPrivHex: current.hostPrivHex,
+      page: page ?? current.page,
+      surah: surah ?? current.surah,
+      ayah: ayah ?? current.ayah,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    maglisContinuityNotifier.value = updated;
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setString(
+          'maglis_continuity_v1', jsonEncode(updated.toJson()));
+    } catch (_) {}
+  }
+
+  Future<void> clearMaglisContinuity() async {
+    maglisContinuityNotifier.value = null;
+    notifyListeners();
+    try {
+      final prefs = await _getPrefs();
+      await prefs.remove('maglis_continuity_v1');
+    } catch (_) {}
+  }
 
   // ── Iqro Learning Mode ─────────────────────────────────────────────────────
   bool isIqroMode = false;
@@ -1434,6 +1511,22 @@ class AppState extends ChangeNotifier {
       _trackerConfig = _buildTrackerConfig(aiStrictness);
       trackerConfigNotifier.value = _trackerConfig;
 
+      final savedContJson = prefs.getString('maglis_continuity_v1');
+      if (savedContJson != null && savedContJson.isNotEmpty) {
+        try {
+          final parsed = MaglisContinuityInfo.fromJson(
+            Map<String, dynamic>.from(jsonDecode(savedContJson) as Map),
+          );
+          if (!parsed.isExpired && parsed.roomCode.length == 5) {
+            maglisContinuityNotifier.value = parsed;
+          } else {
+            await prefs.remove('maglis_continuity_v1');
+          }
+        } catch (_) {
+          await prefs.remove('maglis_continuity_v1');
+        }
+      }
+
       themeNotifier.value = _theme;
       languageNotifier.value = _lang;
       modeNotifier.value = currentMode;
@@ -1542,4 +1635,53 @@ class ThemeColors {
   Color get wordCorrect => green;
   Color get wordSkipped => red;
   Color get wordWrong => warning;
+}
+
+/// Persisted snapshot of an active/recently dropped Majlis session for
+/// WhatsApp-style 1-tap call continuity across reconnects and app restarts.
+class MaglisContinuityInfo {
+  static const int ttlMs = 2 * 60 * 60 * 1000; // 2 hours
+
+  final String roomCode;
+  final bool isHost;
+  final String? hostPrivHex;
+  final int page;
+  final int surah;
+  final int ayah;
+  final int updatedAtMs;
+
+  const MaglisContinuityInfo({
+    required this.roomCode,
+    required this.isHost,
+    this.hostPrivHex,
+    required this.page,
+    required this.surah,
+    required this.ayah,
+    required this.updatedAtMs,
+  });
+
+  bool get isExpired =>
+      (DateTime.now().millisecondsSinceEpoch - updatedAtMs) > ttlMs;
+
+  Map<String, dynamic> toJson() => {
+        'roomCode': roomCode,
+        'isHost': isHost,
+        if (hostPrivHex != null) 'hostPrivHex': hostPrivHex,
+        'page': page,
+        'surah': surah,
+        'ayah': ayah,
+        'updatedAtMs': updatedAtMs,
+      };
+
+  factory MaglisContinuityInfo.fromJson(Map<String, dynamic> json) {
+    return MaglisContinuityInfo(
+      roomCode: (json['roomCode'] as String?) ?? '',
+      isHost: json['isHost'] == true,
+      hostPrivHex: json['hostPrivHex'] as String?,
+      page: (json['page'] as int?) ?? 1,
+      surah: (json['surah'] as int?) ?? 1,
+      ayah: (json['ayah'] as int?) ?? 1,
+      updatedAtMs: (json['updatedAtMs'] as int?) ?? 0,
+    );
+  }
 }

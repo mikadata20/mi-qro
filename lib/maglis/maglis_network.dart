@@ -54,11 +54,27 @@ class MaglisNetworkEngine {
   final String roomCode;
   final String localPeerId;
   final bool startedAsHost;
+  final String? hostPrivHex;
+  late final String? hostPubHex =
+      (hostPrivHex != null && hostPrivHex!.isNotEmpty)
+          ? MaglisCrypto.getPublicKey(hostPrivHex!)
+          : null;
+  late final String? _hostProofSig =
+      (hostPrivHex != null && hostPrivHex!.isNotEmpty)
+          ? MaglisCrypto.signHostProof(
+              hostPrivHex: hostPrivHex!,
+              roomCode: roomCode,
+              peerId: localPeerId,
+            )
+          : null;
   bool _isHost;
   bool get isHost => _isHost;
+  bool get hasRelayConnection => _relayFleet.sockets.isNotEmpty;
   final MaglisPacket Function() onBuildSnapshot;
   final void Function(String peerId)? onParticipantJoined;
   final void Function(String peerId)? onParticipantLeft;
+  final void Function(String peerId)? onPeerChannelOpened;
+  final void Function(Map<String, dynamic> syncPayload)? onChatSyncReceived;
 
   late final MaglisRelayFleet _relayFleet;
   late final MaglisPeerSession _peerSession;
@@ -95,24 +111,31 @@ class MaglisNetworkEngine {
   Timer? _epochRefreshTimer;
   int _lastKnownHostHeartbeatMs = 0;
   String? _knownHostPeerId;
+  String? _pinnedOriginalHostPub;
   bool _disposed = false;
 
   MaglisNetworkEngine({
     required String roomCode,
     required this.localPeerId,
     bool isHost = true,
+    this.hostPrivHex,
     required this.onBuildSnapshot,
     this.onParticipantJoined,
     this.onParticipantLeft,
+    this.onPeerChannelOpened,
+    this.onChatSyncReceived,
   })  : roomCode = normalizeArabicDigits(roomCode.trim()),
         startedAsHost = isHost,
         _isHost = isHost,
         _knownHostPeerId = isHost ? localPeerId : null {
+    _pinnedOriginalHostPub = isHost ? hostPubHex : null;
     _relayFleet = MaglisRelayFleet(
       roomCode: this.roomCode,
       localPeerId: localPeerId,
       isHost: () => _isHost,
       isOriginalHost: () => startedAsHost,
+      hostPubHex: hostPubHex,
+      hostProofSig: _hostProofSig,
       onSignalReceived: _onSignalReceived,
     );
 
@@ -157,6 +180,22 @@ class MaglisNetworkEngine {
             !_departedPeers.contains(ctrlPkt.senderId)) {
           _addOrUpdateParticipant(ctrlPkt.senderId, dataChannelOpen: true);
           _tadarusCtrl.add(ctrlPkt);
+        }
+      },
+      onChatSyncReceived: (syncPayload) {
+        final sender = syncPayload['u'] as String?;
+        if (sender != null &&
+            sender.isNotEmpty &&
+            sender != localPeerId &&
+            !_departedPeers.contains(sender)) {
+          _addOrUpdateParticipant(sender, dataChannelOpen: true);
+          onChatSyncReceived?.call(syncPayload);
+        }
+      },
+      onPeerChannelOpened: (peerId) {
+        if (!_departedPeers.contains(peerId)) {
+          _addOrUpdateParticipant(peerId, dataChannelOpen: true);
+          onPeerChannelOpened?.call(peerId);
         }
       },
       onPeerClosed: (peerId) {
@@ -479,12 +518,35 @@ class MaglisNetworkEngine {
       _addOrUpdateParticipant(remoteId);
     }
 
-    // Deterministic Host Arbitration & Lease Tracking:
-    // Original creator (startedAsHost) retains host precedence unless another original host has lower peerId.
+    // Deterministic Cryptographic Host Authority Arbitration:
+    // Verify original creator proof (`hostPub` + `hostSig`) so returning room creators
+    // reclaim host cleanly even with a new session peerId and cannot be spoofed.
     if (sig.data['host'] == true && remoteId != localPeerId) {
       _lastKnownHostHeartbeatMs = DateTime.now().millisecondsSinceEpoch;
-      final bool remoteWasOrigHost = sig.data['origHost'] == true;
+      final String? remoteHostPub = sig.data['hostPub'] as String?;
+      final String? remoteHostSig = sig.data['hostSig'] as String?;
+      final bool hasVerifiedCreatorProof = remoteHostPub != null &&
+          remoteHostSig != null &&
+          MaglisCrypto.verifyHostProof(
+            hostPubHex: remoteHostPub,
+            roomCode: roomCode,
+            peerId: remoteId,
+            sigHex: remoteHostSig,
+          );
+      if (hasVerifiedCreatorProof) {
+        _pinnedOriginalHostPub ??= remoteHostPub;
+      }
+      final bool isAuthenticOriginalHost = hasVerifiedCreatorProof &&
+          (_pinnedOriginalHostPub == null ||
+              _pinnedOriginalHostPub == remoteHostPub);
+      final bool remoteWasOrigHost =
+          isAuthenticOriginalHost || sig.data['origHost'] == true;
+
       if (!_isHost) {
+        _knownHostPeerId = remoteId;
+      } else if (isAuthenticOriginalHost &&
+          (!startedAsHost || hostPubHex != remoteHostPub)) {
+        _isHost = false;
         _knownHostPeerId = remoteId;
       } else if (startedAsHost && !remoteWasOrigHost) {
         // Temporary migrated peer yielded back to original room host
@@ -804,6 +866,11 @@ class MaglisNetworkEngine {
   void sendChatMessage(MaglisChatMessage chatMessage) {
     final raw = jsonEncode(chatMessage.toJson());
     _peerSession.dispatchReliable(raw, isVital: true);
+  }
+
+  void sendChatSyncToPeer(String peerId, Map<String, dynamic> syncPayload) {
+    final raw = jsonEncode(syncPayload);
+    _peerSession.sendDirectRaw(peerId, raw);
   }
 
   void sendTadarusControl(TadarusControlPacket ctrlPkt) {

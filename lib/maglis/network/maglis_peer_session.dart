@@ -24,6 +24,8 @@ class MaglisPeerSession {
   final void Function(MaglisPacket packet) onPacketReceived;
   final void Function(MaglisChatMessage chatMessage)? onChatMessageReceived;
   final void Function(TadarusControlPacket controlPacket)? onTadarusControlReceived;
+  final void Function(Map<String, dynamic> syncPayload)? onChatSyncReceived;
+  final void Function(String peerId)? onPeerChannelOpened;
   final void Function(String peerId) onPeerClosed;
   final void Function(String peerId)? onPeerLeaveSignal;
   final void Function(List<String> discoveredPeers) onPeerListDiscovered;
@@ -39,6 +41,8 @@ class MaglisPeerSession {
     required this.onPacketReceived,
     this.onChatMessageReceived,
     this.onTadarusControlReceived,
+    this.onChatSyncReceived,
+    this.onPeerChannelOpened,
     required this.onPeerClosed,
     this.onPeerLeaveSignal,
     required this.onPeerListDiscovered,
@@ -780,6 +784,7 @@ class MaglisPeerSession {
         dc.send(RTCDataChannelMessage(onBuildSnapshot().pack()));
       } catch (_) {}
 
+      onPeerChannelOpened?.call(remoteId);
       sendGossipList();
 
       // Hedged 350ms follow-up snapshot + peer gossip guarantees state and mesh synchronization
@@ -920,6 +925,14 @@ class MaglisPeerSession {
             final ctrlPkt = TadarusControlPacket.fromJson(decoded);
             onTadarusControlReceived?.call(ctrlPkt);
             _relayChatToOtherPeers(raw, senderId: u);
+          }
+          return;
+        }
+
+        if (wireType == 95 || strType == 'chat_sync') {
+          final u = decoded['u'] as String?;
+          if (u != null && u.isNotEmpty && u != localPeerId) {
+            onChatSyncReceived?.call(decoded);
           }
           return;
         }
@@ -1150,6 +1163,18 @@ class MaglisPeerSession {
 
   void dispatchRaw(String raw, {bool? isVital}) {
     dispatchReliable(raw, isVital: isVital ?? true);
+  }
+
+  void sendDirectRaw(String peerId, String raw) {
+    if (disposed || departedPeers.contains(peerId)) return;
+    final dc = channels[peerId];
+    if (dc != null && dc.state == RTCDataChannelState.RTCDataChannelOpen) {
+      try {
+        dc.send(RTCDataChannelMessage(raw));
+        return;
+      } catch (_) {}
+    }
+    _queuePeerVitalPacket(peerId, raw);
   }
 
   Future<void> handleOffer(

@@ -549,6 +549,9 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                       // Profile Name Card (Zoom/Teams style)
                       _buildProfileNameCard(isDark, isId, c, borderColor),
 
+                      // WhatsApp-style 1-Tap Session Continuity Banner
+                      _buildContinuityResumeBanner(isDark, isId),
+
                       // Segmented Tab Picker with Hint Button Beside It
                       Row(
                         children: [
@@ -744,6 +747,151 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildContinuityResumeBanner(bool isDark, bool isId) {
+    final app = AppState.instance;
+    final maglis = MaglisController.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.maglisContinuityNotifier,
+        maglis.isRejoiningNotifier,
+        maglis,
+      ]),
+      builder: (context, _) {
+        final cont = !maglis.inSession ? app.maglisContinuity : null;
+        if (cont == null || cont.isExpired) {
+          return const SizedBox.shrink();
+        }
+        final bool isRejoining = maglis.isRejoiningNotifier.value;
+        final Color emerald =
+            isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+        final String roleText = cont.isHost
+            ? (isId ? 'Peran: Ustadz (Host)' : 'Role: Host')
+            : (isId ? 'Peran: Peserta' : 'Role: Participant');
+        final String actionText = cont.isHost
+            ? (isId ? 'Buka Lagi' : 'Reopen')
+            : (isId ? 'Gabung Lagi' : 'Rejoin');
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          decoration: BoxDecoration(
+            color: emerald.withValues(alpha: isDark ? 0.14 : 0.08),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: emerald.withValues(alpha: isDark ? 0.45 : 0.35),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: emerald.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.wifi_calling_3_rounded,
+                  color: emerald,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isId
+                          ? 'Lanjutkan Majlis • ${cont.roomCode}'
+                          : 'Resume Majlis • ${cont.roomCode}',
+                      style: TextStyle(
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      roleText,
+                      style: TextStyle(
+                        color: emerald,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!isRejoining)
+                IconButton(
+                  onPressed: () => unawaited(app.clearMaglisContinuity()),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 28,
+                    minHeight: 28,
+                  ),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 17,
+                    color: isDark
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              const SizedBox(width: 4),
+              FilledButton(
+                onPressed: isRejoining
+                    ? null
+                    : () async {
+                        final typedName = _nameCtrl.text.trim().toUpperCase();
+                        if (typedName.isNotEmpty) {
+                          await app.setMaglisUserName(typedName);
+                        }
+                        final res = await maglis.rejoinSavedSessionWithBanner(
+                          showSuccessBanner: false,
+                        );
+                        if (!context.mounted) return;
+                        if (res == MaglisJoinResult.success) {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                style: FilledButton.styleFrom(
+                  backgroundColor: emerald,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: isRejoining
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : Text(
+                        actionText,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

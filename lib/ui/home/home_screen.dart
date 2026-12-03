@@ -13,6 +13,7 @@ import '../../core/platform_utils.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
+import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../widgets/dialogs/dialog_service.dart';
@@ -765,6 +766,9 @@ class _HomeScreenState extends State<HomeScreen> {
         app.currentMushafPage,
         app.iqroPositionNotifier,
         MaglisController.instance,
+        MaglisController.instance.connectionHealthNotifier,
+        MaglisController.instance.isRejoiningNotifier,
+        app.maglisContinuityNotifier,
         QuranAudioService.instance.isPlayingNotifier,
         ScreenRecordingService.instance.isRecordingNotifier,
         SubscriptionService.instance.isPremiumNotifier,
@@ -1454,34 +1458,80 @@ class _HomeScreenState extends State<HomeScreen> {
     final bool inMaglis = maglis.inSession;
     final bool isPlayingAudio = audio.isPlayingNotifier.value;
     final bool isRecordingScreen = sr.isRecordingNotifier.value;
+    final MaglisContinuityInfo? continuity =
+        !inMaglis ? app.maglisContinuity : null;
+    final bool hasContinuity = continuity != null && !continuity.isExpired;
 
-    if (!inMaglis && !isPlayingAudio && !isRecordingScreen) {
+    if (!inMaglis &&
+        !hasContinuity &&
+        !isPlayingAudio &&
+        !isRecordingScreen) {
       return const SizedBox.shrink();
     }
+
+    final bool showContinuityRejoin =
+        !inMaglis && !isRecordingScreen && !isPlayingAudio && hasContinuity;
+    final bool isRejoining = maglis.isRejoiningNotifier.value;
 
     final String title;
     final IconData icon;
     final Color accent;
     if (inMaglis) {
-      title = isId
-          ? 'Majelis Aktif • Kode ${maglis.roomCode}'
-          : 'Majlis Active • ${maglis.roomCode}';
-      icon = Icons.groups_rounded;
-      accent = const Color(0xFF4ADE80);
+      final health = maglis.connectionHealth;
+      final int rtt = maglis.bestRttMs;
+      final bool isReconn = health == MaglisConnectionHealth.reconnecting ||
+          health == MaglisConnectionHealth.connecting;
+      if (isReconn) {
+        title = isId
+            ? 'Menyambung Ulang • ${maglis.roomCode}'
+            : 'Reconnecting • ${maglis.roomCode}';
+        icon = Icons.sync_rounded;
+        accent = const Color(0xFFF59E0B);
+      } else {
+        final String countSuffix =
+            maglis.participantCount > 1 ? ' (${maglis.participantCount})' : '';
+        final String rttSuffix =
+            (health == MaglisConnectionHealth.connected && rtt > 0)
+                ? ' • ${rtt}ms'
+                : '';
+        title = isId
+            ? 'Majelis Aktif$countSuffix • ${maglis.roomCode}$rttSuffix'
+            : 'Majlis Active$countSuffix • ${maglis.roomCode}$rttSuffix';
+        icon = Icons.groups_rounded;
+        accent = const Color(0xFF4ADE80);
+      }
     } else if (isRecordingScreen) {
       title = isId ? 'Rekam Layar Sedang Berjalan' : 'Screen Recording Active';
       icon = Icons.fiber_manual_record_rounded;
       accent = const Color(0xFFF43F5E);
-    } else {
+    } else if (isPlayingAudio) {
       title = isId
           ? 'Murottal Diputar • ${_getSurahName(app.lastSurah, app.isArabic)}:${app.lastAyah}'
           : 'Playing • ${_getSurahName(app.lastSurah, app.isArabic)}:${app.lastAyah}';
       icon = Icons.graphic_eq_rounded;
       accent = const Color(0xFF38BDF8);
+    } else {
+      title = continuity!.isHost
+          ? (isId
+              ? 'Majlis ${continuity.roomCode} • Ketuk Buka Lagi'
+              : 'Majlis ${continuity.roomCode} • Tap Reopen')
+          : (isId
+              ? 'Majlis ${continuity.roomCode} • Ketuk Gabung Lagi'
+              : 'Majlis ${continuity.roomCode} • Tap Rejoin');
+      icon = Icons.wifi_calling_3_rounded;
+      accent = const Color(0xFF10B981);
     }
 
     return HomeTapScale(
-      onTap: () => app.setHomeMode(false),
+      onTap: () {
+        if (showContinuityRejoin) {
+          if (!isRejoining) {
+            unawaited(_handleContinuityRejoin(app));
+          }
+          return;
+        }
+        app.setHomeMode(false);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
         decoration: BoxDecoration(
@@ -1527,25 +1577,58 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+            if (showContinuityRejoin && !isRejoining)
+              GestureDetector(
+                onTap: () => unawaited(app.clearMaglisContinuity()),
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Icon(
+                    Icons.close_rounded,
+                    color: p.textSecondary,
+                    size: 18,
+                  ),
+                ),
+              ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.20),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text(
-                isId ? 'Buka' : 'Open',
-                style: TextStyle(
-                  color: accent,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
+              child: showContinuityRejoin && isRejoining
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      ),
+                    )
+                  : Text(
+                      showContinuityRejoin
+                          ? (continuity.isHost
+                              ? (isId ? 'Buka Lagi' : 'Reopen')
+                              : (isId ? 'Gabung' : 'Rejoin'))
+                          : (isId ? 'Buka' : 'Open'),
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _handleContinuityRejoin(AppState app) async {
+    final result = await MaglisController.instance.rejoinSavedSessionWithBanner();
+    if (!mounted) return;
+    if (result == MaglisJoinResult.success) {
+      app.setHomeMode(false);
+    }
   }
 
   Widget _buildIqroHeroCard(HomePalette p, AppState app, bool isId) {

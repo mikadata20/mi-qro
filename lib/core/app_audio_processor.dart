@@ -79,7 +79,31 @@ class AppAudioProcessor {
       );
 
       _maglisRecorder = AudioRecorder();
-      final recordStream = await _maglisRecorder!.startStream(config);
+      Stream<Uint8List> recordStream;
+      try {
+        recordStream = await _maglisRecorder!.startStream(config);
+      } catch (_) {
+        // Fallback for strict Android OEM HALs when WebRTC AudioRecord already owns communication mode
+        try {
+          await _maglisRecorder?.dispose();
+        } catch (_) {}
+        _maglisRecorder = AudioRecorder();
+        const fallbackConfig = RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: recordSampleRate,
+          numChannels: numChannels,
+          autoGain: false,
+          echoCancel: false,
+          noiseSuppress: false,
+          audioInterruption: AudioInterruptionMode.none,
+          androidConfig: AndroidRecordConfig(
+            audioSource: AndroidAudioSource.voiceRecognition,
+            audioManagerMode: AudioManagerMode.modeNormal,
+            manageBluetooth: false,
+          ),
+        );
+        recordStream = await _maglisRecorder!.startStream(fallbackConfig);
+      }
       _isMaglisRecording = true;
 
       _maglisSubscription = recordStream.listen(

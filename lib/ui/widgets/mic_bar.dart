@@ -1455,7 +1455,7 @@ class BottomActionBar extends StatelessWidget {
                             ? 'Undang Teman (Salin / Bagikan Link)'
                             : (isAr ? 'دعوة للمجلس (مشاركة الرابط)' : 'Invite Friends (Share Link)'),
                         subtitle: isId
-                            ? 'Bisa dibuka di HP/Laptop via browser (https://ngabar.vercel.app)'
+                            ? 'Bisa dibuka di HP/Laptop via browser (https://mi-qro.vercel.app)'
                             : 'Open via browser without installing app',
                         isDark: isDark,
                         textCol: textCol,

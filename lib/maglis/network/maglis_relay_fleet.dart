@@ -18,6 +18,8 @@ class MaglisRelayFleet {
   final String localPeerId;
   final bool Function() isHost;
   final bool Function()? isOriginalHost;
+  final String? hostPubHex;
+  final String? hostProofSig;
   final Function(MaglisSignal signal) onSignalReceived;
 
   MaglisRelayFleet({
@@ -25,6 +27,8 @@ class MaglisRelayFleet {
     required this.localPeerId,
     required this.isHost,
     this.isOriginalHost,
+    this.hostPubHex,
+    this.hostProofSig,
     required this.onSignalReceived,
   });
 
@@ -342,6 +346,10 @@ class MaglisRelayFleet {
     }
     if (isOriginalHost?.call() == true) {
       payloadData['origHost'] = true;
+      if (hostPubHex != null && hostProofSig != null) {
+        payloadData['hostPub'] = hostPubHex;
+        payloadData['hostSig'] = hostProofSig;
+      }
     }
 
     final sig = MaglisSignal(

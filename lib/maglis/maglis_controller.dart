@@ -9,6 +9,14 @@ import 'maglis_core.dart';
 import 'maglis_network.dart';
 import '../mushaf/mushaf_provider.dart';
 
+enum MaglisConnectionHealth {
+  disconnected,
+  connecting,
+  waitingPeers,
+  connected,
+  reconnecting,
+}
+
 class MaglisController extends ChangeNotifier {
   MaglisController._() {
     AppState.isMaglisSessionActive = () => inSession;
@@ -46,6 +54,9 @@ class MaglisController extends ChangeNotifier {
   List<MaglisChatMessage> get chatMessages => List.unmodifiable(_chatMessages);
   final ValueNotifier<int> unreadChatCount = ValueNotifier<int>(0);
   final ValueNotifier<MaglisChatMessage?> latestIncomingChat = ValueNotifier<MaglisChatMessage?>(null);
+  final ValueNotifier<MaglisConnectionHealth> connectionHealthNotifier =
+      ValueNotifier<MaglisConnectionHealth>(MaglisConnectionHealth.disconnected);
+  final ValueNotifier<bool> isRejoiningNotifier = ValueNotifier<bool>(false);
 
   // ── Tadarus Queue & Simakan State ──
   final List<String> _tadarusQueue = [];
@@ -426,6 +437,126 @@ class MaglisController extends ChangeNotifier {
   bool get isLocalReciting => inSession && _session!.isLocalReciting;
   bool get isRemoteReciting => inSession && _session!.isRemoteReciting;
   bool get isMicMuted => _session?.net.isMicMuted ?? true;
+  MaglisConnectionHealth get connectionHealth => connectionHealthNotifier.value;
+  int get bestRttMs {
+    final s = _session;
+    if (s == null) return 0;
+    int best = 0;
+    for (final diag in s.net.peerDiagnostics.values) {
+      if (diag.rttMs > 0 && (best == 0 || diag.rttMs < best)) {
+        best = diag.rttMs;
+      }
+    }
+    return best;
+  }
+
+  void _refreshConnectionHealth() {
+    final s = _session;
+    if (s == null) {
+      if (connectionHealthNotifier.value != MaglisConnectionHealth.disconnected) {
+        connectionHealthNotifier.value = MaglisConnectionHealth.disconnected;
+      }
+      return;
+    }
+    final states = s.peers.values;
+    final bool hasConnected = states.any(
+      (st) =>
+          st == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          st == RTCIceConnectionState.RTCIceConnectionStateCompleted,
+    );
+    final MaglisConnectionHealth next;
+    if (hasConnected) {
+      next = MaglisConnectionHealth.connected;
+    } else if (!s.net.hasRelayConnection ||
+        states.any((st) =>
+            st == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+            st == RTCIceConnectionState.RTCIceConnectionStateFailed)) {
+      next = MaglisConnectionHealth.reconnecting;
+    } else if (states.any((st) =>
+        st == RTCIceConnectionState.RTCIceConnectionStateChecking ||
+        st == RTCIceConnectionState.RTCIceConnectionStateNew)) {
+      next = MaglisConnectionHealth.connecting;
+    } else {
+      next = MaglisConnectionHealth.waitingPeers;
+    }
+    if (connectionHealthNotifier.value != next) {
+      connectionHealthNotifier.value = next;
+    }
+  }
+
+  void _sendChatSyncToPeer(String peerId) {
+    final s = _session;
+    if (s == null) return;
+    if (_chatMessages.isEmpty && _tadarusQueue.isEmpty && !isHost) return;
+    final recent = _chatMessages.length > 25
+        ? _chatMessages.sublist(_chatMessages.length - 25)
+        : _chatMessages;
+    s.net.sendChatSyncToPeer(peerId, {
+      't': 95,
+      'type': 'chat_sync',
+      'u': s.localPeerId,
+      'msgs': recent.map((m) => m.toJson()).toList(),
+      if (_tadarusQueue.isNotEmpty) 'q': List<String>.from(_tadarusQueue),
+      if (isHost) 'lim': _targetAyahCount,
+    });
+  }
+
+  void _handleChatSyncPayload(Map<String, dynamic> payload) {
+    final s = _session;
+    if (s == null) return;
+    bool changed = false;
+
+    final rawMsgs = payload['msgs'] as List<dynamic>?;
+    if (rawMsgs != null && rawMsgs.isNotEmpty) {
+      final existingIds = _chatMessages.map((m) => m.id).toSet();
+      int addedRemote = 0;
+      for (final item in rawMsgs) {
+        if (item is Map) {
+          final msg = MaglisChatMessage.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (msg.id.isNotEmpty &&
+              msg.text.isNotEmpty &&
+              !existingIds.contains(msg.id)) {
+            existingIds.add(msg.id);
+            _chatMessages.add(msg);
+            if (msg.senderId != s.localPeerId) {
+              addedRemote++;
+            }
+            changed = true;
+          }
+        }
+      }
+      if (addedRemote > 0) {
+        _chatMessages.sort((a, b) => a.ts.compareTo(b.ts));
+        if (_chatMessages.length > 80) {
+          _chatMessages.removeRange(0, _chatMessages.length - 80);
+        }
+        unreadChatCount.value += addedRemote;
+      }
+    }
+
+    final rawQueue = payload['q'] as List<dynamic>?;
+    if (_tadarusQueue.isEmpty && rawQueue != null && rawQueue.isNotEmpty) {
+      for (final p in rawQueue) {
+        final id = p.toString();
+        if (id.isNotEmpty && !_tadarusQueue.contains(id)) {
+          _tadarusQueue.add(id);
+          changed = true;
+        }
+      }
+    }
+
+    final lim = payload['lim'];
+    if (!s.net.isHost && lim is int && lim != _targetAyahCount) {
+      _targetAyahCount = lim;
+      changed = true;
+    }
+
+    if (changed) {
+      notifyListeners();
+    }
+  }
   Map<String, MaglisPeerDiagnostics> get peerDiagnostics =>
       _session?.net.peerDiagnostics ?? const {};
 
@@ -479,6 +610,7 @@ class MaglisController extends ChangeNotifier {
   Future<bool> startSession({
     String? code,
     bool isHost = true,
+    String? hostPrivHexOverride,
     int page = 1,
     int surah = 1,
     int ayah = 1,
@@ -490,21 +622,40 @@ class MaglisController extends ChangeNotifier {
       while (_leavingFuture != null) {
         await _leavingFuture;
       }
-      await leaveSession(resetHardwareAudio: false, restoreMode: false);
+      await leaveSession(
+        resetHardwareAudio: false,
+        restoreMode: false,
+        explicitUserExit: false,
+      );
 
       final sessionPeerId = MaglisCrypto.randomHex32().substring(0, 10);
       _fallbackPeerId = sessionPeerId;
       final sessionRoomCode = (code != null && code.trim().isNotEmpty)
-          ? code.trim()
+          ? normalizeArabicDigits(code.trim())
           : (10000 + Random.secure().nextInt(90000)).toString();
+
+      final existingCont = AppState.instance.maglisContinuity;
+      final String? hostPrivHex = isHost
+          ? ((hostPrivHexOverride != null && hostPrivHexOverride.isNotEmpty)
+              ? hostPrivHexOverride
+              : (existingCont != null &&
+                      existingCont.roomCode == sessionRoomCode &&
+                      existingCont.hostPrivHex != null &&
+                      existingCont.hostPrivHex!.isNotEmpty
+                  ? existingCont.hostPrivHex
+                  : MaglisCrypto.randomHex32()))
+          : null;
 
       final net = MaglisNetworkEngine(
         roomCode: sessionRoomCode,
         localPeerId: sessionPeerId,
         isHost: isHost,
+        hostPrivHex: hostPrivHex,
         onBuildSnapshot: _buildSnapshot,
         onParticipantJoined: _onPeerJoined,
         onParticipantLeft: _onPeerLeft,
+        onPeerChannelOpened: _sendChatSyncToPeer,
+        onChatSyncReceived: _handleChatSyncPayload,
       );
 
       final session = MaglisActiveSession(
@@ -517,27 +668,35 @@ class MaglisController extends ChangeNotifier {
         remoteAyah: ayah,
       );
       _session = session;
+      connectionHealthNotifier.value = MaglisConnectionHealth.connecting;
 
       session.pktSub = net.onPacket.listen(_handleIncomingPacket);
       session.stateSub = net.onPeerStates.listen((map) {
         if (_session != session) return;
         session.peers = map;
+        _refreshConnectionHealth();
         _notifySessionChanged();
       });
       session.natSub = net.onNatFailure.listen((peerId) {
         if (_session != session) return;
         if (session.natFailedPeer != peerId) {
           session.natFailedPeer = peerId;
+          _refreshConnectionHealth();
           _notifySessionChanged();
         }
       });
       session.participantSub = net.onParticipantCount.listen((_) {
         if (_session != session) return;
+        _refreshConnectionHealth();
         _notifySessionChanged();
       });
       session.chatSub = net.onChatMessage.listen((msg) {
         if (_session != session) return;
+        if (_chatMessages.any((existing) => existing.id == msg.id)) return;
         _chatMessages.add(msg);
+        if (_chatMessages.length > 80) {
+          _chatMessages.removeRange(0, _chatMessages.length - 80);
+        }
         unreadChatCount.value++;
         latestIncomingChat.value = msg;
         notifyListeners();
@@ -557,15 +716,127 @@ class MaglisController extends ChangeNotifier {
           ) ??
           page;
       AppState.instance.enterMaglisSession(mappedPage);
+      unawaited(AppState.instance.saveMaglisContinuity(
+        roomCode: sessionRoomCode,
+        isHost: isHost,
+        hostPrivHex: hostPrivHex,
+        page: mappedPage,
+        surah: surah,
+        ayah: ayah,
+      ));
+      _refreshConnectionHealth();
 
       _notifySessionChanged();
       notifyListeners();
       return true;
     } catch (e, st) {
       debugPrint('Maglis startSession failed: $e\n$st');
-      await leaveSession(resetHardwareAudio: true, restoreMode: false);
+      await leaveSession(
+        resetHardwareAudio: true,
+        restoreMode: false,
+        explicitUserExit: false,
+      );
       return false;
     }
+  }
+
+  /// WhatsApp-style 1-tap session rejoin using saved [MaglisContinuityInfo].
+  Future<MaglisJoinResult> rejoinSavedSession() async {
+    final cont = AppState.instance.maglisContinuity;
+    if (cont == null || inSession || isRejoiningNotifier.value) {
+      return MaglisJoinResult.error;
+    }
+    isRejoiningNotifier.value = true;
+    try {
+      final int page = MushafProvider.instance.getPageForAyah(
+            AppState.instance.lastSurah,
+            AppState.instance.lastAyah,
+          ) ??
+          cont.page;
+      if (cont.isHost) {
+        final ok = await startSession(
+          code: cont.roomCode,
+          isHost: true,
+          hostPrivHexOverride: cont.hostPrivHex,
+          page: page,
+          surah: cont.surah,
+          ayah: cont.ayah,
+        );
+        return ok ? MaglisJoinResult.success : MaglisJoinResult.error;
+      } else {
+        return await verifyAndJoinRoom(
+          code: cont.roomCode,
+          page: page,
+          surah: cont.surah,
+          ayah: cont.ayah,
+        );
+      }
+    } finally {
+      isRejoiningNotifier.value = false;
+    }
+  }
+
+  /// Rejoins saved [MaglisContinuityInfo] and displays unified banner feedback.
+  Future<MaglisJoinResult> rejoinSavedSessionWithBanner({
+    bool showSuccessBanner = true,
+  }) async {
+    final app = AppState.instance;
+    final cont = app.maglisContinuity;
+    if (cont == null || cont.isExpired) {
+      await app.clearMaglisContinuity();
+      return MaglisJoinResult.notFound;
+    }
+    final result = await rejoinSavedSession();
+    if (result == MaglisJoinResult.success) {
+      if (showSuccessBanner) {
+        app.showBanner(
+          AppBannerInfo(
+            id: 'maglis_rejoined_ok',
+            messageAr: 'تمت العودة للمجلس ${cont.roomCode}',
+            messageEn: 'Rejoined Majlis ${cont.roomCode}',
+            messageId: 'Berhasil masuk kembali ke Majlis ${cont.roomCode}',
+            icon: Icons.check_circle_rounded,
+            customDuration: const Duration(seconds: 2),
+          ),
+        );
+      }
+      return MaglisJoinResult.success;
+    }
+    if (result == MaglisJoinResult.notFound) {
+      await app.clearMaglisContinuity();
+      app.showBanner(
+        AppBannerInfo(
+          id: 'maglis_continuity_ended',
+          messageAr: 'انتهى المجلس ${cont.roomCode}',
+          messageEn: 'Majlis ${cont.roomCode} has ended',
+          messageId: 'Majlis ${cont.roomCode} sudah berakhir',
+          icon: Icons.info_outline_rounded,
+        ),
+      );
+      return MaglisJoinResult.notFound;
+    }
+    if (result == MaglisJoinResult.full) {
+      app.showBanner(
+        AppBannerInfo(
+          id: 'maglis_continuity_full',
+          messageAr: 'غرفة المجلس مكتملة حالياً',
+          messageEn: 'Majlis room is currently full',
+          messageId: 'Ruang Majlis sedang penuh',
+          icon: Icons.groups_rounded,
+        ),
+      );
+      return MaglisJoinResult.full;
+    }
+    app.showBanner(
+      AppBannerInfo(
+        id: 'maglis_continuity_retry',
+        messageAr: 'تعذر الاتصال، تحقق من الإنترنت ثم حاول مجدداً',
+        messageEn: 'Unable to reconnect. Check internet and tap Rejoin again.',
+        messageId: 'Gagal menyambung ulang. Cek internet lalu ketuk Gabung lagi.',
+        icon: Icons.wifi_off_rounded,
+      ),
+    );
+    return result;
   }
 
   MaglisPacket _buildSnapshot() {
@@ -1225,6 +1496,7 @@ class MaglisController extends ChangeNotifier {
   Future<void> leaveSession({
     bool resetHardwareAudio = true,
     bool restoreMode = true,
+    bool explicitUserExit = true,
   }) {
     if (restoreMode) {
       try {
@@ -1232,12 +1504,27 @@ class MaglisController extends ChangeNotifier {
       } catch (_) {}
     }
 
+    if (explicitUserExit) {
+      unawaited(AppState.instance.clearMaglisContinuity());
+    }
+
     if (_leavingFuture != null) {
       return _leavingFuture!;
     }
 
     final oldSession = _session;
-    if (oldSession == null) return Future.value();
+    if (oldSession == null) {
+      _refreshConnectionHealth();
+      return Future.value();
+    }
+
+    if (!explicitUserExit) {
+      unawaited(AppState.instance.touchMaglisContinuity(
+        page: oldSession.remotePage,
+        surah: oldSession.remoteSurah,
+        ayah: oldSession.remoteAyah,
+      ));
+    }
 
     final completer = Completer<void>();
     _leavingFuture = completer.future;
@@ -1249,6 +1536,7 @@ class MaglisController extends ChangeNotifier {
       } catch (_) {}
 
       _session = null;
+      connectionHealthNotifier.value = MaglisConnectionHealth.disconnected;
       _chatMessages.clear();
       _tadarusQueue.clear();
       unreadChatCount.value = 0;
