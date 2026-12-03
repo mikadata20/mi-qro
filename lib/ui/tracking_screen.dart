@@ -161,7 +161,6 @@ class _TrackingScreenState extends State<TrackingScreen>
         // Re-assert immersive sticky fullscreen mode whenever app regains focus or is resumed
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       } else if (state == AppLifecycleState.paused ||
-          state == AppLifecycleState.inactive ||
           state == AppLifecycleState.hidden) {
         if (widget.isRecording || QuranAudioService.instance.isSingleWordMode) {
           QuranAudioService.instance.stop();

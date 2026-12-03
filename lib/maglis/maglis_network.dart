@@ -53,6 +53,7 @@ class MaglisNetworkEngine {
 
   final String roomCode;
   final String localPeerId;
+  final bool startedAsHost;
   bool _isHost;
   bool get isHost => _isHost;
   final MaglisPacket Function() onBuildSnapshot;
@@ -104,12 +105,14 @@ class MaglisNetworkEngine {
     this.onParticipantJoined,
     this.onParticipantLeft,
   })  : roomCode = normalizeArabicDigits(roomCode.trim()),
+        startedAsHost = isHost,
         _isHost = isHost,
         _knownHostPeerId = isHost ? localPeerId : null {
     _relayFleet = MaglisRelayFleet(
       roomCode: this.roomCode,
       localPeerId: localPeerId,
       isHost: () => _isHost,
+      isOriginalHost: () => startedAsHost,
       onSignalReceived: _onSignalReceived,
     );
 
@@ -157,6 +160,10 @@ class MaglisNetworkEngine {
         }
       },
       onPeerClosed: (peerId) {
+        _removeParticipant(peerId);
+      },
+      onPeerLeaveSignal: (peerId) {
+        _departedPeers.add(peerId);
         _removeParticipant(peerId);
       },
       onPeerListDiscovered: (discoveredPeers) {
@@ -253,14 +260,16 @@ class MaglisNetworkEngine {
     return remoteParticipants.where((p) {
       if (_departedPeers.contains(p.identity)) return false;
       final state = _peerSession.peerStates[p.identity];
-      final isAlive =
+      final lastSeen = _peerSession.lastSeenPeerMs[p.identity] ?? p.lastSeenMs;
+      final isLive =
           state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
-              state == RTCIceConnectionState.RTCIceConnectionStateCompleted ||
-              state == RTCIceConnectionState.RTCIceConnectionStateChecking ||
+              state == RTCIceConnectionState.RTCIceConnectionStateCompleted;
+      if (isLive) return true;
+      final isConnecting =
+          state == RTCIceConnectionState.RTCIceConnectionStateChecking ||
               state == RTCIceConnectionState.RTCIceConnectionStateNew ||
               _peerSession.negotiatingPeers.contains(p.identity);
-      final lastSeen = _peerSession.lastSeenPeerMs[p.identity] ?? p.lastSeenMs;
-      return isAlive || (now - lastSeen) < 22000;
+      return isConnecting && (now - lastSeen) < 15000;
     }).length;
   }
 
@@ -363,21 +372,19 @@ class MaglisNetworkEngine {
     // Note: Keep-alive pings over WebRTC DataChannels are handled directly by
     // MaglisPeerSession._heartbeatTimer (every 4s), avoiding duplicate timer traffic.
 
-    // 5s Watchdog Timer: keeps relay fleet connected, recovers dropped DataChannels, heals mesh links, and prunes abandoned ghost peers
+    // 5s Watchdog Timer: keeps relay fleet connected, refreshes silent sockets, heals mesh links, and prunes abandoned ghost peers
     _watchdogTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_disposed) return;
-      if (_relayFleet.sockets.length < MaglisRelayFleet.targetRelayCount) {
-        _relayFleet.connectRelayFleet();
+      if (_relayFleet.sockets.isEmpty) {
+        unawaited(_relayFleet.connectRelayFleet());
+      } else if (_relayFleet.sockets.length < 2) {
+        unawaited(_relayFleet.connectRelayFleet());
       } else {
         final now = DateTime.now();
-        if (now.difference(_relayFleet.lastRelayFrameTime).inSeconds > 35) {
+        if (now.difference(_relayFleet.lastRelayFrameTime).inSeconds > 45) {
           debugPrint(
-              '[MaglisNetwork] Relay silence for 35s, resubscribing fleet and checking connections...');
-          _relayFleet.lastRelayFrameTime = now;
-          _relayFleet.resubscribeRelays();
-          if (_relayFleet.sockets.length < MaglisRelayFleet.targetRelayCount) {
-            _relayFleet.connectRelayFleet();
-          }
+              '[MaglisNetwork] Relay silence for 45s, reconnecting relay fleet...');
+          unawaited(_relayFleet.reconnectAllRelays());
         }
       }
 
@@ -473,10 +480,14 @@ class MaglisNetworkEngine {
     }
 
     // Deterministic Host Arbitration & Lease Tracking:
+    // Original creator (startedAsHost) retains host precedence unless another original host has lower peerId.
     if (sig.data['host'] == true && remoteId != localPeerId) {
       _lastKnownHostHeartbeatMs = DateTime.now().millisecondsSinceEpoch;
+      final bool remoteWasOrigHost = sig.data['origHost'] == true;
       if (!_isHost) {
         _knownHostPeerId = remoteId;
+      } else if (startedAsHost && !remoteWasOrigHost) {
+        // Temporary migrated peer yielded back to original room host
       } else if (localPeerId.compareTo(remoteId) > 0) {
         _isHost = false;
         _knownHostPeerId = remoteId;
@@ -566,16 +577,47 @@ class MaglisNetworkEngine {
       case 'beacon':
         final existingPc = _peerSession.peers[remoteId];
         final existingState = _peerSession.peerStates[remoteId];
-        if (existingPc != null &&
-            (existingState == null ||
+        final isInitiator = localPeerId.compareTo(remoteId) < 0;
+        if (existingPc != null) {
+          final isHealthyConnected = existingState ==
+                  RTCIceConnectionState.RTCIceConnectionStateConnected ||
+              existingState ==
+                  RTCIceConnectionState.RTCIceConnectionStateCompleted;
+          final lastDirectAge = DateTime.now().millisecondsSinceEpoch -
+              (_peerSession.lastDirectPacketMs[remoteId] ?? 0);
+          // If remote peer sends a fresh beacon while we haven't seen direct packets
+          // recently (remote peer restarted or recreated its stack), re-initiate!
+          if (isHealthyConnected && lastDirectAge <= 8000) {
+            return;
+          }
+          final lastOfferAge = DateTime.now().millisecondsSinceEpoch -
+              (_peerSession.lastOfferSentMs[remoteId] ?? 0);
+          final isUnansweredPending =
+              (existingState == null ||
+                      existingState ==
+                          RTCIceConnectionState.RTCIceConnectionStateChecking ||
+                      existingState ==
+                          RTCIceConnectionState.RTCIceConnectionStateNew) &&
+                  _peerSession.remoteDescSet[remoteId] != true;
+          if (isUnansweredPending && lastOfferAge <= 3500) {
+            return;
+          }
+          if (_peerSession.negotiatingPeers.contains(remoteId)) {
+            return;
+          }
+          if (isInitiator) {
+            await _peerSession.cleanupPeer(remoteId);
+            await _peerSession.initiatePeerConnection(remoteId);
+          } else {
+            if (existingState ==
+                    RTCIceConnectionState.RTCIceConnectionStateFailed ||
                 existingState ==
-                    RTCIceConnectionState.RTCIceConnectionStateConnected ||
-                existingState ==
-                    RTCIceConnectionState.RTCIceConnectionStateCompleted ||
-                existingState ==
-                    RTCIceConnectionState.RTCIceConnectionStateChecking ||
-                existingState ==
-                    RTCIceConnectionState.RTCIceConnectionStateNew)) {
+                    RTCIceConnectionState.RTCIceConnectionStateClosed) {
+              await _peerSession.cleanupPeer(remoteId);
+            }
+            await _relayFleet.sendSignal('beacon',
+                targetId: remoteId, data: const {});
+          }
           return;
         }
         if (_peerSession.negotiatingPeers.contains(remoteId)) {
@@ -586,7 +628,6 @@ class MaglisNetworkEngine {
           return;
         }
 
-        final isInitiator = localPeerId.compareTo(remoteId) < 0;
         if (isInitiator) {
           await _peerSession.initiatePeerConnection(remoteId);
         } else {
@@ -633,20 +674,31 @@ class MaglisNetworkEngine {
         final hostLastSeen = _peerSession.lastSeenPeerMs[_knownHostPeerId!] ??
             remoteParticipants.get(_knownHostPeerId!)?.lastSeenMs ??
             0;
-        if ((now - hostLastSeen) < 20000) {
+        if ((now - hostLastSeen) < 45000) {
           return;
         }
       }
-      // Host lease grace period: do not usurp host if last host signal was within 6s
+      // Host lease grace period: give transient cellular drops 15s before migrating host
       if (_knownHostPeerId != null &&
           !_departedPeers.contains(_knownHostPeerId) &&
           _lastKnownHostHeartbeatMs > 0 &&
-          (now - _lastKnownHostHeartbeatMs) < 6000 &&
+          (now - _lastKnownHostHeartbeatMs) < 15000 &&
           remoteParticipants.isNotEmpty) {
         return;
       }
 
+      if (startedAsHost) {
+        _isHost = true;
+        _knownHostPeerId = localPeerId;
+        return;
+      }
+
       if (remoteParticipants.isEmpty) {
+        // Solo peer waiting during transient reconnect waits 25s without host before claiming host
+        if (_lastKnownHostHeartbeatMs > 0 &&
+            (now - _lastKnownHostHeartbeatMs) < 25000) {
+          return;
+        }
         _isHost = true;
         _knownHostPeerId = localPeerId;
       } else {
@@ -666,15 +718,7 @@ class MaglisNetworkEngine {
     _networkChangeDebounceTimer =
         Timer(const Duration(milliseconds: 650), () async {
       if (_disposed) return;
-      for (final ws in List.from(_relayFleet.sockets.values)) {
-        try {
-          ws.sink.close();
-        } catch (_) {}
-      }
-      _relayFleet.sockets.clear();
-      _relayFleet.reconnectingRelays.clear();
-      _relayFleet.resetReconnectionScheduler();
-      await _relayFleet.connectRelayFleet();
+      await _relayFleet.reconnectAllRelays();
       await _relayFleet.sendSignal('beacon', data: const {});
 
       for (final remoteId in List<String>.from(_peerSession.peers.keys)) {
@@ -695,6 +739,9 @@ class MaglisNetworkEngine {
     final stalePeers = <String>[];
     for (final p in List<MaglisRemoteParticipant>.from(remoteParticipants)) {
       final peerId = p.identity;
+      if (_peerSession.recoveryWindows[peerId]?.active == true) {
+        continue; // Never prune mid-flight while MaglisPeerRecoveryWindow is actively retrying ICE
+      }
       final lastSeen = _peerSession.lastSeenPeerMs[peerId] ?? p.lastSeenMs;
       final state = _peerSession.peerStates[peerId];
       final isConnected =
@@ -710,31 +757,34 @@ class MaglisNetworkEngine {
           state == RTCIceConnectionState.RTCIceConnectionStateFailed ||
               state == RTCIceConnectionState.RTCIceConnectionStateDisconnected;
 
-      // 1. If actively connected, keep alive! Peer is in the audio conference.
-      // If silent on DataChannel for > 25s, recover DataChannel without dropping peer
+      // 1. If actively connected, keep alive and only recover DC if actually down/silent.
       if (isConnected) {
-        if ((now - lastSeen) > 25000) {
+        final lastDirect = _peerSession.lastDirectPacketMs[peerId] ?? 0;
+        final dc = _peerSession.channels[peerId];
+        if (dc == null ||
+            dc.state != RTCDataChannelState.RTCDataChannelOpen ||
+            (lastDirect > 0 && (now - lastDirect) > 30000)) {
           _peerSession.recoverDataChannel(peerId);
         }
         continue;
       }
 
-      // 2. Allow up to 25s for WebRTC handshake & ICE checks to complete on mobile networks / TURN relays
+      // 2. Allow up to 35s for WebRTC handshake & ICE checks to complete on TURN relays
       if (isConnecting) {
-        if ((now - lastSeen) > 25000) {
+        if ((now - lastSeen) > 35000) {
           stalePeers.add(peerId);
         }
         continue;
       }
 
-      // 3. If disconnected or failed and silent for > 15s (recovery window elapsed), reap peer
-      if (isFailedOrDisconnected && (now - lastSeen) > 15000) {
+      // 3. After recovery window ends or on silent disconnect, allow 35s before eviction
+      if (isFailedOrDisconnected && (now - lastSeen) > 35000) {
         stalePeers.add(peerId);
         continue;
       }
 
-      // 4. If explicitly closed or silent without connection for > 20s, prune ghost peer
-      if (isExplicitlyDead || (now - lastSeen) > 20000) {
+      // 4. Prune closed or completely unanswered ghost peers after 30s
+      if (isExplicitlyDead || (now - lastSeen) > 30000) {
         stalePeers.add(peerId);
       }
     }
@@ -774,7 +824,8 @@ class MaglisNetworkEngine {
   }
 
   Future<void> retryConnections() async {
-    await _relayFleet.connectRelayFleet();
+    if (_disposed) return;
+    await _relayFleet.reconnectAllRelays();
     await _peerSession.retryConnections();
   }
 
@@ -809,6 +860,8 @@ class MaglisNetworkEngine {
     _departedPeers.clear();
 
     await _packetCtrl.close();
+    await _chatCtrl.close();
+    await _tadarusCtrl.close();
     await _statesCtrl.close();
     await _natFailCtrl.close();
     await _participantCountCtrl.close();

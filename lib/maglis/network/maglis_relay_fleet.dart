@@ -17,12 +17,14 @@ class MaglisRelayFleet {
   final String roomCode;
   final String localPeerId;
   final bool Function() isHost;
+  final bool Function()? isOriginalHost;
   final Function(MaglisSignal signal) onSignalReceived;
 
   MaglisRelayFleet({
     required this.roomCode,
     required this.localPeerId,
     required this.isHost,
+    this.isOriginalHost,
     required this.onSignalReceived,
   });
 
@@ -47,7 +49,7 @@ class MaglisRelayFleet {
   final int engineStartTime = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   Timer? relayHeartbeatTimer;
-  static const int targetRelayCount = 3;
+  static const int targetRelayCount = 4;
 
   List<String> get roomRelays =>
       MaglisConfigManager.roomRelaysForCode(roomCode);
@@ -91,19 +93,55 @@ class MaglisRelayFleet {
       }
     }
     if (futures.isNotEmpty) {
-      final anySuccess = Completer<void>();
+      int openCount = sockets.length;
+      final quorumReady = Completer<void>();
+      Timer? graceAfterFirst;
       for (final f in futures) {
         f.then((ok) {
-          if (ok && !anySuccess.isCompleted) anySuccess.complete();
+          if (ok) {
+            openCount++;
+            // Wait up to 1200ms after the 1st relay connects so 2+ relays are open
+            // before sending initial discovery/handshake signals.
+            if (openCount >= 2 && !quorumReady.isCompleted) {
+              graceAfterFirst?.cancel();
+              quorumReady.complete();
+            } else {
+              graceAfterFirst ??= Timer(const Duration(milliseconds: 1200), () {
+                if (!quorumReady.isCompleted) quorumReady.complete();
+              });
+            }
+          }
         });
       }
       await Future.any([
         Future.wait(futures),
-        anySuccess.future,
+        quorumReady.future,
         Future.delayed(timeout),
       ]);
+      graceAfterFirst?.cancel();
     }
     return sockets.isNotEmpty && isSocketSubscribed;
+  }
+
+  /// Tears down all sockets (e.g. after Android background resume or network switch)
+  /// and establishes fresh WebSocket connections across the relay fleet.
+  Future<bool> reconnectAllRelays({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    if (disposed) return false;
+    for (final ws in List<WebSocketChannel>.from(sockets.values)) {
+      _socketSubIds.remove(ws);
+      try {
+        await ws.sink.close();
+      } catch (_) {}
+    }
+    sockets.clear();
+    _inFlightConnections.clear();
+    reconnectingRelays.clear();
+    isSocketSubscribed = false;
+    _reconnectionScheduler.resetAll();
+    lastRelayFrameTime = DateTime.now();
+    return connectRelayFleet(timeout: timeout);
   }
 
   Future<bool> connectRelay(String url) {
@@ -132,15 +170,22 @@ class MaglisRelayFleet {
 
       bool errored = false;
       void handleFail() {
+        final currentSocket = sockets[url];
+        final isStaleReplacedSocket =
+            ws != null && currentSocket != null && currentSocket != ws;
         if (ws != null) {
           _socketSubIds.remove(ws);
-          if (sockets[url] == ws) {
-            sockets.remove(url);
-          }
           try {
             ws.sink.close();
           } catch (_) {}
-        } else {
+        }
+        // If a newer live socket was already placed in sockets[url] (e.g. during
+        // network switch reconnect), NEVER delete it or schedule teardown for it.
+        if (isStaleReplacedSocket) {
+          if (!completer.isCompleted) completer.complete(false);
+          return;
+        }
+        if (ws == null || currentSocket == ws) {
           sockets.remove(url);
         }
         if (sockets.isEmpty) {
@@ -247,7 +292,6 @@ class MaglisRelayFleet {
   }
 
   void scheduleReconnect(String url) {
-    sockets.remove(url);
     if (disposed) return;
 
     reconnectingRelays.add(url);
@@ -257,8 +301,8 @@ class MaglisRelayFleet {
       isRelayManaged: () => !disposed && roomRelays.contains(url),
       reconnect: () {
         reconnectingRelays.remove(url);
-        if (!disposed && sockets.length < targetRelayCount) {
-          connectRelayFleet();
+        if (!disposed && !sockets.containsKey(url)) {
+          unawaited(connectRelay(url));
         }
       },
     );
@@ -296,6 +340,9 @@ class MaglisRelayFleet {
     if (isHost()) {
       payloadData['host'] = true;
     }
+    if (isOriginalHost?.call() == true) {
+      payloadData['origHost'] = true;
+    }
 
     final sig = MaglisSignal(
       type: type,
@@ -321,6 +368,7 @@ class MaglisRelayFleet {
           pendingOutboundSignals.removeAt(0);
         }
       }
+      unawaited(connectRelayFleet());
       return;
     }
     for (final ws in List<WebSocketChannel>.from(sockets.values)) {
@@ -329,25 +377,21 @@ class MaglisRelayFleet {
       } catch (_) {}
     }
 
-    // Hedge critical reconnection signals to the primary relay to eliminate split-brain relay partitioning
+    // Hedge critical handshake/reconnection signals by ensuring >= 2 relays are connected
     final bool isCriticalSignaling = type == 'reconnect_request' ||
-        (type == 'offer' &&
-            (data['iceRestart'] == true || data['dcRecovery'] == true)) ||
-        type == 'answer';
+        type == 'beacon' ||
+        type == 'offer' ||
+        type == 'answer' ||
+        type == 'ice_batch';
 
-    if (isCriticalSignaling && sockets.length < 2 && roomRelays.isNotEmpty) {
-      final primaryUrl = roomRelays.first;
-      if (!sockets.containsKey(primaryUrl) &&
-          !reconnectingRelays.contains(primaryUrl) &&
-          !_inFlightConnections.containsKey(primaryUrl)) {
-        if (!pendingOutboundSignals.contains(frame)) {
-          pendingOutboundSignals.add(frame);
-          if (pendingOutboundSignals.length > 25) {
-            pendingOutboundSignals.removeAt(0);
-          }
+    if (isCriticalSignaling && sockets.length < 2) {
+      if (!pendingOutboundSignals.contains(frame)) {
+        pendingOutboundSignals.add(frame);
+        if (pendingOutboundSignals.length > 25) {
+          pendingOutboundSignals.removeAt(0);
         }
-        unawaited(connectRelay(primaryUrl));
       }
+      unawaited(connectRelayFleet());
     }
   }
 
@@ -364,9 +408,9 @@ class MaglisRelayFleet {
       if (id == null || content == null) return;
 
       final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      // Discard stale events from prior sessions or older than 300s (5 min)
+      // Discard stale events older than 15 minutes (aligned with ±15m blinded epoch tolerance)
       if (createdAt != null &&
-          (createdAt < (engineStartTime - 300) || createdAt < (nowSec - 300))) {
+          (createdAt < (engineStartTime - 900) || createdAt < (nowSec - 900))) {
         return;
       }
 

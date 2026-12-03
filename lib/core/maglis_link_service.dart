@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../main.dart';
 import '../ui/widgets/dialogs/dialog_service.dart';
@@ -15,8 +16,13 @@ class MaglisLinkService {
   MaglisLinkService._();
   static final MaglisLinkService instance = MaglisLinkService._();
 
-  static const String baseUrl = 'https://ngabar.vercel.app';
-  static const String fallbackBaseUrl = 'https://natlu.pages.dev';
+  static String get baseUrl {
+    if (kIsWeb && Uri.base.host.isNotEmpty) {
+      return Uri.base.origin;
+    }
+    return 'https://mi-qro.vercel.app';
+  }
+  static const String fallbackBaseUrl = 'https://ngabar.vercel.app';
 
   AppLinks? _appLinks;
   StreamSubscription<Uri>? _sub;

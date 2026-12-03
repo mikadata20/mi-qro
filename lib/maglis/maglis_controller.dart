@@ -35,6 +35,7 @@ class MaglisController extends ChangeNotifier {
   MaglisActiveSession? _session;
   String _fallbackPeerId = MaglisCrypto.randomHex32().substring(0, 10);
   bool _isLeaving = false;
+  Future<void>? _leavingFuture;
 
   bool get isLeaving => _isLeaving;
 
@@ -400,16 +401,16 @@ class MaglisController extends ChangeNotifier {
   void _onPeerLeft(String peerId) {
     final s = _session;
     if (s == null) return;
-    bool reciterLeft = false;
-    if (s.activeReciterId == peerId) {
+    final bool removedFromQueue = _tadarusQueue.remove(peerId);
+    final bool reciterLeft = s.activeReciterId == peerId;
+    if (reciterLeft) {
       s.activeReciterId = null;
       s.remoteWord = null;
       s.net.updateActiveFloor(null);
-      reciterLeft = true;
     }
     AppState.instance.showMaglisPeerLeftBanner();
     _notifySessionChanged();
-    if (reciterLeft) {
+    if (reciterLeft || removedFromQueue) {
       notifyListeners();
     }
   }
@@ -417,7 +418,7 @@ class MaglisController extends ChangeNotifier {
   bool get inSession => _session != null;
   String get roomCode => _session?.roomCode ?? '';
   String get localPeerId => _session?.localPeerId ?? _fallbackPeerId;
-  bool get isHost => _session?.isHost ?? false;
+  bool get isHost => _session?.net.isHost ?? false;
   String? get roomHostPeerId => isHost ? localPeerId : null;
   String? get activeReciterId => _session?.activeReciterId;
   String? get natFailedPeer => _session?.natFailedPeer;
@@ -486,6 +487,9 @@ class MaglisController extends ChangeNotifier {
       final granted = await MaglisPlatform.requestPermissions();
       if (!granted) return false;
 
+      while (_leavingFuture != null) {
+        await _leavingFuture;
+      }
       await leaveSession(resetHardwareAudio: false, restoreMode: false);
 
       final sessionPeerId = MaglisCrypto.randomHex32().substring(0, 10);
@@ -1221,45 +1225,60 @@ class MaglisController extends ChangeNotifier {
   Future<void> leaveSession({
     bool resetHardwareAudio = true,
     bool restoreMode = true,
-  }) async {
+  }) {
     if (restoreMode) {
       try {
         AppState.instance.exitMaglisSession();
       } catch (_) {}
     }
 
-    final oldSession = _session;
-    if (oldSession == null) return;
-
-    _isLeaving = true;
-    try {
-      await onBeforeSessionDisposed?.call();
-    } catch (_) {}
-
-    _session = null;
-    _chatMessages.clear();
-    _tadarusQueue.clear();
-    unreadChatCount.value = 0;
-    latestIncomingChat.value = null;
-    onSessionEnded?.call();
-    onRemoteRecitationProgress?.call(
-      surah: 1,
-      ayah: 1,
-      isReciting: false,
-    );
-
-    try {
-      await oldSession.dispose();
-    } catch (_) {
-    } finally {
-      if (resetHardwareAudio) {
-        try {
-          await MaglisPlatform.resetAudio();
-        } catch (_) {}
-      }
-      _isLeaving = false;
-      _notifySessionChanged();
-      notifyListeners();
+    if (_leavingFuture != null) {
+      return _leavingFuture!;
     }
+
+    final oldSession = _session;
+    if (oldSession == null) return Future.value();
+
+    final completer = Completer<void>();
+    _leavingFuture = completer.future;
+
+    () async {
+      _isLeaving = true;
+      try {
+        await onBeforeSessionDisposed?.call();
+      } catch (_) {}
+
+      _session = null;
+      _chatMessages.clear();
+      _tadarusQueue.clear();
+      unreadChatCount.value = 0;
+      latestIncomingChat.value = null;
+      onSessionEnded?.call();
+      onRemoteRecitationProgress?.call(
+        surah: 1,
+        ayah: 1,
+        isReciting: false,
+      );
+
+      try {
+        await oldSession.dispose();
+      } catch (_) {
+      } finally {
+        if (resetHardwareAudio) {
+          try {
+            await MaglisPlatform.resetAudio();
+          } catch (_) {}
+        }
+        _isLeaving = false;
+        _leavingFuture = null;
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+        _notifySessionChanged();
+        notifyListeners();
+      }
+    }();
+
+    return completer.future;
   }
 }

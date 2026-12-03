@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -137,7 +138,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
   void initState() {
     super.initState();
     _selectedTab = widget.initialTab;
-    _newCode = (10000 + Random().nextInt(90000)).toString();
+    _newCode = (10000 + Random.secure().nextInt(90000)).toString();
     _nameCtrl.text = AppState.instance.maglisUserName;
     if (widget.initialCode != null && widget.initialCode!.isNotEmpty) {
       final normalized = normalizeArabicDigits(widget.initialCode!.trim());
@@ -292,20 +293,24 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
       await app.setMaglisUserName(typedName);
     }
 
-    // 1. Mandatory Connectivity Pre-flight (noscall / livekit pattern)
-    final connectivity = await Connectivity().checkConnectivity();
-    final hasConnection = connectivity.isNotEmpty &&
-        !connectivity.contains(ConnectivityResult.none);
-    if (!hasConnection) {
-      app.showBanner(AppBannerInfo(
-        id: 'maglis_offline',
-        messageAr: 'Tidak ada koneksi internet. Hubungkan jaringan untuk melanjutkan',
-        messageEn: 'No internet connection. Please connect to continue',
-        icon: Icons.wifi_off_rounded,
-        isWarning: true,
-        customDuration: const Duration(seconds: 4),
-      ));
-      return;
+    // 1. Connectivity Pre-flight on native mobile/desktop (browsers manage WebSocket checks directly)
+    if (!kIsWeb) {
+      final connectivity = await Connectivity().checkConnectivity();
+      final hasConnection = connectivity.isNotEmpty &&
+          !connectivity.contains(ConnectivityResult.none);
+      if (!hasConnection) {
+        app.showBanner(AppBannerInfo(
+          id: 'maglis_offline',
+          messageAr: 'لا يوجد اتصال بالإنترنت. يرجى الاتصال للمتابعة',
+          messageEn: 'No internet connection. Please connect to continue',
+          messageId:
+              'Tidak ada koneksi internet. Hubungkan jaringan untuk melanjutkan',
+          icon: Icons.wifi_off_rounded,
+          isWarning: true,
+          customDuration: const Duration(seconds: 4),
+        ));
+        return;
+      }
     }
 
     final int effectivePage =
@@ -331,28 +336,43 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           Navigator.of(context).pop();
           app.showBanner(AppBannerInfo(
             id: 'maglis_joined',
-            messageAr:
-                'Tersambung ke Majlis $codeEn • Ketuk mic untuk membaca',
+            messageAr: 'تم الانضمام إلى المجلس $codeEn • اضغط الميكروفون للتلاوة',
             messageEn: 'Joined Quran Majlis $codeEn • Tap mic to recite',
+            messageId:
+                'Tersambung ke Majlis $codeEn • Ketuk mic untuk membaca',
             icon: Icons.groups_rounded,
             customDuration: const Duration(seconds: 3),
           ));
         } else if (result == MaglisJoinResult.full) {
           app.showBanner(AppBannerInfo(
             id: 'maglis_full',
-            messageAr:
-                'Maaf, Majlis $codeEn penuh (maksimal 4 peserta)',
+            messageAr: 'عذراً، المجلس $codeEn ممتلئ (الحد الأقصى 4 مشاركين)',
             messageEn: 'Majlis $codeEn is full (maximum 4 participants)',
+            messageId:
+                'Maaf, Majlis $codeEn penuh (maksimal 4 peserta)',
             icon: Icons.group_off_rounded,
+            isWarning: true,
+            customDuration: const Duration(seconds: 4),
+          ));
+        } else if (result == MaglisJoinResult.error) {
+          app.showBanner(AppBannerInfo(
+            id: 'maglis_error',
+            messageAr: 'تعذر الاتصال بالمجلس $codeEn. تحقق من الشبكة وإذن الميكروفون',
+            messageEn:
+                'Could not connect to Majlis $codeEn. Check network and mic permission',
+            messageId:
+                'Gagal menyambung ke Majlis $codeEn. Periksa internet & izin mikrofon',
+            icon: Icons.error_outline_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
           ));
         } else {
           app.showBanner(AppBannerInfo(
             id: 'maglis_not_found',
-            messageAr:
-                'Kode Majlis $codeEn tidak ditemukan atau belum dimulai',
+            messageAr: 'لم يتم العثور على رمز المجلس $codeEn أو لم يبدأ بعد',
             messageEn: 'Majlis $codeEn does not exist or has not started',
+            messageId:
+                'Kode Majlis $codeEn tidak ditemukan atau belum dimulai',
             icon: Icons.search_off_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
@@ -362,8 +382,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         if (mounted) setState(() => _isJoining = false);
         app.showBanner(AppBannerInfo(
           id: 'maglis_not_found',
-          messageAr: 'Kode Majlis $codeEn tidak ditemukan atau terjadi gangguan',
+          messageAr: 'تعذر الاتصال بالمجلس $codeEn أو حدث خلل بالشبكة',
           messageEn: 'Majlis $codeEn does not exist or network error',
+          messageId:
+              'Kode Majlis $codeEn tidak ditemukan atau terjadi gangguan jaringan',
           icon: Icons.search_off_rounded,
           isWarning: true,
           customDuration: const Duration(seconds: 4),
@@ -372,7 +394,9 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
     } else {
       if (!SubscriptionService.instance.isPremium) {
         await SubscriptionPaywallSheet.show(context);
-        return;
+        if (!mounted || !SubscriptionService.instance.isPremium) {
+          return;
+        }
       }
       // ── MAKING A NEW MAGLIS AS HOST: Verified Relay Start ──
       _focusNode.unfocus();
@@ -394,19 +418,21 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           Navigator.of(context).pop();
           app.showBanner(AppBannerInfo(
             id: 'maglis_created',
-            messageAr:
-                'Majlis $codeEn dimulai • Bagikan kode dengan teman',
+            messageAr: 'بدأ المجلس $codeEn • شارك الرمز مع الأصدقاء',
             messageEn: 'Started Quran Majlis $codeEn • Share code with peers',
+            messageId:
+                'Majlis $codeEn dimulai • Bagikan kode dengan teman',
             icon: Icons.meeting_room_rounded,
             customDuration: const Duration(seconds: 3),
           ));
         } else {
           app.showBanner(AppBannerInfo(
             id: 'maglis_error',
-            messageAr:
-                'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
+            messageAr: 'فشل الاتصال بخادم المجلس. تحقق من الإنترنت وإذن الميكروفون',
             messageEn:
                 'Could not connect to Majlis. Check network and mic permissions',
+            messageId:
+                'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
             icon: Icons.error_outline_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
@@ -416,10 +442,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         if (mounted) setState(() => _isCreating = false);
         app.showBanner(AppBannerInfo(
           id: 'maglis_error',
-          messageAr:
-              'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
+          messageAr: 'فشل الاتصال بخادم المجلس. تحقق من الإنترنت وإذن الميكروفون',
           messageEn:
               'Could not connect to Majlis. Check network and mic permissions',
+          messageId:
+              'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
           icon: Icons.error_outline_rounded,
           isWarning: true,
           customDuration: const Duration(seconds: 4),
@@ -448,8 +475,9 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         _onCodeChanged(code);
         AppState.instance.showBanner(AppBannerInfo(
           id: 'maglis_pasted',
-          messageAr: 'Kode Majlis ditempel: $code',
+          messageAr: 'تم لصق رمز المجلس: $code',
           messageEn: 'Pasted Majlis code: $code',
+          messageId: 'Kode Majlis ditempel: $code',
           icon: Icons.paste_rounded,
           customDuration: const Duration(seconds: 2),
         ));
@@ -466,8 +494,9 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
     Clipboard.setData(ClipboardData(text: link));
     AppState.instance.showBanner(AppBannerInfo(
       id: 'maglis_link_copied',
-      messageAr: 'Tautan Majlis disalin: $link',
+      messageAr: 'تم نسخ رابط المجلس: $link',
       messageEn: 'Majlis link copied: $link',
+      messageId: 'Tautan Majlis disalin: $link',
       icon: Icons.link_rounded,
       customDuration: const Duration(seconds: 2),
     ));
@@ -505,90 +534,95 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                       : const BorderRadius.vertical(top: Radius.circular(28)),
                   border: Border.all(color: borderColor),
                 ),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+                ),
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!isWide)
-                      const AppDragHandle(padding: EdgeInsets.only(bottom: 12)),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!isWide)
+                        const AppDragHandle(padding: EdgeInsets.only(bottom: 12)),
 
-                    // Profile Name Card (Zoom/Teams style)
-                    _buildProfileNameCard(isDark, isId, c, borderColor),
+                      // Profile Name Card (Zoom/Teams style)
+                      _buildProfileNameCard(isDark, isId, c, borderColor),
 
-                    // Segmented Tab Picker with Hint Button Beside It
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            height: 44,
-                            padding: const EdgeInsets.all(3),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.05)
-                                  : Colors.black.withValues(alpha: 0.04),
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: _tabButton(
-                                    title: isId ? 'Buka Majlis' : 'Open Majlis',
-                                    icon: Icons.meeting_room_rounded,
-                                    isSelected: _selectedTab == 1,
-                                    isDark: isDark,
-                                    c: c,
-                                    onTap: () {
-                                      if (_selectedTab != 1) {
-                                        setState(() => _selectedTab = 1);
-                                      }
-                                    },
+                      // Segmented Tab Picker with Hint Button Beside It
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 44,
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.05)
+                                    : Colors.black.withValues(alpha: 0.04),
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: _tabButton(
+                                      title: isId ? 'Buka Majlis' : 'Open Majlis',
+                                      icon: Icons.meeting_room_rounded,
+                                      isSelected: _selectedTab == 1,
+                                      isDark: isDark,
+                                      c: c,
+                                      onTap: () {
+                                        if (_selectedTab != 1) {
+                                          setState(() => _selectedTab = 1);
+                                        }
+                                      },
+                                    ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: _tabButton(
-                                    title: isId ? 'Gabung Majlis' : 'Join Majlis',
-                                    icon: Icons.login_rounded,
-                                    isSelected: _selectedTab == 0,
-                                    isDark: isDark,
-                                    c: c,
-                                    onTap: () {
-                                      if (_selectedTab != 0) {
-                                        setState(() => _selectedTab = 0);
-                                      }
-                                    },
+                                  Expanded(
+                                    child: _tabButton(
+                                      title: isId ? 'Gabung Majlis' : 'Join Majlis',
+                                      icon: Icons.login_rounded,
+                                      isSelected: _selectedTab == 0,
+                                      isDark: isDark,
+                                      c: c,
+                                      onTap: () {
+                                        if (_selectedTab != 0) {
+                                          setState(() => _selectedTab = 0);
+                                        }
+                                      },
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: isId ? 'Panduan Majlis' : 'How it works',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            MaglisExplanationDialog.show(context);
-                          },
-                          icon: Icon(
-                            Icons.help_outline_rounded,
-                            color: c.muted,
-                            size: 20,
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: isId ? 'Panduan Majlis' : 'How it works',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              MaglisExplanationDialog.show(context);
+                            },
+                            icon: Icon(
+                              Icons.help_outline_rounded,
+                              color: c.muted,
+                              size: 20,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
 
-                    // 3. Tab Body
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: _selectedTab == 0
-                          ? _buildModernJoinBody(isDark, isAr, c, borderColor)
-                          : _buildModernCreateBody(
-                              isDark, isAr, c, borderColor),
-                    ),
-                  ],
+                      // 3. Tab Body
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        child: _selectedTab == 0
+                            ? _buildModernJoinBody(isDark, isAr, c, borderColor)
+                            : _buildModernCreateBody(
+                                isDark, isAr, c, borderColor),
+                      ),
+                    ],
+                  ),
                 ),
               ),
 
@@ -1347,8 +1381,9 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                           Clipboard.setData(ClipboardData(text: _newCode));
                           AppState.instance.showBanner(AppBannerInfo(
                             id: 'maglis_code_copied',
-                            messageAr: 'Kode Majlis disalin: $_newCode',
+                            messageAr: 'تم نسخ رمز المجلس: $_newCode',
                             messageEn: 'Majlis code copied: $_newCode',
+                            messageId: 'Kode Majlis disalin: $_newCode',
                             icon: Icons.copy_rounded,
                             customDuration: const Duration(seconds: 2),
                           ));

@@ -15,25 +15,25 @@ import '../maglis_core.dart';
 /// - Tier 4: Built-in hardcoded defaults (_defaultRelays, _defaultRtcConfig)
 class MaglisConfigManager {
   static const List<String> defaultRelays = [
-    'wss://quran-maglis.recitequrankarem.workers.dev',
-    'wss://relay.damus.io',
+    'wss://nos.lol',
     'wss://relay.primal.net',
-    'wss://relay.snort.social',
+    'wss://nostr.oxtr.dev',
+    'wss://offchain.pub',
+    'wss://quran-maglis.recitequrankarem.workers.dev',
   ];
 
   static const List<String> _deadDomains = [
     'nostr.mom',
-    'nos.lol',
-    'offchain.pub',
     'nostr.bitcoiner.social',
     'relay.nostr.band',
     'relay.0xchat.com',
+    'relay.snort.social',
   ];
 
   static List<String> _relays = List.from(defaultRelays);
   static List<String> get relays => List.unmodifiable(_relays);
 
-  static int _currentVersion = 6;
+  static int _currentVersion = 7;
   static int get currentVersion => _currentVersion;
 
   static const Map<String, dynamic> defaultRtcConfig = {
@@ -42,7 +42,6 @@ class MaglisConfigManager {
       {'urls': 'stun:stun1.l.google.com:19302'},
       {'urls': 'stun:stun.cloudflare.com:3478'},
       {'urls': 'stun:stun.relay.metered.ca:80'},
-      {'urls': 'stun:free.expressturn.com:3478'},
       {
         'urls': 'turn:global.relay.metered.ca:80',
         'username': '44f9116bb80fac8c92b6bd6c',
@@ -63,22 +62,12 @@ class MaglisConfigManager {
         'username': '44f9116bb80fac8c92b6bd6c',
         'credential': 'YunizT++uS0H1GRg',
       },
-      {
-        'urls': 'turn:free.expressturn.com:3478',
-        'username': '000000002109057653',
-        'credential': 'mtGI2hInpxcwhvd4+cP1mdqXcSo=',
-      },
-      {
-        'urls': 'turn:free.expressturn.com:3478?transport=tcp',
-        'username': '000000002109057653',
-        'credential': 'mtGI2hInpxcwhvd4+cP1mdqXcSo=',
-      },
     ],
     'iceTransportPolicy': 'all',
     'sdpSemantics': 'unified-plan',
     'bundlePolicy': 'max-bundle',
     'rtcpMuxPolicy': 'require',
-    'iceCandidatePoolSize': 2,
+    'iceCandidatePoolSize': 1,
   };
 
   static Map<String, dynamic> _rtcConfig = Map.from(defaultRtcConfig);
@@ -95,16 +84,17 @@ class MaglisConfigManager {
     _testRelays = testRelays != null ? List.from(testRelays) : null;
   }
 
-  /// Deterministically distributes Nostr relays across rooms based on 5-digit roomCode hash.
-  /// Normalizes Eastern Arabic digits first so Arabic and English locales always map to identical relays.
+  /// Deterministically orders Nostr relays for [code] while keeping the top 2
+  /// verified anchor relays pinned first across every client so Host and
+  /// participants never land on disjoint relay subsets.
   static List<String> roomRelaysForCode(String code) {
     if (_testRelays != null && _testRelays!.isNotEmpty) {
       return List.from(_testRelays!);
     }
     if (_relays.isEmpty) return const [];
     if (_relays.length <= 2) return List.unmodifiable(_relays);
-    final primary = _relays.first;
-    final fallbacks = _relays.sublist(1);
+    final anchors = _relays.take(2).toList();
+    final fallbacks = _relays.sublist(2);
     final trimmed = normalizeArabicDigits(code.trim());
     final hash =
         trimmed.codeUnits.fold<int>(0, (p, c) => (p * 31 + c) & 0x7FFFFFFF);
@@ -112,7 +102,33 @@ class MaglisConfigManager {
       fallbacks.length,
       (i) => fallbacks[(hash + i) % fallbacks.length],
     );
-    return [primary, ...ordered];
+    return [...anchors, ...ordered];
+  }
+
+  static List<String> _normalizeRelayFleetOrder(List<String> input) {
+    final cleaned = <String>[];
+    for (final raw in input) {
+      final s = raw.trim();
+      if ((s.startsWith('ws://') || s.startsWith('wss://')) &&
+          !_deadDomains.any((d) => s.contains(d)) &&
+          !cleaned.contains(s)) {
+        cleaned.add(s);
+      }
+    }
+    for (final anchor in const [
+      'wss://nos.lol',
+      'wss://relay.primal.net',
+      'wss://nostr.oxtr.dev',
+    ]) {
+      if (!cleaned.contains(anchor)) {
+        cleaned.insert(0, anchor);
+      }
+    }
+    // Keep workers.dev behind directly reachable public relays so regions where
+    // *.workers.dev is ISP-intercepted never block primary room signaling.
+    final workers = cleaned.where((r) => r.contains('workers.dev')).toList();
+    final nonWorkers = cleaned.where((r) => !r.contains('workers.dev')).toList();
+    return [...nonWorkers, ...workers];
   }
 
   /// Fetches latest dynamic fleet configuration from GitHub raw / CDN in the background.
@@ -139,25 +155,22 @@ class MaglisConfigManager {
     try {
       final prefs = await SharedPreferences.getInstance();
 
-      // 1. Immediately load any previously cached relays and ICE config
+      final cachedVer = prefs.getInt('maglis_config_version') ?? 0;
+
+      // 1. Immediately load any previously cached relays and ICE config if version >= built-in v7
       final cachedRelaysJson = prefs.getString('maglis_cached_relays');
-      if (cachedRelaysJson != null) {
+      if (cachedVer >= _currentVersion && cachedRelaysJson != null) {
         final List<dynamic> list = jsonDecode(cachedRelaysJson);
         if (list.isNotEmpty) {
-          final List<String> loaded = list.map((e) => e.toString()).toList();
-          // Filter out known dead or obsolete relays from old device caches
-          final cleaned = loaded
-              .where((r) => !_deadDomains.any((d) => r.contains(d)))
-              .toList();
-          if (cleaned.isNotEmpty) {
-            if (!cleaned.contains(defaultRelays.first)) {
-              cleaned.insert(0, defaultRelays.first);
-            }
-            _relays = cleaned;
+          final normalized =
+              _normalizeRelayFleetOrder(list.map((e) => e.toString()).toList());
+          if (normalized.isNotEmpty) {
+            _relays = normalized;
           }
         }
+      } else if (cachedVer < _currentVersion) {
+        await prefs.remove('maglis_cached_relays');
       }
-      final cachedVer = prefs.getInt('maglis_config_version') ?? 0;
       if (cachedVer > _currentVersion) {
         _currentVersion = cachedVer;
       }
@@ -174,6 +187,7 @@ class MaglisConfigManager {
               return user == '0xchat' ||
                   user == 'openrelayproject' ||
                   urls.contains('openrelay.metered.ca') ||
+                  urls.contains('free.expressturn.com') ||
                   urls.contains('52.76.210.159');
             }
             return false;
@@ -192,7 +206,7 @@ class MaglisConfigManager {
         }
       }
 
-      // 2. Multi-tier fallback config sync
+      // 2. Multi-tier fallback config sync (ignore remote configs older than built-in _currentVersion)
       const edgeUrl =
           'https://quran-maglis.recitequrankarem.workers.dev/config';
       const cdnUrl =
@@ -203,8 +217,7 @@ class MaglisConfigManager {
       http.Response? bestRes;
       int highestFoundVersion = _currentVersion;
 
-      // Query multi-tier fallbacks and pick the one with the highest version
-      for (final url in [edgeUrl, cdnUrl, primaryUrl]) {
+      for (final url in [cdnUrl, primaryUrl, edgeUrl]) {
         try {
           final res = await http
               .get(Uri.parse(url))
@@ -213,11 +226,9 @@ class MaglisConfigManager {
             final data = jsonDecode(res.body);
             if (data is Map<String, dynamic>) {
               final v = (data['version'] as int?) ?? 0;
-              // Monotonic upgrade: accept any remote tier >= our current version
               if (v >= highestFoundVersion) {
                 bestRes = res;
                 highestFoundVersion = v;
-                // If this tier is strictly newer than our current version, we found our update!
                 if (v > _currentVersion) break;
               }
             }
@@ -228,35 +239,38 @@ class MaglisConfigManager {
       if (bestRes != null && bestRes.statusCode == 200) {
         final data = jsonDecode(bestRes.body);
         if (data is Map<String, dynamic>) {
-          final v = (data['version'] as int?) ?? highestFoundVersion;
-          _currentVersion = v;
-          await prefs.setInt('maglis_config_version', v);
+          final v = (data['version'] as int?) ?? 0;
+          if (v >= _currentVersion) {
+            _currentVersion = v;
+            await prefs.setInt('maglis_config_version', v);
 
-          if (data['relays'] is List) {
-            final List<String> fetchedRelays = (data['relays'] as List)
-                .map((e) => e.toString().trim())
-                .where((s) =>
-                    (s.startsWith('ws://') || s.startsWith('wss://')) &&
-                    !_deadDomains.any((d) => s.contains(d)))
-                .toList();
-            if (fetchedRelays.length >= 2) {
-              if (!fetchedRelays.contains(defaultRelays.first)) {
-                fetchedRelays.insert(0, defaultRelays.first);
+            if (data['relays'] is List) {
+              final fetchedRelays = _normalizeRelayFleetOrder(
+                (data['relays'] as List).map((e) => e.toString()).toList(),
+              );
+              if (fetchedRelays.length >= 2) {
+                _relays = fetchedRelays;
+                await prefs.setString(
+                    'maglis_cached_relays', jsonEncode(fetchedRelays));
               }
-              _relays = fetchedRelays;
-              await prefs.setString(
-                  'maglis_cached_relays', jsonEncode(fetchedRelays));
             }
-          }
-          if (data['iceServers'] is List &&
-              (data['iceServers'] as List).isNotEmpty) {
-            final updatedRtc = Map<String, dynamic>.from(defaultRtcConfig);
-            final List<dynamic> fetchedIce =
-                List.from(data['iceServers'] as List);
-            updatedRtc['iceServers'] = fetchedIce;
-            updatedRtc['version'] = v;
-            _rtcConfig = updatedRtc;
-            await prefs.setString('maglis_cached_rtc', jsonEncode(updatedRtc));
+            if (data['iceServers'] is List &&
+                (data['iceServers'] as List).isNotEmpty) {
+              final cleanedIce = (data['iceServers'] as List)
+                  .where((e) =>
+                      !(e is Map &&
+                          (e['urls']?.toString() ?? '')
+                              .contains('free.expressturn.com')))
+                  .toList();
+              if (cleanedIce.isNotEmpty) {
+                final updatedRtc = Map<String, dynamic>.from(defaultRtcConfig);
+                updatedRtc['iceServers'] = cleanedIce;
+                updatedRtc['version'] = v;
+                _rtcConfig = updatedRtc;
+                await prefs.setString(
+                    'maglis_cached_rtc', jsonEncode(updatedRtc));
+              }
+            }
           }
           _lastSuccessfulSyncMs = DateTime.now().millisecondsSinceEpoch;
         }

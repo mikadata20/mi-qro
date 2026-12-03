@@ -6,6 +6,7 @@ import 'dart:math';
 /// to prevent thundering-herd spikes against public relays.
 class MaglisReconnectionState {
   static final Random _rng = Random();
+  final DateTime Function() _now;
 
   int attemptCount;
   DateTime lastAttemptTime;
@@ -17,22 +18,24 @@ class MaglisReconnectionState {
     DateTime? lastAttemptTime,
     this.lastSuccessTime,
     this.isReconnecting = false,
-  }) : lastAttemptTime = lastAttemptTime ?? DateTime.now();
+    DateTime Function()? nowProvider,
+  })  : _now = nowProvider ?? DateTime.now,
+        lastAttemptTime = lastAttemptTime ?? (nowProvider ?? DateTime.now)();
 
   void reset() {
     attemptCount = 0;
-    lastAttemptTime = DateTime.now();
+    lastAttemptTime = _now();
     isReconnecting = false;
   }
 
   void recordAttempt() {
     attemptCount++;
-    lastAttemptTime = DateTime.now();
+    lastAttemptTime = _now();
     isReconnecting = true;
   }
 
   void recordSuccess() {
-    lastSuccessTime = DateTime.now();
+    lastSuccessTime = _now();
     isReconnecting = false;
     attemptCount = 0;
   }
@@ -60,23 +63,24 @@ class MaglisReconnectionState {
   }
 
   /// Determines whether reconnection should be scheduled based on attempt bounds and cooldown.
+  /// When [maxAttempts] <= 0, reconnects indefinitely with bounded exponential backoff.
   bool shouldReconnect({
-    int maxAttempts = 8,
+    int maxAttempts = 0,
     Duration cooldownPeriod = const Duration(seconds: 4),
   }) {
-    if (attemptCount >= maxAttempts) {
+    if (maxAttempts > 0 && attemptCount >= maxAttempts) {
       return false;
     }
 
     if (lastSuccessTime != null) {
-      final timeSinceSuccess = DateTime.now().difference(lastSuccessTime!);
+      final timeSinceSuccess = _now().difference(lastSuccessTime!);
       if (timeSinceSuccess < cooldownPeriod) {
         return false;
       }
     }
 
     if (attemptCount > 0) {
-      final timeSinceLastAttempt = DateTime.now().difference(lastAttemptTime);
+      final timeSinceLastAttempt = _now().difference(lastAttemptTime);
       final backoffDelay = getBackoffDelay(withJitter: false);
       // Account for ±20% jitter so early-firing timers don't falsely reject reconnection
       if (timeSinceLastAttempt < (backoffDelay * 0.75)) {
@@ -91,8 +95,12 @@ class MaglisReconnectionState {
 /// Scheduler managing multi-relay reconnection backoffs (noscall pattern).
 /// Prevents socket thrashing, handles network drops, and eliminates relay spamming.
 class MaglisReconnectionScheduler {
+  final DateTime Function() _now;
   final Map<String, Timer> _timers = {};
   final Map<String, MaglisReconnectionState> _states = {};
+
+  MaglisReconnectionScheduler({DateTime Function()? nowProvider})
+      : _now = nowProvider ?? DateTime.now;
 
   Iterable<MaglisReconnectionState> get states => _states.values;
 
@@ -117,7 +125,8 @@ class MaglisReconnectionScheduler {
 
   void recordSuccess(String relay) {
     _timers.remove(relay)?.cancel();
-    (_states[relay] ??= MaglisReconnectionState()).recordSuccess();
+    (_states[relay] ??= MaglisReconnectionState(nowProvider: _now))
+        .recordSuccess();
   }
 
   void cancelRelay(String relay) {
@@ -140,13 +149,14 @@ class MaglisReconnectionScheduler {
     required bool hasNetworkConnectivity,
     required bool Function() isRelayManaged,
     required void Function() reconnect,
-    int maxAttempts = 8,
+    int maxAttempts = 0,
   }) {
     if (!isRelayManaged()) {
       return false;
     }
 
-    final state = _states[relay] ??= MaglisReconnectionState();
+    final state =
+        _states[relay] ??= MaglisReconnectionState(nowProvider: _now);
 
     if (state.isReconnecting || _timers.containsKey(relay)) {
       return false;

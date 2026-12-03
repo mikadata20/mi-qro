@@ -705,7 +705,7 @@ class _OrchestratorState extends State<_Orchestrator>
       bool leftSoloTimeout = false;
       if (_maglisSoloSince != null) {
         final elapsed = DateTime.now().difference(_maglisSoloSince!);
-        if (elapsed >= const Duration(minutes: 10) &&
+        if (elapsed >= const Duration(minutes: 15) &&
             MaglisController.instance.inSession &&
             MaglisController.instance.participantCount <= 1) {
           leftSoloTimeout = true;
@@ -777,9 +777,9 @@ class _OrchestratorState extends State<_Orchestrator>
       _maglisSoloSince = null;
     } else if (MaglisController.instance.inSession &&
         _maglisIdleTimer == null) {
-      // Alone in room while backgrounded: start fresh 10-minute countdown
+      // Alone in room while backgrounded: start fresh 15-minute countdown
       _maglisSoloSince = DateTime.now();
-      _maglisIdleTimer = Timer(const Duration(minutes: 10), () {
+      _maglisIdleTimer = Timer(const Duration(minutes: 15), () {
         if (_isBackgrounded &&
             MaglisController.instance.inSession &&
             MaglisController.instance.participantCount <= 1) {

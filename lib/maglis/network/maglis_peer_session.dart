@@ -25,6 +25,7 @@ class MaglisPeerSession {
   final void Function(MaglisChatMessage chatMessage)? onChatMessageReceived;
   final void Function(TadarusControlPacket controlPacket)? onTadarusControlReceived;
   final void Function(String peerId) onPeerClosed;
+  final void Function(String peerId)? onPeerLeaveSignal;
   final void Function(List<String> discoveredPeers) onPeerListDiscovered;
   final void Function() checkSocketSleepState;
 
@@ -39,6 +40,7 @@ class MaglisPeerSession {
     this.onChatMessageReceived,
     this.onTadarusControlReceived,
     required this.onPeerClosed,
+    this.onPeerLeaveSignal,
     required this.onPeerListDiscovered,
     required this.checkSocketSleepState,
   }) {
@@ -61,6 +63,9 @@ class MaglisPeerSession {
   final Map<String, int> _lastRelayedClaimTs = {};
   final Map<String, RTCIceConnectionState> peerStates = {};
   final Map<String, int> lastSeenPeerMs = {};
+  final Map<String, int> lastDirectPacketMs = {};
+  final Map<String, int> lastOfferSentMs = {};
+  final Map<String, int> lastDcRecoveryMs = {};
   final Map<String, int> peerLatency = {};
   final Map<String, List<Map<String, dynamic>>> pendingOutboundCandidates = {};
   final Map<String, Set<String>> sentCandidateKeys = {};
@@ -155,19 +160,25 @@ class MaglisPeerSession {
         }
       }
 
-      // Ghost peer reaping (noscall pattern): reap dead peers after 25s without packets.
-      // Preserve connected audio peers by recovering their DataChannel instead of dropping the call.
+      // Ghost peer reaping: allow up to 35s for handshakes or slow TURN relays.
+      // Preserve connected audio peers by recovering their DataChannel with cooldown instead of dropping the call.
       final stalePeers = <String>[];
       for (final peerId in List<String>.from(peers.keys)) {
         if (recoveryWindows[peerId]?.active == true) continue;
         final lastSeen = lastSeenPeerMs[peerId];
-        if (lastSeen != null && lastSeen > 0 && (now - lastSeen) > 25000) {
+        if (lastSeen != null && lastSeen > 0 && (now - lastSeen) > 35000) {
           final state = peerStates[peerId];
           final isConnected = state ==
                   RTCIceConnectionState.RTCIceConnectionStateConnected ||
               state == RTCIceConnectionState.RTCIceConnectionStateCompleted;
           if (isConnected) {
-            unawaited(recoverDataChannel(peerId));
+            final dc = channels[peerId];
+            final lastDirect = lastDirectPacketMs[peerId] ?? 0;
+            if (dc == null ||
+                dc.state != RTCDataChannelState.RTCDataChannelOpen ||
+                (now - lastDirect) > 30000) {
+              unawaited(recoverDataChannel(peerId));
+            }
           } else {
             stalePeers.add(peerId);
           }
@@ -243,6 +254,7 @@ class MaglisPeerSession {
       await pc.setLocalDescription(
         RTCSessionDescription(mungedSdp, offer.type),
       );
+      lastOfferSentMs[remoteId] = DateTime.now().millisecondsSinceEpoch;
       await sendSignal('offer', targetId: remoteId, data: {'sdp': mungedSdp});
     } catch (e) {
       debugPrint('[MaglisPeerSession] initiatePeerConnection error: $e');
@@ -311,6 +323,73 @@ class MaglisPeerSession {
       });
     };
 
+    void startRecoveryForPeer() {
+      if (disposed ||
+          peers[remoteId] != pc ||
+          departedPeers.contains(remoteId)) {
+        return;
+      }
+      if (isRestartInProgress[remoteId] == true) {
+        Future.delayed(const Duration(milliseconds: 2600), () {
+          if (!disposed &&
+              peers[remoteId] == pc &&
+              !departedPeers.contains(remoteId) &&
+              !(recoveryWindows[remoteId]?.active ?? false) &&
+              (peerStates[remoteId] ==
+                      RTCIceConnectionState.RTCIceConnectionStateFailed ||
+                  peerStates[remoteId] ==
+                      RTCIceConnectionState.RTCIceConnectionStateDisconnected)) {
+            startRecoveryForPeer();
+          }
+        });
+        return;
+      }
+
+      // Bounded 35s recovery window with paced retries (2s, 7s, 15s, 24s)
+      final window = recoveryWindows.putIfAbsent(
+        remoteId,
+        () => MaglisPeerRecoveryWindow(),
+      );
+
+      window.start(
+        onTimeout: () {
+          if (!disposed &&
+              peers[remoteId] == pc &&
+              (peerStates[remoteId] ==
+                      RTCIceConnectionState.RTCIceConnectionStateFailed ||
+                  peerStates[remoteId] ==
+                      RTCIceConnectionState
+                          .RTCIceConnectionStateDisconnected)) {
+            onNatFailure(remoteId);
+            lastSeenPeerMs[remoteId] = 0;
+            peerStates.remove(remoteId);
+            onPeerClosed(remoteId);
+            unawaited(cleanupPeer(remoteId));
+            checkSocketSleepState();
+          }
+        },
+        onRetry: () {
+          if (!disposed &&
+              peers[remoteId] == pc &&
+              (peerStates[remoteId] ==
+                      RTCIceConnectionState.RTCIceConnectionStateFailed ||
+                  peerStates[remoteId] ==
+                      RTCIceConnectionState
+                          .RTCIceConnectionStateDisconnected)) {
+            final attempts = (reconnectAttempts[remoteId] ?? 0) + 1;
+            reconnectAttempts[remoteId] = attempts;
+            final isInitiator = localPeerId.compareTo(remoteId) < 0;
+            if (isInitiator) {
+              triggerIceRestart(remoteId);
+            } else {
+              sendSignal('reconnect_request',
+                  targetId: remoteId, data: {'iceRestart': true});
+            }
+          }
+        },
+      );
+    }
+
     const iceHandler = CallingIceStateHandler();
     pc.onIceConnectionState = (RTCIceConnectionState state) {
       if (disposed ||
@@ -334,51 +413,7 @@ class MaglisPeerSession {
         },
         onHangup: () {
           checkSocketSleepState();
-          if (isRestartInProgress[remoteId] == true) return;
-
-          // Bounded 15s recovery window with dual retries (at 2s and 6.5s)
-          final window = recoveryWindows.putIfAbsent(
-            remoteId,
-            () => MaglisPeerRecoveryWindow(),
-          );
-
-          window.start(
-            onTimeout: () {
-              if (!disposed &&
-                  peers[remoteId] == pc &&
-                  (peerStates[remoteId] ==
-                          RTCIceConnectionState.RTCIceConnectionStateFailed ||
-                      peerStates[remoteId] ==
-                          RTCIceConnectionState
-                              .RTCIceConnectionStateDisconnected)) {
-                onNatFailure(remoteId);
-                lastSeenPeerMs[remoteId] = 0;
-                peerStates.remove(remoteId);
-                onPeerClosed(remoteId);
-                unawaited(cleanupPeer(remoteId));
-                checkSocketSleepState();
-              }
-            },
-            onRetry: () {
-              if (!disposed &&
-                  peers[remoteId] == pc &&
-                  (peerStates[remoteId] ==
-                          RTCIceConnectionState.RTCIceConnectionStateFailed ||
-                      peerStates[remoteId] ==
-                          RTCIceConnectionState
-                              .RTCIceConnectionStateDisconnected)) {
-                final attempts = (reconnectAttempts[remoteId] ?? 0) + 1;
-                reconnectAttempts[remoteId] = attempts;
-                final isInitiator = localPeerId.compareTo(remoteId) < 0;
-                if (isInitiator) {
-                  triggerIceRestart(remoteId);
-                } else {
-                  sendSignal('reconnect_request',
-                      targetId: remoteId, data: {'iceRestart': true});
-                }
-              }
-            },
-          );
+          startRecoveryForPeer();
         },
       );
     };
@@ -402,11 +437,14 @@ class MaglisPeerSession {
         unawaited(cleanupPeer(remoteId));
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
         checkSocketSleepState();
+        peerStates[remoteId] =
+            RTCIceConnectionState.RTCIceConnectionStateFailed;
+        startRecoveryForPeer();
       }
     };
 
     // Route incoming audio stream to hardware speakerphone at full volume (noscall stream preservation pattern)
-    pc.onTrack = (RTCTrackEvent ev) {
+    pc.onTrack = (RTCTrackEvent ev) async {
       if (disposed ||
           peers[remoteId] != pc ||
           departedPeers.contains(remoteId)) {
@@ -428,6 +466,20 @@ class MaglisPeerSession {
           final existing = remoteStreams[remoteId];
           if (existing != null && existing.isNotEmpty) {
             _attachWebAudioRenderer(remoteId, existing.first);
+          } else {
+            try {
+              final wrapped =
+                  await createLocalMediaStream('remote_$remoteId');
+              await wrapped.addTrack(ev.track);
+              if (disposed ||
+                  peers[remoteId] != pc ||
+                  departedPeers.contains(remoteId)) {
+                await wrapped.dispose();
+                return;
+              }
+              remoteStreams.putIfAbsent(remoteId, () => []).add(wrapped);
+              _attachWebAudioRenderer(remoteId, wrapped);
+            } catch (_) {}
           }
         }
         final list = remoteTracks.putIfAbsent(remoteId, () => []);
@@ -495,24 +547,31 @@ class MaglisPeerSession {
             bindDataChannel(remoteId, dc);
           } catch (_) {}
         }
-        if (!kIsWeb) {
-          try {
-            await pc.restartIce();
-          } catch (_) {}
-        }
-        final offer = await pc.createOffer(const {
-          'mandatory': {
-            'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': false,
-          },
-          'optional': [
-            {'iceRestart': true},
-          ],
-        });
+        try {
+          await pc.restartIce();
+        } catch (_) {}
+        final offer = await pc.createOffer(
+          kIsWeb
+              ? const {
+                  'iceRestart': true,
+                  'offerToReceiveAudio': true,
+                  'offerToReceiveVideo': false,
+                }
+              : const {
+                  'mandatory': {
+                    'OfferToReceiveAudio': true,
+                    'OfferToReceiveVideo': false,
+                  },
+                  'optional': [
+                    {'iceRestart': true},
+                  ],
+                },
+        );
         final mungedSdp = MaglisMediaHelper.mungeOpusSdp(offer.sdp ?? '');
         await pc.setLocalDescription(
           RTCSessionDescription(mungedSdp, offer.type),
         );
+        lastOfferSentMs[remoteId] = DateTime.now().millisecondsSinceEpoch;
         remoteDescSet[remoteId] = false;
         await sendSignal('offer', targetId: remoteId, data: {
           'sdp': mungedSdp,
@@ -551,6 +610,13 @@ class MaglisPeerSession {
     }
     final pc = peers[remoteId];
     if (pc == null) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final lastAttempt = lastDcRecoveryMs[remoteId] ?? 0;
+    if ((now - lastAttempt) < 15000) {
+      return; // Prevent rapid SCTP renegotiation storms while peer is momentarily idle
+    }
+    lastDcRecoveryMs[remoteId] = now;
 
     final isInitiator = localPeerId.compareTo(remoteId) < 0;
     if (isInitiator) {
@@ -598,6 +664,7 @@ class MaglisPeerSession {
         await pc.setLocalDescription(
           RTCSessionDescription(mungedSdp, offer.type),
         );
+        lastOfferSentMs[remoteId] = DateTime.now().millisecondsSinceEpoch;
         await sendSignal('offer', targetId: remoteId, data: {
           'sdp': mungedSdp,
           'dcRecovery': true,
@@ -608,6 +675,11 @@ class MaglisPeerSession {
         negotiatingPeers.remove(remoteId);
       }
     } else {
+      final curDc = channels[remoteId];
+      if (curDc != null &&
+          curDc.state == RTCDataChannelState.RTCDataChannelOpen) {
+        return;
+      }
       sendSignal('reconnect_request',
           targetId: remoteId, data: {'reason': 'dc_recovery'});
     }
@@ -732,19 +804,29 @@ class MaglisPeerSession {
         }
       }
       if (pendingVitalPackets.isNotEmpty) {
-        for (final vital in List<String>.from(pendingVitalPackets)) {
+        final toSend = List<String>.from(pendingVitalPackets);
+        pendingVitalPackets.clear();
+        for (final otherPeer in peers.keys) {
+          if (otherPeer != remoteId) {
+            for (final v in toSend) {
+              _queuePeerVitalPacket(otherPeer, v);
+            }
+          }
+        }
+        for (final vital in toSend) {
           try {
             dc.send(RTCDataChannelMessage(vital));
           } catch (_) {}
         }
-        pendingVitalPackets.clear();
       }
     }
 
     // Attach dc.onMessage FIRST before inspecting dc.state or triggering onChannelOpen
     dc.onMessage = (RTCDataChannelMessage msg) {
       if (disposed || departedPeers.contains(remoteId)) return;
-      lastSeenPeerMs[remoteId] = DateTime.now().millisecondsSinceEpoch;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      lastSeenPeerMs[remoteId] = nowMs;
+      lastDirectPacketMs[remoteId] = nowMs;
       if (peerStates[remoteId] !=
           RTCIceConnectionState.RTCIceConnectionStateConnected) {
         peerStates[remoteId] =
@@ -756,12 +838,12 @@ class MaglisPeerSession {
       if (msg.isBinary) {
         final pkt = MaglisPacket.unpackBinary(msg.binary);
         if (pkt != null) {
-          handleIncomingPacket(pkt);
+          handleIncomingPacket(pkt, fromDirectDataChannel: true);
         }
         return;
       }
       if (msg.text.isEmpty) return;
-      handleIncomingPacketString(msg.text);
+      handleIncomingPacketString(msg.text, directPeerId: remoteId);
     };
 
     dc.onDataChannelState = (RTCDataChannelState state) {
@@ -789,27 +871,27 @@ class MaglisPeerSession {
     }
   }
 
-  void handleIncomingPacketString(String raw) {
+  void handleIncomingPacketString(String raw, {String? directPeerId}) {
     if (raw.isEmpty) return;
     try {
-      if (raw.contains('"type":"leave"') || raw.contains('"t":99')) {
-        try {
-          final m = jsonDecode(raw) as Map<String, dynamic>;
-          final u = m['u'] as String?;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final dynamic wireType = decoded['t'];
+        final dynamic strType = decoded['type'];
+        if (wireType == 99 || strType == 'leave') {
+          final u = decoded['u'] as String?;
           if (u != null && u.isNotEmpty && u != localPeerId) {
             departedPeers.add(u);
             peerStates.remove(u);
+            onPeerLeaveSignal?.call(u);
             onPeerClosed(u);
             unawaited(cleanupPeer(u));
           }
-        } catch (_) {}
-        return;
-      }
+          return;
+        }
 
-      if (raw.contains('"t":98') || raw.contains('"type":"peer_list"')) {
-        try {
-          final m = jsonDecode(raw) as Map<String, dynamic>;
-          final peersList = m['peers'] as List<dynamic>?;
+        if (wireType == 98 || strType == 'peer_list') {
+          final peersList = decoded['peers'] as List<dynamic>?;
           if (peersList != null) {
             final list = peersList
                 .map((e) => e.toString())
@@ -819,39 +901,33 @@ class MaglisPeerSession {
               onPeerListDiscovered(list);
             }
           }
-        } catch (_) {}
-        return;
-      }
+          return;
+        }
 
-      if (raw.contains('"t":97') || raw.contains('"type":"chat"')) {
-        try {
-          final m = jsonDecode(raw) as Map<String, dynamic>;
-          final u = m['u'] as String?;
+        if (wireType == 97 || strType == 'chat') {
+          final u = decoded['u'] as String?;
           if (u != null && u.isNotEmpty && u != localPeerId) {
-            final chatMsg = MaglisChatMessage.fromJson(m);
+            final chatMsg = MaglisChatMessage.fromJson(decoded);
             onChatMessageReceived?.call(chatMsg);
-            // Relay chat message to other connected mesh peers (1-hop relay)
             _relayChatToOtherPeers(raw, senderId: u);
           }
-        } catch (_) {}
-        return;
-      }
+          return;
+        }
 
-      if (raw.contains('"t":96') || raw.contains('"type":"tadarus_control"')) {
-        try {
-          final m = jsonDecode(raw) as Map<String, dynamic>;
-          final u = m['u'] as String?;
+        if (wireType == 96 || strType == 'tadarus_control') {
+          final u = decoded['u'] as String?;
           if (u != null && u.isNotEmpty && u != localPeerId) {
-            final ctrlPkt = TadarusControlPacket.fromJson(m);
+            final ctrlPkt = TadarusControlPacket.fromJson(decoded);
             onTadarusControlReceived?.call(ctrlPkt);
             _relayChatToOtherPeers(raw, senderId: u);
           }
-        } catch (_) {}
-        return;
+          return;
+        }
       }
 
       final pkt = MaglisPacket.unpack(raw);
-      handleIncomingPacket(pkt);
+      final isDirect = directPeerId != null && pkt.senderId == directPeerId;
+      handleIncomingPacket(pkt, fromDirectDataChannel: isDirect);
     } catch (_) {}
   }
 
@@ -909,11 +985,16 @@ class MaglisPeerSession {
     }
   }
 
-  void handleIncomingPacket(MaglisPacket pkt) {
+  void handleIncomingPacket(
+    MaglisPacket pkt, {
+    bool fromDirectDataChannel = false,
+  }) {
     try {
       if (pkt.senderId.isEmpty || departedPeers.contains(pkt.senderId)) return;
-      if (pkt.senderId != localPeerId) {
-        lastSeenPeerMs[pkt.senderId] = DateTime.now().millisecondsSinceEpoch;
+      if (fromDirectDataChannel && pkt.senderId != localPeerId) {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        lastSeenPeerMs[pkt.senderId] = nowMs;
+        lastDirectPacketMs[pkt.senderId] = nowMs;
         if (peers.containsKey(pkt.senderId) &&
             peerStates[pkt.senderId] !=
                 RTCIceConnectionState.RTCIceConnectionStateConnected) {
@@ -1093,21 +1174,28 @@ class MaglisPeerSession {
 
       final existingOfferPc = peers[remoteId];
       final existingOfferState = peerStates[remoteId];
-      if (existingOfferPc != null &&
-          !isRenegotiation &&
-          (existingOfferState ==
-                  RTCIceConnectionState.RTCIceConnectionStateConnected ||
-              existingOfferState ==
-                  RTCIceConnectionState.RTCIceConnectionStateCompleted)) {
-        return;
-      }
-
-      if (existingOfferPc != null &&
-          (existingOfferState ==
-                  RTCIceConnectionState.RTCIceConnectionStateFailed ||
-              existingOfferState ==
-                  RTCIceConnectionState.RTCIceConnectionStateClosed)) {
-        await cleanupPeerInternal(remoteId);
+      if (existingOfferPc != null && !isRenegotiation) {
+        // When a remote designated offerer (!isInitiator) sends a brand-new initial
+        // offer (e.g. after tearing down and reconnecting), never let a zombie local PC
+        // reject it — tear down the old PC cleanly and accept the fresh offer.
+        final lastDirectAge = DateTime.now().millisecondsSinceEpoch -
+            (lastDirectPacketMs[remoteId] ?? 0);
+        final isZombieRemoteRestart = !isInitiator ||
+            existingOfferState ==
+                RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+            existingOfferState ==
+                RTCIceConnectionState.RTCIceConnectionStateFailed ||
+            existingOfferState ==
+                RTCIceConnectionState.RTCIceConnectionStateClosed ||
+            lastDirectAge > 6000;
+        if (!isZombieRemoteRestart &&
+            (existingOfferState ==
+                    RTCIceConnectionState.RTCIceConnectionStateConnected ||
+                existingOfferState ==
+                    RTCIceConnectionState.RTCIceConnectionStateCompleted)) {
+          return;
+        }
+        await cleanupPeerInternal(remoteId, isReconnecting: true);
       }
 
       if (negotiatingPeers.contains(remoteId)) {
@@ -1119,17 +1207,18 @@ class MaglisPeerSession {
         final curSigState = await pc.getSignalingState() ?? pc.signalingState;
         if (curSigState == RTCSignalingState.RTCSignalingStateHaveLocalOffer) {
           if (localPeerId.compareTo(remoteId) > 0) {
-            // Deterministic Glare Resolution (Noscall & PeerRTC pattern):
-            // Local peer has higher ID and yields to lower ID peer.
-            // Reset peer connection cleanly to accept remote offer without native rollback crash.
             await cleanupPeerInternal(remoteId, isReconnecting: true);
             pc = await createPeerInternal(remoteId);
           } else {
-            // Local peer has lower ID (designated offerer); its offer takes precedence
             return;
           }
         }
 
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
+        remoteDescSet[remoteId] = true;
+
+        // Bind local mic audio track AFTER setRemoteDescription so Unified Plan
+        // attaches to the offered m=audio transceiver instead of spawning an extra m-line.
         if (localStream != null) {
           for (final track in localStream!.getAudioTracks()) {
             track.enabled = !isMicMuted;
@@ -1145,17 +1234,13 @@ class MaglisPeerSession {
           }
         }
 
-        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
-        remoteDescSet[remoteId] = true;
-
-        // Ensure Unified Plan audio transceiver is bidirectional (sendrecv) so both peers hear each other
         if (localStream != null && localStream!.getAudioTracks().isNotEmpty) {
           try {
             final transceivers = await pc.getTransceivers();
             for (final tr in transceivers) {
               if (tr.receiver.track?.kind == 'audio' ||
                   tr.sender.track?.kind == 'audio') {
-                final dir = await tr.getCurrentDirection();
+                final dir = await tr.getDirection();
                 if (dir == TransceiverDirection.RecvOnly) {
                   await tr.setDirection(TransceiverDirection.SendRecv);
                 }
@@ -1298,17 +1383,28 @@ class MaglisPeerSession {
   }
 
   Future<void> retryConnections() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (final entry
         in List<MapEntry<String, RTCPeerConnection>>.from(peers.entries)) {
-      final state = peerStates[entry.key];
-      if (state == RTCIceConnectionState.RTCIceConnectionStateFailed ||
-          state == RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
-        final isInitiator = localPeerId.compareTo(entry.key) < 0;
+      final peerId = entry.key;
+      final state = peerStates[peerId];
+      final lastDirectAge = now - (lastDirectPacketMs[peerId] ?? 0);
+      final dc = channels[peerId];
+      final isDcDead =
+          dc == null || dc.state != RTCDataChannelState.RTCDataChannelOpen;
+      final needsRestart =
+          state == RTCIceConnectionState.RTCIceConnectionStateFailed ||
+              state == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+              state == RTCIceConnectionState.RTCIceConnectionStateChecking ||
+              isDcDead ||
+              lastDirectAge > 12000;
+      if (needsRestart) {
+        final isInitiator = localPeerId.compareTo(peerId) < 0;
         if (isInitiator) {
-          unawaited(triggerIceRestart(entry.key));
+          unawaited(triggerIceRestart(peerId));
         } else {
           unawaited(sendSignal('reconnect_request',
-              targetId: entry.key, data: {'iceRestart': true}));
+              targetId: peerId, data: {'iceRestart': true}));
         }
       }
     }
@@ -1341,6 +1437,9 @@ class MaglisPeerSession {
     lastSeenAyah.remove(peerId);
     _lastRelayedSeq.remove(peerId);
     _lastRelayedClaimTs.remove(peerId);
+    lastDirectPacketMs.remove(peerId);
+    lastOfferSentMs.remove(peerId);
+    lastDcRecoveryMs.remove(peerId);
 
     if (!isReconnecting) {
       peerStates.remove(peerId);
@@ -1444,6 +1543,9 @@ class MaglisPeerSession {
     pendingOutboundCandidates.clear();
     pendingVitalPackets.clear();
     _peerVitalQueues.clear();
+    lastDirectPacketMs.clear();
+    lastOfferSentMs.clear();
+    lastDcRecoveryMs.clear();
     renegotiatePending.clear();
     departedPeers.clear();
     _lastRelayedSeq.clear();
@@ -1515,20 +1617,19 @@ class MaglisPeerSession {
   }
 }
 
-/// A bounded recovery attempt for an individual WebRTC peer connection (noscall pattern).
-/// - Fixed grace period (15s deadline)
-/// - Paced retries (at 2s and 6.5s)
+/// A bounded recovery attempt for an individual WebRTC peer connection.
+/// - Fixed grace period (35s deadline) allowing mobile TURN/Wi-Fi handovers
+/// - Paced retries at 2s, 7s, 15s, and 24s
 /// - Repeated disconnect events cannot extend or delay the deadline.
 class MaglisPeerRecoveryWindow {
-  static const Duration defaultGracePeriod = Duration(seconds: 15);
+  static const Duration defaultGracePeriod = Duration(seconds: 35);
   static const Duration defaultRetryDelay = Duration(seconds: 2);
 
   final Duration gracePeriod;
   final Duration retryDelay;
 
   Timer? _deadline;
-  Timer? _retry;
-  Timer? _secondRetry;
+  final List<Timer> _retries = [];
 
   MaglisPeerRecoveryWindow({
     this.gracePeriod = defaultGracePeriod,
@@ -1546,19 +1647,21 @@ class MaglisPeerRecoveryWindow {
       cancel();
       onTimeout();
     });
-    _retry = Timer(retryDelay, onRetry);
-    if (gracePeriod.inMilliseconds > 7000) {
-      _secondRetry = Timer(const Duration(milliseconds: 6500), onRetry);
+    _retries.add(Timer(retryDelay, onRetry));
+    for (final delayMs in const [7000, 15000, 24000]) {
+      if (gracePeriod.inMilliseconds > delayMs + 2000) {
+        _retries.add(Timer(Duration(milliseconds: delayMs), onRetry));
+      }
     }
   }
 
   void cancel() {
     _deadline?.cancel();
-    _retry?.cancel();
-    _secondRetry?.cancel();
     _deadline = null;
-    _retry = null;
-    _secondRetry = null;
+    for (final t in _retries) {
+      t.cancel();
+    }
+    _retries.clear();
   }
 }
 

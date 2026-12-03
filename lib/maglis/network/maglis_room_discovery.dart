@@ -57,6 +57,10 @@ class MaglisRoomDiscovery {
         content: cipher,
       );
 
+      // Synchronize relay/ICE configuration briefly before racing discovery probes
+      await MaglisConfigManager.syncRemoteConfig()
+          .timeout(const Duration(milliseconds: 900), onTimeout: () {});
+
       final roomRelays = MaglisConfigManager.roomRelaysForCode(trimmed);
       if (roomRelays.isEmpty) return MaglisJoinResult.notFound;
 
@@ -66,7 +70,7 @@ class MaglisRoomDiscovery {
       if (cachedRelay != null && roomRelays.contains(cachedRelay)) {
         targetRelays.add(cachedRelay);
       }
-      for (final r in roomRelays.take(3)) {
+      for (final r in roomRelays.take(4)) {
         if (!targetRelays.contains(r)) {
           targetRelays.add(r);
         }
@@ -145,10 +149,12 @@ class MaglisRoomDiscovery {
     WebSocketChannel? ws;
     StreamSubscription? sub;
     Timer? retransmitTimer;
+    Timer? passiveConfirmTimer;
     final completer = Completer<MaglisJoinResult?>();
 
     unawaited(cancelSignal.then((_) {
       retransmitTimer?.cancel();
+      passiveConfirmTimer?.cancel();
       if (!completer.isCompleted) {
         completer.complete(null);
       }
@@ -180,8 +186,8 @@ class MaglisRoomDiscovery {
             final createdAt = ev['created_at'] as int?;
             if (content == null) return;
 
-            // Ignore stale historical events older than 5 minutes
-            if (createdAt != null && createdAt < (probeStartSec - 300)) {
+            // Ignore stale historical events older than 15 minutes
+            if (createdAt != null && createdAt < (probeStartSec - 900)) {
               return;
             }
 
@@ -201,6 +207,7 @@ class MaglisRoomDiscovery {
             if (sig.type == 'join_reject' &&
                 (sig.targetId == null || sig.targetId == probePeerId)) {
               retransmitTimer?.cancel();
+              passiveConfirmTimer?.cancel();
               if (!completer.isCompleted) {
                 completer.complete(MaglisJoinResult.full);
               }
@@ -208,6 +215,7 @@ class MaglisRoomDiscovery {
                 (sig.targetId == null || sig.targetId == probePeerId)) {
               final count = sig.data['count'] as int? ?? 1;
               retransmitTimer?.cancel();
+              passiveConfirmTimer?.cancel();
               if (!completer.isCompleted) {
                 completer.complete(count >= 4
                     ? MaglisJoinResult.full
@@ -217,19 +225,25 @@ class MaglisRoomDiscovery {
                 sig.type == 'offer' ||
                 sig.type == 'presence_pong' ||
                 sig.type == 'floor_claim') {
-              retransmitTimer?.cancel();
-              if (!completer.isCompleted) {
-                completer.complete(MaglisJoinResult.success);
-              }
+              // Give join_ack / join_reject a 750ms window to arrive before assuming capacity
+              passiveConfirmTimer ??=
+                  Timer(const Duration(milliseconds: 750), () {
+                if (!completer.isCompleted) {
+                  retransmitTimer?.cancel();
+                  completer.complete(MaglisJoinResult.success);
+                }
+              });
             }
           } catch (_) {}
         },
         onError: (_) {
           retransmitTimer?.cancel();
+          passiveConfirmTimer?.cancel();
           if (!completer.isCompleted) completer.complete(null);
         },
         onDone: () {
           retransmitTimer?.cancel();
+          passiveConfirmTimer?.cancel();
           if (!completer.isCompleted) completer.complete(null);
         },
         cancelOnError: true,
@@ -280,12 +294,15 @@ class MaglisRoomDiscovery {
       final res = await completer.future
           .timeout(Duration(milliseconds: timeoutMs), onTimeout: () => null);
       retransmitTimer?.cancel();
+      passiveConfirmTimer?.cancel();
       return res;
     } catch (_) {
       retransmitTimer?.cancel();
+      passiveConfirmTimer?.cancel();
       return null;
     } finally {
       retransmitTimer?.cancel();
+      passiveConfirmTimer?.cancel();
       try {
         await sub?.cancel();
         await ws?.sink.close();
