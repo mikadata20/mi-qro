@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,7 +7,8 @@ import '../../../core/app_state.dart';
 import '../../../core/subscription_service.dart';
 
 /// Tarteel-inspired Premium Paywall compliant with Google Play Billing
-/// and Apple App Store (StoreKit) guidelines, localized in ID / EN / AR.
+/// and Apple App Store (StoreKit) guidelines on mobile, plus verified
+/// Xendit checkout (QRIS, Virtual Account, E-Wallet, Card) on Web.
 class SubscriptionPaywallSheet extends StatefulWidget {
   const SubscriptionPaywallSheet({super.key});
 
@@ -26,7 +28,193 @@ class SubscriptionPaywallSheet extends StatefulWidget {
 
 class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
   bool _isYearly = true;
-  bool _showQrisFallback = false;
+  XenditCheckoutSession? _activeSession;
+  Timer? _pollTimer;
+  bool _isCheckingStatus = false;
+  late final TextEditingController _emailCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final sub = SubscriptionService.instance;
+    sub.clearError(notify: false);
+    _emailCtrl = TextEditingController(text: sub.webEmail);
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  void _startPollingXendit() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || _activeSession == null || _isCheckingStatus) return;
+      unawaited(_checkXenditStatus(manual: false));
+    });
+  }
+
+  Future<void> _launchCheckoutUrl(String url) async {
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Future<void> _checkXenditStatus({required bool manual}) async {
+    final session = _activeSession;
+    final sub = SubscriptionService.instance;
+    final extId = session?.externalId ?? sub.pendingExternalId;
+    final invId = session?.invoiceId ?? sub.pendingInvoiceId;
+    if (extId.isEmpty && invId.isEmpty) return;
+
+    if (manual && mounted) {
+      setState(() => _isCheckingStatus = true);
+    } else {
+      _isCheckingStatus = true;
+    }
+
+    final result = await sub.verifyWebXenditStatus(
+      externalId: extId,
+      invoiceId: invId,
+      silent: !manual,
+    );
+
+    if (!mounted) return;
+    setState(() => _isCheckingStatus = false);
+
+    if (result.active) {
+      _pollTimer?.cancel();
+      final isId = AppState.instance.isIndonesian;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF059669),
+          content: Text(
+            isId
+                ? 'Alhamdulillah! Pembayaran Xendit berhasil & Ngabar Premium aktif.'
+                : 'Payment verified via Xendit! Ngabar Premium is now active.',
+          ),
+        ),
+      );
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } else if (manual && !result.paid) {
+      final isId = AppState.instance.isIndonesian;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.expired
+                ? (isId
+                    ? 'Invoice sudah kedaluwarsa. Silakan buat tagihan baru.'
+                    : 'Invoice expired. Please create a new payment.')
+                : (isId
+                    ? 'Status Xendit: ${result.status}. Selesaikan pembayaran lalu cek lagi.'
+                    : 'Xendit status: ${result.status}. Complete payment and check again.'),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showWebRestoreDialog() async {
+    final isId = AppState.instance.isIndonesian;
+    final inputCtrl = TextEditingController(
+      text: SubscriptionService.instance.webEmail.isNotEmpty
+          ? SubscriptionService.instance.webEmail
+          : SubscriptionService.instance.pendingExternalId,
+    );
+
+    final String? query = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isId ? 'Pulihkan Pembayaran Web' : 'Restore Web Payment',
+          style: const TextStyle(fontFamily: 'cairo', fontWeight: FontWeight.w800),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isId
+                  ? 'Masukkan Email atau Kode Tagihan Xendit (`ngabar_...` / Invoice ID) yang dipakai saat pembayaran:'
+                  : 'Enter the Email or Xendit Invoice reference used during checkout:',
+              style: const TextStyle(fontFamily: 'cairo', fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: inputCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: isId
+                    ? 'email@contoh.com atau ngabar_yearly_...'
+                    : 'email@example.com or ngabar_yearly_...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(isId ? 'Batal' : 'Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+            ),
+            onPressed: () => Navigator.pop(ctx, inputCtrl.text.trim()),
+            child: Text(isId ? 'Verifikasi' : 'Verify'),
+          ),
+        ],
+      ),
+    );
+    inputCtrl.dispose();
+
+    if (query == null || query.isEmpty || !mounted) return;
+    final sub = SubscriptionService.instance;
+    final XenditVerifyResult result;
+    if (query.contains('@')) {
+      result = await sub.verifyWebXenditStatus(email: query);
+    } else if (query.startsWith('ngabar_')) {
+      result = await sub.verifyWebXenditStatus(externalId: query);
+    } else {
+      result = await sub.verifyWebXenditStatus(invoiceId: query);
+    }
+
+    if (!mounted) return;
+    if (result.active) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF059669),
+          content: Text(
+            isId
+                ? 'Langganan Premium Web berhasil dipulihkan!'
+                : 'Web Premium subscription restored!',
+          ),
+        ),
+      );
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            sub.lastError ??
+                (isId
+                    ? 'Pembayaran aktif tidak ditemukan (${result.status}).'
+                    : 'No active paid invoice found (${result.status}).'),
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _onSubscribeTap() async {
     HapticFeedback.mediumImpact();
@@ -36,7 +224,16 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
         : SubscriptionService.monthlyProductId;
 
     if (kIsWeb) {
-      setState(() => _showQrisFallback = true);
+      final session = await sub.createWebXenditInvoice(
+        planId: productId,
+        email: _emailCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      if (session != null) {
+        setState(() => _activeSession = session);
+        _startPollingXendit();
+        unawaited(_launchCheckoutUrl(session.invoiceUrl));
+      }
       return;
     }
 
@@ -250,14 +447,15 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
 
                     Padding(
                       padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
-                      child: (kIsWeb && _showQrisFallback)
-                          ? _buildQrisFallback(
+                      child: (kIsWeb && _activeSession != null)
+                          ? _buildXenditAwaitingView(
                               isDark: isDark,
+                              isId: isId,
                               price: _isYearly ? yearlyPrice : monthlyPrice,
                               planLabel: _isYearly
                                   ? (isId ? 'Tahunan (1 Tahun)' : 'Annual')
-                                  : (isId ? 'Bulanan' : 'Monthly'),
-                              sub: sub,
+                                  : (isId ? 'Bulanan (30 Hari)' : 'Monthly'),
+                              session: _activeSession!,
                             )
                           : Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -385,18 +583,75 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                   ),
                                 ],
 
-                                const SizedBox(height: 14),
+                                if (kIsWeb) ...[
+                                  const SizedBox(height: 12),
+                                  TextField(
+                                    controller: _emailCtrl,
+                                    keyboardType: TextInputType.emailAddress,
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 13,
+                                      color: isDark
+                                          ? Colors.white
+                                          : const Color(0xFF0F172A),
+                                    ),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      prefixIcon: Icon(
+                                        Icons.email_outlined,
+                                        size: 18,
+                                        color: isDark
+                                            ? const Color(0xFF94A3B8)
+                                            : const Color(0xFF64748B),
+                                      ),
+                                      labelText: isId
+                                          ? 'Email Bukti Bayar & Pulihkan (Opsional)'
+                                          : 'Receipt & Restore Email (Optional)',
+                                      hintText: 'nama@email.com',
+                                      labelStyle: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 11.5,
+                                        color: isDark
+                                            ? const Color(0xFF94A3B8)
+                                            : const Color(0xFF64748B),
+                                      ),
+                                      filled: true,
+                                      fillColor: isDark
+                                          ? const Color(0xFF131C26)
+                                          : Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide(
+                                          color: isDark
+                                              ? Colors.white12
+                                              : Colors.black12,
+                                        ),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide(
+                                          color: isDark
+                                              ? Colors.white12
+                                              : Colors.black12,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+
+                                const SizedBox(height: 12),
                                 Center(
                                   child: Text(
                                     kIsWeb
                                         ? (isId
-                                            ? 'Pembayaran Web via QRIS'
-                                            : 'Web Payment via QRIS')
+                                            ? 'Checkout aman via Xendit (QRIS, VA Bank, OVO/DANA/ShopeePay, Kartu)'
+                                            : 'Secure Xendit Checkout (QRIS, Bank VA, E-Wallet, Card)')
                                         : (isAr
                                             ? 'يمكنك الإلغاء في أي وقت عبر $storeName'
                                             : (isId
                                                 ? 'Batalkan kapan saja melalui $storeName'
                                                 : 'Cancel anytime via $storeName')),
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontFamily: 'cairo',
                                       fontSize: 12,
@@ -442,11 +697,15 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                             ),
                                           )
                                         : Text(
-                                            isAr
-                                                ? 'اشترك الآن'
-                                                : (isId
-                                                    ? 'LANGGANAN'
-                                                    : 'SUBSCRIBE'),
+                                            kIsWeb
+                                                ? (isId
+                                                    ? 'BAYAR VIA XENDIT'
+                                                    : 'PAY WITH XENDIT')
+                                                : (isAr
+                                                    ? 'اشترك الآن'
+                                                    : (isId
+                                                        ? 'LANGGANAN'
+                                                        : 'SUBSCRIBE')),
                                             style: const TextStyle(
                                               fontFamily: 'cairo',
                                               fontSize: 15.5,
@@ -459,8 +718,9 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                 ),
 
                                 const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     if (!kIsWeb)
                                       TextButton(
@@ -481,7 +741,47 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                                                 : const Color(0xFF64748B),
                                           ),
                                         ),
+                                      )
+                                    else ...[
+                                      TextButton(
+                                        onPressed: isBusy
+                                            ? null
+                                            : _showWebRestoreDialog,
+                                        child: Text(
+                                          isId
+                                              ? 'Pulihkan Pembayaran Web'
+                                              : 'Restore Web Payment',
+                                          style: TextStyle(
+                                            fontFamily: 'cairo',
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: isDark
+                                                ? const Color(0xFF34D399)
+                                                : const Color(0xFF059669),
+                                          ),
+                                        ),
                                       ),
+                                      if (sub.pendingExternalId.isNotEmpty)
+                                        TextButton(
+                                          onPressed: isBusy
+                                              ? null
+                                              : () => unawaited(
+                                                    _checkXenditStatus(
+                                                        manual: true),
+                                                  ),
+                                          child: Text(
+                                            isId
+                                                ? 'Cek Tagihan Terakhir'
+                                                : 'Check Pending Invoice',
+                                            style: const TextStyle(
+                                              fontFamily: 'cairo',
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF38BDF8),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                     TextButton(
                                       onPressed: () =>
                                           Navigator.of(context).pop(),
@@ -573,67 +873,115 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
     );
   }
 
-  Widget _buildQrisFallback({
+  Widget _buildXenditAwaitingView({
     required bool isDark,
+    required bool isId,
     required String price,
     required String planLabel,
-    required SubscriptionService sub,
+    required XenditCheckoutSession session,
   }) {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Pembayaran QRIS — $planLabel',
-          style: TextStyle(
-            fontFamily: 'cairo',
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            color: isDark ? Colors.white : const Color(0xFF0F172A),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Total: $price',
-          style: const TextStyle(
-            fontFamily: 'cairo',
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF10B981),
-          ),
-        ),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Image.asset(
-            'assets/qris.png',
-            width: 220,
-            height: 220,
-            fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const Icon(
-              Icons.qr_code_2_rounded,
-              size: 140,
-              color: Color(0xFF10B981),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF131C26) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color(0xFF10B981).withValues(alpha: 0.45),
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Scan QRIS di atas melalui GoPay, OVO, DANA, ShopeePay, atau Mobile Banking.',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontFamily: 'cairo',
-            fontSize: 11.5,
-            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+          child: Column(
+            children: [
+              const Icon(
+                Icons.payments_rounded,
+                size: 40,
+                color: Color(0xFF10B981),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isId
+                    ? 'Menunggu Pembayaran Xendit'
+                    : 'Awaiting Xendit Payment',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$planLabel • $price',
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF10B981),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                'Ref: ${session.externalId}',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11.5,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isId
+                    ? 'Selesaikan pembayaran lewat QRIS, Virtual Account, atau E-Wallet di halaman Xendit. Status Premium aktif otomatis setelah pembayaran terkonfirmasi.'
+                    : 'Complete payment via QRIS, Virtual Account, or E-Wallet on Xendit. Premium activates automatically once confirmed.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  height: 1.35,
+                  color: isDark
+                      ? const Color(0xFFCBD5E1)
+                      : const Color(0xFF475569),
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF0EA5E9),
+            foregroundColor: Colors.white,
+            minimumSize: const Size.fromHeight(46),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          onPressed: () => unawaited(_launchCheckoutUrl(session.invoiceUrl)),
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: Text(
+            isId ? 'Buka Halaman Bayar Xendit' : 'Open Xendit Checkout Page',
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: () => setState(() => _showQrisFallback = false),
-                child: const Text(
-                  'Kembali',
-                  style: TextStyle(fontFamily: 'cairo'),
+                onPressed: () {
+                  _pollTimer?.cancel();
+                  setState(() => _activeSession = null);
+                },
+                child: Text(
+                  isId ? 'Ganti Paket' : 'Change Plan',
+                  style: const TextStyle(fontFamily: 'cairo'),
                 ),
               ),
             ),
@@ -644,20 +992,25 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                   backgroundColor: const Color(0xFF10B981),
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () async {
-                  final id = _isYearly
-                      ? SubscriptionService.yearlyProductId
-                      : SubscriptionService.monthlyProductId;
-                  await sub.activateWithCode(id);
-                  if (mounted) Navigator.of(context).pop();
-                },
-                child: const Text(
-                  'Konfirmasi Bayar',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+                onPressed: _isCheckingStatus
+                    ? null
+                    : () => unawaited(_checkXenditStatus(manual: true)),
+                child: _isCheckingStatus
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        isId ? 'Cek Status' : 'Verify Status',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
               ),
             ),
           ],

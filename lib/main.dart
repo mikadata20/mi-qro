@@ -29,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'core/app_state.dart';
+import 'core/app_voice_search_controller.dart';
 import 'core/subscription_service.dart';
 import 'core/highlighting_controller.dart';
 import 'ui/home/home_screen.dart';
@@ -450,7 +451,7 @@ class _OrchestratorState extends State<_Orchestrator>
   }
 
   void _setupEngineSubscriptions() {
-    _voiceSearchCtrl = VoiceSearchController(
+    _voiceSearchCtrl = AppVoiceSearchController(
       engine: _engine,
       repository: _repo,
     );
@@ -482,23 +483,33 @@ class _OrchestratorState extends State<_Orchestrator>
         if (res.text.isNotEmpty) {
           _voiceSearchAsrNotifier.value = res.text;
         }
+        final String effectiveText =
+            res.text.trim().isNotEmpty ? res.text : _voiceSearchAsrText;
 
-        _voiceSearchCtrl.processRealtime(res.text).then((rtResult) {
-          if (rtResult != null) {
-            _stopVoiceSearch(precalculatedResult: rtResult);
-          } else if (res.isFinal && _isVoiceSearching) {
-            final current = _voiceSearchCtrl.currentResult.value;
-            // Only finalize on VAD silence if the user actually recited something
-            if (res.text.trim().isNotEmpty &&
-                (current == null || !current.hasCandidates)) {
-              _voiceSearchCtrl.stopSearch(res.text).then((finalResult) {
+        unawaited(() async {
+          try {
+            final rtResult =
+                await _voiceSearchCtrl.processRealtime(effectiveText);
+            if (!mounted || !_isVoiceSearching) return;
+            if (rtResult != null) {
+              await _stopVoiceSearch(precalculatedResult: rtResult);
+            } else if (res.isFinal) {
+              final current = _voiceSearchCtrl.currentResult.value;
+              // Only finalize on VAD silence if the user actually recited something
+              if (effectiveText.trim().isNotEmpty &&
+                  (current == null || !current.hasCandidates)) {
+                final finalResult =
+                    await _voiceSearchCtrl.stopSearch(effectiveText);
+                if (!mounted || !_isVoiceSearching) return;
                 if (finalResult != null) {
-                  _stopVoiceSearch(precalculatedResult: finalResult);
+                  await _stopVoiceSearch(precalculatedResult: finalResult);
                 }
-              });
+              }
             }
+          } catch (e) {
+            DebugLogger.logSimple('VOICE_SEARCH', '⚠️ Search error: $e');
           }
-        });
+        }());
       }
     });
   }
@@ -510,6 +521,8 @@ class _OrchestratorState extends State<_Orchestrator>
     super.initState();
     MaglisLinkService.instance.init();
     unawaited(SubscriptionService.instance.init());
+    SubscriptionService.instance.webRedirectEventNotifier
+        .addListener(_onWebXenditRedirectResult);
     initModelDownloadTracker();
     WidgetsBinding.instance.addObserver(this);
     AppState.instance.prayerAsrResetNonce
@@ -782,8 +795,36 @@ class _OrchestratorState extends State<_Orchestrator>
     _resetStuckWatchdog();
   }
 
+  void _onWebXenditRedirectResult() {
+    if (!mounted) return;
+    final res = SubscriptionService.instance.webRedirectEventNotifier.value;
+    if (res == null) return;
+    if (res.active) {
+      AppState.instance.showBanner(AppBannerInfo(
+        id: 'xendit_paid_active',
+        messageAr: 'تم تفعيل اشتراك نجابار بريميوم بنجاح!',
+        messageEn: 'Payment verified via Xendit. Ngabar Premium is active!',
+        messageId:
+            'Pembayaran Xendit berhasil diverifikasi. Ngabar Premium aktif!',
+        icon: Icons.verified_rounded,
+      ));
+    } else if (!res.paid && !res.notConfigured) {
+      AppState.instance.showBanner(AppBannerInfo(
+        id: 'xendit_pending_verify',
+        messageAr: 'جاري انتظار تأكيد الدفع عبر Xendit (${res.status}).',
+        messageEn: 'Xendit payment status: ${res.status}.',
+        messageId:
+            'Status pembayaran Xendit: ${res.status}. Selesaikan transaksi lalu cek ulang.',
+        icon: Icons.payments_outlined,
+        isWarning: true,
+      ));
+    }
+  }
+
   @override
   void dispose() {
+    SubscriptionService.instance.webRedirectEventNotifier
+        .removeListener(_onWebXenditRedirectResult);
     AppState.instance.prayerAsrResetNonce
         .removeListener(_onPrayerAsrResetRequested);
     MaglisLinkService.instance.dispose();
