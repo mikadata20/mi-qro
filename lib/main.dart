@@ -52,6 +52,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'audio/camcorder_sound_helper.dart';
 import 'audio/mad_duration_meter.dart';
+import 'audio/maqam_tone_synthesizer.dart';
 import 'audio/pitch_maqam_analyzer.dart';
 import 'audio/mistake_audio_service.dart';
 import 'audio/quran_audio_handler.dart';
@@ -128,6 +129,7 @@ void main() async {
       await AppState.instance.load();
       await QuranStudyService.instance.load();
       await QuranAudioService.instance.loadPreferences();
+      await PitchMaqamAnalyzer.instance.loadPreferences();
       runApp(const QuranApp());
     },
     (error, stack) {
@@ -1208,6 +1210,7 @@ class _OrchestratorState extends State<_Orchestrator>
           if (QuranAudioService.instance.isPlaying ||
               MistakeAudioService.instance.isPlaying ||
               IqroAudioService.instance.isPlaying ||
+              MaqamToneSynthesizer.instance.isPlaying ||
               (AppState.instance.isPrayerMode &&
                   AppState.instance.isPrayerAsrPaused) ||
               !_isRecording) {

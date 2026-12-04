@@ -530,12 +530,14 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
         _QuickSheetAction(
-          icon: Icons.show_chart_rounded,
+          icon: Icons.graphic_eq_rounded,
           gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
-          title: 'Pitch & Maqam Analyzer (DTW)',
+          title: isId
+              ? 'Tarannum & Nagham Studio'
+              : 'Tarannum & Maqam Studio',
           subtitle: isId
-              ? 'Latih irama tilawah Bayyati, Hijaz, Nahawand & Rast'
-              : 'Compare pitch contour with tilawah maqams',
+              ? 'Tiru gelombang 7 Maqam (Nahawand, Bayyati, dll) + kalibrasi vokal'
+              : 'Live pitch ribbon for 7 Maqamat with Nay guide & calibration',
           onTap: () {
             Navigator.of(context).pop();
             PitchMaqamSheet.show(context);
@@ -1664,9 +1666,9 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: _MiniToolTile(
                 p: p,
-                icon: Icons.show_chart_rounded,
+                icon: Icons.graphic_eq_rounded,
                 gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                label: isId ? 'Pitch\nMaqam' : 'Pitch\nMaqam',
+                label: isId ? 'Studio\nMaqam' : 'Maqam\nStudio',
                 onTap: () => PitchMaqamSheet.show(context),
               ),
             ),

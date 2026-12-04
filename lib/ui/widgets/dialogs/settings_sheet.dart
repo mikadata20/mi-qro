@@ -1494,11 +1494,13 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
                       SettingTile(
-                        icon: Icons.show_chart_rounded,
-                        title: 'Pitch & Maqam Analyzer (DTW)',
+                        icon: Icons.graphic_eq_rounded,
+                        title: isId
+                            ? 'Tarannum & Nagham Studio (Live)'
+                            : 'Tarannum & Maqam Studio (Live)',
                         subtitle: isId
-                            ? 'Latihan irama Bayyati, Hijaz, Nahawand & Rast'
-                            : 'Compare F0 pitch contour with tilawah maqams',
+                            ? '7 Maqam, kalibrasi vokal Qarar & kurva pita nada real-time'
+                            : '7 Maqamat, vocal Qarar calibration & live pitch ribbon',
                         c: c,
                         trailing: const Icon(
                           Icons.chevron_right_rounded,

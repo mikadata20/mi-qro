@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../audio/quran_audio_service.dart';
+import '../../../audio/pitch_maqam_sheet.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/quran_study_service.dart';
@@ -541,7 +542,27 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                             },
                           ),
                           const SizedBox(width: 8),
-                          // 5. Copy
+                          // 5. Practice Tarannum / Nagham Studio for this Ayah
+                          _ActionPill(
+                            icon: Icons.graphic_eq_rounded,
+                            label: app.isArabic
+                                ? 'التجويد والمقام'
+                                : (app.isIndonesian ? 'Latih Irama' : 'Maqam'),
+                            isActive: false,
+                            activeColor: const Color(0xFF0EA5E9),
+                            c: c,
+                            isDark: isDark,
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              PitchMaqamSheet.show(
+                                context,
+                                initialSurah: widget.surah,
+                                initialAyah: widget.ayah,
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          // 6. Copy
                           _ActionPill(
                             icon: Icons.copy_rounded,
                             label: app.isArabic

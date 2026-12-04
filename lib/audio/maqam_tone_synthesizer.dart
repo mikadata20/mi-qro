@@ -1,0 +1,404 @@
+import 'dart:async';
+import 'dart:io' as io;
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
+import 'pitch_maqam_analyzer.dart';
+
+/// Pure-Dart in-memory synthesizer & player for Tarannum / Nagham guide tones.
+/// Produces a warm Nay / vocal-hum harmonic timbre locked to the user's
+/// calibrated Qarar (tonic Hz), including true quarter-tone Arab Maqam intervals.
+/// Works offline across Android, iOS, Windows, and Web PWA.
+class MaqamToneSynthesizer {
+  MaqamToneSynthesizer._();
+  static final MaqamToneSynthesizer instance = MaqamToneSynthesizer._();
+
+  static const int sampleRate = 22050;
+
+  final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<double> playbackProgressNotifier =
+      ValueNotifier<double>(0.0);
+
+  AudioPlayer? _player;
+  StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<Duration>? _posSub;
+  Timer? _progressTicker;
+  String? _lastTempPath;
+  int _sessionId = 0;
+  VoidCallback? _onCompletedCallback;
+
+  bool get isPlaying => isPlayingNotifier.value;
+
+  /// Synthesizes a smooth phase-continuous glissando WAV for any [curveSemitones]
+  /// anchored at [tonicHz], lasting [durationSeconds] (scaled by [speed]).
+  static Uint8List synthesizeCurveWav({
+    required List<double> curveSemitones,
+    required double tonicHz,
+    required double durationSeconds,
+    double speed = 1.0,
+    double volume = 0.72,
+  }) {
+    final safeCurve =
+        curveSemitones.isEmpty ? const [0.0, 0.0] : curveSemitones;
+    final double clampedTonic = tonicHz.clamp(75.0, 420.0);
+    final double effectiveDur =
+        (durationSeconds / speed.clamp(0.5, 2.0)).clamp(0.8, 18.0);
+    final int totalSamples = math.max(1, (effectiveDur * sampleRate).round());
+    final pcm = Int16List(totalSamples);
+
+    final int fadeInSamples = math.min(totalSamples ~/ 6, (sampleRate * 0.04).round());
+    final int fadeOutSamples =
+        math.min(totalSamples ~/ 5, (sampleRate * 0.08).round());
+
+    double phase = 0.0;
+    const double vibratoHz = 5.4;
+
+    for (int i = 0; i < totalSamples; i++) {
+      final double normPos =
+          totalSamples <= 1 ? 0.0 : i / (totalSamples - 1);
+      final double freqSt = _sampleLinear(safeCurve, normPos);
+
+      // Gentle expressive vibrato swells subtly after initial attack
+      final double tSec = i / sampleRate;
+      final double vibDepthSt = (normPos > 0.12 && normPos < 0.92) ? 0.11 : 0.03;
+      final double vibSt =
+          math.sin(2.0 * math.pi * vibratoHz * tSec) * vibDepthSt;
+
+      final double instantHz =
+          clampedTonic * math.pow(2.0, (freqSt + vibSt) / 12.0);
+      phase += (2.0 * math.pi * instantHz) / sampleRate;
+      if (phase > 2.0 * math.pi * 1000) {
+        phase -= 2.0 * math.pi * 1000;
+      }
+
+      // Warm Nay / Hum overtone spectrum (exponentially rolled off highs)
+      double sample = math.sin(phase) * 0.64 +
+          math.sin(phase * 2.0) * 0.22 +
+          math.sin(phase * 3.0) * 0.09 +
+          math.sin(phase * 4.0) * 0.03;
+
+      // Envelope shaping
+      double env = 1.0;
+      if (i < fadeInSamples && fadeInSamples > 0) {
+        env = i / fadeInSamples;
+      } else if (i >= totalSamples - fadeOutSamples && fadeOutSamples > 0) {
+        env = (totalSamples - 1 - i) / fadeOutSamples;
+      }
+
+      final int val = (sample * env * volume * 32767.0).round().clamp(-32767, 32767);
+      pcm[i] = val;
+    }
+
+    return encodeWavMono16(pcm, sampleRate: sampleRate);
+  }
+
+  /// Synthesizes a clean ascending-descending microtonal Sullam (scale ladder)
+  /// with crisp inter-note articulation so every quarter-tone degree is audible.
+  static Uint8List synthesizeScaleStepsWav({
+    required List<double> degreesSemitones,
+    required double tonicHz,
+    double noteDurationSec = 0.42,
+    double speed = 1.0,
+    double volume = 0.72,
+  }) {
+    final base = degreesSemitones.isEmpty
+        ? const [0.0, 2.0, 3.0, 5.0, 7.0]
+        : degreesSemitones;
+    final sequence = <double>[
+      ...base,
+      ...base.reversed.skip(1),
+    ];
+    final double noteSec =
+        (noteDurationSec / speed.clamp(0.5, 2.0)).clamp(0.22, 0.9);
+    final int noteSamples = (noteSec * sampleRate).round();
+    final int gapSamples = (noteSamples * 0.14).round();
+    final int toneSamples = math.max(128, noteSamples - gapSamples);
+    final int totalSamples = sequence.length * noteSamples;
+    final pcm = Int16List(totalSamples);
+
+    final int atk = math.max(1, (sampleRate * 0.025).round());
+    final int rel = math.max(1, (sampleRate * 0.055).round());
+
+    for (int n = 0; n < sequence.length; n++) {
+      final double hz =
+          tonicHz.clamp(75.0, 420.0) * math.pow(2.0, sequence[n] / 12.0);
+      final int baseOffset = n * noteSamples;
+      double phase = 0.0;
+
+      for (int i = 0; i < toneSamples; i++) {
+        phase += (2.0 * math.pi * hz) / sampleRate;
+        double s = math.sin(phase) * 0.65 +
+            math.sin(phase * 2.0) * 0.22 +
+            math.sin(phase * 3.0) * 0.08;
+        double env = 1.0;
+        if (i < atk) {
+          env = i / atk;
+        } else if (i >= toneSamples - rel) {
+          env = (toneSamples - 1 - i) / rel;
+        }
+        pcm[baseOffset + i] =
+            (s * env * volume * 32767.0).round().clamp(-32767, 32767);
+      }
+    }
+
+    return encodeWavMono16(pcm, sampleRate: sampleRate);
+  }
+
+  static double _sampleLinear(List<double> curve, double t) {
+    if (curve.length == 1) return curve.first;
+    final pos = t.clamp(0.0, 1.0) * (curve.length - 1);
+    final idx = pos.floor().clamp(0, curve.length - 2);
+    final frac = pos - idx;
+    return curve[idx] * (1.0 - frac) + curve[idx + 1] * frac;
+  }
+
+  /// Builds WAV bytes for either a phrase curve or Sullam scale exercise.
+  static Uint8List buildWavForPreset(
+    MaqamPhrasePreset preset, {
+    required double tonicHz,
+    double speed = 1.0,
+    bool asScaleSteps = false,
+  }) {
+    if (asScaleSteps) {
+      final degrees =
+          PitchMaqamAnalyzer.maqamScaleDegrees[preset.maqam] ??
+              const [0.0, 2.0, 3.0, 5.0, 7.0];
+      return synthesizeScaleStepsWav(
+        degreesSemitones: degrees,
+        tonicHz: tonicHz,
+        speed: speed,
+      );
+    }
+    return synthesizeCurveWav(
+      curveSemitones: preset.curveSemitones,
+      tonicHz: tonicHz,
+      durationSeconds: preset.durationSeconds,
+      speed: speed,
+    );
+  }
+
+  /// Plays synthesized guide tone in memory and animates [playbackProgressNotifier] 0 -> 1.
+  Future<void> playCurve({
+    required List<double> curveSemitones,
+    required double tonicHz,
+    required double durationSeconds,
+    double speed = 1.0,
+    bool asScaleSteps = false,
+    TilawahMaqam? scaleMaqam,
+    VoidCallback? onCompleted,
+  }) async {
+    await stop();
+    final int mySession = ++_sessionId;
+    _onCompletedCallback = onCompleted;
+
+    try {
+      final Uint8List wavBytes = asScaleSteps && scaleMaqam != null
+          ? synthesizeScaleStepsWav(
+              degreesSemitones:
+                  PitchMaqamAnalyzer.maqamScaleDegrees[scaleMaqam] ??
+                      const [0.0, 2.0, 3.0, 5.0, 7.0],
+              tonicHz: tonicHz,
+              speed: speed,
+            )
+          : synthesizeCurveWav(
+              curveSemitones: curveSemitones,
+              tonicHz: tonicHz,
+              durationSeconds: durationSeconds,
+              speed: speed,
+            );
+
+      final player = await _ensurePlayer();
+      if (mySession != _sessionId) return;
+
+      final double expectedDurMs = _wavDurationMs(wavBytes);
+      playbackProgressNotifier.value = 0.0;
+      isPlayingNotifier.value = true;
+
+      if (kIsWeb) {
+        await player.setAudioSource(_InMemoryWavSource(wavBytes));
+      } else {
+        final dir = await getTemporaryDirectory();
+        if (mySession != _sessionId) return;
+        final path = '${dir.path}/nagham_guide_${mySession % 4}.wav';
+        _lastTempPath = path;
+        await io.File(path).writeAsBytes(wavBytes, flush: true);
+        if (mySession != _sessionId) return;
+        await player.setFilePath(path);
+      }
+
+      if (mySession != _sessionId) return;
+      _startProgressTicker(mySession, expectedDurMs);
+      await player.setVolume(0.9);
+      await player.play();
+    } catch (e) {
+      debugPrint('[MaqamToneSynthesizer] playCurve error: $e');
+      if (mySession == _sessionId) {
+        await stop();
+      }
+    }
+  }
+
+  Future<void> playPreset(
+    MaqamPhrasePreset preset, {
+    required double tonicHz,
+    double speed = 1.0,
+    bool asScaleSteps = false,
+    VoidCallback? onCompleted,
+  }) {
+    return playCurve(
+      curveSemitones: preset.curveSemitones,
+      tonicHz: tonicHz,
+      durationSeconds: preset.durationSeconds,
+      speed: speed,
+      asScaleSteps: asScaleSteps,
+      scaleMaqam: preset.maqam,
+      onCompleted: onCompleted,
+    );
+  }
+
+  void _startProgressTicker(int session, double expectedDurMs) {
+    _progressTicker?.cancel();
+    final sw = Stopwatch()..start();
+    _progressTicker = Timer.periodic(const Duration(milliseconds: 28), (t) {
+      if (session != _sessionId || !isPlayingNotifier.value) {
+        t.cancel();
+        return;
+      }
+      final posMs = _player?.position.inMilliseconds ?? sw.elapsedMilliseconds;
+      final totalMs =
+          (_player?.duration?.inMilliseconds ?? expectedDurMs.round())
+              .clamp(200, 30000);
+      playbackProgressNotifier.value = (posMs / totalMs).clamp(0.0, 1.0);
+    });
+  }
+
+  Future<AudioPlayer> _ensurePlayer() async {
+    if (_player != null) return _player!;
+    // KeepAudioSession untouched so Maglis WebRTC and mic streams stay intact
+    final p = AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
+      androidApplyAudioAttributes: false,
+    );
+    _player = p;
+
+    _stateSub = p.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed) {
+        final cb = _onCompletedCallback;
+        _onCompletedCallback = null;
+        _progressTicker?.cancel();
+        playbackProgressNotifier.value = 1.0;
+        isPlayingNotifier.value = false;
+        cb?.call();
+      }
+    });
+
+    _posSub = p.positionStream.listen((pos) {
+      if (!isPlayingNotifier.value) return;
+      final durMs = p.duration?.inMilliseconds ?? 0;
+      if (durMs > 0) {
+        playbackProgressNotifier.value =
+            (pos.inMilliseconds / durMs).clamp(0.0, 1.0);
+      }
+    });
+    return p;
+  }
+
+  Future<void> stop() async {
+    _sessionId++;
+    _onCompletedCallback = null;
+    _progressTicker?.cancel();
+    _progressTicker = null;
+    isPlayingNotifier.value = false;
+    playbackProgressNotifier.value = 0.0;
+    try {
+      await _player?.stop();
+    } catch (_) {}
+  }
+
+  Future<void> dispose() async {
+    await stop();
+    await _stateSub?.cancel();
+    await _posSub?.cancel();
+    await _player?.dispose();
+    _player = null;
+    if (!kIsWeb && _lastTempPath != null) {
+      unawaited(
+        io.File(_lastTempPath!)
+            .delete()
+            .catchError((_) => io.File(_lastTempPath!)),
+      );
+    }
+  }
+
+  static double _wavDurationMs(Uint8List wavBytes) {
+    final pcmBytes = math.max(0, wavBytes.length - 44);
+    final samples = pcmBytes ~/ 2;
+    return (samples / sampleRate) * 1000.0;
+  }
+
+  /// Standard 44-byte RIFF/WAVE PCM 16-bit mono header encoder.
+  static Uint8List encodeWavMono16(
+    Int16List pcmData, {
+    int sampleRate = sampleRate,
+  }) {
+    const int numChannels = 1;
+    const int bitsPerSample = 16;
+    const int blockAlign = numChannels * (bitsPerSample ~/ 8);
+    final int byteRate = sampleRate * blockAlign;
+    final int dataSize = pcmData.lengthInBytes;
+    final int chunkSize = 36 + dataSize;
+
+    final ByteData header = ByteData(44);
+    header.setUint8(0, 0x52); // R
+    header.setUint8(1, 0x49); // I
+    header.setUint8(2, 0x46); // F
+    header.setUint8(3, 0x46); // F
+    header.setUint32(4, chunkSize, Endian.little);
+    header.setUint8(8, 0x57); // W
+    header.setUint8(9, 0x41); // A
+    header.setUint8(10, 0x56); // V
+    header.setUint8(11, 0x45); // E
+    header.setUint8(12, 0x66); // f
+    header.setUint8(13, 0x6D); // m
+    header.setUint8(14, 0x74); // t
+    header.setUint8(15, 0x20); // ' '
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, numChannels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, byteRate, Endian.little);
+    header.setUint16(32, blockAlign, Endian.little);
+    header.setUint16(34, bitsPerSample, Endian.little);
+    header.setUint8(36, 0x64); // d
+    header.setUint8(37, 0x61); // a
+    header.setUint8(38, 0x74); // t
+    header.setUint8(39, 0x61); // a
+    header.setUint32(40, dataSize, Endian.little);
+
+    final out = Uint8List(44 + dataSize);
+    out.setRange(0, 44, header.buffer.asUint8List());
+    out.setRange(44, 44 + dataSize, pcmData.buffer.asUint8List());
+    return out;
+  }
+}
+
+class _InMemoryWavSource extends StreamAudioSource {
+  final Uint8List _buffer;
+  _InMemoryWavSource(this._buffer) : super(tag: 'nagham_synth');
+
+  @override
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    start ??= 0;
+    end ??= _buffer.length;
+    return StreamAudioResponse(
+      sourceLength: _buffer.length,
+      contentLength: end - start,
+      offset: start,
+      stream: Stream.value(_buffer.sublist(start, end)),
+      contentType: 'audio/wav',
+    );
+  }
+}

@@ -1807,13 +1807,13 @@ class BottomActionBar extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     _buildToolsTile(
-                      icon: Icons.show_chart_rounded,
+                      icon: Icons.graphic_eq_rounded,
                       title: isId
-                          ? 'Pitch & Maqam Analyzer (DTW)'
-                          : 'Pitch & Maqam Analyzer (DTW)',
+                          ? 'Tarannum & Nagham Studio (Live)'
+                          : 'Tarannum & Maqam Studio (Live)',
                       subtitle: isId
-                          ? 'Latihan irama Bayyati, Hijaz, Nahawand & Rast'
-                          : 'Compare F0 pitch contour with tilawah maqams',
+                          ? 'Grafik gelombang 7 Maqam, Talqin & kirim pola ke Majlis'
+                          : 'Live YIN pitch ribbon, 7 Maqamat & Majlis wave guide',
                       isActive: false,
                       isDark: isDark,
                       textCol: textCol,

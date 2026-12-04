@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../core/highlighting_controller.dart';
 import '../core/app_state.dart';
 import '../core/quran_study_service.dart';
+import '../audio/pitch_maqam_analyzer.dart';
 import 'maglis_core.dart';
 import 'maglis_network.dart';
 import '../mushaf/mushaf_provider.dart';
@@ -169,6 +170,23 @@ class MaglisController extends ChangeNotifier {
       ));
     }
     notifyListeners();
+  }
+
+  /// Broadcasts a compact Nagham / Maqam pitch contour template (or live user curve)
+  /// to every peer in the active Majlis session so students can imitate it visually.
+  void broadcastNaghamGuide(MaqamPhrasePreset preset, {double? tonicHz}) {
+    final s = _session;
+    if (s == null) return;
+    final customName = AppState.instance.maglisUserName;
+    final senderName =
+        customName.isNotEmpty ? customName : (isHost ? 'Host / Ustadz' : 'Peserta');
+    s.net.sendTadarusControl(TadarusControlPacket(
+      action: TadarusControlAction.naghamGuide,
+      senderId: localPeerId,
+      participantName: senderName,
+      customPayload: preset.encodeCompactWire(overrideTonicHz: tonicHz),
+      ts: DateTime.now().millisecondsSinceEpoch,
+    ));
   }
 
   /// Increments local completed ayah counter during active recitation.
@@ -396,6 +414,31 @@ class MaglisController extends ChangeNotifier {
             customDuration: const Duration(seconds: 4),
           ));
           notifyListeners();
+        }
+        break;
+
+      case TadarusControlAction.naghamGuide:
+        if (pkt.customPayload != null && pkt.customPayload!.isNotEmpty) {
+          final decoded = MaqamPhrasePreset.decodeCompactWire(
+            pkt.customPayload!,
+            senderName: pkt.participantName,
+          );
+          if (decoded != null) {
+            PitchMaqamAnalyzer.instance.deliverRemoteGuide(decoded);
+            final maqamLabel = PitchMaqamAnalyzer.maqamName(decoded.maqam);
+            final fromName = (pkt.participantName ?? '').isNotEmpty
+                ? pkt.participantName!
+                : 'Majlis';
+            AppState.instance.showBanner(AppBannerInfo(
+              id: 'nagham_guide_${pkt.ts}',
+              messageAr: 'تم استلام نموذج نغمة $maqamLabel من $fromName',
+              messageEn: '$fromName shared a $maqamLabel wave guide in Studio',
+              messageId: '$fromName mengirim gelombang $maqamLabel ke Tarannum Studio',
+              icon: Icons.graphic_eq_rounded,
+              customDuration: const Duration(seconds: 5),
+            ));
+            notifyListeners();
+          }
         }
         break;
     }

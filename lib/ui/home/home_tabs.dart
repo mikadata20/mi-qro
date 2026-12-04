@@ -270,12 +270,14 @@ class HomeBelajarTab extends StatelessWidget {
             const SizedBox(height: 9),
             _LearnActionTile(
               p: p,
-              icon: Icons.show_chart_rounded,
+              icon: Icons.graphic_eq_rounded,
               gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
-              title: 'Pitch & Maqam Analyzer',
+              title: isId
+                  ? 'Tarannum & Nagham Studio'
+                  : 'Tarannum & Maqam Studio',
               subtitle: isId
-                  ? 'Latih irama Bayyati, Hijaz, Nahawand & Rast (DTW)'
-                  : 'Practice Bayyati, Hijaz, Nahawand & Rast maqam curves',
+                  ? 'Latihan gelombang live 7 Maqam (Nahawand, Bayyati, Hijaz, Saba, Sika)'
+                  : 'Live pitch-ribbon trainer for 7 Maqamat + auto Qarar key',
               onTap: () => PitchMaqamSheet.show(context),
             ),
             const SizedBox(height: 9),

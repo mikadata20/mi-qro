@@ -1074,6 +1074,7 @@ enum TadarusControlAction {
   manualCorrection,// Ustadz/Host taps a word to mark it as error (Simakan)
   muteAll,         // Host requests all peers to mute mic
   setAyahLimit,    // Host/Ustadz sets auto ayah limit per turn (0 = free, 3, 5, 7, 10)
+  naghamGuide,     // Ustadz/participant shares a compact Nagham pitch contour curve across room
 }
 
 /// Wire model for Tadarus Turn-Taking, Queue, and Simakan Corrections.
@@ -1088,6 +1089,7 @@ class TadarusControlPacket {
   final int? wordIndex;
   final int? errorColor; // 1 = Yellow, 2 = Red, 3 = Harakat (Jali), 4 = Mad (Khafi), 5 = Ghunnah (Khafi)
   final int? ayahLimit;  // Target ayah count per turn (0 = free)
+  final String? customPayload; // Optional compact custom payload (e.g. NGM1 Nagham guide curve)
   final int ts;
 
   const TadarusControlPacket({
@@ -1101,6 +1103,7 @@ class TadarusControlPacket {
     this.wordIndex,
     this.errorColor,
     this.ayahLimit,
+    this.customPayload,
     required this.ts,
   });
 
@@ -1116,6 +1119,7 @@ class TadarusControlPacket {
         if (wordIndex != null) 'w': wordIndex,
         if (errorColor != null) 'c': errorColor,
         if (ayahLimit != null) 'lim': ayahLimit,
+        if (customPayload != null) 'd': customPayload,
         'ts': ts,
       };
 
@@ -1132,6 +1136,7 @@ class TadarusControlPacket {
       wordIndex: json['w'] as int?,
       errorColor: json['c'] as int?,
       ayahLimit: json['lim'] as int?,
+      customPayload: json['d'] as String?,
       ts: (json['ts'] as int?) ?? DateTime.now().millisecondsSinceEpoch,
     );
   }
