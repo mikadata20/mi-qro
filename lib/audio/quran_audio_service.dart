@@ -7,10 +7,128 @@ import 'package:audio_session/audio_session.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import 'quran_audio_handler.dart';
 import 'quran_timing_service.dart';
+
+/// Metadata describing a Murottal reciter (Qari) supported via EveryAyah.
+class QariReciter {
+  final String id;
+  final String name;
+  final String shortName;
+  final String everyAyahFolder;
+  final bool supportsWordTiming;
+
+  const QariReciter({
+    required this.id,
+    required this.name,
+    required this.shortName,
+    required this.everyAyahFolder,
+    this.supportsWordTiming = false,
+  });
+
+  String get baseUrl => 'https://everyayah.com/data/$everyAyahFolder';
+}
+
+/// Canonical reciter presets for verse-by-verse and continuous Murottal.
+class QariCatalog {
+  QariCatalog._();
+
+  static const QariReciter husary = QariReciter(
+    id: 'husary_64',
+    name: 'Mahmoud Khalil Al-Husary',
+    shortName: 'Al-Husary',
+    everyAyahFolder: 'Husary_64kbps',
+    supportsWordTiming: true,
+  );
+
+  static const List<QariReciter> all = [
+    husary,
+    QariReciter(
+      id: 'alafasy_128',
+      name: 'Mishary Rashid Alafasy',
+      shortName: 'Alafasy',
+      everyAyahFolder: 'Alafasy_128kbps',
+    ),
+    QariReciter(
+      id: 'abdul_basit_64',
+      name: 'Abdul Basit Abdus Samad',
+      shortName: 'Abdul Basit',
+      everyAyahFolder: 'Abdul_Basit_Murattal_64kbps',
+    ),
+    QariReciter(
+      id: 'minshawi_128',
+      name: 'Muhammad Siddiq Al-Minshawi',
+      shortName: 'Al-Minshawi',
+      everyAyahFolder: 'Minshawy_Murattal_128kbps',
+    ),
+    QariReciter(
+      id: 'sudais_192',
+      name: 'Abdurrahman As-Sudais',
+      shortName: 'As-Sudais',
+      everyAyahFolder: 'Abdurrahmaan_As-Sudais_192kbps',
+    ),
+    QariReciter(
+      id: 'ghamadi_40',
+      name: "Sa'ad Al-Ghamdi",
+      shortName: 'Al-Ghamdi',
+      everyAyahFolder: 'Ghamadi_40kbps',
+    ),
+  ];
+
+  static QariReciter byId(String? id) {
+    if (id == null) return husary;
+    for (final q in all) {
+      if (q.id == id) return q;
+    }
+    return husary;
+  }
+}
+
+/// Optional A–B verse range loop settings for Hifz & repetitive listening.
+class AudioLoopConfig {
+  final bool enabled;
+  final int surah;
+  final int startAyah;
+  final int endAyah;
+  final int repeatTotal; // 0 = infinite
+  final int completedRepeats;
+
+  const AudioLoopConfig({
+    this.enabled = false,
+    this.surah = 1,
+    this.startAyah = 1,
+    this.endAyah = 1,
+    this.repeatTotal = 3,
+    this.completedRepeats = 0,
+  });
+
+  static const AudioLoopConfig off = AudioLoopConfig();
+
+  AudioLoopConfig copyWith({
+    bool? enabled,
+    int? surah,
+    int? startAyah,
+    int? endAyah,
+    int? repeatTotal,
+    int? completedRepeats,
+  }) {
+    final int s = QuranMetadata.clampSurah(surah ?? this.surah);
+    final int maxA = QuranMetadata.getAyahCount(s);
+    final int sA = (startAyah ?? this.startAyah).clamp(1, maxA);
+    final int eA = (endAyah ?? this.endAyah).clamp(sA, maxA);
+    return AudioLoopConfig(
+      enabled: enabled ?? this.enabled,
+      surah: s,
+      startAyah: sA,
+      endAyah: eA,
+      repeatTotal: (repeatTotal ?? this.repeatTotal).clamp(0, 50),
+      completedRepeats: (completedRepeats ?? this.completedRepeats).clamp(0, 999),
+    );
+  }
+}
 
 /// Central Quran Audio Service facade.
 ///
@@ -48,9 +166,121 @@ class QuranAudioService {
 
   final VerseAudioPlayer _player = VerseAudioPlayer();
 
+  static const String _prefQariKey = 'quran_audio_qari_v1';
+  static const String _prefSpeedKey = 'quran_audio_speed_v1';
+  static const List<double> speedOptions = [0.75, 0.9, 1.0, 1.15, 1.25, 1.5];
+
   final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<QariReciter> selectedQariNotifier =
+      ValueNotifier<QariReciter>(QariCatalog.husary);
+  final ValueNotifier<double> playbackSpeedNotifier =
+      ValueNotifier<double>(1.0);
+  final ValueNotifier<AudioLoopConfig> loopConfigNotifier =
+      ValueNotifier<AudioLoopConfig>(AudioLoopConfig.off);
+  final ValueNotifier<Duration?> sleepTimerRemainingNotifier =
+      ValueNotifier<Duration?>(null);
+  final ValueNotifier<bool> stopAfterSurahNotifier =
+      ValueNotifier<bool>(false);
+
+  Timer? _sleepTimer;
   AudioProgressCallback? onAudioProgress;
   ValueChanged<bool>? onPlayingChanged;
+
+  QariReciter get selectedQari => selectedQariNotifier.value;
+  double get playbackSpeed => playbackSpeedNotifier.value;
+  AudioLoopConfig get loopConfig => loopConfigNotifier.value;
+  Duration? get sleepTimerRemaining => sleepTimerRemainingNotifier.value;
+  bool get stopAfterSurah => stopAfterSurahNotifier.value;
+
+  Future<void> loadPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final qari = QariCatalog.byId(prefs.getString(_prefQariKey));
+      selectedQariNotifier.value = qari;
+      final spd = (prefs.getDouble(_prefSpeedKey) ?? 1.0).clamp(0.5, 2.0);
+      playbackSpeedNotifier.value = spd;
+    } catch (_) {}
+  }
+
+  Future<void> setQari(QariReciter qari) async {
+    if (selectedQariNotifier.value.id == qari.id) return;
+    selectedQariNotifier.value = qari;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefQariKey, qari.id);
+    } catch (_) {}
+
+    final curS = activeSurah ?? _player.currentSurah;
+    final curA = activeAyah ?? _player.currentAyah;
+    if (isPlaying && curS != null && curA != null) {
+      await _player.stop();
+      await play(surah: curS, ayah: curA, continuous: _player._isContinuous);
+    }
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    final clamped = speed.clamp(0.5, 2.0);
+    playbackSpeedNotifier.value = clamped;
+    await _player.setSpeed(clamped);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_prefSpeedKey, clamped);
+    } catch (_) {}
+  }
+
+  void setLoopConfig(AudioLoopConfig config) {
+    loopConfigNotifier.value = config;
+  }
+
+  void clearLoop() {
+    loopConfigNotifier.value = AudioLoopConfig.off;
+  }
+
+  /// Starts playback looped across `[startAyah..endAyah]` in [surah].
+  Future<void> playLoopRange({
+    required int surah,
+    required int startAyah,
+    required int endAyah,
+    int repeatTotal = 3,
+  }) async {
+    final cfg = const AudioLoopConfig(enabled: true).copyWith(
+      enabled: true,
+      surah: surah,
+      startAyah: startAyah,
+      endAyah: endAyah,
+      repeatTotal: repeatTotal,
+      completedRepeats: 0,
+    );
+    loopConfigNotifier.value = cfg;
+    await play(surah: cfg.surah, ayah: cfg.startAyah, continuous: true);
+  }
+
+  void setStopAfterCurrentSurah(bool value) {
+    stopAfterSurahNotifier.value = value;
+  }
+
+  void setSleepTimer(Duration? duration) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    if (duration == null || duration.inSeconds <= 0) {
+      sleepTimerRemainingNotifier.value = null;
+      return;
+    }
+    sleepTimerRemainingNotifier.value = duration;
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      final rem = sleepTimerRemainingNotifier.value;
+      if (rem == null || rem.inSeconds <= 1) {
+        t.cancel();
+        _sleepTimer = null;
+        sleepTimerRemainingNotifier.value = null;
+        if (isPlaying || isBuffering) {
+          unawaited(pause());
+        }
+      } else {
+        sleepTimerRemainingNotifier.value = Duration(seconds: rem.inSeconds - 1);
+      }
+    });
+  }
 
   bool get isSingleWordMode => _player.isSingleWordMode;
   bool get isPreparingNewTrack => _player.isPreparingNewTrack;
@@ -61,13 +291,17 @@ class QuranAudioService {
   int? get activeAyah => _player.activeAyah;
   int? get activeWordIndex => _player.activeWordIndex;
 
-  /// Returns the streaming URL for a Surah audio file from MP3Quran.
+  /// Returns the streaming URL for a Surah audio file using active Qari.
   static String getSurahAudioUrl(int surah) =>
       VerseAudioPlayer.getSurahAudioUrl(surah);
 
   /// Pre-caches or resolves Ayah audio file in background for instant 0ms playback.
   static Future<String> ensureAyahDownloaded(int surah, int ayah) =>
-      VerseAudioPlayer.ensureAyahDownloaded(surah, ayah);
+      VerseAudioPlayer.ensureAyahDownloaded(
+        surah,
+        ayah,
+        qari: QuranAudioService.instance.selectedQari,
+      );
 
   /// Plays an individual word or word phrase using Al-Husary's recitation from MP3Quran.
   /// If [endWordIndex] is supplied, clips audio from [wordIndex] through [endWordIndex].
@@ -315,38 +549,56 @@ class VerseAudioPlayer {
     return '$s$a.mp3';
   }
 
-  /// Returns the per-Ayah 64kbps audio URL ( Mahmoud Khalil Al-Husary).
-  static String getAyahAudioUrl(int surah, int ayah) {
-    return '$everyAyahHusaryBaseUrl/${formatAyahAudioFileName(surah, ayah)}';
+  /// Returns the per-Ayah audio URL for [qari] (defaults to active Qari).
+  static String getAyahAudioUrl(
+    int surah,
+    int ayah, {
+    QariReciter? qari,
+  }) {
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    return '${active.baseUrl}/${formatAyahAudioFileName(surah, ayah)}';
   }
 
   /// Backward-compatible URL helper.
   static String getSurahAudioUrl(int surah) => getAyahAudioUrl(surah, 1);
 
-  static String? _cachedAudioDirPath;
+  static final Map<String, String> _cachedAudioDirPaths = {};
 
-  /// Resolves the local disk cache file for an Ayah.
-  static Future<File> getLocalAyahFile(int surah, int ayah) async {
-    if (_cachedAudioDirPath == null) {
+  /// Resolves the local disk cache file for an Ayah & Qari.
+  static Future<File> getLocalAyahFile(
+    int surah,
+    int ayah, {
+    QariReciter? qari,
+  }) async {
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    final folder = active.everyAyahFolder;
+    var cachedPath = _cachedAudioDirPaths[folder];
+    if (cachedPath == null) {
       final dir = await getApplicationSupportDirectory();
-      final audioDir = Directory('${dir.path}/quran_audio/Husary_64kbps');
+      final audioDir = Directory('${dir.path}/quran_audio/$folder');
       if (!audioDir.existsSync()) {
         audioDir.createSync(recursive: true);
       }
-      _cachedAudioDirPath = audioDir.path;
+      cachedPath = audioDir.path;
+      _cachedAudioDirPaths[folder] = cachedPath;
     }
-    return File('$_cachedAudioDirPath/${formatAyahAudioFileName(surah, ayah)}');
+    return File('$cachedPath/${formatAyahAudioFileName(surah, ayah)}');
   }
 
   /// Creates an AudioSource for an Ayah, utilizing local cached file if present,
   /// or progressive streaming URL.
-  static Future<AudioSource> createAyahAudioSource(int surah, int ayah) async {
-    final url = getAyahAudioUrl(surah, ayah);
+  static Future<AudioSource> createAyahAudioSource(
+    int surah,
+    int ayah, {
+    QariReciter? qari,
+  }) async {
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    final url = getAyahAudioUrl(surah, ayah, qari: active);
     if (kIsWeb) {
       return AudioSource.uri(Uri.parse(url));
     }
     try {
-      final file = await getLocalAyahFile(surah, ayah);
+      final file = await getLocalAyahFile(surah, ayah, qari: active);
       if (file.existsSync() && file.lengthSync() > 1024) {
         return AudioSource.file(file.path);
       }
@@ -360,18 +612,23 @@ class VerseAudioPlayer {
 
   /// Fast first-time cache: checks local disk first (0ms), otherwise downloads
   /// the tiny ~20KB file to disk once for instant offline playback.
-  static Future<String> ensureAyahDownloaded(int surah, int ayah) async {
-    final url = getAyahAudioUrl(surah, ayah);
+  static Future<String> ensureAyahDownloaded(
+    int surah,
+    int ayah, {
+    QariReciter? qari,
+  }) async {
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    final url = getAyahAudioUrl(surah, ayah, qari: active);
     if (kIsWeb) {
       return url;
     }
     try {
-      final file = await getLocalAyahFile(surah, ayah);
+      final file = await getLocalAyahFile(surah, ayah, qari: active);
       if (file.existsSync() && file.lengthSync() > 1024) {
         return file.path;
       }
 
-      await _downloadAndCacheAyah(surah, ayah, file);
+      await _downloadAndCacheAyah(surah, ayah, file, qari: active);
       if (file.existsSync() && file.lengthSync() > 1024) {
         return file.path;
       }
@@ -384,16 +641,18 @@ class VerseAudioPlayer {
   static Future<void> _downloadAndCacheAyah(
     int surah,
     int ayah,
-    File file,
-  ) async {
+    File file, {
+    QariReciter? qari,
+  }) async {
     if (kIsWeb) return;
-    final key = '$surah:$ayah';
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    final key = '${active.id}:$surah:$ayah';
     if (_inFlightDownloads.contains(key)) return;
     _inFlightDownloads.add(key);
 
     final client = http.Client();
     try {
-      final url = getAyahAudioUrl(surah, ayah);
+      final url = getAyahAudioUrl(surah, ayah, qari: active);
       final res = await client.get(
         Uri.parse(url),
         headers: {
@@ -450,6 +709,13 @@ class VerseAudioPlayer {
 
   /// Exposes the underlying AudioPlayer.
   AudioPlayer get audioPlayer => _audioPlayer;
+
+  /// Applies playback speed (`0.5x–2.0x`) to the underlying player.
+  Future<void> setSpeed(double speed) async {
+    try {
+      await _player?.setSpeed(speed.clamp(0.5, 2.0));
+    } catch (_) {}
+  }
 
   /// Seeks to a position in active playback.
   Future<void> seek(Duration position) async {
@@ -619,15 +885,16 @@ class VerseAudioPlayer {
       await ensureMediaAudioSession();
       final player = _audioPlayer;
 
-      // Ensure local file is on disk for instant 0ms auditioning
-      await ensureAyahDownloaded(surah, ayah);
+      // Ensure local Husary file is on disk (word timings strictly match Al-Husary)
+      await ensureAyahDownloaded(surah, ayah, qari: QariCatalog.husary);
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
         return;
       }
 
-      // 2. Fetch/resolve cached 64kbps Ayah file AudioSource
-      final source = await createAyahAudioSource(surah, ayah);
+      // 2. Fetch/resolve cached 64kbps Husary file AudioSource
+      final source =
+          await createAyahAudioSource(surah, ayah, qari: QariCatalog.husary);
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
         return;
@@ -687,6 +954,8 @@ class VerseAudioPlayer {
         }
       });
 
+      // Single-word playback uses normal 1.0x speed so pronunciation stays clear
+      await player.setSpeed(1.0);
       await player.play();
     } on PlatformException catch (e, stack) {
       _isPreparingNewTrack = false;
@@ -760,21 +1029,33 @@ class VerseAudioPlayer {
       final int maxAyahs = QuranMetadata.getAyahCount(surah);
 
       // Ensure current Ayah audio is cached
-      await ensureAyahDownloaded(surah, ayah);
+      final activeQari = QuranAudioService.instance.selectedQari;
+      final loopCfg = QuranAudioService.instance.loopConfig;
+      final bool useLoopRange = loopCfg.enabled && loopCfg.surah == surah;
+      await ensureAyahDownloaded(surah, ayah, qari: activeQari);
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
         return;
       }
 
+      // In A-B loop mode on this Surah, queue [startAyah..endAyah].
       // In continuous mode, build playlist starting directly at [ayah] through the rest of the Surah.
-      // Index 0 is always the requested Ayah, preventing any spurious playback jumps to Ayah 1 or Page 2.
-      _playlistAyahs = continuous
-          ? [for (int a = ayah; a <= maxAyahs; a++) a]
-          : [ayah];
+      if (useLoopRange) {
+        final int clampedStart = loopCfg.startAyah.clamp(1, maxAyahs);
+        final int clampedEnd = loopCfg.endAyah.clamp(clampedStart, maxAyahs);
+        final int startAt =
+            (ayah >= clampedStart && ayah <= clampedEnd) ? ayah : clampedStart;
+        _playlistAyahs = [for (int a = startAt; a <= clampedEnd; a++) a];
+      } else {
+        _playlistAyahs = continuous
+            ? [for (int a = ayah; a <= maxAyahs; a++) a]
+            : [ayah];
+      }
       _playlistSurah = surah;
 
       final sources = await Future.wait(
-        _playlistAyahs.map((a) => createAyahAudioSource(surah, a)),
+        _playlistAyahs
+            .map((a) => createAyahAudioSource(surah, a, qari: activeQari)),
       );
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
@@ -796,6 +1077,7 @@ class VerseAudioPlayer {
       );
       await player.setShuffleModeEnabled(false);
       await player.setLoopMode(LoopMode.off);
+      await player.setSpeed(QuranAudioService.instance.playbackSpeed);
 
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
@@ -813,6 +1095,8 @@ class VerseAudioPlayer {
         unawaited(ensureAyahDownloaded(surah, ayah + 1));
       }
 
+      // Single-word playback uses normal 1.0x speed so pronunciation stays clear
+      await player.setSpeed(1.0);
       await player.play();
     } catch (e, stack) {
       _isPreparingNewTrack = false;
@@ -859,27 +1143,39 @@ class VerseAudioPlayer {
     }
 
     final int posMs = pos.inMilliseconds;
+    final bool hasExactWordTiming =
+        QuranAudioService.instance.selectedQari.supportsWordTiming;
 
     // Single-ayah mode (e.g. record mode):
-    // Stop immediately when the reciter finishes the last word (no trailing silence delay)
+    // Stop cleanly when the last word ends (Husary) or track approaches EOF.
     if (!_isContinuous) {
-      final ayahTiming = QuranTimingService.instance
-          .getCachedAyahTiming(playingSurah, playingAyah);
-      if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
-        final lastWordEndMs = ayahTiming.words.last.endMs;
-        if (posMs >= lastWordEndMs + 80) {
+      if (hasExactWordTiming) {
+        final ayahTiming = QuranTimingService.instance
+            .getCachedAyahTiming(playingSurah, playingAyah);
+        if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
+          final lastWordEndMs = ayahTiming.words.last.endMs;
+          if (posMs >= lastWordEndMs + 80) {
+            stop();
+            return;
+          }
+        }
+      } else {
+        final int? durationMs = _player?.duration?.inMilliseconds;
+        if (durationMs != null && durationMs > 0 && posMs >= durationMs - 80) {
           stop();
           return;
         }
       }
     } else {
-      // Continuous mode at final Ayah of Surah:
-      // HTTP streams on ExoPlayer/AVPlayer frequently stall at EOF without emitting ProcessingState.completed.
-      // Once the last word finishes (or track reaches EOF), trigger seamless Surah advance directly.
-      final int maxAyahs = QuranMetadata.getAyahCount(playingSurah);
-      if (playingAyah >= maxAyahs && !_isAdvancingSurah && !_isHandlingComplete) {
-        final ayahTiming = QuranTimingService.instance
-            .getCachedAyahTiming(playingSurah, playingAyah);
+      // Continuous / A-B loop mode at final queued Ayah:
+      final int terminalAyah = _playlistAyahs.last;
+      if (playingAyah >= terminalAyah &&
+          !_isAdvancingSurah &&
+          !_isHandlingComplete) {
+        final ayahTiming = hasExactWordTiming
+            ? QuranTimingService.instance
+                .getCachedAyahTiming(playingSurah, playingAyah)
+            : null;
         final int? lastWordEndMs =
             (ayahTiming != null && ayahTiming.words.isNotEmpty)
                 ? ayahTiming.words.last.endMs
@@ -896,12 +1192,15 @@ class VerseAudioPlayer {
       }
     }
 
-    // Continuous recitation mode: lookup active word index
-    int? activeIdx = QuranTimingService.instance.getActiveWordIndexAtMs(
-      surah: playingSurah,
-      ayah: playingAyah,
-      positionMs: posMs,
-    );
+    // Continuous recitation mode: lookup active word index (exact timing for Husary,
+    // proportional track duration estimate for other Qaris).
+    int? activeIdx = hasExactWordTiming
+        ? QuranTimingService.instance.getActiveWordIndexAtMs(
+            surah: playingSurah,
+            ayah: playingAyah,
+            positionMs: posMs,
+          )
+        : null;
 
     // Fallback if timing data is still downloading or offline:
     // Estimate word index proportionally from track duration or safe average
@@ -946,6 +1245,41 @@ class VerseAudioPlayer {
       final surah = _currentSurah;
       final ayah = _currentAyah;
       if (surah == null || ayah == null) {
+        stop();
+        return;
+      }
+
+      // Check active A–B loop range before moving to next Surah
+      final loopCfg = QuranAudioService.instance.loopConfig;
+      if (loopCfg.enabled && loopCfg.surah == surah) {
+        final nextDone = loopCfg.completedRepeats + 1;
+        if (loopCfg.repeatTotal == 0 || nextDone < loopCfg.repeatTotal) {
+          QuranAudioService.instance.setLoopConfig(
+            loopCfg.copyWith(completedRepeats: nextDone),
+          );
+          _isAdvancingSurah = true;
+          unawaited(() async {
+            try {
+              await play(
+                surah: loopCfg.surah,
+                ayah: loopCfg.startAyah,
+                continuous: true,
+              );
+            } finally {
+              _isAdvancingSurah = false;
+              _isHandlingComplete = false;
+            }
+          }());
+          return;
+        } else {
+          QuranAudioService.instance.clearLoop();
+          stop();
+          return;
+        }
+      }
+
+      if (QuranAudioService.instance.stopAfterSurah) {
+        QuranAudioService.instance.setStopAfterCurrentSurah(false);
         stop();
         return;
       }
@@ -1020,6 +1354,7 @@ class VerseAudioPlayer {
           isBuffering: false,
         );
       }
+      await _audioPlayer.setSpeed(QuranAudioService.instance.playbackSpeed);
       await _audioPlayer.play();
     } catch (e, stack) {
       log('Error resuming: $e',

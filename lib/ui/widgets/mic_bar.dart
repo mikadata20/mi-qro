@@ -18,6 +18,9 @@ import 'dialogs/dialog_base.dart';
 import 'dialogs/live_stream_sheet.dart';
 import 'dialogs/subscription_paywall_sheet.dart';
 import 'dialogs/tv_remote_voice_sheet.dart';
+import 'dialogs/murottal_control_sheet.dart';
+import 'dialogs/evaluation_history_sheet.dart';
+import 'dialogs/study_sync_sheet.dart';
 
 enum MicBarMode { recording, maglis, maglisRecording, normal }
 
@@ -1865,6 +1868,60 @@ class BottomActionBar extends StatelessWidget {
                         onChanged: (_) => onToggleTajweed(),
                       ),
                       onTap: onToggleTajweed,
+                    ),
+                    const SizedBox(height: 8),
+                    _buildToolsTile(
+                      icon: Icons.headphones_rounded,
+                      title: isId
+                          ? 'Kontrol Murottal (Qari, Kecepatan & Loop A–B)'
+                          : 'Murottal Controls (Qari, Speed & Loop)',
+                      subtitle: isId
+                          ? 'Ganti Qari, atur 0.75x–1.5x, loop ayat & sleep timer'
+                          : 'Switch reciter, speed, A–B range loop & sleep timer',
+                      isDark: isDark,
+                      textCol: textCol,
+                      subCol: subCol,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        MurottalControlSheet.show(context);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _buildToolsTile(
+                      icon: Icons.fact_check_rounded,
+                      title: isId
+                          ? 'Laporan Majlis & Riwayat Evaluasi'
+                          : 'Majlis Report & Evaluation History',
+                      subtitle: isId
+                          ? 'Ringkasan sesi, catatan koreksi simakan & bagikan laporan'
+                          : 'Session summary, word corrections & shareable report',
+                      isDark: isDark,
+                      textCol: textCol,
+                      subCol: subCol,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        EvaluationHistorySheet.show(
+                          context,
+                          initialTab: MaglisController.instance.inSession ? 1 : 0,
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _buildToolsTile(
+                      icon: Icons.sync_rounded,
+                      title: isId
+                          ? 'Sinkronisasi Penanda (QR / Kode)'
+                          : 'Sync Bookmarks Across Devices',
+                      subtitle: isId
+                          ? 'Pindahkan batas baca & progress khatam antara HP, TV & Web'
+                          : 'Transfer reading pins & Khatam progress via QR/Code',
+                      isDark: isDark,
+                      textCol: textCol,
+                      subCol: subCol,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        StudySyncSheet.show(context);
+                      },
                     ),
                     const SizedBox(height: 8),
                     _buildToolsTile(

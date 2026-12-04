@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/quran_study_service.dart';
+import '../mushaf/mushaf_provider.dart';
 import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
 import 'verse_span_builder.dart';
 
@@ -770,6 +772,57 @@ class _VerseRowState extends State<VerseRow> {
                               color: c.textSecondary.withValues(alpha: 0.7),
                             ),
                           ),
+                        ),
+                        ListenableBuilder(
+                          listenable: QuranStudyService.instance.bookmarksRevision,
+                          builder: (context, _) {
+                            final study = QuranStudyService.instance;
+                            final bm = study.bookmarkForAyah(
+                              widget.verse.surah,
+                              widget.verse.ayah,
+                            );
+                            final bool isPinned = study.isAyahPinned(
+                              widget.verse.surah,
+                              widget.verse.ayah,
+                            );
+                            final bool hasAny = bm != null || isPinned;
+                            final Color iconColor = hasAny
+                                ? (bm?.category.color ??
+                                    BookmarkCategory.khatam.color)
+                                : c.textSecondary.withValues(alpha: 0.5);
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                final page = MushafProvider.instance
+                                        .getPageForAyah(
+                                          widget.verse.surah,
+                                          widget.verse.ayah,
+                                        ) ??
+                                    AppState.instance.currentMushafPage.value;
+                                if (isPinned) {
+                                  unawaited(study.clearPrimaryPin());
+                                } else {
+                                  unawaited(
+                                    study.setPrimaryPin(
+                                      surah: widget.verse.surah,
+                                      ayah: widget.verse.ayah,
+                                      page: page,
+                                    ),
+                                  );
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Icon(
+                                  hasAny
+                                      ? Icons.bookmark_rounded
+                                      : Icons.bookmark_border_rounded,
+                                  size: 14.5,
+                                  color: iconColor,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ],
                       GestureDetector(

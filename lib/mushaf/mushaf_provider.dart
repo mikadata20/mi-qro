@@ -10,6 +10,7 @@ import 'package:qvp_flutter/qvp_flutter.dart';
 import 'package:recite_quran/recite_quran.dart';
 
 import '../core/app_state.dart';
+import '../core/quran_study_service.dart';
 import '../core/highlighting_controller.dart' show QuranMetadata;
 import 'web/mushaf_web_storage.dart'
     if (dart.library.js_interop) 'web/mushaf_web_storage_web.dart'
@@ -306,6 +307,7 @@ class MushafProvider {
         await _loadPageInternal(resolveInitialPage());
       }
       _isReady = true;
+      _wireJuzCatalogResolvers();
 
       if (kIsWeb) {
         final initialPage =
@@ -453,6 +455,47 @@ class MushafProvider {
   int? getPageForAyah(int surah, int ayah) {
     if (!_isReady || _atlas == null) return null;
     return _atlas!.pageOf(surah, ayah);
+  }
+
+  /// Resolves the Juz number (1–30) containing [pageNumber], using [QvpAtlas]
+  /// when ready and [QuranJuzCatalog] canonical table as fallback.
+  int getJuzForPage(int pageNumber) {
+    final p = QuranMetadata.clampPage(pageNumber);
+    if (_isReady && _atlas != null) {
+      final first = _atlas!.pageRange(p)?.first;
+      if (first != null) {
+        final j = _atlas!.juzOf(first.$1, first.$2);
+        if (j != null && j >= 1 && j <= 30) return j;
+      }
+    }
+    return QuranJuzCatalog.juzForPage(p);
+  }
+
+  void _wireJuzCatalogResolvers() {
+    final atlas = _atlas;
+    if (atlas == null || atlas.isDisposed) return;
+    QuranJuzCatalog.runtimeJuzResolver = (juz) {
+      final div = atlas.juz(juz);
+      final pages = atlas.pagesOfJuz(juz);
+      final fallback = QuranJuzCatalog.fallbackAll[juz.clamp(1, 30) - 1];
+      if (div == null && pages == null) return fallback;
+      final int startP = (pages != null && pages.isNotEmpty)
+          ? pages.first
+          : (div?.page ?? fallback.startPage);
+      final int endP = (pages != null && pages.length >= 2)
+          ? pages[1]
+          : fallback.endPage;
+      return QuranJuzInfo(
+        juz: juz,
+        startSurah: div?.surah ?? fallback.startSurah,
+        startAyah: div?.ayah ?? fallback.startAyah,
+        startPage: QuranMetadata.clampPage(startP),
+        endPage: QuranMetadata.clampPage(endP),
+        nameArabic: fallback.nameArabic,
+        nameLatin: fallback.nameLatin,
+      );
+    };
+    QuranJuzCatalog.runtimePageToJuzResolver = (page) => getJuzForPage(page);
   }
 
   MushafWordRef? getLastWordOnPage(int pageNumber) {

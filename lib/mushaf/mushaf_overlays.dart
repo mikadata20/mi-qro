@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/quran_study_service.dart';
 
 /// Ultra-lightweight, zero-allocation single-pass overlay/underlay painters
 /// for Surah headers, Ayah audio indicators, and Tajweed tutorial tooltips.
@@ -469,6 +470,74 @@ class MushafOverlays {
         _ringPaint.strokeWidth = 1.0;
         canvas.drawCircle(center, customR, _ringPaint);
       }
+    }
+  }
+
+  /// Paints manual reading pins (gold primary ribbon) and categorized bookmarks
+  /// directly onto bookmarked ayahs and page corners.
+  static void paintBookmarks(
+    Canvas canvas,
+    QvpPage page,
+    QvpLayout? layout, {
+    required List<QuranBookmark> pageBookmarks,
+  }) {
+    if (page.isDisposed || pageBookmarks.isEmpty) return;
+
+    final bool hasPrimaryPin = pageBookmarks.any((b) => b.isPrimaryPin);
+    if (hasPrimaryPin) {
+      // Classic notched ribbon at top-right page margin
+      const double rx = 14.0;
+      const double rw = 13.0;
+      const double rh = 21.0;
+      final Path ribbon = Path()
+        ..moveTo(rx, 0)
+        ..lineTo(rx + rw, 0)
+        ..lineTo(rx + rw, rh)
+        ..lineTo(rx + rw / 2, rh - 5.5)
+        ..lineTo(rx, rh)
+        ..close();
+      _goldPaint.color = BookmarkCategory.khatam.color;
+      canvas.drawPath(ribbon, _goldPaint);
+      _ringPaint
+        ..color = Colors.white.withValues(alpha: 0.75)
+        ..strokeWidth = 0.8;
+      canvas.drawPath(ribbon, _ringPaint);
+    }
+
+    final marks = page.ayahMarksView();
+    if (marks.isEmpty) return;
+
+    final Map<String, QuranBookmark> byKey = {
+      for (final b in pageBookmarks) '${b.surah}:${b.ayah}': b,
+    };
+
+    for (final m in marks) {
+      final bm = byKey['${m.surah}:${m.ayah}'];
+      if (bm == null) continue;
+
+      final Color badgeColor = bm.category.color;
+      final center = Offset(m.cx, m.cy);
+      final double r = m.r * 0.92;
+
+      _ringPaint
+        ..color = badgeColor
+        ..strokeWidth = bm.isPrimaryPin ? 2.0 : 1.6;
+      canvas.drawCircle(center, r, _ringPaint);
+
+      // Tiny notched bookmark tag anchored above the ayah medallion
+      final double tagW = math.max(6.4, m.r * 0.72);
+      final double tagH = math.max(8.5, m.r * 0.96);
+      final double left = m.cx - tagW / 2;
+      final double top = m.cy - r - tagH * 0.65;
+      final Path tag = Path()
+        ..moveTo(left, top)
+        ..lineTo(left + tagW, top)
+        ..lineTo(left + tagW, top + tagH)
+        ..lineTo(left + tagW / 2, top + tagH * 0.72)
+        ..lineTo(left, top + tagH)
+        ..close();
+      _goldPaint.color = badgeColor;
+      canvas.drawPath(tag, _goldPaint);
     }
   }
 

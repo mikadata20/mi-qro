@@ -5,6 +5,7 @@ import '../../audio/murojaah_audio_mode_sheet.dart';
 import '../../audio/pitch_maqam_sheet.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/quran_study_service.dart';
 import '../../core/quran_translation_service.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
@@ -417,6 +418,7 @@ class HomeProgressTab extends StatelessWidget {
   final String Function(int surah, bool isArabic) getSurahName;
   final VoidCallback onResumeReading;
   final void Function(int jilid) onOpenIqroJilid;
+  final void Function(int surah, int ayah, {int? page})? onJumpToVerse;
 
   const HomeProgressTab({
     super.key,
@@ -425,11 +427,13 @@ class HomeProgressTab extends StatelessWidget {
     required this.getSurahName,
     required this.onResumeReading,
     required this.onOpenIqroJilid,
+    this.onJumpToVerse,
   });
 
   @override
   Widget build(BuildContext context) {
     final app = AppState.instance;
+    final study = QuranStudyService.instance;
     final bool isId = app.isIndonesian;
     final bool isAr = app.isArabic;
 
@@ -438,6 +442,10 @@ class HomeProgressTab extends StatelessWidget {
         app,
         app.lastPositionNotifier,
         app.currentMushafPage,
+        study,
+        study.bookmarksRevision,
+        study.khatamRevision,
+        study.mistakesRevision,
         IqroProgressService.instance,
         MistakeAudioService.instance.clipCountNotifier,
         MistakeAudioService.instance.revision,
@@ -445,7 +453,12 @@ class HomeProgressTab extends StatelessWidget {
       builder: (context, _) {
         final surahName = getSurahName(app.lastSurah, isAr);
         final int page = app.currentMushafPage.value.clamp(1, 604);
-        final double quranProgress = page / 604.0;
+        final int readCount = study.readPagesCount;
+        final double quranProgress = study.khatamRatio;
+        final int streakDays = study.currentStreakDays();
+        final int todayCount = study.todayPagesCount;
+        final int targetDaily = study.dailyTargetPages;
+        final pin = study.primaryPin;
         final prog = IqroProgressService.instance;
         int totalIqroPages = 0;
         int totalIqroPassed = 0;
@@ -542,12 +555,16 @@ class HomeProgressTab extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          isId ? 'Halaman $page dari 604' : 'Page $page of 604',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        Expanded(
+                          child: Text(
+                            isId
+                                ? 'Khatam: $readCount / 604 Hal. • Hari ini: $todayCount/$targetDaily'
+                                : 'Khatam: $readCount / 604 Pages • Today: $todayCount/$targetDaily',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                         Text(
@@ -571,6 +588,36 @@ class HomeProgressTab extends StatelessWidget {
                             : const Color(0xFF059669).withValues(alpha: 0.12),
                         valueColor: AlwaysStoppedAnimation<Color>(p.glowLime),
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          isId
+                              ? 'Streak: $streakDays hari • Batas Baca: ${pin != null ? "Hal. ${pin.page}" : "Hal. $page"}'
+                              : 'Streak: ${streakDays}d • Pin: ${pin != null ? "P. ${pin.page}" : "P. $page"}',
+                          style: TextStyle(
+                            color: p.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                        const Spacer(),
+                        GestureDetector(
+                          onTap: () => DialogService.showKhatamProgress(
+                            context,
+                            onOpenJuz: (s, a, pNum) =>
+                                onJumpToVerse?.call(s, a, page: pNum),
+                          ),
+                          child: Text(
+                            isId ? 'Detail 30 Juz →' : '30 Juz Detail →',
+                            style: TextStyle(
+                              color: p.emeraldSoft,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -855,7 +902,103 @@ class HomeProgressTab extends StatelessWidget {
 
             const SizedBox(height: 14),
 
-            // 5. Offline Audio & Screen Recordings Quick Row
+            // 5. Evaluation History & Cross-Device Sync Row
+            Row(
+              children: [
+                Expanded(
+                  child: HomeTapScale(
+                    onTap: () => DialogService.showEvaluationHistory(
+                      context,
+                      onSelectVerse: (s, a) => onJumpToVerse?.call(s, a),
+                    ),
+                    child: HomeGlowCard(
+                      p: p,
+                      padding: const EdgeInsets.all(13),
+                      radius: 18,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Home3DIconBadge(
+                            icon: Icons.fact_check_rounded,
+                            gradientColors: const [
+                              Color(0xFFF59E0B),
+                              Color(0xFFD97706),
+                            ],
+                            size: 36,
+                            iconSize: 20,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            isId ? 'Riwayat Evaluasi' : 'Mistake History',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isId
+                                ? '${study.unresolvedMistakes.length} catatan & laporan Majlis'
+                                : '${study.unresolvedMistakes.length} items & Majlis log',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: HomeTapScale(
+                    onTap: () => DialogService.showStudySync(context),
+                    child: HomeGlowCard(
+                      p: p,
+                      padding: const EdgeInsets.all(13),
+                      radius: 18,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Home3DIconBadge(
+                            icon: Icons.sync_rounded,
+                            gradientColors: const [
+                              Color(0xFF34D399),
+                              Color(0xFF059669),
+                            ],
+                            size: 36,
+                            iconSize: 20,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            isId ? 'Sinkronisasi QR' : 'Sync Study Data',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isId ? 'HP ↔ TV ↔ Web' : 'Cross-device backup',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 10),
+
+            // 6. Offline Audio & Screen Recordings Quick Row
             Row(
               children: [
                 Expanded(

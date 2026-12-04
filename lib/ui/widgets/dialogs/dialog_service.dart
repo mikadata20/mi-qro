@@ -15,6 +15,11 @@ import 'mistake_compare_dialog.dart';
 import 'screen_recordings_sheet.dart';
 import 'live_stream_sheet.dart';
 import 'tv_remote_voice_sheet.dart';
+import 'translation_search_dialog.dart';
+import 'murottal_control_sheet.dart';
+import 'khatam_progress_sheet.dart';
+import 'evaluation_history_sheet.dart';
+import 'study_sync_sheet.dart';
 import 'dialog_base.dart';
 import '../../../audio/mistake_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
@@ -29,6 +34,11 @@ export 'screen_recordings_sheet.dart'
     show ScreenRecordingsSheet, RecordingPreviewDialog;
 export 'live_stream_sheet.dart' show LiveStreamSheet;
 export 'tv_remote_voice_sheet.dart' show TvRemoteVoiceSheet;
+export 'translation_search_dialog.dart' show TranslationSearchSheet;
+export 'murottal_control_sheet.dart' show MurottalControlSheet;
+export 'khatam_progress_sheet.dart' show KhatamProgressSheet;
+export 'evaluation_history_sheet.dart' show EvaluationHistorySheet;
+export 'study_sync_sheet.dart' show StudySyncSheet;
 export '../../../iqro/iqro_picker_sheet.dart' show IqroPickerSheet;
 export 'dialog_base.dart';
 
@@ -229,7 +239,7 @@ abstract final class DialogService {
     return MaglisExplanationDialog.show(context);
   }
 
-  /// Opens the Surah Navigator bottom sheet.
+  /// Opens the Surah / Juz / Page / Bookmark Navigator bottom sheet.
   static Future<void> showSurahPicker(
     BuildContext context, {
     required int current,
@@ -239,6 +249,8 @@ abstract final class DialogService {
     required VoidCallback onToggleRecord,
     required VoidCallback onVoiceSearchToggle,
     required void Function(int surah, {int? ayah}) onPick,
+    int initialTab = 0,
+    void Function(int page)? onPickPage,
   }) {
     return showAdaptiveModalSheet<void>(
       context: context,
@@ -252,8 +264,60 @@ abstract final class DialogService {
         onToggleRecord: onToggleRecord,
         onVoiceSearchToggle: onVoiceSearchToggle,
         onPick: onPick,
+        initialTab: initialTab,
+        onPickPage: onPickPage,
       ),
     );
+  }
+
+  /// Opens the Murottal audio control sheet (Qari, speed, A-B loop, sleep timer).
+  static Future<void> showMurottalControl(
+    BuildContext context, {
+    int? currentSurah,
+    int? currentAyah,
+  }) {
+    return MurottalControlSheet.show(
+      context,
+      currentSurah: currentSurah,
+      currentAyah: currentAyah,
+    );
+  }
+
+  /// Opens the Quran translation keyword search modal.
+  static Future<void> showTranslationSearch(
+    BuildContext context, {
+    void Function(int surah, int ayah)? onSelectVerse,
+  }) {
+    return TranslationSearchSheet.show(
+      context,
+      onSelectVerse: onSelectVerse,
+    );
+  }
+
+  /// Opens the 30-Juz Khatam tracker & daily reading target modal.
+  static Future<void> showKhatamProgress(
+    BuildContext context, {
+    void Function(int surah, int ayah, int page)? onOpenJuz,
+  }) {
+    return KhatamProgressSheet.show(context, onOpenJuz: onOpenJuz);
+  }
+
+  /// Opens the cross-session Evaluation History & Majlis Session Report modal.
+  static Future<void> showEvaluationHistory(
+    BuildContext context, {
+    int initialTab = 0,
+    void Function(int surah, int ayah)? onSelectVerse,
+  }) {
+    return EvaluationHistorySheet.show(
+      context,
+      initialTab: initialTab,
+      onSelectVerse: onSelectVerse,
+    );
+  }
+
+  /// Opens the cross-device QR / Token study sync modal.
+  static Future<void> showStudySync(BuildContext context) {
+    return StudySyncSheet.show(context);
   }
 
   /// Displays the Maglis Chat modal bottom sheet.

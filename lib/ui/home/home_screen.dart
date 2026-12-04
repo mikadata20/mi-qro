@@ -10,6 +10,7 @@ import '../../audio/screen_recording_service.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/platform_utils.dart';
+import '../../core/quran_study_service.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
@@ -96,6 +97,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     unawaited(QuranTimingService.instance.ensureSurahLoaded(surah));
     app.setHomeMode(false);
+  }
+
+  void _openStudyNavigator({int initialTab = 0}) {
+    DialogService.showSurahPicker(
+      context,
+      current: AppState.instance.lastSurah,
+      controller: widget.controller,
+      isRecording: widget.isRecording,
+      isVoiceSearching: false,
+      onToggleRecord: widget.onToggleRecord,
+      onVoiceSearchToggle: () => unawaited(_openVoiceSearch()),
+      initialTab: initialTab,
+      onPick: (s, {ayah}) {
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+        unawaited(_jumpToSurahAyah(s, ayah ?? 1));
+      },
+      onPickPage: (p) {
+        AppState.instance.saveMushafPage(p);
+        final first = MushafView.getFirstAyahOnPage(p);
+        unawaited(
+          _jumpToSurahAyah(
+            first?.$1 ?? AppState.instance.lastSurah,
+            first?.$2 ?? 1,
+            forceMushafMode: true,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openIqro({int? jilid}) async {
@@ -251,6 +282,23 @@ class _HomeScreenState extends State<HomeScreen> {
             MurojaahAudioModeSheet.show(context);
           },
         ),
+        _QuickSheetAction(
+          icon: Icons.fact_check_rounded,
+          gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+          title: isId
+              ? 'Riwayat Evaluasi & Ayat Lupa'
+              : 'Mistake History & Review',
+          subtitle: isId
+              ? 'Daftar kata & ayat yang perlu diulang lintas sesi'
+              : 'Words & verses flagged across solo AI and Majlis',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showEvaluationHistory(
+              context,
+              onSelectVerse: (s, a) => unawaited(_jumpToSurahAyah(s, a)),
+            );
+          },
+        ),
       ],
     );
   }
@@ -265,9 +313,27 @@ class _HomeScreenState extends State<HomeScreen> {
       p: p,
       title: isId ? 'Murottal & Audio Tilawah' : 'Murottal & Recitation Audio',
       subtitle: isId
-          ? 'Dengarkan bacaan Al-Husary, mode hands-free, atau unduh offline'
-          : 'Listen to Al-Husary, hands-free review, or offline cache',
+          ? 'Qari pilihan, kecepatan, loop hafalan A–B, atau unduh offline'
+          : 'Qari selection, speed, A–B memorization loop, or offline cache',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.tune_rounded,
+          gradient: const [Color(0xFF818CF8), Color(0xFF4F46E5)],
+          title: isId
+              ? 'Atur Qari, Kecepatan, Loop A–B & Sleep Timer'
+              : 'Qari, Playback Speed, A–B Loop & Timer',
+          subtitle: isId
+              ? 'Aktif: ${player.selectedQari.shortName} • ${player.playbackSpeed}x'
+              : 'Active: ${player.selectedQari.shortName} • ${player.playbackSpeed}x',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showMurottalControl(
+              context,
+              currentSurah: app.lastSurah,
+              currentAyah: app.lastAyah,
+            );
+          },
+        ),
         _QuickSheetAction(
           icon: isPlaying
               ? Icons.pause_circle_filled_rounded
@@ -356,6 +422,23 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: () {
             Navigator.of(context).pop();
             TranslationLanguageSheet.show(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.manage_search_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
+          title: isId
+              ? 'Cari Kata Kunci di Terjemahan'
+              : 'Search Translation Keywords',
+          subtitle: isId
+              ? 'Temukan ayat tentang sabar, shalat, rezeki, dll.'
+              : 'Find verses by meaning or topic across the Quran',
+          onTap: () {
+            Navigator.of(context).pop();
+            DialogService.showTranslationSearch(
+              context,
+              onSelectVerse: (s, a) => unawaited(_jumpToSurahAyah(s, a)),
+            );
           },
         ),
         _QuickSheetAction(
@@ -769,6 +852,9 @@ class _HomeScreenState extends State<HomeScreen> {
         app.lastPositionNotifier,
         app.currentMushafPage,
         app.iqroPositionNotifier,
+        QuranStudyService.instance,
+        QuranStudyService.instance.bookmarksRevision,
+        QuranStudyService.instance.khatamRevision,
         MaglisController.instance,
         MaglisController.instance.connectionHealthNotifier,
         MaglisController.instance.isRejoiningNotifier,
@@ -823,6 +909,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           onOpenIqroJilid: (j) =>
                               unawaited(_openIqro(jilid: j)),
+                          onJumpToVerse: (s, a, {page}) => unawaited(
+                            _jumpToSurahAyah(
+                              s,
+                              a,
+                              forceMushafMode: page != null ? true : null,
+                            ),
+                          ),
                         ),
                         HomeProfilTab(
                           p: p,
@@ -1155,78 +1248,232 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 12),
 
-        // 3. Quick Resume Strip (Pro UX enhancement)
-        HomeTapScale(
-          onTap: () =>
-              unawaited(_openQuranReading(mushafMode: app.isMushafMode)),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-            decoration: BoxDecoration(
-              color: p.cardBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: p.cardBorder),
-            ),
-            child: Row(
+        // 3. Quick Resume Strip (Manual Primary Pin "Batas Baca" + Last Opened + Study Shortcuts)
+        Builder(
+          builder: (context) {
+            final study = QuranStudyService.instance;
+            final pin = study.primaryPin;
+            final bool hasPin = pin != null;
+            final int resumeSurah = hasPin ? pin.surah : app.lastSurah;
+            final int resumeAyah = hasPin ? pin.ayah : app.lastAyah;
+            final int resumePage = hasPin ? pin.page : lastPage;
+            final String resumeSurahName = _getSurahName(resumeSurah, isAr);
+            final bool showsSeparateLast = hasPin &&
+                (pin.surah != app.lastSurah ||
+                    pin.ayah != app.lastAyah ||
+                    pin.page != lastPage);
+            final int currentJuz = QuranJuzCatalog.juzForPage(lastPage);
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: p.emerald.withValues(alpha: p.isDark ? 0.24 : 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    Icons.bookmark_rounded,
-                    color: p.glowLime,
-                    size: 18,
+                HomeTapScale(
+                  onTap: () {
+                    if (hasPin) {
+                      unawaited(
+                        _jumpToSurahAyah(
+                          resumeSurah,
+                          resumeAyah,
+                          forceMushafMode: app.isMushafMode,
+                        ),
+                      );
+                    } else {
+                      unawaited(
+                        _openQuranReading(mushafMode: app.isMushafMode),
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.cardBg,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: hasPin
+                            ? BookmarkCategory.khatam.color
+                                .withValues(alpha: 0.55)
+                            : p.cardBorder,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: (hasPin
+                                    ? BookmarkCategory.khatam.color
+                                    : p.emerald)
+                                .withValues(alpha: p.isDark ? 0.24 : 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            hasPin
+                                ? Icons.bookmark_rounded
+                                : Icons.menu_book_rounded,
+                            color: hasPin
+                                ? BookmarkCategory.khatam.color
+                                : p.glowLime,
+                            size: 19,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                hasPin
+                                    ? (isId
+                                        ? 'Batas Baca Mushaf (Pin Utama)'
+                                        : 'Pinned Reading Position')
+                                    : (isId
+                                        ? 'Terakhir dibuka • Belum ada Batas Baca'
+                                        : 'Last opened • Tap pin inside Mushaf'),
+                                style: TextStyle(
+                                  color: hasPin
+                                      ? BookmarkCategory.khatam.color
+                                      : p.textMuted,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '$resumeSurahName • ${isId ? "Ayat" : "Ayah"} $resumeAyah (${isId ? "Hal." : "P."} $resumePage)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (hasPin && pin.note.isNotEmpty)
+                                Text(
+                                  pin.note,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textMuted,
+                                    fontSize: 10.5,
+                                  ),
+                                ),
+                              if (showsSeparateLast)
+                                GestureDetector(
+                                  onTap: () => unawaited(
+                                    _openQuranReading(
+                                      mushafMode: app.isMushafMode,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isId
+                                        ? 'Terakhir diintip: $lastSurahName : ${app.lastAyah} (Hal. $lastPage) →'
+                                        : 'Last peeked: $lastSurahName : ${app.lastAyah} (P. $lastPage) →',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.emeraldSoft,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hasPin
+                                ? BookmarkCategory.khatam.color
+                                : p.emerald,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            hasPin
+                                ? (isId ? 'Lanjut Pin' : 'Resume Pin')
+                                : (isId ? 'Lanjut' : 'Resume'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
                     children: [
-                      Text(
-                        isId ? 'Terakhir dibaca' : 'Continue reading',
-                        style: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.bookmarks_rounded,
+                        accent: BookmarkCategory.khatam.color,
+                        label: isId
+                            ? 'Penanda (${study.bookmarks.length})'
+                            : 'Pins (${study.bookmarks.length})',
+                        onTap: () => _openStudyNavigator(initialTab: 3),
+                      ),
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.grid_view_rounded,
+                        accent: p.emeraldSoft,
+                        label: 'Juz $currentJuz / 30',
+                        onTap: () => _openStudyNavigator(initialTab: 1),
+                      ),
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.auto_graph_rounded,
+                        accent: const Color(0xFF38BDF8),
+                        label: isId
+                            ? 'Khatam ${(study.khatamRatio * 100).round()}%'
+                            : 'Khatam ${(study.khatamRatio * 100).round()}%',
+                        onTap: () => DialogService.showKhatamProgress(
+                          context,
+                          onOpenJuz: (s, a, page) => unawaited(
+                            _jumpToSurahAyah(s, a, forceMushafMode: true),
+                          ),
                         ),
                       ),
-                      Text(
-                        '$lastSurahName • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah} (${isId ? "Hal." : "P."} $lastPage)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.translate_rounded,
+                        accent: const Color(0xFF818CF8),
+                        label: isId ? 'Cari Arti' : 'Search Text',
+                        onTap: () => DialogService.showTranslationSearch(
+                          context,
+                          onSelectVerse: (s, a) =>
+                              unawaited(_jumpToSurahAyah(s, a)),
                         ),
+                      ),
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.sync_rounded,
+                        accent: const Color(0xFF34D399),
+                        label: isId ? 'Sync QR' : 'Sync',
+                        onTap: () => DialogService.showStudySync(context),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: p.emerald,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    isId ? 'Lanjut' : 'Resume',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
               ],
-            ),
-          ),
+            );
+          },
         ),
 
         const SizedBox(height: 14),
@@ -2241,4 +2488,52 @@ class _QuickSheetAction {
     this.badge,
     required this.onTap,
   });
+}
+
+class _HomeStudyChip extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final Color accent;
+  final String label;
+  final VoidCallback onTap;
+
+  const _HomeStudyChip({
+    required this.p,
+    required this.icon,
+    required this.accent,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HomeTapScale(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: p.cardBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: accent.withValues(alpha: p.isDark ? 0.38 : 0.28),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: accent),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

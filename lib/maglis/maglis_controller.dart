@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../core/highlighting_controller.dart';
 import '../core/app_state.dart';
+import '../core/quran_study_service.dart';
 import 'maglis_core.dart';
 import 'maglis_network.dart';
 import '../mushaf/mushaf_provider.dart';
@@ -245,6 +246,25 @@ class MaglisController extends ChangeNotifier {
     s.remoteRedWords = red..sort();
     s.remoteYellowWords = yellow..sort();
     s.remoteGreenWords = green..sort();
+
+    final surahName = QuranMetadata.getSurahNameEnglish(surah);
+    unawaited(
+      QuranStudyService.instance.recordMistake(
+        surah: surah,
+        ayah: ayah,
+        wordIndex: wordIndex,
+        wordText: 'Kata #${wordIndex + 1}',
+        source: 'majlis',
+        ruleHint: errorColor == 2 ? 'Koreksi Simakan (Merah)' : 'Peringatan Tajwid',
+      ),
+    );
+    QuranStudyService.instance.updateMajlisProgress(
+      surah: surah,
+      ayah: ayah,
+      page: s.remotePage,
+      manualCorrectionSummary:
+          '$surahName $surah:$ayah (Kata #${wordIndex + 1})',
+    );
 
     onRemoteRecitationProgress?.call(
       surah: surah,
@@ -716,6 +736,13 @@ class MaglisController extends ChangeNotifier {
           ) ??
           page;
       AppState.instance.enterMaglisSession(mappedPage);
+      QuranStudyService.instance.beginMajlisReport(
+        roomCode: sessionRoomCode,
+        hostName: AppState.instance.maglisUserName,
+        surah: surah,
+        ayah: ayah,
+        page: mappedPage,
+      );
       unawaited(AppState.instance.saveMaglisContinuity(
         roomCode: sessionRoomCode,
         isHost: isHost,
@@ -1473,6 +1500,15 @@ class MaglisController extends ChangeNotifier {
     s.remoteYellowWords = sortedYellow;
     s.remoteRedWords = sortedRed;
 
+    if (pageOrVerseChanged) {
+      QuranStudyService.instance.updateMajlisProgress(
+        surah: surah,
+        ayah: ayah,
+        page: page,
+        ayahsCompleted: _sessionCompletedAyahs,
+      );
+    }
+
     s.net.sendPacket(
       MaglisPacket(
         type: MaglisPacketType.recitationUpdate,
@@ -1537,6 +1573,7 @@ class MaglisController extends ChangeNotifier {
 
       _session = null;
       connectionHealthNotifier.value = MaglisConnectionHealth.disconnected;
+      unawaited(QuranStudyService.instance.finishMajlisReport());
       _chatMessages.clear();
       _tadarusQueue.clear();
       unreadChatCount.value = 0;

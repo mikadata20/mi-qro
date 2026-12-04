@@ -10,6 +10,7 @@ import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
+import '../core/quran_study_service.dart';
 import '../maglis/maglis_controller.dart';
 import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
 import 'mushaf_overlays.dart';
@@ -26,12 +27,16 @@ class MushafView extends StatefulWidget {
   final HighlightingController controller;
   final bool isRecording;
   final bool showBottomPageNumber;
+  final VoidCallback? onOpenNavigatorTap;
+  final VoidCallback? onOpenBookmarksTap;
 
   const MushafView({
     super.key,
     required this.controller,
     required this.isRecording,
     this.showBottomPageNumber = true,
+    this.onOpenNavigatorTap,
+    this.onOpenBookmarksTap,
   });
 
   static bool get isSyncingSurah => MushafProvider.instance.isSyncingSurah;
@@ -86,6 +91,7 @@ class _MushafViewState extends State<MushafView>
   final FocusNode _focusNode = FocusNode();
   (int surah, int ayah)? _navigationTargetAyah;
   Timer? _savePositionDebounce;
+  Timer? _khatamDwellTimer;
 
   // Auto-advance state during live recitation
   int? _lastAdvancedSurah;
@@ -253,6 +259,8 @@ class _MushafViewState extends State<MushafView>
     app.modeNotifier.addListener(_onVisualSettingsChanged);
     app.deviceLayoutNotifier.addListener(_onLayoutPreferencesChanged);
     app.mushafPageLayoutNotifier.addListener(_onLayoutPreferencesChanged);
+    QuranStudyService.instance.bookmarksRevision
+        .addListener(_onBookmarksChanged);
     MaglisController.instance.sessionListenable
         .addListener(_onMaglisSessionChanged);
     AppModalRouteObserver.instance.activeModalsNotifier
@@ -289,6 +297,11 @@ class _MushafViewState extends State<MushafView>
         }
       }
     });
+  }
+
+  void _onBookmarksChanged() {
+    if (!mounted) return;
+    _staticRepaintTrigger.value++;
   }
 
   @override
@@ -383,6 +396,14 @@ class _MushafViewState extends State<MushafView>
         AppState.instance.saveLastPosition(surah, ayah);
       }
     });
+
+    _khatamDwellTimer?.cancel();
+    _khatamDwellTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted || pageNum != _currentPage) return;
+      if (!MaglisController.instance.isRemoteReciting) {
+        unawaited(QuranStudyService.instance.markPageRead(pageNum));
+      }
+    });
   }
 
   @override
@@ -399,6 +420,9 @@ class _MushafViewState extends State<MushafView>
     _overlayRepaintTrigger.dispose();
     _yellowWordsNotifier.dispose();
     _secondaryYellowWordsNotifier.dispose();
+    QuranStudyService.instance.bookmarksRevision
+        .removeListener(_onBookmarksChanged);
+    _khatamDwellTimer?.cancel();
     AppModalRouteObserver.instance.activeModalsNotifier
         .removeListener(_onModalStateChanged);
     MaglisController.instance.sessionListenable
@@ -1219,6 +1243,17 @@ class _MushafViewState extends State<MushafView>
       paintNeutral: true,
       paintActive: false,
     );
+
+    final pageBookmarks =
+        QuranStudyService.instance.bookmarksOnPage(page.page);
+    if (pageBookmarks.isNotEmpty) {
+      MushafOverlays.paintBookmarks(
+        canvas,
+        page,
+        layout,
+        pageBookmarks: pageBookmarks,
+      );
+    }
   }
 
   void _paintOverlayForSlot(
@@ -1316,7 +1351,10 @@ class _MushafViewState extends State<MushafView>
     final safeLeft = math.max(padding.left, viewPadding.left);
     final safeRight = math.max(padding.right, viewPadding.right);
 
-    final double topPadding = safeTop > 0 ? safeTop + 4.0 : 8.0;
+    final double headerTop = safeTop > 0 ? safeTop + 4.0 : 8.0;
+    final double topPadding = widget.showBottomPageNumber
+        ? (headerTop + 32.0)
+        : (safeTop > 0 ? safeTop + 4.0 : 8.0);
     final double pageLabelBottom =
         hasSideRailMenu ? (safeBottom + 10.0) : (safeBottom + 70.0);
     final double bottomPadding =
@@ -1460,6 +1498,22 @@ class _MushafViewState extends State<MushafView>
                       ),
                     ),
                   ],
+
+                  if (widget.showBottomPageNumber)
+                    Positioned(
+                      top: headerTop,
+                      left: math.max(safeLeft + 10.0, horizontalMargin + 8.0),
+                      right: math.max(safeRight + 10.0, horizontalMargin + 8.0),
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: _MushafStudyHeaderBar(
+                          controller: widget.controller,
+                          fallbackPage: _currentPage,
+                          onOpenNavigatorTap: widget.onOpenNavigatorTap,
+                          onOpenBookmarksTap: widget.onOpenBookmarksTap,
+                        ),
+                      ),
+                    ),
 
                   if (widget.showBottomPageNumber)
                     ValueListenableBuilder<int>(
@@ -1929,6 +1983,275 @@ class _PageGutterShadow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Compact top study ribbon on the Mushaf showing Surah, Juz, Page,
+/// 1-tap Primary Reading Pin ("Batas Baca"), and Khatam page completion check.
+class _MushafStudyHeaderBar extends StatelessWidget {
+  final HighlightingController controller;
+  final int fallbackPage;
+  final VoidCallback? onOpenNavigatorTap;
+  final VoidCallback? onOpenBookmarksTap;
+
+  const _MushafStudyHeaderBar({
+    required this.controller,
+    required this.fallbackPage,
+    this.onOpenNavigatorTap,
+    this.onOpenBookmarksTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final study = QuranStudyService.instance;
+    final bool isDark = app.isDarkMode;
+    final bool isId = app.isIndonesian;
+
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.currentMushafPage,
+        controller.activeAyah,
+        study.bookmarksRevision,
+        study.khatamRevision,
+      ]),
+      builder: (context, _) {
+        final int page = QuranMetadata.clampPage(
+          app.currentMushafPage.value > 0
+              ? app.currentMushafPage.value
+              : fallbackPage,
+        );
+        final int juz = MushafProvider.instance.getJuzForPage(page);
+        final first = MushafProvider.instance.getFirstAyahOnPage(page);
+        final int domSurah = first?.$1 ??
+            (controller.targetSurah > 0 ? controller.targetSurah : app.lastSurah);
+        final String surahName = app.isArabic
+            ? QuranMetadata.getSurahNameArabic(domSurah)
+            : QuranMetadata.getSurahNameEnglish(domSurah);
+
+        final bool isPinnedHere = study.isPagePinned(page);
+        final bool isReadHere = study.isPageRead(page);
+        final int bmCount = study.bookmarks.length;
+
+        final Color bg =
+            isDark ? const Color(0xEB111822) : const Color(0xF5FFFFFF);
+        final Color border = isDark
+            ? Colors.white.withValues(alpha: 0.12)
+            : Colors.black.withValues(alpha: 0.08);
+        final Color textCol =
+            isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
+        final Color mutedCol =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final Color gold = BookmarkCategory.khatam.color;
+        final Color emerald = app.colors.primary;
+
+        return Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Container(
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: border),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 1. Surah • Juz • Hal X/604 (opens Navigator sheet)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: onOpenNavigatorTap,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$surahName  •  Juz $juz  •  ${isId ? "Hal." : "P."} $page/604',
+                            style: TextStyle(
+                              color: textCol,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (onOpenNavigatorTap != null) ...[
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 16,
+                              color: mutedCol,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(width: 1, height: 14, color: border),
+                  // 2. 1-Tap Batas Baca Primary Pin toggle
+                  Tooltip(
+                    message: isId
+                        ? (isPinnedHere
+                            ? 'Batas Baca aktif di halaman ini (ketuk untuk melepas)'
+                            : 'Tandai sebagai Batas Baca Utama')
+                        : (isPinnedHere
+                            ? 'Primary reading pin set on this page'
+                            : 'Mark as Primary Reading Pin'),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () async {
+                        HapticFeedback.selectionClick();
+                        if (isPinnedHere) {
+                          await study.clearPrimaryPin();
+                        } else {
+                          final int s = controller.activeAyah.value != null &&
+                                  MushafProvider.instance.isAyahOnPage(
+                                    pageNumber: page,
+                                    surah: controller.targetSurah,
+                                    ayah: controller.activeAyah.value!,
+                                  )
+                              ? controller.targetSurah
+                              : (first?.$1 ?? domSurah);
+                          final int a = controller.activeAyah.value != null &&
+                                  MushafProvider.instance.isAyahOnPage(
+                                    pageNumber: page,
+                                    surah: controller.targetSurah,
+                                    ayah: controller.activeAyah.value!,
+                                  )
+                              ? controller.activeAyah.value!
+                              : (first?.$2 ?? 1);
+                          await study.setPrimaryPin(
+                            surah: s,
+                            ayah: a,
+                            page: page,
+                          );
+                          app.showBanner(
+                            AppBannerInfo(
+                              id: 'mushaf_pin_saved',
+                              messageAr: 'تم تثبيت حد القراءة في الصفحة $page',
+                              messageEn: 'Reading Pin saved on Page $page',
+                              messageId:
+                                  'Batas baca ditandai: $surahName : $a (Hal. $page)',
+                              icon: Icons.bookmark_rounded,
+                              customDuration: const Duration(seconds: 2),
+                            ),
+                          );
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isPinnedHere
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_add_outlined,
+                              size: 15,
+                              color: isPinnedHere ? gold : mutedCol,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              isId ? 'Tandai' : 'Pin',
+                              style: TextStyle(
+                                color: isPinnedHere ? gold : mutedCol,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Container(width: 1, height: 14, color: border),
+                  // 3. 1-Tap Page Khatam Check
+                  Tooltip(
+                    message: isId
+                        ? (isReadHere
+                            ? 'Halaman ini sudah ditandai selesai dibaca'
+                            : 'Tandai halaman ini selesai dibaca (Khatam)')
+                        : 'Mark page read for Khatam tracker',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => unawaited(study.togglePageRead(page)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isReadHere
+                                  ? Icons.check_circle_rounded
+                                  : Icons.check_circle_outline_rounded,
+                              size: 14.5,
+                              color: isReadHere ? emerald : mutedCol,
+                            ),
+                            if (isReadHere) ...[
+                              const SizedBox(width: 2),
+                              Text(
+                                isId ? 'Selesai' : 'Read',
+                                style: TextStyle(
+                                  color: emerald,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (onOpenBookmarksTap != null) ...[
+                    Container(width: 1, height: 14, color: border),
+                    Tooltip(
+                      message: isId ? 'Lihat Semua Penanda' : 'View Bookmarks',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: onOpenBookmarksTap,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.bookmarks_outlined,
+                                size: 13.5,
+                                color: bmCount > 0 ? gold : mutedCol,
+                              ),
+                              if (bmCount > 0) ...[
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$bmCount',
+                                  style: TextStyle(
+                                    color: gold,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

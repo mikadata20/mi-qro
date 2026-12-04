@@ -28,6 +28,22 @@ class TranslationEdition {
   });
 }
 
+class TranslationSearchHit {
+  final int surah;
+  final int ayah;
+  final String arabicText;
+  final String translationText;
+  final String sourceName;
+
+  const TranslationSearchHit({
+    required this.surah,
+    required this.ayah,
+    required this.arabicText,
+    required this.translationText,
+    this.sourceName = '',
+  });
+}
+
 /// Service managing 80+ international Quran translations and authentic Tafsirs,
 /// with offline caching and instant switching.
 class QuranTranslationService {
@@ -395,27 +411,29 @@ class QuranTranslationService {
       }
     }
 
-    // 2. Check disk cache
-    try {
-      final dir = await _getCacheDirectory();
-      final file = File('${dir.path}/trans_${ed.id}_$surah.json');
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        final Map<String, dynamic> raw = jsonDecode(content);
-        final Map<int, String> map = {};
-        for (final entry in raw.entries) {
-          final aNum = int.tryParse(entry.key);
-          if (aNum != null) {
-            map[aNum] = entry.value.toString();
+    // 2. Check disk cache (native/desktop only)
+    if (!kIsWeb) {
+      try {
+        final dir = await _getCacheDirectory();
+        final file = File('${dir.path}/trans_${ed.id}_$surah.json');
+        if (await file.exists()) {
+          final content = await file.readAsString();
+          final Map<String, dynamic> raw = jsonDecode(content);
+          final Map<int, String> map = {};
+          for (final entry in raw.entries) {
+            final aNum = int.tryParse(entry.key);
+            if (aNum != null) {
+              map[aNum] = entry.value.toString();
+            }
+          }
+          _translationSurahCache[cacheKey] = map;
+          if (map.containsKey(ayah)) {
+            return map[ayah];
           }
         }
-        _translationSurahCache[cacheKey] = map;
-        if (map.containsKey(ayah)) {
-          return map[ayah];
-        }
+      } catch (e) {
+        debugPrint('[QuranTranslationService] Disk read error: $e');
       }
-    } catch (e) {
-      debugPrint('[QuranTranslationService] Disk read error: $e');
     }
 
     // 3. Network fetch (Full Surah for instant subsequent offline access)
@@ -513,26 +531,28 @@ class QuranTranslationService {
       }
     }
 
-    // 2. Check disk cache
-    try {
-      final dir = await _getCacheDirectory();
-      final file = File('${dir.path}/tafsir_${tafsirId}_$surah.json');
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        final Map<String, dynamic> raw = jsonDecode(content);
-        final Map<int, String> map = {};
-        for (final entry in raw.entries) {
-          final aNum = int.tryParse(entry.key);
-          if (aNum != null) {
-            map[aNum] = entry.value.toString();
+    // 2. Check disk cache (native/desktop only)
+    if (!kIsWeb) {
+      try {
+        final dir = await _getCacheDirectory();
+        final file = File('${dir.path}/tafsir_${tafsirId}_$surah.json');
+        if (await file.exists()) {
+          final content = await file.readAsString();
+          final Map<String, dynamic> raw = jsonDecode(content);
+          final Map<int, String> map = {};
+          for (final entry in raw.entries) {
+            final aNum = int.tryParse(entry.key);
+            if (aNum != null) {
+              map[aNum] = entry.value.toString();
+            }
+          }
+          _tafsirSurahCache[cacheKey] = map;
+          if (map.containsKey(ayah)) {
+            return map[ayah];
           }
         }
-        _tafsirSurahCache[cacheKey] = map;
-        if (map.containsKey(ayah)) {
-          return map[ayah];
-        }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     // 3. Network fetch
     try {
@@ -582,7 +602,99 @@ class QuranTranslationService {
     return null;
   }
 
+  /// Searches translations using cached offline Surahs + live Quran.com v4 API.
+  Future<List<TranslationSearchHit>> searchTranslations(
+    String query, {
+    int size = 30,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.length < 2) return const [];
+
+    final ed = currentEdition;
+    final List<TranslationSearchHit> hits = [];
+    final Set<String> seenKeys = {};
+
+    // 1. Live online search via Quran.com API v4
+    try {
+      final uri = Uri.https(
+        'api.quran.com',
+        '/api/v4/search',
+        {
+          'q': trimmed,
+          'language': ed.languageCode,
+          'size': '$size',
+        },
+      );
+      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        final results = decoded['search']?['results'] as List?;
+        if (results != null) {
+          for (final item in results) {
+            final key = (item['verse_key'] ?? '').toString();
+            final parts = key.split(':');
+            if (parts.length != 2) continue;
+            final s = int.tryParse(parts[0]);
+            final a = int.tryParse(parts[1]);
+            if (s == null || a == null) continue;
+            final translations = item['translations'] as List?;
+            final rawTrans = (translations != null && translations.isNotEmpty)
+                ? (translations.first['text'] ?? '').toString()
+                : '';
+            final source = (translations != null && translations.isNotEmpty)
+                ? (translations.first['name'] ?? ed.authorName).toString()
+                : ed.authorName;
+            final cleanedTrans = cleanText(rawTrans);
+            if (cleanedTrans.isEmpty) continue;
+            seenKeys.add('$s:$a');
+            hits.add(
+              TranslationSearchHit(
+                surah: s,
+                ayah: a,
+                arabicText: (item['text'] ?? '').toString(),
+                translationText: cleanedTrans,
+                sourceName: source,
+              ),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[QuranTranslationService] Search API error: $e');
+    }
+
+    // 2. Fallback / supplement: scan already cached Surahs in active edition
+    final lowerQ = trimmed.toLowerCase();
+    final prefix = '${ed.id}:';
+    for (final entry in _translationSurahCache.entries) {
+      if (!entry.key.startsWith(prefix)) continue;
+      final s = int.tryParse(entry.key.substring(prefix.length));
+      if (s == null) continue;
+      for (final vEntry in entry.value.entries) {
+        final k = '$s:${vEntry.key}';
+        if (seenKeys.contains(k)) continue;
+        if (vEntry.value.toLowerCase().contains(lowerQ)) {
+          seenKeys.add(k);
+          hits.add(
+            TranslationSearchHit(
+              surah: s,
+              ayah: vEntry.key,
+              arabicText: '',
+              translationText: vEntry.value,
+              sourceName: ed.authorName,
+            ),
+          );
+          if (hits.length >= size) break;
+        }
+      }
+      if (hits.length >= size) break;
+    }
+
+    return hits;
+  }
+
   void _saveSurahToDisk(String filename, Map<int, String> data) async {
+    if (kIsWeb) return;
     try {
       final dir = await _getCacheDirectory();
       final file = File('${dir.path}/$filename');

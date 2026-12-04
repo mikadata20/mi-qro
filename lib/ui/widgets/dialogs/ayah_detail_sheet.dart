@@ -5,7 +5,9 @@ import 'package:share_plus/share_plus.dart';
 import '../../../audio/quran_audio_service.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
+import '../../../core/quran_study_service.dart';
 import '../../../core/quran_translation_service.dart';
+import '../../../mushaf/mushaf_provider.dart';
 import 'translation_language_sheet.dart';
 import 'dialog_base.dart';
 
@@ -61,11 +63,20 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
 
   bool _isAudioPlaying = false;
   StreamSubscription? _playerSub;
+  bool _showBookmarkEditor = false;
+  BookmarkCategory _draftCategory = BookmarkCategory.khatam;
+  final TextEditingController _noteCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    final existing = QuranStudyService.instance
+        .bookmarkForAyah(widget.surah, widget.ayah);
+    if (existing != null) {
+      _draftCategory = existing.category;
+      _noteCtrl.text = existing.note;
+    }
     _loadTranslation();
     _loadTafsir();
     _initAudioListener();
@@ -75,6 +86,7 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
   void dispose() {
     _tabController.dispose();
     _playerSub?.cancel();
+    _noteCtrl.dispose();
     super.dispose();
   }
 
@@ -220,6 +232,55 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
         subject: 'QS. $surahLabel : ${widget.ayah}',
       ),
     );
+  }
+
+  int _resolveAyahPage() =>
+      MushafProvider.instance.getPageForAyah(widget.surah, widget.ayah) ??
+      AppState.instance.currentMushafPage.value;
+
+  Future<void> _togglePrimaryPin() async {
+    HapticFeedback.selectionClick();
+    final study = QuranStudyService.instance;
+    final app = AppState.instance;
+    if (study.isAyahPinned(widget.surah, widget.ayah)) {
+      await study.clearPrimaryPin();
+    } else {
+      await study.setPrimaryPin(
+        surah: widget.surah,
+        ayah: widget.ayah,
+        page: _resolveAyahPage(),
+        note: _noteCtrl.text.trim(),
+      );
+    }
+    app.showBanner(
+      AppBannerInfo(
+        id: 'pin_toggled',
+        messageAr: 'تم تحديث علامة موضع القراءة',
+        messageEn: study.isAyahPinned(widget.surah, widget.ayah)
+            ? 'Marked as Primary Reading Pin'
+            : 'Reading Pin removed',
+        messageId: study.isAyahPinned(widget.surah, widget.ayah)
+            ? 'Ditandai sebagai Batas Baca Utama (QS. ${widget.surah}:${widget.ayah})'
+            : 'Batas Baca Utama dilepas',
+        icon: Icons.bookmark_rounded,
+        customDuration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _saveBookmarkAndNote() async {
+    final study = QuranStudyService.instance;
+    await study.upsertBookmark(
+      surah: widget.surah,
+      ayah: widget.ayah,
+      page: _resolveAyahPage(),
+      category: _draftCategory,
+      note: _noteCtrl.text.trim(),
+      makePrimaryPin: _draftCategory == BookmarkCategory.khatam,
+    );
+    if (mounted) {
+      setState(() => _showBookmarkEditor = false);
+    }
   }
 
   void _openLanguagePicker() {
@@ -376,48 +437,290 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
           ),
 
           // Action buttons strip
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Row(
-              children: [
-                // 1. Play Audio
-                _ActionPill(
-                  icon: _isAudioPlaying
-                      ? Icons.stop_circle_rounded
-                      : Icons.play_circle_filled_rounded,
-                  label: _isAudioPlaying
-                      ? (app.isArabic ? 'إيقاف' : 'Stop')
-                      : (app.isArabic ? 'استماع' : 'Putar Audio'),
-                  isActive: _isAudioPlaying,
-                  activeColor: const Color(0xFF10B981),
-                  c: c,
-                  isDark: isDark,
-                  onTap: _toggleAudio,
-                ),
-                const SizedBox(width: 8),
-                // 2. Copy
-                _ActionPill(
-                  icon: Icons.copy_rounded,
-                  label: app.isArabic
-                      ? 'نسخ'
-                      : (app.isIndonesian ? 'Salin' : 'Copy'),
-                  c: c,
-                  isDark: isDark,
-                  onTap: _copyAyah,
-                ),
-                const SizedBox(width: 8),
-                // 3. Share
-                _ActionPill(
-                  icon: Icons.share_rounded,
-                  label: app.isArabic
-                      ? 'مشاركة'
-                      : (app.isIndonesian ? 'Bagikan' : 'Share'),
-                  c: c,
-                  isDark: isDark,
-                  onTap: _shareAyah,
-                ),
-              ],
-            ),
+          ListenableBuilder(
+            listenable: QuranStudyService.instance.bookmarksRevision,
+            builder: (context, _) {
+              final study = QuranStudyService.instance;
+              final existingBm =
+                  study.bookmarkForAyah(widget.surah, widget.ayah);
+              final bool isPinned = study.isAyahPinned(widget.surah, widget.ayah);
+              final bool isSavedBm = existingBm != null;
+              final bool isLoopingThis =
+                  QuranAudioService.instance.loopConfig.enabled &&
+                      QuranAudioService.instance.loopConfig.surah == widget.surah &&
+                      QuranAudioService.instance.loopConfig.startAyah <=
+                          widget.ayah &&
+                      QuranAudioService.instance.loopConfig.endAyah >=
+                          widget.ayah;
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          // 1. Batas Baca Utama (Gold Pin)
+                          _ActionPill(
+                            icon: isPinned
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            label: app.isArabic
+                                ? 'حد القراءة'
+                                : (app.isIndonesian
+                                    ? (isPinned ? 'Batas Baca ✓' : 'Batas Baca')
+                                    : (isPinned ? 'Pinned ✓' : 'Set Pin')),
+                            isActive: isPinned,
+                            activeColor: BookmarkCategory.khatam.color,
+                            c: c,
+                            isDark: isDark,
+                            onTap: () => unawaited(_togglePrimaryPin()),
+                          ),
+                          const SizedBox(width: 8),
+                          // 2. Bookmark + Catatan
+                          _ActionPill(
+                            icon: Icons.edit_note_rounded,
+                            label: app.isArabic
+                                ? 'ملاحظة'
+                                : (app.isIndonesian
+                                    ? (isSavedBm ? 'Edit Catatan' : 'Simpan/Catatan')
+                                    : (isSavedBm ? 'Note' : 'Bookmark')),
+                            isActive: isSavedBm || _showBookmarkEditor,
+                            activeColor: existingBm?.category.color ??
+                                const Color(0xFF38BDF8),
+                            c: c,
+                            isDark: isDark,
+                            onTap: () => setState(
+                              () => _showBookmarkEditor = !_showBookmarkEditor,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          // 3. Play Audio
+                          _ActionPill(
+                            icon: _isAudioPlaying
+                                ? Icons.stop_circle_rounded
+                                : Icons.play_circle_filled_rounded,
+                            label: _isAudioPlaying
+                                ? (app.isArabic ? 'إيقاف' : 'Stop')
+                                : (app.isArabic ? 'استماع' : 'Putar Audio'),
+                            isActive: _isAudioPlaying,
+                            activeColor: const Color(0xFF10B981),
+                            c: c,
+                            isDark: isDark,
+                            onTap: _toggleAudio,
+                          ),
+                          const SizedBox(width: 8),
+                          // 4. Loop Ayah (3x Hafalan)
+                          _ActionPill(
+                            icon: Icons.repeat_rounded,
+                            label: isLoopingThis
+                                ? (app.isIndonesian ? 'Loop Aktif' : 'Looping')
+                                : (app.isIndonesian ? 'Loop 3x' : 'Loop 3x'),
+                            isActive: isLoopingThis,
+                            activeColor: const Color(0xFF818CF8),
+                            c: c,
+                            isDark: isDark,
+                            onTap: () {
+                              if (isLoopingThis) {
+                                QuranAudioService.instance.clearLoop();
+                                unawaited(QuranAudioService.instance.stop());
+                              } else {
+                                unawaited(
+                                  QuranAudioService.instance.playLoopRange(
+                                    surah: widget.surah,
+                                    startAyah: widget.ayah,
+                                    endAyah: widget.ayah,
+                                    repeatTotal: 3,
+                                  ),
+                                );
+                              }
+                              setState(() {});
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          // 5. Copy
+                          _ActionPill(
+                            icon: Icons.copy_rounded,
+                            label: app.isArabic
+                                ? 'نسخ'
+                                : (app.isIndonesian ? 'Salin' : 'Copy'),
+                            c: c,
+                            isDark: isDark,
+                            onTap: _copyAyah,
+                          ),
+                          const SizedBox(width: 8),
+                          // 6. Share
+                          _ActionPill(
+                            icon: Icons.share_rounded,
+                            label: app.isArabic
+                                ? 'مشاركة'
+                                : (app.isIndonesian ? 'Bagikan' : 'Share'),
+                            c: c,
+                            isDark: isDark,
+                            onTap: _shareAyah,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (existingBm != null &&
+                      existingBm.note.isNotEmpty &&
+                      !_showBookmarkEditor)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () =>
+                            setState(() => _showBookmarkEditor = true),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: existingBm.category.color
+                                .withValues(alpha: isDark ? 0.14 : 0.08),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: existingBm.category.color
+                                  .withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                existingBm.category.icon,
+                                size: 15,
+                                color: existingBm.category.color,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  existingBm.note,
+                                  style: TextStyle(
+                                    color: c.text,
+                                    fontSize: 12.2,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.edit_rounded,
+                                size: 14,
+                                color: c.textSecondary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_showBookmarkEditor)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : Colors.black.withValues(alpha: 0.03),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final cat in BookmarkCategory.values)
+                                  ChoiceChip(
+                                    avatar: Icon(
+                                      cat.icon,
+                                      size: 14,
+                                      color: cat.color,
+                                    ),
+                                    label: Text(
+                                      cat.label(
+                                        isIndonesian: app.isIndonesian,
+                                        isArabic: app.isArabic,
+                                      ),
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    selected: _draftCategory == cat,
+                                    onSelected: (_) =>
+                                        setState(() => _draftCategory = cat),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _noteCtrl,
+                              maxLines: 2,
+                              style: TextStyle(color: c.text, fontSize: 12.5),
+                              decoration: InputDecoration(
+                                hintText: app.isIndonesian
+                                    ? 'Tulis catatan tadabbur / hafalan ayat ini (opsional)...'
+                                    : 'Add personal reflection or hifz note (optional)...',
+                                hintStyle: TextStyle(
+                                  color: c.textSecondary,
+                                  fontSize: 12,
+                                ),
+                                isDense: true,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                if (existingBm != null)
+                                  TextButton(
+                                    onPressed: () {
+                                      unawaited(
+                                        study.removeBookmark(existingBm.id),
+                                      );
+                                      setState(() {
+                                        _noteCtrl.clear();
+                                        _showBookmarkEditor = false;
+                                      });
+                                    },
+                                    child: Text(
+                                      app.isIndonesian ? 'Hapus' : 'Remove',
+                                      style: TextStyle(color: c.error),
+                                    ),
+                                  ),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => setState(
+                                    () => _showBookmarkEditor = false,
+                                  ),
+                                  child: Text(
+                                    app.isIndonesian ? 'Batal' : 'Cancel',
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                FilledButton(
+                                  onPressed: () =>
+                                      unawaited(_saveBookmarkAndNote()),
+                                  child: Text(
+                                    app.isIndonesian ? 'Simpan Penanda' : 'Save',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
 
           const Divider(height: 1, thickness: 0.7),

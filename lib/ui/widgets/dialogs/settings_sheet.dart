@@ -739,6 +739,48 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
 
+                      // 2.0d Kontrol Audio Murottal (Qari, Speed, A-B Loop, Sleep Timer)
+                      SettingTile(
+                        icon: Icons.headphones_rounded,
+                        title: isId
+                            ? 'Qari, Kecepatan Audio & Loop A–B'
+                            : 'Qari, Playback Speed & A–B Loop',
+                        subtitle: isId
+                            ? '${QuranAudioService.instance.selectedQari.shortName} • ${QuranAudioService.instance.playbackSpeed}x'
+                            : '${QuranAudioService.instance.selectedQari.shortName} • ${QuranAudioService.instance.playbackSpeed}x',
+                        c: c,
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Color(0xFF10B981),
+                        ),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          DialogService.showMurottalControl(context);
+                        },
+                      ),
+                      SettingDivider(c: c),
+
+                      // 2.0e Sinkronisasi Penanda & Khatam Lintas Perangkat
+                      SettingTile(
+                        icon: Icons.sync_rounded,
+                        title: isId
+                            ? 'Sinkronisasi Lintas Perangkat (QR / Kode)'
+                            : 'Cross-Device Study Sync (QR / Token)',
+                        subtitle: isId
+                            ? 'Salin & impor batas baca, bookmark, & progress khatam'
+                            : 'Transfer bookmarks & Khatam progress between HP, TV & Web',
+                        c: c,
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Color(0xFF10B981),
+                        ),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          DialogService.showStudySync(context);
+                        },
+                      ),
+                      SettingDivider(c: c),
+
                       // 2.0 Start at Home preference
                       ValueListenableBuilder<bool>(
                         valueListenable: app.startAtHomeNotifier,

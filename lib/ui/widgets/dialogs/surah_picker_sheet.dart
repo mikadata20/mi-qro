@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
+import '../../../core/quran_study_service.dart';
 import '../../../maglis/maglis_controller.dart';
+import '../../../mushaf/mushaf_provider.dart';
 import '../../../iqro/iqro_picker_sheet.dart';
 import 'dialog_base.dart';
+import 'translation_search_dialog.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. SURAH LIST TILE (120 FPS Zero-Allocation Item)
@@ -149,21 +153,25 @@ class SurahListTile extends StatelessWidget {
 class SurahPickerSheet extends StatefulWidget {
   final int current;
   final void Function(int surah, {int? ayah}) onPick;
+  final void Function(int page)? onPickPage;
   final HighlightingController controller;
   final bool isRecording;
   final bool isVoiceSearching;
   final VoidCallback onToggleRecord;
   final VoidCallback onVoiceSearchToggle;
+  final int initialTab; // 0 = Surah, 1 = Juz, 2 = Halaman, 3 = Penanda
 
   const SurahPickerSheet({
     super.key,
     required this.current,
     required this.onPick,
+    this.onPickPage,
     required this.controller,
     required this.isRecording,
     required this.isVoiceSearching,
     required this.onToggleRecord,
     required this.onVoiceSearchToggle,
+    this.initialTab = 0,
   });
 
   @override
@@ -184,13 +192,22 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
   static List<String>? _cachedLowerEn;
 
   String _query = '';
+  late int _activeTab;
+  late double _sliderPage;
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _pageJumpCtrl = TextEditingController();
   late final ScrollController _scrollCtrl;
   late final List<QuranVerse> _surahs;
 
   @override
   void initState() {
     super.initState();
+    _activeTab = widget.initialTab.clamp(0, 3);
+    final int curPage = QuranMetadata.clampPage(
+      AppState.instance.currentMushafPage.value,
+    );
+    _sliderPage = curPage.toDouble();
+    _pageJumpCtrl.text = '$curPage';
     _surahs = widget.controller.repository.surahMetadata;
     final int targetIdx = (widget.current - 1).clamp(0, 113);
     final double initialOffset =
@@ -201,6 +218,7 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _pageJumpCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -271,14 +289,14 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
     }
 
     return AppBottomSheet(
-      maxHeightFactor: 0.60,
+      maxHeightFactor: 0.78,
       isFixed: true,
       headerBuilder: (context, c, isAr, isDark) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
             child: QuranReadingViewSelector(
               c: c,
               popOnPrayerSelect: true,
@@ -288,7 +306,27 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
               },
             ),
           ),
-          if (!MaglisController.instance.inSession) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: AppSegmentedPillSelector(
+              height: 34,
+              icons: const [
+                Icons.menu_book_rounded,
+                Icons.grid_view_rounded,
+                Icons.auto_stories_outlined,
+                Icons.bookmarks_rounded,
+              ],
+              labels: isAr
+                  ? const ['السور', 'الأجزاء', 'الصفحة', 'العلامات']
+                  : (app.isIndonesian
+                      ? const ['Surah', 'Juz', 'Hal.', 'Penanda']
+                      : const ['Surah', 'Juz', 'Page', 'Pins']),
+              selected: _activeTab,
+              c: c,
+              onSelected: (i) => setState(() => _activeTab = i),
+            ),
+          ),
+          if (_activeTab == 0 && !MaglisController.instance.inSession) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: Material(
@@ -395,161 +433,679 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
               ),
             ),
           ],
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.05)
-                          : Colors.black.withValues(alpha: 0.04),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(
+          if (_activeTab == 0) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      height: 46,
+                      decoration: BoxDecoration(
                         color: isDark
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : Colors.black.withValues(alpha: 0.06),
-                        width: 0.8,
-                      ),
-                    ),
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _query = v),
-                      style: TextStyle(
-                        color: c.text,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: app.isIndonesian
-                            ? 'Cari nama atau nomor surat...'
-                            : 'Search by name or number...',
-                        hintStyle: TextStyle(
-                          color: c.textSecondary,
-                          fontSize: 13,
-                        ),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          color: Color(0xFF10B981),
-                          size: 20,
-                        ),
-                        suffixIcon: _query.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.close_rounded, size: 18),
-                                color: c.textSecondary,
-                                onPressed: () {
-                                  _searchCtrl.clear();
-                                  setState(() => _query = '');
-                                },
-                              )
-                            : null,
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : Colors.black.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.06),
+                          width: 0.8,
                         ),
                       ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AppScaleButton(
-                  onTap: () {
-                    if (Navigator.of(context).canPop()) {
-                      Navigator.pop(context);
-                    }
-                    widget.onVoiceSearchToggle();
-                  },
-                  child: Container(
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      borderRadius: BorderRadius.circular(13),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF10B981)
-                              .withValues(alpha: isDark ? 0.35 : 0.22),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _query = v),
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w500,
                         ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.graphic_eq_rounded,
-                          color: Colors.white,
-                          size: 19,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          app.isIndonesian ? 'Cari Suara' : 'Voice Search',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: app.isIndonesian ? 12 : 11.5,
-                            fontWeight: FontWeight.bold,
+                        decoration: InputDecoration(
+                          hintText: app.isIndonesian
+                              ? 'Cari nama atau nomor surat...'
+                              : 'Search by name or number...',
+                          hintStyle: TextStyle(
+                            color: c.textSecondary,
+                            fontSize: 13,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            color: Color(0xFF10B981),
+                            size: 20,
+                          ),
+                          suffixIcon: _query.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  color: c.textSecondary,
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                )
+                              : null,
+                          border: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ),
-      builder: (context, c, isAr, isDark) => items.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.search_off_rounded,
-                    size: 40,
-                    color: c.textSecondary.withValues(alpha: 0.5),
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: app.isIndonesian
+                        ? 'Cari Kata Terjemahan'
+                        : 'Search Translation Keyword',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(13),
+                      onTap: () {
+                        if (Navigator.of(context).canPop()) {
+                          Navigator.pop(context);
+                        }
+                        unawaited(
+                          TranslationSearchSheet.show(
+                            context,
+                            onSelectVerse: (s, a) => widget.onPick(s, ayah: a),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        height: 46,
+                        width: 44,
+                        decoration: BoxDecoration(
+                          color: c.primary.withValues(alpha: isDark ? 0.16 : 0.10),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: c.primary.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.translate_rounded,
+                          color: c.primary,
+                          size: 20,
+                        ),
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    app.isIndonesian ? 'Surat tidak ditemukan' : 'No Surahs found',
-                    style: TextStyle(
-                      color: c.textSecondary,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
+                  const SizedBox(width: 6),
+                  AppScaleButton(
+                    onTap: () {
+                      if (Navigator.of(context).canPop()) {
+                        Navigator.pop(context);
+                      }
+                      widget.onVoiceSearchToggle();
+                    },
+                    child: Container(
+                      height: 46,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981),
+                        borderRadius: BorderRadius.circular(13),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: isDark ? 0.35 : 0.22),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.graphic_eq_rounded,
+                            color: Colors.white,
+                            size: 19,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            app.isIndonesian ? 'Suara' : 'Voice',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-            )
-          : ListView.builder(
-              controller: _scrollCtrl,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 24, top: 4),
-              itemCount: items.length,
-              itemExtent: _itemExtent,
-              addRepaintBoundaries: true,
-              itemBuilder: (context, i) {
-                final int idx = items[i];
-                final int sNum = idx + 1;
-                final bool isSel = widget.current == sNum;
-                final QuranVerse surahMeta = _surahs[idx];
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+      builder: (context, c, isAr, isDark) {
+        if (_activeTab == 1) {
+          return _buildJuzTab(context, c, isAr, isDark);
+        }
+        if (_activeTab == 2) {
+          return _buildPageJumpTab(context, c, isAr, isDark);
+        }
+        if (_activeTab == 3) {
+          return _buildBookmarksTab(context, c, isAr, isDark);
+        }
+        if (items.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.search_off_rounded,
+                  size: 40,
+                  color: c.textSecondary.withValues(alpha: 0.5),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  app.isIndonesian ? 'Surat tidak ditemukan' : 'No Surahs found',
+                  style: TextStyle(
+                    color: c.textSecondary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return ListView.builder(
+          controller: _scrollCtrl,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 24, top: 4),
+          itemCount: items.length,
+          itemExtent: _itemExtent,
+          addRepaintBoundaries: true,
+          itemBuilder: (context, i) {
+            final int idx = items[i];
+            final int sNum = idx + 1;
+            final bool isSel = widget.current == sNum;
+            final QuranVerse surahMeta = _surahs[idx];
 
-                return SurahListTile(
-                  surahNumber: sNum,
-                  surahMeta: surahMeta,
-                  isSelected: isSel,
-                  isArabic: isAr,
-                  colors: c,
-                  arabicDigits: _arabicDigits[idx],
-                  onTap: () => widget.onPick(sNum),
+            return SurahListTile(
+              surahNumber: sNum,
+              surahMeta: surahMeta,
+              isSelected: isSel,
+              isArabic: isAr,
+              colors: c,
+              arabicDigits: _arabicDigits[idx],
+              onTap: () => widget.onPick(sNum),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _jumpToPage(int page) {
+    final int clamped = QuranMetadata.clampPage(page);
+    if (widget.onPickPage != null) {
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      widget.onPickPage!(clamped);
+      return;
+    }
+    final first = MushafProvider.instance.getFirstAyahOnPage(clamped);
+    AppState.instance.saveMushafPage(clamped);
+    if (first != null) {
+      widget.onPick(first.$1, ayah: first.$2);
+    } else {
+      final jInfo = QuranJuzCatalog.getJuz(QuranJuzCatalog.juzForPage(clamped));
+      widget.onPick(jInfo.startSurah, ayah: jInfo.startAyah);
+    }
+  }
+
+  Widget _buildJuzTab(
+    BuildContext context,
+    ThemeColors c,
+    bool isAr,
+    bool isDark,
+  ) {
+    final study = QuranStudyService.instance;
+    final juzList = QuranJuzCatalog.getAllJuz();
+    final int curJuz = MushafProvider.instance.getJuzForPage(
+      AppState.instance.currentMushafPage.value,
+    );
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      itemCount: juzList.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, i) {
+        final j = juzList[i];
+        final bool isSel = j.juz == curJuz;
+        final double prog = study.progressForJuz(j.juz);
+        final int donePages = study.readCountForJuz(j.juz);
+        final String startSurahName = isAr
+            ? QuranMetadata.getSurahNameArabic(j.startSurah)
+            : QuranMetadata.getSurahNameEnglish(j.startSurah);
+
+        return Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              AppState.instance.saveMushafPage(j.startPage);
+              widget.onPick(j.startSurah, ayah: j.startAyah);
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: isSel
+                    ? c.primary.withValues(alpha: isDark ? 0.16 : 0.10)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : Colors.black.withValues(alpha: 0.03)),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isSel ? c.primary.withValues(alpha: 0.5) : c.border,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: isSel ? c.primary : c.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${j.juz}',
+                      style: TextStyle(
+                        color: isSel ? Colors.white : c.primary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Juz ${j.juz} • ${j.nameLatin}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.text,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              j.nameArabic,
+                              textDirection: TextDirection.rtl,
+                              style: TextStyle(
+                                fontFamily: QuranTypography.quranWordsFont,
+                                fontSize: 14,
+                                color: c.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$startSurahName : ${j.startAyah}  •  Hal. ${j.startPage}–${j.endPage}  •  $donePages/${j.pageCount} selesai',
+                          style: TextStyle(
+                            color: c.textSecondary,
+                            fontSize: 11.2,
+                          ),
+                        ),
+                        if (donePages > 0) ...[
+                          const SizedBox(height: 5),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: LinearProgressIndicator(
+                              value: prog,
+                              minHeight: 3.5,
+                              backgroundColor: c.border,
+                              valueColor:
+                                  AlwaysStoppedAnimation<Color>(c.primary),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPageJumpTab(
+    BuildContext context,
+    ThemeColors c,
+    bool isAr,
+    bool isDark,
+  ) {
+    final app = AppState.instance;
+    final study = QuranStudyService.instance;
+    final int targetPage = _sliderPage.round().clamp(1, 604);
+    final int juz = QuranJuzCatalog.juzForPage(targetPage);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : Colors.black.withValues(alpha: 0.03),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _pageJumpCtrl,
+                      keyboardType: TextInputType.number,
+                      style: TextStyle(
+                        color: c.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: app.isIndonesian
+                            ? 'Nomor Halaman (1 – 604)'
+                            : 'Page Number (1 – 604)',
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onChanged: (v) {
+                        final parsed = int.tryParse(v.trim());
+                        if (parsed != null && parsed >= 1 && parsed <= 604) {
+                          setState(() => _sliderPage = parsed.toDouble());
+                        }
+                      },
+                      onSubmitted: (v) {
+                        final parsed = int.tryParse(v.trim());
+                        if (parsed != null) _jumpToPage(parsed);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: () {
+                      final parsed =
+                          int.tryParse(_pageJumpCtrl.text.trim()) ?? targetPage;
+                      _jumpToPage(parsed);
+                    },
+                    icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                    label: Text(app.isIndonesian ? 'Buka' : 'Go'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Slider(
+                value: _sliderPage,
+                min: 1,
+                max: 604,
+                divisions: 603,
+                activeColor: c.primary,
+                onChanged: (v) {
+                  setState(() {
+                    _sliderPage = v;
+                    _pageJumpCtrl.text = '${v.round()}';
+                  });
+                },
+              ),
+              Text(
+                app.isIndonesian
+                    ? 'Halaman $targetPage • Juz $juz${study.isPageRead(targetPage) ? " • Sudah dibaca ✓" : ""}'
+                    : 'Page $targetPage • Juz $juz',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: c.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          app.isIndonesian ? 'Lompat Cepat Awal Juz:' : 'Quick Juz Page Jumps:',
+          style: TextStyle(
+            color: c.text,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final j in QuranJuzCatalog.getAllJuz())
+              ActionChip(
+                avatar: study.progressForJuz(j.juz) >= 1.0
+                    ? Icon(Icons.check_circle, size: 15, color: c.primary)
+                    : null,
+                label: Text('J${j.juz} • H.${j.startPage}'),
+                onPressed: () => _jumpToPage(j.startPage),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBookmarksTab(
+    BuildContext context,
+    ThemeColors c,
+    bool isAr,
+    bool isDark,
+  ) {
+    final app = AppState.instance;
+    final study = QuranStudyService.instance;
+    final bool isId = app.isIndonesian;
+
+    return ListenableBuilder(
+      listenable: study.bookmarksRevision,
+      builder: (context, _) {
+        final List<QuranBookmark> list = study.bookmarks;
+        final int curPage = QuranMetadata.clampPage(app.currentMushafPage.value);
+        final int curSurah = widget.current;
+        final int curAyah =
+            widget.controller.activeAyah.value ?? app.lastAyah;
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          children: [
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: BookmarkCategory.khatam.color,
+                side: BorderSide(
+                  color: BookmarkCategory.khatam.color.withValues(alpha: 0.55),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+              ),
+              onPressed: () {
+                unawaited(
+                  study.setPrimaryPin(
+                    surah: curSurah,
+                    ayah: curAyah,
+                    page: curPage,
+                  ),
                 );
               },
+              icon: const Icon(Icons.bookmark_add_rounded, size: 18),
+              label: Text(
+                isId
+                    ? 'Tandai Posisi Ini sebagai Batas Baca (${QuranMetadata.getSurahNameEnglish(curSurah)}:$curAyah • Hal. $curPage)'
+                    : 'Pin Current Position (${QuranMetadata.getSurahNameEnglish(curSurah)}:$curAyah • P.$curPage)',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
+            const SizedBox(height: 12),
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 12),
+                child: Text(
+                  isId
+                      ? 'Belum ada penanda tersimpan.\nKetuk tombol "Tandai Posisi Ini" di atas atau ketuk ikon Pita di bagian atas Mushaf / detail ayat.'
+                      : 'No bookmarks yet. Tap the pin button on the Mushaf bar or any ayah to save a reading pin.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: c.textSecondary,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+              )
+            else
+              for (final bm in list) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        AppState.instance.saveMushafPage(bm.page);
+                        widget.onPick(bm.surah, ayah: bm.ayah);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: bm.isPrimaryPin
+                              ? bm.category.color
+                                  .withValues(alpha: isDark ? 0.16 : 0.10)
+                              : (isDark
+                                  ? Colors.white.withValues(alpha: 0.04)
+                                  : Colors.black.withValues(alpha: 0.03)),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: bm.isPrimaryPin
+                                ? bm.category.color.withValues(alpha: 0.55)
+                                : c.border,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: bm.category.color.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                bm.category.icon,
+                                color: bm.category.color,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'QS. ${QuranMetadata.getSurahNameEnglish(bm.surah)} : ${bm.ayah}  (Hal. ${bm.page})',
+                                          style: TextStyle(
+                                            color: c.text,
+                                            fontSize: 13.2,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                      if (bm.isPrimaryPin)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: bm.category.color,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            isId ? 'BATAS BACA' : 'PIN',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    bm.note.isNotEmpty
+                                        ? bm.note
+                                        : bm.category.label(
+                                            isIndonesian: isId,
+                                            isArabic: isAr,
+                                          ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: c.textSecondary,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: isId ? 'Hapus' : 'Remove',
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
+                                color: c.textSecondary,
+                              ),
+                              onPressed: () =>
+                                  unawaited(study.removeBookmark(bm.id)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+          ],
+        );
+      },
     );
   }
 }

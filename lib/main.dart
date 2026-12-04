@@ -29,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'core/app_state.dart';
+import 'core/quran_study_service.dart';
 import 'core/app_voice_search_controller.dart';
 import 'core/subscription_service.dart';
 import 'core/highlighting_controller.dart';
@@ -125,6 +126,8 @@ void main() async {
       }
 
       await AppState.instance.load();
+      await QuranStudyService.instance.load();
+      await QuranAudioService.instance.loadPreferences();
       runApp(const QuranApp());
     },
     (error, stack) {

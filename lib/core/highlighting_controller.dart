@@ -4,6 +4,7 @@ import 'package:recite_quran/recite_quran.dart' as rq;
 export 'package:recite_quran/recite_quran.dart' hide HighlightingController;
 
 import 'app_state.dart';
+import 'quran_study_service.dart';
 import '../audio/camcorder_sound_helper.dart';
 import '../audio/mistake_audio_service.dart';
 import '../audio/quran_audio_service.dart';
@@ -291,7 +292,8 @@ class HighlightingController extends rq.HighlightingController {
           activeSource == RecitationSource.maglisRemote) {
         CamcorderSoundHelper.instance.playMistakeAlert();
       }
-      if (activeSource == RecitationSource.localAsr) {
+      if (activeSource == RecitationSource.localAsr ||
+          activeSource == RecitationSource.maglisRemote) {
         final verse = repository.getVerse(surah, ayah);
         String wordText = '';
         if (verse != null &&
@@ -299,12 +301,24 @@ class HighlightingController extends rq.HighlightingController {
             wordIndex < verse.uthmaniWords.length) {
           wordText = verse.uthmaniWords[wordIndex];
         }
-        MistakeAudioService.instance.scheduleMistakeCapture(
-          surah: surah,
-          ayah: ayah,
-          wordIndex: wordIndex,
-          wordText: wordText,
+        unawaited(
+          QuranStudyService.instance.recordMistake(
+            surah: surah,
+            ayah: ayah,
+            wordIndex: wordIndex,
+            wordText: wordText,
+            source:
+                activeSource == RecitationSource.maglisRemote ? 'majlis' : 'solo',
+          ),
         );
+        if (activeSource == RecitationSource.localAsr) {
+          MistakeAudioService.instance.scheduleMistakeCapture(
+            surah: surah,
+            ayah: ayah,
+            wordIndex: wordIndex,
+            wordText: wordText,
+          );
+        }
       }
     };
   }
@@ -1719,12 +1733,47 @@ abstract final class QuranMetadata {
     'الناس'
   ];
 
+  /// Canonical 114 Surah transliterated names (Latin / Indonesian).
+  static const List<String> surahNamesEn = [
+    'Al-Fatihah', 'Al-Baqarah', 'Ali \'Imran', 'An-Nisa\'', 'Al-Ma\'idah',
+    'Al-An\'am', 'Al-A\'raf', 'Al-Anfal', 'At-Tawbah', 'Yunus',
+    'Hud', 'Yusuf', 'Ar-Ra\'d', 'Ibrahim', 'Al-Hijr',
+    'An-Nahl', 'Al-Isra\'', 'Al-Kahf', 'Maryam', 'Taha',
+    'Al-Anbiya\'', 'Al-Hajj', 'Al-Mu\'minun', 'An-Nur', 'Al-Furqan',
+    'Ash-Shu\'ara\'', 'An-Naml', 'Al-Qasas', 'Al-\'Ankabut', 'Ar-Rum',
+    'Luqman', 'As-Sajdah', 'Al-Ahzab', 'Saba\'', 'Fatir',
+    'Yasin', 'As-Saffat', 'Sad', 'Az-Zumar', 'Ghafir',
+    'Fussilat', 'Ash-Shura', 'Az-Zukhruf', 'Ad-Dukhan', 'Al-Jathiyah',
+    'Al-Ahqaf', 'Muhammad', 'Al-Fath', 'Al-Hujurat', 'Qaf',
+    'Adh-Dhariyat', 'At-Tur', 'An-Najm', 'Al-Qamar', 'Ar-Rahman',
+    'Al-Waqi\'ah', 'Al-Hadid', 'Al-Mujadila', 'Al-Hashr', 'Al-Mumtahanah',
+    'As-Saf', 'Al-Jumu\'ah', 'Al-Munafiqun', 'At-Taghabun', 'At-Talaq',
+    'At-Tahrim', 'Al-Mulk', 'Al-Qalam', 'Al-Haqqah', 'Al-Ma\'arij',
+    'Nuh', 'Al-Jinn', 'Al-Muzzammil', 'Al-Muddaththir', 'Al-Qiyamah',
+    'Al-Insan', 'Al-Mursalat', 'An-Naba\'', 'An-Nazi\'at', '\'Abasa',
+    'At-Takwir', 'Al-Infitar', 'Al-Mutaffifin', 'Al-Inshiqaq', 'Al-Buruj',
+    'At-Tariq', 'Al-A\'la', 'Al-Ghashiyah', 'Al-Fajr', 'Al-Balad',
+    'Ash-Shams', 'Al-Layl', 'Ad-Duha', 'Ash-Sharh', 'At-Tin',
+    'Al-\'Alaq', 'Al-Qadr', 'Al-Bayyinah', 'Az-Zalzalah', 'Al-\'Adiyat',
+    'Al-Qari\'ah', 'At-Takathur', 'Al-\'Asr', 'Al-Humazah', 'Al-Fil',
+    'Quraysh', 'Al-Ma\'un', 'Al-Kawthar', 'Al-Kafirun', 'An-Nasr',
+    'Al-Masad', 'Al-Ikhlas', 'Al-Falaq', 'An-Nas',
+  ];
+
   /// Returns canonical Arabic Surah name (e.g. 'الفاتحة').
   static String getSurahNameArabic(int surah) {
     if (surah >= 1 && surah <= 114) {
       return surahNamesAr[surah - 1];
     }
     return '';
+  }
+
+  /// Returns canonical Latin Surah name (e.g. 'Al-Fatihah').
+  static String getSurahNameEnglish(int surah) {
+    if (surah >= 1 && surah <= 114) {
+      return surahNamesEn[surah - 1];
+    }
+    return 'Surah $surah';
   }
 }
 

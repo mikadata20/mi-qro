@@ -789,7 +789,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     return widget.controller.targetSurah;
   }
 
-  void _showSurahPicker() {
+  void _showSurahPicker({int initialTab = 0}) {
     DialogService.showSurahPicker(
       context,
       current: _effectiveSurah,
@@ -798,6 +798,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       isVoiceSearching: widget.isVoiceSearching,
       onToggleRecord: widget.onToggleRecord,
       onVoiceSearchToggle: widget.onVoiceSearchToggle,
+      initialTab: initialTab,
       onPick: (n, {ayah}) async {
           QuranAudioService.instance.stop();
           if (widget.isRecording) {
@@ -1246,6 +1247,7 @@ class _TrackingScreenState extends State<TrackingScreen>
     final safeRight = MediaQuery.paddingOf(context).right;
     final maglis = MaglisController.instance;
     final sr = ScreenRecordingService.instance;
+    final audio = QuranAudioService.instance;
 
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -1255,6 +1257,11 @@ class _TrackingScreenState extends State<TrackingScreen>
         maglis.isRejoiningNotifier,
         app.maglisContinuityNotifier,
         app.bannerNotifier,
+        audio.isPlayingNotifier,
+        audio.selectedQariNotifier,
+        audio.playbackSpeedNotifier,
+        audio.loopConfigNotifier,
+        audio.sleepTimerRemainingNotifier,
         sr.isRecordingNotifier,
         sr.elapsedSecondsNotifier,
         sr.latestCompletedNotifier,
@@ -1276,6 +1283,10 @@ class _TrackingScreenState extends State<TrackingScreen>
             !showMaglisPill ? app.maglisContinuity : null;
         final bool showRejoinPill =
             !showMaglisPill && continuity != null && !continuity.isExpired;
+        final bool showAudioPill = audio.isPlayingNotifier.value ||
+            audio.isPaused ||
+            audio.loopConfigNotifier.value.enabled ||
+            audio.sleepTimerRemainingNotifier.value != null;
         final bool showLivePill = sr.isLiveStreamingNotifier.value;
         final bool showScreenRecPill =
             !showLivePill && sr.isRecordingNotifier.value;
@@ -1287,6 +1298,7 @@ class _TrackingScreenState extends State<TrackingScreen>
         if (!showMistakePill &&
             !showMaglisPill &&
             !showRejoinPill &&
+            !showAudioPill &&
             !showLivePill &&
             !showScreenRecPill &&
             completedRec == null) {
@@ -1889,10 +1901,68 @@ class _TrackingScreenState extends State<TrackingScreen>
           );
         }
 
+        Widget? audioControlWidget;
+        if (showAudioPill && !app.isPrayerMode && !app.isIqroMode) {
+          final qari = audio.selectedQariNotifier.value;
+          final speed = audio.playbackSpeedNotifier.value;
+          final loop = audio.loopConfigNotifier.value;
+          final sleepRem = audio.sleepTimerRemainingNotifier.value;
+          final Color sky =
+              isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+          final String tag = loop.enabled
+              ? 'Loop ${loop.startAyah}-${loop.endAyah}'
+              : (sleepRem != null
+                  ? '${sleepRem.inMinutes + 1}m'
+                  : '${speed}x');
+          audioControlWidget = Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(22),
+              onTap: () => DialogService.showMurottalControl(
+                context,
+                currentSurah: _effectiveSurah,
+                currentAyah:
+                    widget.controller.activeAyah.value ?? app.lastAyah,
+              ),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: sky.withValues(alpha: isDark ? 0.50 : 0.36),
+                    width: 1.0,
+                  ),
+                  boxShadow: pillShadow,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.tune_rounded, size: 13.5, color: sky),
+                    const SizedBox(width: 5),
+                    Text(
+                      '${qari.shortName} • $tag',
+                      style: TextStyle(
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF0F172A),
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
         final List<Widget> pills = [
           if (screenRecWidget != null) screenRecWidget,
           if (maglisWidget != null) maglisWidget,
           if (prayerViewWidget != null) prayerViewWidget,
+          if (audioControlWidget != null) audioControlWidget,
           if (mistakeWidget != null) mistakeWidget,
         ];
 
@@ -2265,6 +2335,8 @@ class _TrackingScreenState extends State<TrackingScreen>
         controller: widget.controller,
         isRecording: widget.isRecording,
         showBottomPageNumber: true,
+        onOpenNavigatorTap: () => _showSurahPicker(initialTab: 1),
+        onOpenBookmarksTap: () => _showSurahPicker(initialTab: 3),
       );
     }
 
