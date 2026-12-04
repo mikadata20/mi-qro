@@ -38,10 +38,11 @@ class _TranslationSearchSheetState extends State<TranslationSearchSheet> {
   static const List<String> _idQuickTags = [
     'sabar',
     'shalat',
+    'takwa',
     'orang tua',
-    'taqwa',
     'syukur',
     'rezeki',
+    'doa',
   ];
 
   static const List<String> _enQuickTags = [
@@ -140,17 +141,28 @@ class _TranslationSearchSheetState extends State<TranslationSearchSheet> {
                 style: TextStyle(color: c.text, fontSize: 13.5),
                 decoration: InputDecoration(
                   hintText: isId
-                      ? 'Ketik kata kunci, mis. sabar, shalat, taqwa...'
+                      ? 'Ketik kata kunci, mis. sabar, sholat, takwa...'
                       : 'Search keyword, e.g. patience, mercy, prayer...',
                   hintStyle: TextStyle(color: c.textSecondary, fontSize: 12.5),
                   prefixIcon: Icon(Icons.search_rounded, color: c.primary),
                   suffixIcon: _ctrl.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _ctrl.clear();
-                            unawaited(_runSearch(''));
-                          },
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: isId ? 'Cari' : 'Search',
+                              icon: Icon(Icons.arrow_forward_rounded,
+                                  size: 18, color: c.primary),
+                              onPressed: () => unawaited(_runSearch(_ctrl.text)),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () {
+                                _ctrl.clear();
+                                unawaited(_runSearch(''));
+                              },
+                            ),
+                          ],
                         )
                       : null,
                   border: InputBorder.none,
@@ -173,6 +185,9 @@ class _TranslationSearchSheetState extends State<TranslationSearchSheet> {
                       label: Text(tag, style: const TextStyle(fontSize: 12)),
                       onPressed: () {
                         _ctrl.text = tag;
+                        _ctrl.selection = TextSelection.collapsed(
+                          offset: tag.length,
+                        );
                         unawaited(_runSearch(tag));
                       },
                     ),
@@ -208,15 +223,27 @@ class _TranslationSearchSheetState extends State<TranslationSearchSheet> {
           );
         }
         if (_hits.isEmpty) {
+          final variants = QuranTranslationService.expandSearchVariants(_lastQuery);
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text(
-                isId
-                    ? 'Tidak ditemukan ayat untuk kata "$_lastQuery".'
-                    : 'No verses found matching "$_lastQuery".',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: c.textSecondary, fontSize: 13),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isId
+                        ? 'Tidak ditemukan ayat untuk kata "$_lastQuery"${variants.length > 1 ? " (${variants.skip(1).join(" / ")})" : ""}.'
+                        : 'No verses found matching "$_lastQuery".',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: c.textSecondary, fontSize: 13),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () => unawaited(_runSearch(_lastQuery)),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(isId ? 'Coba Cari Lagi' : 'Retry Search'),
+                  ),
+                ],
               ),
             ),
           );

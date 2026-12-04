@@ -602,80 +602,254 @@ class QuranTranslationService {
     return null;
   }
 
-  /// Searches translations using cached offline Surahs + live Quran.com v4 API.
+  static const Map<String, List<String>> _kbbiSearchSynonyms = {
+    'sholat': ['sholat', 'shalat', 'salat'],
+    'solat': ['salat', 'shalat', 'sholat'],
+    'shalat': ['shalat', 'salat', 'sholat'],
+    'salat': ['salat', 'shalat'],
+    'taqwa': ['taqwa', 'takwa'],
+    'takwa': ['takwa', 'taqwa'],
+    'bertaqwa': ['bertakwa', 'bertaqwa'],
+    'dzikir': ['dzikir', 'zikir'],
+    'zikir': ['zikir', 'dzikir'],
+    'doa': ['doa', "do'a"],
+    "do'a": ["do'a", 'doa'],
+    'rizki': ['rezeki', 'rizki'],
+    'rizqi': ['rezeki', 'rizqi'],
+    'rezeki': ['rezeki', 'rizki'],
+    'quran': ['quran', "qur'an", 'alquran'],
+    "qur'an": ["qur'an", 'quran', 'alquran'],
+    'shadaqah': ['sedekah', 'shadaqah'],
+    'shodaqoh': ['sedekah', 'shadaqah', 'shodaqoh'],
+    'sedekah': ['sedekah', 'infak'],
+    'shaum': ['puasa', 'shaum'],
+    'shabar': ['sabar', 'shabar'],
+    'rosul': ['rasul', 'rosul'],
+    'infaq': ['infak', 'infaq'],
+    'akhlaq': ['akhlak', 'akhlaq'],
+    'akhirat': ['akhirat', 'akherat'],
+    'akherat': ['akhirat', 'akherat'],
+    'ghaib': ['gaib', 'ghaib'],
+    'gaib': ['gaib', 'ghaib'],
+    'hadits': ['hadis', 'hadits'],
+    'munafiq': ['munafik', 'munafiq'],
+    'fasiq': ['fasik', 'fasiq'],
+    'wudhu': ['wudu', 'wudhu'],
+    'sorga': ['surga', 'sorga'],
+    'jannah': ['surga', 'jannah'],
+    'jahannam': ['neraka', 'jahanam', 'jahannam'],
+  };
+
+  /// Expands colloquial Indonesian Islamic loanwords (e.g. `sholat` -> `shalat`/`salat`,
+  /// `taqwa` -> `takwa`) into Kemenag KBBI-compatible search terms.
+  static List<String> expandSearchVariants(String rawQuery) {
+    final trimmed = rawQuery.trim();
+    if (trimmed.isEmpty) return const [];
+    final lower = trimmed.toLowerCase();
+    final seen = <String>{lower};
+    final out = <String>[lower];
+
+    void addVariant(String v) {
+      final t = v.trim();
+      if (t.length >= 2 && seen.add(t.toLowerCase())) {
+        out.add(t);
+      }
+    }
+
+    final exact = _kbbiSearchSynonyms[lower];
+    if (exact != null) {
+      for (final alt in exact) {
+        addVariant(alt);
+      }
+    }
+
+    // Algorithmic Indonesian EYD loanword fallback (handles prefixed words like 'mensucikan'/'bertaqwa')
+    if (RegExp(r"[a-zA-Z']").hasMatch(lower)) {
+      String norm = lower
+          .replaceAll("'", '')
+          .replaceAll('sh', 's')
+          .replaceAll('dz', 'z')
+          .replaceAll('th', 't')
+          .replaceAll('dh', 'd')
+          .replaceAll('kh', 'k')
+          .replaceAll('q', 'k');
+      addVariant(norm);
+      if (lower.contains('sholat')) addVariant(lower.replaceAll('sholat', 'shalat'));
+      if (lower.contains('solat')) addVariant(lower.replaceAll('solat', 'salat'));
+      if (lower.contains('taqwa')) addVariant(lower.replaceAll('taqwa', 'takwa'));
+    }
+
+    return out.length > 3 ? out.sublist(0, 3) : out;
+  }
+
+  static String _alQuranCloudEditionId(TranslationEdition ed) => switch (ed.id) {
+        'id_kemenag' => 'id.indonesian',
+        'ms_basmeih' => 'ms.basmeih',
+        'en_saheeh' => 'en.sahih',
+        'en_clearquran' => 'en.sahih',
+        'en_yusufali' => 'en.yusufali',
+        'ar_muyassar' => 'ar.muyassar',
+        'ar_jalalayn' => 'ar.jalalayn',
+        'ur_maududi' => 'ur.maududi',
+        'ur_jalandhry' => 'ur.jalandhry',
+        _ => ed.languageCode == 'id'
+            ? 'id.indonesian'
+            : (ed.languageCode == 'ms' ? 'ms.basmeih' : 'en.sahih'),
+      };
+
+  /// Searches across translations using parallel AlQuran Cloud (comprehensive 6,236-verse
+  /// Kemenag & international full-text index), Quran.com v4 search, KBBI spelling variants
+  /// (e.g. sholat->shalat, taqwa->takwa), and locally cached offline Surahs.
   Future<List<TranslationSearchHit>> searchTranslations(
     String query, {
-    int size = 30,
+    int size = 40,
   }) async {
     final trimmed = query.trim();
     if (trimmed.length < 2) return const [];
 
     final ed = currentEdition;
-    final List<TranslationSearchHit> hits = [];
-    final Set<String> seenKeys = {};
+    final bool isArabicQuery = RegExp(r'[\u0600-\u06FF]').hasMatch(trimmed);
+    final variants = isArabicQuery
+        ? <String>[trimmed]
+        : expandSearchVariants(trimmed);
+    final String cloudEdition =
+        isArabicQuery ? 'quran-uthmani' : _alQuranCloudEditionId(ed);
 
-    // 1. Live online search via Quran.com API v4
-    try {
-      final uri = Uri.https(
-        'api.quran.com',
-        '/api/v4/search',
-        {
-          'q': trimmed,
-          'language': ed.languageCode,
-          'size': '$size',
-        },
-      );
-      final res = await http.get(uri).timeout(const Duration(seconds: 8));
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        final results = decoded['search']?['results'] as List?;
-        if (results != null) {
-          for (final item in results) {
-            final key = (item['verse_key'] ?? '').toString();
-            final parts = key.split(':');
-            if (parts.length != 2) continue;
-            final s = int.tryParse(parts[0]);
-            final a = int.tryParse(parts[1]);
-            if (s == null || a == null) continue;
-            final translations = item['translations'] as List?;
-            final rawTrans = (translations != null && translations.isNotEmpty)
-                ? (translations.first['text'] ?? '').toString()
-                : '';
-            final source = (translations != null && translations.isNotEmpty)
-                ? (translations.first['name'] ?? ed.authorName).toString()
-                : ed.authorName;
-            final cleanedTrans = cleanText(rawTrans);
-            if (cleanedTrans.isEmpty) continue;
-            seenKeys.add('$s:$a');
-            hits.add(
-              TranslationSearchHit(
-                surah: s,
-                ayah: a,
-                arabicText: (item['text'] ?? '').toString(),
-                translationText: cleanedTrans,
-                sourceName: source,
-              ),
-            );
-          }
-        }
+    final List<TranslationSearchHit> hits = [];
+    final Map<String, int> keyToHitIndex = {};
+
+    void mergeHit(TranslationSearchHit candidate) {
+      final k = '${candidate.surah}:${candidate.ayah}';
+      final existingIdx = keyToHitIndex[k];
+      if (existingIdx == null) {
+        keyToHitIndex[k] = hits.length;
+        hits.add(candidate);
+      } else if (hits[existingIdx].arabicText.isEmpty &&
+          candidate.arabicText.isNotEmpty) {
+        hits[existingIdx] = TranslationSearchHit(
+          surah: candidate.surah,
+          ayah: candidate.ayah,
+          arabicText: candidate.arabicText,
+          translationText: hits[existingIdx].translationText,
+          sourceName: hits[existingIdx].sourceName,
+        );
       }
-    } catch (e) {
-      debugPrint('[QuranTranslationService] Search API error: $e');
     }
 
-    // 2. Fallback / supplement: scan already cached Surahs in active edition
-    final lowerQ = trimmed.toLowerCase();
+    Future<List<TranslationSearchHit>> fetchAlQuranCloud(String term) async {
+      try {
+        final uri = Uri(
+          scheme: 'https',
+          host: 'api.alquran.cloud',
+          pathSegments: ['v1', 'search', term, 'all', cloudEdition],
+        );
+        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) return const [];
+        final decoded = jsonDecode(res.body);
+        final matches = decoded['data']?['matches'] as List?;
+        if (matches == null) return const [];
+
+        final out = <TranslationSearchHit>[];
+        for (final m in matches) {
+          final s = m['surah']?['number'] as int?;
+          final a = m['numberInSurah'] as int?;
+          final rawText = (m['text'] ?? '').toString();
+          final cleaned = cleanText(rawText);
+          if (s == null || a == null || cleaned.isEmpty) continue;
+          out.add(
+            TranslationSearchHit(
+              surah: s,
+              ayah: a,
+              arabicText: isArabicQuery ? cleaned : '',
+              translationText: isArabicQuery ? '' : cleaned,
+              sourceName: ed.authorName,
+            ),
+          );
+          if (out.length >= size) break;
+        }
+        return out;
+      } catch (e) {
+        debugPrint('[QuranTranslationService] AlQuran Cloud search error: $e');
+        return const [];
+      }
+    }
+
+    Future<List<TranslationSearchHit>> fetchQuranCom(String term) async {
+      try {
+        final uri = Uri.https(
+          'api.quran.com',
+          '/api/v4/search',
+          {
+            'q': term,
+            'language': isArabicQuery ? 'ar' : ed.languageCode,
+            'size': '$size',
+          },
+        );
+        final res = await http.get(uri).timeout(const Duration(seconds: 7));
+        if (res.statusCode != 200) return const [];
+        final decoded = jsonDecode(res.body);
+        final results = decoded['search']?['results'] as List?;
+        if (results == null) return const [];
+        final out = <TranslationSearchHit>[];
+        for (final item in results) {
+          final key = (item['verse_key'] ?? '').toString();
+          final parts = key.split(':');
+          if (parts.length != 2) continue;
+          final s = int.tryParse(parts[0]);
+          final a = int.tryParse(parts[1]);
+          if (s == null || a == null) continue;
+          final translations = item['translations'] as List?;
+          final rawTrans = (translations != null && translations.isNotEmpty)
+              ? (translations.first['text'] ?? '').toString()
+              : '';
+          final source = (translations != null && translations.isNotEmpty)
+              ? (translations.first['name'] ?? ed.authorName).toString()
+              : ed.authorName;
+          final cleanedTrans = cleanText(rawTrans);
+          if (cleanedTrans.isEmpty && !isArabicQuery) continue;
+          out.add(
+            TranslationSearchHit(
+              surah: s,
+              ayah: a,
+              arabicText: (item['text'] ?? '').toString(),
+              translationText: cleanedTrans,
+              sourceName: source,
+            ),
+          );
+        }
+        return out;
+      } catch (e) {
+        debugPrint('[QuranTranslationService] Quran.com search error: $e');
+        return const [];
+      }
+    }
+
+    // Query primary comprehensive search APIs + variants concurrently
+    final futures = <Future<List<TranslationSearchHit>>>[
+      for (final v in variants) fetchAlQuranCloud(v),
+      fetchQuranCom(variants.first),
+      if (variants.length > 1) fetchQuranCom(variants[1]),
+    ];
+
+    final batches = await Future.wait(futures);
+    for (final batch in batches) {
+      for (final h in batch) {
+        mergeHit(h);
+        if (hits.length >= size * 2) break;
+      }
+    }
+
+    // Fallback / supplement: scan already cached Surahs across all expanded variants
+    final lowerVariants = variants.map((v) => v.toLowerCase()).toList();
     final prefix = '${ed.id}:';
     for (final entry in _translationSurahCache.entries) {
       if (!entry.key.startsWith(prefix)) continue;
       final s = int.tryParse(entry.key.substring(prefix.length));
       if (s == null) continue;
       for (final vEntry in entry.value.entries) {
-        final k = '$s:${vEntry.key}';
-        if (seenKeys.contains(k)) continue;
-        if (vEntry.value.toLowerCase().contains(lowerQ)) {
-          seenKeys.add(k);
-          hits.add(
+        final lowerText = vEntry.value.toLowerCase();
+        if (lowerVariants.any(lowerText.contains)) {
+          mergeHit(
             TranslationSearchHit(
               surah: s,
               ayah: vEntry.key,
@@ -684,13 +858,19 @@ class QuranTranslationService {
               sourceName: ed.authorName,
             ),
           );
-          if (hits.length >= size) break;
         }
       }
-      if (hits.length >= size) break;
     }
 
-    return hits;
+    // Sort cleanly in canonical Mushaf order (Surah -> Ayah) when combining variants
+    if (hits.length > 1) {
+      hits.sort((a, b) {
+        final sCmp = a.surah.compareTo(b.surah);
+        return sCmp != 0 ? sCmp : a.ayah.compareTo(b.ayah);
+      });
+    }
+
+    return hits.length > size ? hits.sublist(0, size) : hits;
   }
 
   void _saveSurahToDisk(String filename, Map<int, String> data) async {
