@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/camcorder_sound_helper.dart';
 import '../core/app_state.dart';
@@ -26,6 +27,220 @@ enum _PrayerOrientationPref {
   auto,
   portrait,
   landscape,
+}
+
+/// Output of [PrayerOpticalFontSolver] describing the largest comfortable
+/// typography metrics that fit the actual Player center stage.
+class PrayerOpticalFitResult {
+  final double fontSize;
+  final double stageMaxWidth;
+  final double lineHeight;
+  final bool requiresScroll;
+
+  const PrayerOpticalFitResult({
+    required this.fontSize,
+    required this.stageMaxWidth,
+    required this.lineHeight,
+    required this.requiresScroll,
+  });
+}
+
+/// Binary-search optical area fitter that maximizes Arabic calligraphy size inside
+/// the exact viewport stage without touching ASR / AI word-indexing logic.
+class PrayerOpticalFontSolver {
+  PrayerOpticalFontSolver._();
+
+  static double stageWidthFor({
+    required DeviceLayoutMetrics layout,
+    required double maxWidth,
+  }) {
+    if (layout.isTv) return math.min(maxWidth * 0.96, 1620.0);
+    if (layout.isPc) return math.min(maxWidth * 0.95, 1480.0);
+    if (layout.isTablet) return math.min(maxWidth * 0.96, 1360.0);
+    return maxWidth;
+  }
+
+  static double stageHorizontalPadding(DeviceLayoutMetrics layout) {
+    if (layout.isTv) return 26.0;
+    if (layout.isWide) return 22.0;
+    return layout.isPortrait ? 14.0 : 22.0;
+  }
+
+  static double comfortFloorFor({
+    required DeviceFormFactor formFactor,
+    required bool isPortrait,
+  }) =>
+      switch (formFactor) {
+        DeviceFormFactor.tv => 46.0,
+        DeviceFormFactor.pc => 42.0,
+        DeviceFormFactor.tablet => isPortrait ? 34.0 : 38.0,
+        DeviceFormFactor.phone => isPortrait ? 24.0 : 28.0,
+      };
+
+  static double maxCapFor({
+    required DeviceFormFactor formFactor,
+    required bool isPortrait,
+  }) =>
+      switch (formFactor) {
+        DeviceFormFactor.tv => 116.0,
+        DeviceFormFactor.pc => 108.0,
+        DeviceFormFactor.tablet => isPortrait ? 86.0 : 96.0,
+        DeviceFormFactor.phone => isPortrait ? 56.0 : 68.0,
+      };
+
+  static double lineHeightFor({
+    required DeviceFormFactor formFactor,
+    required int wordCount,
+  }) {
+    if (formFactor == DeviceFormFactor.phone) {
+      return wordCount > 24 ? 1.50 : 1.58;
+    }
+    return wordCount > 24 ? 1.44 : 1.50;
+  }
+
+  static double wordPillPadH(double fontSize) => fontSize >= 54.0 ? 5.0 : 4.0;
+
+  static ({bool fits, double height}) _measure({
+    required String joinedWords,
+    required double fontSize,
+    required double lineHeight,
+    required double innerWidth,
+    required double availTextHeight,
+  }) {
+    final double padH = wordPillPadH(fontSize);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: joinedWords,
+        style: TextStyle(
+          fontFamily: QuranTypography.quranWordsFont,
+          fontSize: fontSize,
+          height: lineHeight,
+          wordSpacing: padH * 2.0,
+        ),
+      ),
+      textDirection: TextDirection.rtl,
+      textAlign: TextAlign.center,
+    )..layout(maxWidth: innerWidth);
+
+    final lines = tp.computeLineMetrics();
+    final double totalHeight = tp.height + (lines.length * 4.5);
+    final bool fitsWidth = lines.every((m) => m.width <= innerWidth + 1.0);
+    return (
+      fits: fitsWidth && totalHeight <= availTextHeight,
+      height: totalHeight,
+    );
+  }
+
+  static PrayerOpticalFitResult solve({
+    required List<String> words,
+    required double availableWidth,
+    required double availableHeight,
+    required DeviceLayoutMetrics layout,
+    required bool showBasmalahBanner,
+    required bool showSajdahBadge,
+    double userScale = 1.0,
+  }) {
+    final double stageWidth = stageWidthFor(
+      layout: layout,
+      maxWidth: math.max(120.0, availableWidth),
+    );
+    final double padH = stageHorizontalPadding(layout);
+    final double innerWidth = math.max(120.0, stageWidth - padH * 2);
+    final double lh = lineHeightFor(
+      formFactor: layout.formFactor,
+      wordCount: words.length,
+    );
+    final double floorFont = comfortFloorFor(
+      formFactor: layout.formFactor,
+      isPortrait: layout.isPortrait,
+    );
+    final double capFont = maxCapFor(
+      formFactor: layout.formFactor,
+      isPortrait: layout.isPortrait,
+    );
+
+    if (words.isEmpty || availableWidth <= 80 || availableHeight <= 80) {
+      return PrayerOpticalFitResult(
+        fontSize: (floorFont * userScale).clamp(22.0, 128.0),
+        stageMaxWidth: stageWidth,
+        lineHeight: lh,
+        requiresScroll: false,
+      );
+    }
+
+    final double footerReserve = (layout.isTv ? 42.0 : (layout.isWide ? 36.0 : 32.0)) +
+        (showSajdahBadge ? 10.0 : 0.0);
+    final double basmalahReserve =
+        showBasmalahBanner ? (layout.isTv ? 64.0 : 52.0) : 0.0;
+    final double padVReserve = layout.isTv ? 20.0 : 12.0;
+    final double availTextHeight = math.max(
+      72.0,
+      availableHeight - footerReserve - basmalahReserve - padVReserve - 8.0,
+    );
+
+    final String joined = words.join(' ');
+    double best = floorFont;
+
+    final floorCheck = _measure(
+      joinedWords: joined,
+      fontSize: floorFont,
+      lineHeight: lh,
+      innerWidth: innerWidth,
+      availTextHeight: availTextHeight,
+    );
+
+    bool overflowAtFloor = !floorCheck.fits;
+
+    if (!overflowAtFloor) {
+      double lo = floorFont;
+      double hi = capFont;
+      final capCheck = _measure(
+        joinedWords: joined,
+        fontSize: hi,
+        lineHeight: lh,
+        innerWidth: innerWidth,
+        availTextHeight: availTextHeight,
+      );
+      if (capCheck.fits) {
+        best = hi;
+      } else {
+        for (int iter = 0; iter < 8; iter++) {
+          final double mid = (lo + hi) * 0.5;
+          final probe = _measure(
+            joinedWords: joined,
+            fontSize: mid,
+            lineHeight: lh,
+            innerWidth: innerWidth,
+            availTextHeight: availTextHeight,
+          );
+          if (probe.fits) {
+            best = mid;
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+      }
+    }
+
+    final double scaledFont = (best * userScale).clamp(22.0, 132.0);
+    final bool finalScroll = userScale > 1.02
+        ? !_measure(
+            joinedWords: joined,
+            fontSize: scaledFont,
+            lineHeight: lh,
+            innerWidth: innerWidth,
+            availTextHeight: availTextHeight,
+          ).fits
+        : overflowAtFloor;
+
+    return PrayerOpticalFitResult(
+      fontSize: (scaledFont * 2.0).floorToDouble() / 2.0,
+      stageMaxWidth: stageWidth,
+      lineHeight: lh,
+      requiresScroll: finalScroll,
+    );
+  }
 }
 
 /// Portrait & Landscape Prayer / Sholat Mode for Imam Sholat.
@@ -72,6 +287,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
   bool _localDark = true;
   // Subtle / dimmed controls mode during recitation
   bool _subtleControls = false;
+
+  // User adjustable font scale multiplier on top of Optical Auto-Max (1.0 = Auto Max)
+  static const String _prefFontScaleKey = 'prayer_font_scale_v1';
+  double _userFontScale = 1.0;
+
+  // O(1) memoization cache for Optical Auto-Max solver during rapid word tracking
+  String? _cachedFitKey;
+  PrayerOpticalFitResult? _cachedFitResult;
 
   // Locked surah/ayah when Auto Next is OFF (or while Flow targets a verse)
   int _lockedSurah = 1;
@@ -169,6 +392,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
         .addListener(_onAutoNextChanged);
     widget.controller.addListener(_onControllerChanged);
     widget.controller.activeAyah.addListener(_onControllerChanged);
+    unawaited(_loadFontScalePref());
 
     _dndTipTimer = Timer(const Duration(seconds: 6), () {
       if (mounted && _showDndTip) {
@@ -1026,59 +1250,66 @@ class _PrayerModeViewState extends State<PrayerModeView>
     return wordCount > 0 ? wordCount - 1 : 0;
   }
 
+  Future<void> _loadFontScalePref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final double? saved = prefs.getDouble(_prefFontScaleKey);
+      if (saved != null && mounted) {
+        setState(() {
+          _userFontScale = saved.clamp(0.75, 1.35);
+          _cachedFitKey = null;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setUserFontScale(double next) async {
+    final double clamped =
+        next == 1.0 ? 1.0 : ((next * 20).round() / 20.0).clamp(0.75, 1.35);
+    setState(() {
+      _userFontScale = clamped;
+      _cachedFitKey = null;
+      _lastWordScrollKey = -1;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_prefFontScaleKey, clamped);
+    } catch (_) {}
+  }
+
+  PrayerOpticalFitResult _resolveOpticalFit({
+    required int surah,
+    required int ayah,
+    required List<String> words,
+    required double centerWidth,
+    required double centerHeight,
+    required DeviceLayoutMetrics layout,
+    required bool showBasmalahBanner,
+    required bool showSajdahBadge,
+  }) {
+    final String key =
+        '${surah}_${ayah}_${words.length}_${centerWidth.round()}_${centerHeight.round()}_${layout.formFactor.name}_${layout.isPortrait}_${showBasmalahBanner}_${showSajdahBadge}_${_userFontScale.toStringAsFixed(2)}';
+    if (_cachedFitKey == key && _cachedFitResult != null) {
+      return _cachedFitResult!;
+    }
+    final res = PrayerOpticalFontSolver.solve(
+      words: words,
+      availableWidth: centerWidth,
+      availableHeight: centerHeight,
+      layout: layout,
+      showBasmalahBanner: showBasmalahBanner,
+      showSajdahBadge: showSajdahBadge,
+      userScale: _userFontScale,
+    );
+    _cachedFitKey = key;
+    _cachedFitResult = res;
+    return res;
+  }
+
   String _formatTimer(int seconds) {
     final m = (seconds ~/ 60).toString().padLeft(2, '0');
     final s = (seconds % 60).toString().padLeft(2, '0');
     return '$m:$s';
-  }
-
-  double _computeDynamicFontSize(
-    int wordCount,
-    int charCount,
-    double width,
-    double height, {
-    required DeviceFormFactor formFactor,
-  }) {
-    if (formFactor == DeviceFormFactor.tv) {
-      if (wordCount <= 6 && charCount <= 45) {
-        return (height * 0.145).clamp(52.0, 92.0);
-      }
-      if (wordCount <= 14 && charCount <= 110) {
-        return (height * 0.105).clamp(40.0, 72.0);
-      }
-      if (wordCount <= 28 && charCount <= 220) {
-        return (height * 0.082).clamp(32.0, 56.0);
-      }
-      return (height * 0.068).clamp(26.0, 44.0);
-    }
-
-    if (formFactor == DeviceFormFactor.tablet ||
-        formFactor == DeviceFormFactor.pc) {
-      final double maxFont = formFactor == DeviceFormFactor.pc ? 80.0 : 72.0;
-      final double base =
-          math.min(height * 0.145, width * 0.082).clamp(42.0, maxFont);
-      if (wordCount <= 6 && charCount <= 45) return base;
-      if (wordCount <= 14 && charCount <= 110) {
-        return (base * 0.84).clamp(32.0, 58.0);
-      }
-      if (wordCount <= 28 && charCount <= 220) {
-        return (base * 0.72).clamp(26.0, 46.0);
-      }
-      return (base * 0.62).clamp(23.0, 38.0);
-    }
-
-    final bool isPortrait = height > width || width < 560;
-    final double base = isPortrait
-        ? (width * 0.095).clamp(28.0, 42.0)
-        : (height * 0.14).clamp(36.0, 58.0);
-    if (wordCount <= 6 && charCount <= 45) return base;
-    if (wordCount <= 14 && charCount <= 110) {
-      return (base * 0.84).clamp(26.0, isPortrait ? 36.0 : 46.0);
-    }
-    if (wordCount <= 28 && charCount <= 220) {
-      return (base * 0.72).clamp(23.0, isPortrait ? 31.0 : 36.0);
-    }
-    return (base * 0.62).clamp(20.0, isPortrait ? 27.0 : 30.0);
   }
 
   @override
@@ -1128,22 +1359,25 @@ class _PrayerModeViewState extends State<PrayerModeView>
     final Color pillBorder =
         effectiveDark ? Colors.white12 : Colors.black12;
 
-    // Gentle auto-scroll for long ayahs when active word advances
+    // Smart Teleprompter auto-scroll whenever measured text overflows 1 screen
     if (!isPauseOrFinished) {
       final int scrollKey = surah * 100000 + ayah * 1000 + activeWordIdx;
-      if (scrollKey != _lastWordScrollKey && words.length > 16) {
+      if (scrollKey != _lastWordScrollKey && words.isNotEmpty) {
         _lastWordScrollKey = scrollKey;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scrollController.hasClients &&
-              _scrollController.position.maxScrollExtent > 0) {
+              _scrollController.position.maxScrollExtent > 4.0) {
             final double progress =
                 (activeWordIdx / (words.length - 1).clamp(1, 999))
                     .clamp(0.0, 1.0);
+            // Center-biased teleprompter curve keeps active word comfortably around mid-screen
+            final double teleprompterRatio =
+                ((progress - 0.14) / 0.72).clamp(0.0, 1.0);
             final double targetOffset =
-                progress * _scrollController.position.maxScrollExtent;
+                teleprompterRatio * _scrollController.position.maxScrollExtent;
             _scrollController.animateTo(
               targetOffset,
-              duration: const Duration(milliseconds: 350),
+              duration: const Duration(milliseconds: 340),
               curve: Curves.easeOutCubic,
             );
           }
@@ -1205,15 +1439,6 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   final bool isTablet = layout.isTablet;
                   final bool isWide = layout.isWide;
                   final bool isPortrait = layout.isPortrait;
-                  final int charCount =
-                      words.fold<int>(0, (sum, w) => sum + w.length);
-                  final double fontSize = _computeDynamicFontSize(
-                    words.length,
-                    charCount,
-                    constraints.maxWidth,
-                    constraints.maxHeight,
-                    formFactor: layout.formFactor,
-                  );
 
             final Widget sholatMenuPill = _TopPill(
               compact: isPortrait,
@@ -1734,62 +1959,82 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 // ── Center Stage: Countdown / Pause / Finished OR Ayah ─────
                 Expanded(
                   child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: layout.readingContentMaxWidth,
-                      ),
-                      child: isAyahPause
-                          ? _buildAyahPauseView(
-                              isId: isId,
-                              primaryText: primaryText,
-                              mutedText: mutedText,
-                              isPortrait: isPortrait,
-                              layout: layout,
-                            )
-                          : _flowActive && _phase == _PrayerPhase.aminPause
-                              ? _buildAminPauseView(
-                                  isId: isId,
-                                  primaryText: primaryText,
+                    child: (isAyahPause ||
+                            (_flowActive &&
+                                (_phase == _PrayerPhase.aminPause ||
+                                    _phase == _PrayerPhase.rakaatPause ||
+                                    _phase == _PrayerPhase.finished)))
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: layout.readingContentMaxWidth,
+                            ),
+                            child: isAyahPause
+                                ? _buildAyahPauseView(
+                                    isId: isId,
+                                    primaryText: primaryText,
+                                    mutedText: mutedText,
+                                    isPortrait: isPortrait,
+                                    layout: layout,
+                                  )
+                                : _phase == _PrayerPhase.aminPause
+                                    ? _buildAminPauseView(
+                                        isId: isId,
+                                        primaryText: primaryText,
+                                        mutedText: mutedText,
+                                        layout: layout,
+                                      )
+                                    : _phase == _PrayerPhase.rakaatPause
+                                        ? _buildRakaatPauseView(
+                                            isId: isId,
+                                            primaryText: primaryText,
+                                            mutedText: mutedText,
+                                            useUltraDim: useUltraDimBg,
+                                            layout: layout,
+                                          )
+                                        : _buildFinishedView(
+                                            isId: isId,
+                                            primaryText: primaryText,
+                                            mutedText: mutedText,
+                                            layout: layout,
+                                          ),
+                          )
+                        : LayoutBuilder(
+                            builder: (context, stageConstraints) {
+                              final fit = _resolveOpticalFit(
+                                surah: surah,
+                                ayah: ayah,
+                                words: words,
+                                centerWidth: stageConstraints.maxWidth,
+                                centerHeight: stageConstraints.maxHeight,
+                                layout: layout,
+                                showBasmalahBanner: showBasmalahBanner,
+                                showSajdahBadge: showSajdahBadge,
+                              );
+                              return ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: fit.stageMaxWidth,
+                                ),
+                                child: _buildAyahDisplay(
+                                  surah: surah,
+                                  ayah: ayah,
+                                  surahEn: surahEn,
+                                  words: words,
+                                  activeWordIdx: activeWordIdx,
+                                  fit: fit,
+                                  readText: readText,
+                                  unreadText: unreadText,
+                                  activeBacklight: activeBacklight,
+                                  activeWordColor: activeWordColor,
                                   mutedText: mutedText,
+                                  showBasmalahBanner: showBasmalahBanner,
+                                  showSajdahBadge: showSajdahBadge,
+                                  isId: isId,
+                                  isPortrait: isPortrait,
                                   layout: layout,
-                                )
-                              : _flowActive &&
-                                      _phase == _PrayerPhase.rakaatPause
-                                  ? _buildRakaatPauseView(
-                                      isId: isId,
-                                      primaryText: primaryText,
-                                      mutedText: mutedText,
-                                      useUltraDim: useUltraDimBg,
-                                      layout: layout,
-                                    )
-                                  : _flowActive &&
-                                          _phase == _PrayerPhase.finished
-                                      ? _buildFinishedView(
-                                          isId: isId,
-                                          primaryText: primaryText,
-                                          mutedText: mutedText,
-                                          layout: layout,
-                                        )
-                                      : _buildAyahDisplay(
-                                          surah: surah,
-                                          ayah: ayah,
-                                          surahEn: surahEn,
-                                          words: words,
-                                          activeWordIdx: activeWordIdx,
-                                          fontSize: fontSize,
-                                          readText: readText,
-                                          unreadText: unreadText,
-                                          activeBacklight: activeBacklight,
-                                          activeWordColor: activeWordColor,
-                                          mutedText: mutedText,
-                                          showBasmalahBanner:
-                                              showBasmalahBanner,
-                                          showSajdahBadge: showSajdahBadge,
-                                          isId: isId,
-                                          isPortrait: isPortrait,
-                                          layout: layout,
-                                        ),
-                    ),
+                                ),
+                              );
+                            },
+                          ),
                   ),
                 ),
 
@@ -2192,7 +2437,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required String surahEn,
     required List<String> words,
     required int activeWordIdx,
-    required double fontSize,
+    required PrayerOpticalFitResult fit,
     required Color readText,
     required Color unreadText,
     required Color activeBacklight,
@@ -2204,6 +2449,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
     required bool isPortrait,
     required DeviceLayoutMetrics layout,
   }) {
+    final double fontSize = fit.fontSize;
+    final double wordPadH = PrayerOpticalFontSolver.wordPillPadH(fontSize);
+    final double padH = PrayerOpticalFontSolver.stageHorizontalPadding(layout);
     final String footerText = _flowActive && _phase == _PrayerPhase.surah
         ? '$surahEn  •  Ayat $ayah / ${_currentRakaat.endAyah}'
         : '$surahEn  •  Ayat $ayah / ${QuranMetadata.getAyahCount(surah)}';
@@ -2226,8 +2474,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
             key: ValueKey('prayer_${_currentRakaatIndex}_${_phase.name}_${surah}_$ayah'),
             controller: _scrollController,
             padding: EdgeInsets.symmetric(
-              horizontal: isTv ? 40 : (isWide ? 36 : (isPortrait ? 18 : 32)),
-              vertical: isTv ? 10 : 6,
+              horizontal: padH,
+              vertical: isTv ? 8 : 4,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2239,13 +2487,13 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontFamily: QuranTypography.quranWordsFont,
-                      fontSize: (fontSize * 0.62)
-                          .clamp(20.0, isTv ? 42.0 : (isWide ? 36.0 : 30.0)),
+                      fontSize: (fontSize * 0.56)
+                          .clamp(20.0, isTv ? 42.0 : (isWide ? 36.0 : 28.0)),
                       color: const Color(0xFFD4AF37).withValues(alpha: 0.90),
-                      height: 1.5,
+                      height: 1.45,
                     ),
                   ),
-                  SizedBox(height: isTv ? 12 : 8),
+                  SizedBox(height: isTv ? 10 : 6),
                 ],
                 Directionality(
                   textDirection: TextDirection.rtl,
@@ -2266,8 +2514,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                             baseline: TextBaseline.alphabetic,
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 180),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 2),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: wordPadH, vertical: 2),
                               decoration: BoxDecoration(
                                 color: (widget.isRecording &&
                                         i == activeWordIdx)
@@ -2280,7 +2528,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                 style: TextStyle(
                                   fontFamily: QuranTypography.quranWordsFont,
                                   fontSize: fontSize,
-                                  height: 1.75,
+                                  height: fit.lineHeight,
                                   color: widget.controller
                                           .isWordYellow(ayah, i, surah: surah)
                                       ? const Color(0xFFFBBF24)
@@ -2302,7 +2550,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     textAlign: TextAlign.center,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 10,
                   runSpacing: 6,
@@ -2323,6 +2571,27 @@ class _PrayerModeViewState extends State<PrayerModeView>
                         ),
                       ),
                     ),
+                    if (fit.requiresScroll)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color:
+                                const Color(0xFF10B981).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          isId ? 'Auto-Scroll' : 'Teleprompter',
+                          style: const TextStyle(
+                            color: Color(0xFF34D399),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     if (showSajdahBadge)
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -3410,12 +3679,115 @@ class _PrayerModeViewState extends State<PrayerModeView>
       context,
       radius: 20,
       builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
+        child: StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final bool isAutoMax = (_userFontScale - 1.0).abs() < 0.01;
+            final int pct = (_userFontScale * 100).round();
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _localDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : Colors.black.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.format_size_rounded,
+                                size: 18, color: Color(0xFF10B981)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isId
+                                    ? 'Ukuran Ayat (${isAutoMax ? "Auto Max" : "$pct%"})'
+                                    : 'Verse Size (${isAutoMax ? "Auto Max" : "$pct%"})',
+                                style: TextStyle(
+                                  color:
+                                      _localDark ? Colors.white : Colors.black87,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ),
+                            if (!isAutoMax)
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                                onPressed: () {
+                                  unawaited(_setUserFontScale(1.0));
+                                  setSheetState(() {});
+                                },
+                                child: const Text(
+                                  'Auto Max',
+                                  style: TextStyle(
+                                    color: Color(0xFF10B981),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            IconButton.filledTonal(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _userFontScale > 0.76
+                                  ? () {
+                                      unawaited(_setUserFontScale(
+                                          _userFontScale - 0.10));
+                                      setSheetState(() {});
+                                    }
+                                  : null,
+                              icon: const Icon(Icons.remove_rounded, size: 18),
+                            ),
+                            Expanded(
+                              child: Slider(
+                                min: 0.75,
+                                max: 1.35,
+                                divisions: 12,
+                                activeColor: const Color(0xFF10B981),
+                                value: _userFontScale.clamp(0.75, 1.35),
+                                onChanged: (val) {
+                                  unawaited(_setUserFontScale(val));
+                                  setSheetState(() {});
+                                },
+                              ),
+                            ),
+                            IconButton.filledTonal(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _userFontScale < 1.34
+                                  ? () {
+                                      unawaited(_setUserFontScale(
+                                          _userFontScale + 0.10));
+                                      setSheetState(() {});
+                                    }
+                                  : null,
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  ListTile(
                 leading: const Icon(Icons.auto_stories_rounded,
                     color: Color(0xFF10B981)),
                 title: Text(
@@ -3675,6 +4047,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
               ),
             ],
           ),
+        );
+          },
         ),
       ),
     );
