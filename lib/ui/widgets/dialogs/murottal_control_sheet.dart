@@ -121,7 +121,7 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                   QuranAudioPlaybackMode.indonesianTranslationOnly =>
                     isId ? 'Putar Arti ID' : 'Play ID Translation',
                   QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
-                    isId ? 'Putar Arab + Arti' : 'Play Arab + ID',
+                    isId ? 'Putar Murottal + Arti' : 'Play Arab + ID',
                 };
 
           return ListView(
@@ -274,7 +274,7 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                 runSpacing: 8,
                 children: [
                   ChoiceChip(
-                    label: Text(isId ? 'Arab Saja' : 'Arabic Only'),
+                    label: Text(isId ? 'Murottal Saja' : 'Arabic Only'),
                     selected:
                         playbackMode == QuranAudioPlaybackMode.arabicOnly,
                     onSelected: (_) => unawaited(
@@ -282,10 +282,20 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                     ),
                   ),
                   ChoiceChip(
+                    label: Text(isId ? 'Murottal + Arti ID' : 'Arabic + ID'),
+                    selected: playbackMode ==
+                        QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
+                    onSelected: (_) => unawaited(
+                      audio.setPlaybackMode(
+                        QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
+                      ),
+                    ),
+                  ),
+                  ChoiceChip(
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(isId ? 'Arti Indonesia' : 'ID Translation'),
+                        Text(isId ? 'Arti ID Saja' : 'ID Only'),
                         const SizedBox(width: 5),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -315,30 +325,42 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                       ),
                     ),
                   ),
-                  ChoiceChip(
-                    label: Text(isId ? 'Arab + Arti ID' : 'Arabic + ID'),
-                    selected: playbackMode ==
-                        QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
-                    onSelected: (_) => unawaited(
-                      audio.setPlaybackMode(
-                        QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
-                      ),
-                    ),
-                  ),
                 ],
               ),
-              if (playbackMode.includesTranslation) ...[
-                const SizedBox(height: 6),
-                Text(
-                  isId
-                      ? 'Audio arti Kemenag/LPMQ (insanalamin M4A • ~101 KB/ayat, gratis non-komersial).'
-                      : 'Kemenag/LPMQ Indonesian audio (insanalamin M4A • ~101 KB/ayah, free non-commercial).',
-                  style: TextStyle(
-                    color: c.textSecondary,
-                    fontSize: 11,
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: c.primary.withValues(alpha: isDark ? 0.10 : 0.06),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: c.primary.withValues(alpha: 0.22),
                   ),
                 ),
-              ],
+                child: Text(
+                  switch (playbackMode) {
+                    QuranAudioPlaybackMode.arabicOnly => isId
+                        ? 'Urutan: Qari (${activeQari.shortName}) membaca ayat demi ayat.'
+                        : 'Flow: Qari (${activeQari.shortName}) recites verse by verse.',
+                    QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
+                      isId
+                          ? 'Urutan: Qari (${activeQari.shortName}) baca ayat → dilanjutkan suara Arti Indonesia → otomatis lanjut ayat berikutnya (Kemenag/LPMQ gratis).'
+                          : 'Flow: Qari (${activeQari.shortName}) recites → Indonesian audio translation → next verse (Kemenag/LPMQ free).',
+                    QuranAudioPlaybackMode.indonesianTranslationOnly => isId
+                        ? 'Urutan: Memutar suara Arti Indonesia (Kemenag/LPMQ M4A • ~101 KB/ayat, gratis non-komersial).'
+                        : 'Flow: Indonesian audio translation (Kemenag/LPMQ M4A • ~101 KB/ayah, free non-commercial).',
+                  },
+                  style: TextStyle(
+                    color: c.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+              ),
 
               const SizedBox(height: 16),
 

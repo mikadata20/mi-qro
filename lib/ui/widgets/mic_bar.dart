@@ -798,6 +798,8 @@ class BottomActionBar extends StatelessWidget {
                                                 listenable: Listenable.merge([
                                                   QuranAudioService
                                                       .instance.isPlayingNotifier,
+                                                  QuranAudioService
+                                                      .instance.playbackModeNotifier,
                                                   IqroAudioService
                                                       .instance.isPlayingNotifier,
                                                 ]),
@@ -807,33 +809,76 @@ class BottomActionBar extends StatelessWidget {
                                                           .isPlayingNotifier.value
                                                       : QuranAudioService.instance
                                                           .isPlayingNotifier.value;
-                                                  return _buildActionButton(
-                                                    child: Icon(
-                                                      isPlaying
-                                                          ? Icons.pause_rounded
-                                                          : Icons
-                                                              .play_arrow_rounded,
-                                                      size: 22.0,
-                                                      color: isPlaying
-                                                          ? const Color(
-                                                              0xFF10B981)
-                                                          : _btnFg(isDark),
+                                                  final mode = QuranAudioService
+                                                      .instance.playbackModeNotifier.value;
+                                                  final bool hasTransDot = !isIqroMode &&
+                                                      mode.includesTranslation;
+                                                  return GestureDetector(
+                                                    behavior: HitTestBehavior.translucent,
+                                                    onLongPress: isIqroMode
+                                                        ? null
+                                                        : () => MurottalControlSheet.show(context),
+                                                    child: _buildActionButton(
+                                                      child: Stack(
+                                                        clipBehavior: Clip.none,
+                                                        alignment: Alignment.center,
+                                                        children: [
+                                                          Icon(
+                                                            isPlaying
+                                                                ? Icons.pause_rounded
+                                                                : Icons
+                                                                    .play_arrow_rounded,
+                                                            size: 22.0,
+                                                            color: isPlaying
+                                                                ? const Color(
+                                                                    0xFF10B981)
+                                                                : _btnFg(isDark),
+                                                          ),
+                                                          if (hasTransDot)
+                                                            Positioned(
+                                                              top: -2,
+                                                              right: -5,
+                                                              child: Container(
+                                                                padding: const EdgeInsets.symmetric(
+                                                                  horizontal: 3,
+                                                                  vertical: 0.5,
+                                                                ),
+                                                                decoration: BoxDecoration(
+                                                                  color: const Color(0xFF0EA5E9),
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(4),
+                                                                ),
+                                                                child: Text(
+                                                                  mode ==
+                                                                          QuranAudioPlaybackMode
+                                                                              .indonesianTranslationOnly
+                                                                      ? 'ID'
+                                                                      : '+Arti',
+                                                                  style: const TextStyle(
+                                                                    color: Colors.white,
+                                                                    fontSize: 6.8,
+                                                                    fontWeight: FontWeight.w900,
+                                                                    height: 1.1,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                      tooltip: isIqroMode
+                                                          ? (isPlaying
+                                                              ? 'Hentikan Audio Iqro'
+                                                              : 'Putar Lafal Iqro')
+                                                          : '${isPlaying ? "Jeda" : "Putar"} (${mode.shortLabel}) • Tahan: Atur Murottal / +Arti',
+                                                      isActive: isPlaying,
+                                                      isDark: isDark,
+                                                      borderlessWhenInactive:
+                                                          true,
+                                                      width: stdBtnWidth,
+                                                      height: btnHeight,
+                                                      dockHeight: dockHeight,
+                                                      onTap: onPlayReciteTap!,
                                                     ),
-                                                    tooltip: isIqroMode
-                                                        ? (isPlaying
-                                                            ? 'Hentikan Audio Iqro'
-                                                            : 'Putar Lafal Iqro')
-                                                        : (isPlaying
-                                                            ? 'Jeda Murottal'
-                                                            : 'Putar Murottal'),
-                                                    isActive: isPlaying,
-                                                    isDark: isDark,
-                                                    borderlessWhenInactive:
-                                                        true,
-                                                    width: stdBtnWidth,
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    onTap: onPlayReciteTap!,
                                                   );
                                                 },
                                               ),
@@ -1092,6 +1137,7 @@ class BottomActionBar extends StatelessWidget {
                             ListenableBuilder(
                               listenable: Listenable.merge([
                                 QuranAudioService.instance.isPlayingNotifier,
+                                QuranAudioService.instance.playbackModeNotifier,
                                 IqroAudioService.instance.isPlayingNotifier,
                               ]),
                               builder: (context, _) {
@@ -1100,15 +1146,35 @@ class BottomActionBar extends StatelessWidget {
                                         .instance.isPlayingNotifier.value
                                     : QuranAudioService
                                         .instance.isPlayingNotifier.value;
-                                return buildRailBtn(
-                                  icon: isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  label: isPlaying
-                                      ? (isId ? 'Jeda' : 'Pause')
-                                      : (isId ? 'Murottal' : 'Play'),
-                                  isActive: isPlaying,
-                                  onTap: onPlayReciteTap!,
+                                final mode = QuranAudioService
+                                    .instance.playbackModeNotifier.value;
+                                final String? modeBadge = isIqroMode
+                                    ? null
+                                    : switch (mode) {
+                                        QuranAudioPlaybackMode.arabicOnly => null,
+                                        QuranAudioPlaybackMode
+                                            .indonesianTranslationOnly =>
+                                          'Arti',
+                                        QuranAudioPlaybackMode
+                                            .arabicThenIndonesianTranslation =>
+                                          '+Arti',
+                                      };
+                                return GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onLongPress: isIqroMode
+                                      ? null
+                                      : () => MurottalControlSheet.show(context),
+                                  child: buildRailBtn(
+                                    icon: isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    label: isPlaying
+                                        ? (isId ? 'Jeda' : 'Pause')
+                                        : (isId ? 'Murottal' : 'Play'),
+                                    badge: modeBadge,
+                                    isActive: isPlaying || modeBadge != null,
+                                    onTap: onPlayReciteTap!,
+                                  ),
                                 );
                               },
                             ),
@@ -1873,11 +1939,11 @@ class BottomActionBar extends StatelessWidget {
                     _buildToolsTile(
                       icon: Icons.headphones_rounded,
                       title: isId
-                          ? 'Kontrol Murottal (Qari, Kecepatan & Loop A–B)'
-                          : 'Murottal Controls (Qari, Speed & Loop)',
+                          ? 'Kontrol Murottal (Mode Arab / +Arti ID, Qari, Loop)'
+                          : 'Murottal Controls (Arabic / +ID Mode, Qari, Loop)',
                       subtitle: isId
-                          ? 'Ganti Qari, atur 0.75x–1.5x, loop ayat & sleep timer'
-                          : 'Switch reciter, speed, A–B range loop & sleep timer',
+                          ? 'Atur Murottal saja atau Qari + Arti Audio, kecepatan & sleep timer'
+                          : 'Switch Arabic only or Qari + ID audio, speed, loop & sleep timer',
                       isDark: isDark,
                       textCol: textCol,
                       subCol: subCol,

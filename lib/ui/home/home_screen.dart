@@ -313,8 +313,117 @@ class _HomeScreenState extends State<HomeScreen> {
       p: p,
       title: isId ? 'Murottal & Audio Tilawah' : 'Murottal & Recitation Audio',
       subtitle: isId
-          ? 'Qari pilihan, kecepatan, loop hafalan A–B, atau unduh offline'
-          : 'Qari selection, speed, A–B memorization loop, or offline cache',
+          ? 'Pilih Murottal Qari saja atau Qari disambung Arti Audio Indonesia per ayat'
+          : 'Choose Qari recitation only or Qari followed by Indonesian audio per ayah',
+      headerContent: ListenableBuilder(
+        listenable: Listenable.merge([
+          player.playbackModeNotifier,
+          player.selectedQariNotifier,
+        ]),
+        builder: (context, _) {
+          final mode = player.playbackModeNotifier.value;
+          final qariName = player.selectedQariNotifier.value.shortName;
+          final String flowDesc = switch (mode) {
+            QuranAudioPlaybackMode.arabicOnly => isId
+                ? 'Urutan: Qari ($qariName) membaca ayat demi ayat.'
+                : 'Flow: Qari ($qariName) recites verse by verse.',
+            QuranAudioPlaybackMode.arabicThenIndonesianTranslation => isId
+                ? 'Urutan: Qari ($qariName) baca ayat → lanjut Arti Audio Indonesia → ayat berikutnya.'
+                : 'Flow: Qari ($qariName) recites → Indonesian audio translation → next verse.',
+            QuranAudioPlaybackMode.indonesianTranslationOnly => isId
+                ? 'Urutan: Memutar suara Arti Indonesia (Kemenag/LPMQ) per ayat • Gratis.'
+                : 'Flow: Indonesian translation audio (Kemenag/LPMQ) verse by verse • Free.',
+          };
+          Widget modeBtn(
+            QuranAudioPlaybackMode target,
+            String label,
+          ) {
+            final bool sel = mode == target;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () => unawaited(player.setPlaybackMode(target)),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: sel
+                        ? const Color(0xFF10B981)
+                        : (p.isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.05)),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: sel
+                          ? const Color(0xFF10B981)
+                          : p.cardBorder,
+                    ),
+                  ),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: sel ? Colors.white : p.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return Container(
+            margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: const Color(0xFF10B981)
+                  .withValues(alpha: p.isDark ? 0.10 : 0.06),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: const Color(0xFF10B981).withValues(alpha: 0.28),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    modeBtn(
+                      QuranAudioPlaybackMode.arabicOnly,
+                      isId ? 'Murottal Saja' : 'Arabic Only',
+                    ),
+                    const SizedBox(width: 6),
+                    modeBtn(
+                      QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
+                      isId ? 'Murottal + Arti' : 'Arab + ID',
+                    ),
+                    const SizedBox(width: 6),
+                    modeBtn(
+                      QuranAudioPlaybackMode.indonesianTranslationOnly,
+                      isId ? 'Arti ID Saja' : 'ID Only',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  flowDesc,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
       actions: [
         _QuickSheetAction(
           icon: Icons.tune_rounded,
@@ -323,8 +432,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Atur Qari, Kecepatan, Loop A–B & Sleep Timer'
               : 'Qari, Playback Speed, A–B Loop & Timer',
           subtitle: isId
-              ? 'Aktif: ${player.selectedQari.shortName} • ${player.playbackSpeed}x'
-              : 'Active: ${player.selectedQari.shortName} • ${player.playbackSpeed}x',
+              ? 'Aktif: ${player.selectedQari.shortName} • ${player.playbackMode.shortLabel} • ${player.playbackSpeed}x'
+              : 'Active: ${player.selectedQari.shortName} • ${player.playbackMode.shortLabel} • ${player.playbackSpeed}x',
           onTap: () {
             Navigator.of(context).pop();
             DialogService.showMurottalControl(
@@ -343,7 +452,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ? (isId ? 'Jeda Murottal Sekarang' : 'Pause Recitation')
               : (isId ? 'Putar Murottal Terakhir' : 'Play Last Position'),
           subtitle:
-              '${_getSurahName(app.lastSurah, app.isArabic)} • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah}',
+              '${_getSurahName(app.lastSurah, app.isArabic)} • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah} • ${player.playbackMode.shortLabel}',
           onTap: () async {
             Navigator.of(context).pop();
             if (isPlaying) {
@@ -588,6 +697,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required String title,
     required String subtitle,
     required List<_QuickSheetAction> actions,
+    Widget? headerContent,
   }) {
     return showAdaptiveModalSheet<void>(
       context: context,
@@ -657,6 +767,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              if (headerContent != null) headerContent,
               Flexible(
                 child: ListView.separated(
                   shrinkWrap: true,
