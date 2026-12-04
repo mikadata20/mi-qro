@@ -9,11 +9,48 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import 'quran_audio_service.dart';
 
+enum AudioDownloadPackage {
+  murottal(
+    fileExtension: '.mp3',
+    avgAyahSizeKb: 95.0,
+    dnsHost: 'everyayah.com',
+  ),
+  indonesianTranslation(
+    fileExtension: '.m4a',
+    avgAyahSizeKb: QuranTranslationAudioCatalog.avgAyahSizeKb,
+    dnsHost: 'huggingface.co',
+  );
+
+  final String fileExtension;
+  final double avgAyahSizeKb;
+  final String dnsHost;
+
+  const AudioDownloadPackage({
+    required this.fileExtension,
+    required this.avgAyahSizeKb,
+    required this.dnsHost,
+  });
+
+  Future<File> resolveLocalFile(int surah, int ayah) => switch (this) {
+        AudioDownloadPackage.murottal =>
+          VerseAudioPlayer.getLocalAyahFile(surah, ayah),
+        AudioDownloadPackage.indonesianTranslation =>
+          VerseAudioPlayer.getLocalTranslationAyahFile(surah, ayah),
+      };
+
+  String resolveUrl(int surah, int ayah) => switch (this) {
+        AudioDownloadPackage.murottal =>
+          VerseAudioPlayer.getAyahAudioUrl(surah, ayah),
+        AudioDownloadPackage.indonesianTranslation =>
+          VerseAudioPlayer.getTranslationAudioUrl(surah, ayah),
+      };
+}
+
 /// Production-grade Quran audio & timing download manager matching `alquranalkareem`.
 ///
 /// Features:
-/// - Full offline support: caches both 64kbps Ayah audio files (Husary) and word-by-word
-///   timing JSON so recitation plays offline with 100% frame-accurate word highlighting.
+/// - Full offline support for both Arabic Murottal (.mp3) and Indonesian Kemenag
+///   audio translation (.m4a from HuggingFace `insanalamin/quran-terjemahan-indonesia-audio-by-ayah`).
 /// - Atomic disk writing (.tmp -> rename) to guarantee zero file corruption on power loss.
 /// - Resilient to network cuts and low internet speeds (automatic retries + backoff).
 /// - Resumable across app closures: remembers pending downloads and skips existing files in 0ms.
@@ -23,9 +60,10 @@ class QuranDownloadService {
   static final QuranDownloadService instance = QuranDownloadService._();
 
   static const String _prefActiveDownloadSurahs = 'audio_download_active_surahs';
-  static const double _avgAyahSizeKb = 95.0; // Husary 64kbps average size
 
   // ── Reactive State ──
+  final ValueNotifier<AudioDownloadPackage> activePackage =
+      ValueNotifier<AudioDownloadPackage>(AudioDownloadPackage.murottal);
   final ValueNotifier<bool> isDownloading = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isPaused = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isMinimized = ValueNotifier<bool>(false);
@@ -57,10 +95,14 @@ class QuranDownloadService {
   }
 
   /// Checks if a single Ayah audio file is cached locally on disk.
-  static Future<bool> isAyahDownloaded(int surah, int ayah) async {
+  static Future<bool> isAyahDownloaded(
+    int surah,
+    int ayah, {
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     if (kIsWeb) return false;
     try {
-      final file = await VerseAudioPlayer.getLocalAyahFile(surah, ayah);
+      final file = await package.resolveLocalFile(surah, ayah);
       return file.existsSync() && file.lengthSync() > 1024;
     } catch (_) {
       return false;
@@ -71,44 +113,53 @@ class QuranDownloadService {
   static Future<bool> isSurahTimingDownloaded(int surah) async => true;
 
   /// Checks if an entire Surah (all Ayah audio files) is completely downloaded.
-  static Future<bool> isSurahDownloaded(int surah) async {
+  static Future<bool> isSurahDownloaded(
+    int surah, {
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     if (kIsWeb) return false;
     final int maxAyahs = QuranMetadata.getAyahCount(surah);
     if (maxAyahs <= 0) return false;
 
-    // Check each Ayah audio file
     for (int a = 1; a <= maxAyahs; a++) {
-      final hasAyah = await isAyahDownloaded(surah, a);
+      final hasAyah = await isAyahDownloaded(surah, a, package: package);
       if (!hasAyah) return false;
     }
     return true;
   }
 
   /// Returns the number of cached Ayahs for a given Surah.
-  static Future<int> getDownloadedAyahsCount(int surah) async {
+  static Future<int> getDownloadedAyahsCount(
+    int surah, {
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     if (kIsWeb) return 0;
     final int maxAyahs = QuranMetadata.getAyahCount(surah);
     int count = 0;
     for (int a = 1; a <= maxAyahs; a++) {
-      if (await isAyahDownloaded(surah, a)) count++;
+      if (await isAyahDownloaded(surah, a, package: package)) count++;
     }
     return count;
   }
 
   /// High-performance batch check of all 114 Surahs via single directory scan (< 2ms).
-  static Future<({Set<int> downloadedSurahs, Map<int, double> remainingMb})> getCachedStatus() async {
+  static Future<({Set<int> downloadedSurahs, Map<int, double> remainingMb})>
+      getCachedStatus({
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     final Set<int> downloaded = {};
     final Map<int, double> remaining = {};
+    final double avgKb = package.avgAyahSizeKb;
 
     if (kIsWeb) {
       for (int s = 1; s <= 114; s++) {
-        remaining[s] = (QuranMetadata.getAyahCount(s) * _avgAyahSizeKb) / 1024.0;
+        remaining[s] = (QuranMetadata.getAyahCount(s) * avgKb) / 1024.0;
       }
       return (downloadedSurahs: downloaded, remainingMb: remaining);
     }
 
     try {
-      final sample = await VerseAudioPlayer.getLocalAyahFile(1, 1);
+      final sample = await package.resolveLocalFile(1, 1);
       final audioDir = sample.parent;
       final Map<int, int> countMap = {};
 
@@ -117,7 +168,7 @@ class QuranDownloadService {
           final name = entity.uri.pathSegments.isNotEmpty
               ? entity.uri.pathSegments.last
               : entity.path.split(Platform.pathSeparator).last;
-          if (name.length >= 6 && name.endsWith('.mp3')) {
+          if (name.length >= 6 && name.endsWith(package.fileExtension)) {
             final s = int.tryParse(name.substring(0, 3));
             if (s != null && s >= 1 && s <= 114) {
               countMap[s] = (countMap[s] ?? 0) + 1;
@@ -133,34 +184,42 @@ class QuranDownloadService {
           downloaded.add(s);
           remaining[s] = 0.0;
         } else {
-          remaining[s] = ((total - cached) * _avgAyahSizeKb) / 1024.0;
+          remaining[s] = ((total - cached) * avgKb) / 1024.0;
         }
       }
     } catch (_) {
       for (int s = 1; s <= 114; s++) {
-        remaining[s] = (QuranMetadata.getAyahCount(s) * _avgAyahSizeKb) / 1024.0;
+        remaining[s] = (QuranMetadata.getAyahCount(s) * avgKb) / 1024.0;
       }
     }
     return (downloadedSurahs: downloaded, remainingMb: remaining);
   }
 
   /// Returns the set of Surah numbers (1..114) that are fully cached on disk.
-  static Future<Set<int>> getDownloadedSurahs() async {
-    return (await getCachedStatus()).downloadedSurahs;
+  static Future<Set<int>> getDownloadedSurahs({
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
+    return (await getCachedStatus(package: package)).downloadedSurahs;
   }
 
   /// Estimates download size in megabytes for a list of Surahs based on Ayah counts.
-  static double estimateSizeMb(Iterable<int> surahs) {
+  static double estimateSizeMb(
+    Iterable<int> surahs, {
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) {
     int totalAyahCount = 0;
     for (final s in surahs) {
       totalAyahCount += QuranMetadata.getAyahCount(s);
     }
-    return (totalAyahCount * _avgAyahSizeKb) / 1024.0;
+    return (totalAyahCount * package.avgAyahSizeKb) / 1024.0;
   }
 
   /// Calculates remaining size in MB by skipping already downloaded Ayahs.
-  static Future<double> calculateRemainingMb(Iterable<int> surahs) async {
-    final status = await getCachedStatus();
+  static Future<double> calculateRemainingMb(
+    Iterable<int> surahs, {
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
+    final status = await getCachedStatus(package: package);
     double total = 0.0;
     for (final s in surahs) {
       total += status.remainingMb[s] ?? 0.0;
@@ -168,11 +227,16 @@ class QuranDownloadService {
     return total;
   }
 
-  /// Starts or resumes batch downloading of the specified [surahs].
-  Future<void> startDownload({required List<int> surahs}) async {
+  /// Starts or resumes batch downloading of the specified [surahs] for [package].
+  Future<void> startDownload({
+    required List<int> surahs,
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     if (isDownloading.value) return;
     if (surahs.isEmpty) return;
 
+    final double avgKb = package.avgAyahSizeKb;
+    activePackage.value = package;
     _isCancelled = false;
     _pauseCompleter = null;
     isDownloading.value = true;
@@ -180,16 +244,14 @@ class QuranDownloadService {
     progress.value = 0.0;
     completedAyahs.value = 0;
 
-    // Calculate total ayahs to process
     int total = 0;
     for (final s in surahs) {
       total += QuranMetadata.getAyahCount(s);
     }
     totalAyahs.value = total;
-    totalMb.value = estimateSizeMb(surahs);
+    totalMb.value = estimateSizeMb(surahs, package: package);
     downloadedMb.value = 0.0;
 
-    // Persist active queue
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(
@@ -205,22 +267,23 @@ class QuranDownloadService {
       for (final surah in surahs) {
         if (_isCancelled) break;
 
-        final surahName = QuranMetadata.getSurahNameArabic(surah);
+        final surahName = package == AudioDownloadPackage.indonesianTranslation
+            ? QuranMetadata.getSurahNameEnglish(surah)
+            : QuranMetadata.getSurahNameArabic(surah);
         final maxAyahs = QuranMetadata.getAyahCount(surah);
 
         currentSurah.value = surah;
 
-        // Download each missing Ayah audio file with 3-worker concurrency (3x speed)
         final List<int> missingAyahs = [];
         for (int a = 1; a <= maxAyahs; a++) {
-          if (await isAyahDownloaded(surah, a)) {
+          if (await isAyahDownloaded(surah, a, package: package)) {
             currentCompleted++;
           } else {
             missingAyahs.add(a);
           }
         }
         completedAyahs.value = currentCompleted;
-        downloadedMb.value = (currentCompleted * _avgAyahSizeKb) / 1024.0;
+        downloadedMb.value = (currentCompleted * avgKb) / 1024.0;
         progress.value = total > 0 ? (currentCompleted / total).clamp(0.0, 1.0) : 1.0;
 
         if (missingAyahs.isNotEmpty && !_isCancelled) {
@@ -230,7 +293,10 @@ class QuranDownloadService {
           Future<void> worker() async {
             while (!_isCancelled) {
               if (isPaused.value && _pauseCompleter != null) {
-                statusMessage.value = 'التحميل متوقف مؤقتاً';
+                statusMessage.value =
+                    package == AudioDownloadPackage.indonesianTranslation
+                        ? 'Unduhan dijeda'
+                        : 'التحميل متوقف مؤقتاً';
                 await _pauseCompleter!.future;
                 if (_isCancelled) return;
               }
@@ -240,14 +306,16 @@ class QuranDownloadService {
 
               currentAyah.value = a;
               statusMessage.value =
-                  'جاري تحميل سورة $surahName (الآية $a من $maxAyahs)...';
+                  package == AudioDownloadPackage.indonesianTranslation
+                      ? 'Mengunduh Arti QS. $surahName ($a/$maxAyahs)...'
+                      : 'جاري تحميل سورة $surahName (الآية $a من $maxAyahs)...';
 
-              final success = await _downloadAyahWithRetry(surah, a);
+              final success =
+                  await _downloadAyahWithRetry(surah, a, package: package);
               if (success && !_isCancelled) {
                 currentCompleted++;
                 completedAyahs.value = currentCompleted;
-                downloadedMb.value =
-                    (currentCompleted * _avgAyahSizeKb) / 1024.0;
+                downloadedMb.value = (currentCompleted * avgKb) / 1024.0;
                 progress.value =
                     total > 0 ? (currentCompleted / total).clamp(0.0, 1.0) : 1.0;
               }
@@ -264,14 +332,19 @@ class QuranDownloadService {
 
       if (!_isCancelled) {
         progress.value = 1.0;
-        statusMessage.value = 'تم اكتمال تحميل التلاوة بنجاح!';
+        statusMessage.value =
+            package == AudioDownloadPackage.indonesianTranslation
+                ? 'Audio terjemahan Indonesia berhasil diunduh!'
+                : 'تم اكتمال تحميل التلاوة بنجاح!';
         AppState.instance.showBanner(
           AppBannerInfo(
             id: 'download_complete',
-            messageAr:
-                'تم اكتمال تحميل تلاوة ${surahs.length} سورة للاستماع بدون إنترنت',
-            messageEn:
-                'Downloaded audio for ${surahs.length} surahs for offline use',
+            messageAr: package == AudioDownloadPackage.indonesianTranslation
+                ? 'تم تحميل الترجمة الصوتية لـ ${surahs.length} سورة بدون إنترنت'
+                : 'تم اكتمال تحميل تلاوة ${surahs.length} سورة للاستماع بدون إنترنت',
+            messageEn: package == AudioDownloadPackage.indonesianTranslation
+                ? 'Downloaded Indonesian audio translation for ${surahs.length} surahs'
+                : 'Downloaded audio for ${surahs.length} surahs for offline use',
             icon: Icons.check_circle_rounded,
             customDuration: const Duration(milliseconds: 4000),
           ),
@@ -289,7 +362,6 @@ class QuranDownloadService {
       currentSurah.value = null;
       currentAyah.value = null;
 
-      // Clear saved queue on completion or cancellation
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove(_prefActiveDownloadSurahs);
@@ -298,10 +370,12 @@ class QuranDownloadService {
   }
 
   /// Checks DNS reachability to verify if internet is alive.
-  static Future<bool> _checkInternetConnection() async {
+  static Future<bool> _checkInternetConnection({
+    AudioDownloadPackage package = AudioDownloadPackage.murottal,
+  }) async {
     if (kIsWeb) return true;
     try {
-      final res = await InternetAddress.lookup('everyayah.com')
+      final res = await InternetAddress.lookup(package.dnsHost)
           .timeout(const Duration(seconds: 4));
       return res.isNotEmpty && res[0].rawAddress.isNotEmpty;
     } catch (_) {
@@ -310,17 +384,19 @@ class QuranDownloadService {
   }
 
   /// Downloads a single Ayah audio file with robust retries, backoff, and atomic file write.
-  /// Handles low internet speed, socket disconnections, and network drops seamlessly.
-  Future<bool> _downloadAyahWithRetry(int surah, int ayah) async {
+  Future<bool> _downloadAyahWithRetry(
+    int surah,
+    int ayah, {
+    required AudioDownloadPackage package,
+  }) async {
     if (kIsWeb) return true;
-    final file = await VerseAudioPlayer.getLocalAyahFile(surah, ayah);
-    final url = VerseAudioPlayer.getAyahAudioUrl(surah, ayah);
+    final file = await package.resolveLocalFile(surah, ayah);
+    final url = package.resolveUrl(surah, ayah);
 
     const int maxAttempts = 5;
     for (int attempt = 1; attempt <= maxAttempts; attempt++) {
       if (_isCancelled) return false;
 
-      // Handle pause during retry loop
       if (isPaused.value && _pauseCompleter != null) {
         await _pauseCompleter!.future;
         if (_isCancelled) return false;
@@ -369,20 +445,26 @@ class QuranDownloadService {
           }
         }
       } catch (e) {
-        log('Attempt $attempt failed for $surah:$ayah: $e',
+        log('Attempt $attempt failed for ${package.name} $surah:$ayah: $e',
             name: 'QuranDownloadService');
 
-        // If all attempts failed or connection severed, check if internet is dead
         if (attempt == maxAttempts && !_isCancelled) {
-          final isOnline = await _checkInternetConnection();
+          final isOnline = await _checkInternetConnection(package: package);
           if (!isOnline && !_isCancelled) {
-            statusMessage.value = 'انقطع الاتصال بالإنترنت، بانتظار عودة الشبكة...';
-            while (!_isCancelled && !await _checkInternetConnection()) {
+            statusMessage.value =
+                package == AudioDownloadPackage.indonesianTranslation
+                    ? 'Koneksi terputus, menunggu jaringan...'
+                    : 'انقطع الاتصال بالإنترنت، بانتظار عودة الشبكة...';
+            while (!_isCancelled &&
+                !await _checkInternetConnection(package: package)) {
               await Future.delayed(const Duration(seconds: 3));
             }
             if (!_isCancelled) {
-              statusMessage.value = 'تمت استعادة الاتصال، جاري المتابعة...';
-              attempt = 0; // Reset and continue seamlessly!
+              statusMessage.value =
+                  package == AudioDownloadPackage.indonesianTranslation
+                      ? 'Terhubung kembali, melanjutkan...'
+                      : 'تمت استعادة الاتصال، جاري المتابعة...';
+              attempt = 0;
               continue;
             }
           }
@@ -390,7 +472,9 @@ class QuranDownloadService {
 
         if (attempt < maxAttempts && !_isCancelled) {
           statusMessage.value =
-              'ضعف أو انقطاع في الاتصال، جاري إعادة المحاولة ($attempt/$maxAttempts)...';
+              package == AudioDownloadPackage.indonesianTranslation
+                  ? 'Mengulang ($attempt/$maxAttempts)...'
+                  : 'ضعف أو انقطاع في الاتصال، جاري إعادة المحاولة ($attempt/$maxAttempts)...';
           await Future.delayed(Duration(milliseconds: 1200 * attempt));
         }
       }

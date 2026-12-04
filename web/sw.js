@@ -1,7 +1,7 @@
 // Service Worker for ngabar
 // Provides complete offline caching, dynamic caching, and Cross-Origin Isolation (COOP/COEP) for WebAssembly.
 
-const CACHE_NAME = 'ngabar-pwa-v1.3.22';
+const CACHE_NAME = 'ngabar-pwa-v1.3.23';
 const PERMANENT_CACHE_NAME = 'ngabar-permanent-assets';
 
 const STATIC_PRECACHE = [
@@ -132,10 +132,12 @@ self.addEventListener('fetch', (event) => {
   // Dynamic backend API endpoints & Mushaf QVP CDN never go through static SW cache
   if (url.pathname.startsWith('/api/') || url.hostname.includes('cdn.quran.ws')) return;
 
-  // Stream Quran audio directly through browser native HTTP range request pipeline
+  // Stream Quran & Indonesian translation audio directly through browser native HTTP range pipeline
   if (url.hostname.includes('everyayah.com') ||
     url.hostname.includes('mp3quran.net') ||
-    url.pathname.endsWith('.mp3')) return;
+    url.hostname.includes('huggingface.co') ||
+    url.pathname.endsWith('.mp3') ||
+    url.pathname.endsWith('.m4a')) return;
 
   // Hard reload (Ctrl+F5 / Cmd+Shift+R): bypass cache, fetch latest from network, and update cache
   if (event.request.cache === 'reload' || event.request.headers.get('cache-control')?.includes('no-cache')) {

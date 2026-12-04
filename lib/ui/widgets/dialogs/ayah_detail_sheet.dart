@@ -932,6 +932,79 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                   ),
                 ),
               ),
+              ListenableBuilder(
+                listenable: Listenable.merge([
+                  QuranAudioService.instance.isPlayingNotifier,
+                  QuranAudioService
+                      .instance.isPlayingTranslationSegmentNotifier,
+                ]),
+                builder: (context, _) {
+                  final audio = QuranAudioService.instance;
+                  final bool isPlayingThisTrans = _isAudioPlaying &&
+                      audio.isPlayingTranslationSegmentNotifier.value;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      if (isPlayingThisTrans) {
+                        unawaited(audio.stop());
+                      } else {
+                        unawaited(
+                          audio.playTranslationOnly(
+                            surah: widget.surah,
+                            ayah: widget.ayah,
+                          ),
+                        );
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isPlayingThisTrans
+                            ? const Color(0xFFEF4444).withValues(alpha: 0.14)
+                            : const Color(0xFF10B981).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isPlayingThisTrans
+                                ? Icons.stop_rounded
+                                : Icons.volume_up_rounded,
+                            size: 14,
+                            color: isPlayingThisTrans
+                                ? const Color(0xFFEF4444)
+                                : const Color(0xFF10B981),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            isPlayingThisTrans
+                                ? (AppState.instance.isIndonesian
+                                    ? 'Stop Arti'
+                                    : 'Stop')
+                                : (AppState.instance.isIndonesian
+                                    ? 'Dengar Arti'
+                                    : 'Listen ID'),
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isPlayingThisTrans
+                                  ? const Color(0xFFEF4444)
+                                  : const Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: _openLanguagePicker,
                 child: const Text(
@@ -957,6 +1030,17 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
               height: 1.7,
               fontWeight: FontWeight.w500,
               color: c.text,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            AppState.instance.isIndonesian
+                ? 'Audio Arti Indonesia (Kemenag/LPMQ M4A) tersedia gratis non-komersial.'
+                : 'Indonesian audio translation (Kemenag/LPMQ M4A) • Free non-commercial.',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10.5,
+              color: c.textSecondary,
             ),
           ),
         ],

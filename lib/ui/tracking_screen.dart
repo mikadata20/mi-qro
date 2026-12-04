@@ -1259,6 +1259,8 @@ class _TrackingScreenState extends State<TrackingScreen>
         app.bannerNotifier,
         audio.isPlayingNotifier,
         audio.selectedQariNotifier,
+        audio.playbackModeNotifier,
+        audio.isPlayingTranslationSegmentNotifier,
         audio.playbackSpeedNotifier,
         audio.loopConfigNotifier,
         audio.sleepTimerRemainingNotifier,
@@ -1904,6 +1906,8 @@ class _TrackingScreenState extends State<TrackingScreen>
         Widget? audioControlWidget;
         if (showAudioPill && !app.isPrayerMode && !app.isIqroMode) {
           final qari = audio.selectedQariNotifier.value;
+          final mode = audio.playbackModeNotifier.value;
+          final isTransNow = audio.isPlayingTranslationSegmentNotifier.value;
           final speed = audio.playbackSpeedNotifier.value;
           final loop = audio.loopConfigNotifier.value;
           final sleepRem = audio.sleepTimerRemainingNotifier.value;
@@ -1914,6 +1918,14 @@ class _TrackingScreenState extends State<TrackingScreen>
               : (sleepRem != null
                   ? '${sleepRem.inMinutes + 1}m'
                   : '${speed}x');
+          final String sourceLabel = isTransNow
+              ? 'Arti ID'
+              : switch (mode) {
+                  QuranAudioPlaybackMode.arabicOnly => qari.shortName,
+                  QuranAudioPlaybackMode.indonesianTranslationOnly => 'Arti ID',
+                  QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
+                    '${qari.shortName}+Arti',
+                };
           audioControlWidget = Material(
             color: Colors.transparent,
             child: InkWell(
@@ -1939,10 +1951,14 @@ class _TrackingScreenState extends State<TrackingScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.tune_rounded, size: 13.5, color: sky),
+                    Icon(
+                      isTransNow ? Icons.translate_rounded : Icons.tune_rounded,
+                      size: 13.5,
+                      color: sky,
+                    ),
                     const SizedBox(width: 5),
                     Text(
-                      '${qari.shortName} • $tag',
+                      '$sourceLabel • $tag',
                       style: TextStyle(
                         color: isDark
                             ? const Color(0xFFF8FAFC)
@@ -1999,6 +2015,7 @@ class _TrackingScreenState extends State<TrackingScreen>
         QuranDownloadService.instance.isDownloading,
         QuranDownloadService.instance.isMinimized,
         QuranDownloadService.instance.progress,
+        QuranDownloadService.instance.activePackage,
       ]),
       builder: (context, _) {
         final isDownloading = QuranDownloadService.instance.isDownloading.value;
@@ -2008,6 +2025,7 @@ class _TrackingScreenState extends State<TrackingScreen>
         }
 
         final progress = QuranDownloadService.instance.progress.value;
+        final pkg = QuranDownloadService.instance.activePackage.value;
         final percent = (progress * 100).toInt();
         final isAr = app.isArabic;
         final isDark = app.isDarkMode;
@@ -2055,9 +2073,13 @@ class _TrackingScreenState extends State<TrackingScreen>
                       ),
                       const SizedBox(width: 10),
                       Text(
-                        isAr
-                            ? 'جاري تحميل التلاوة: ${QuranTypography.toArabicDigits(percent)}٪'
-                            : 'Downloading Audio: $percent%',
+                        pkg == AudioDownloadPackage.indonesianTranslation
+                            ? (isAr
+                                ? 'تحميل الترجمة الصوتية: ${QuranTypography.toArabicDigits(percent)}٪'
+                                : 'Unduh Arti ID: $percent%')
+                            : (isAr
+                                ? 'جاري تحميل التلاوة: ${QuranTypography.toArabicDigits(percent)}٪'
+                                : 'Downloading Audio: $percent%'),
                         style: TextStyle(
                           fontFamily: 'cairo',
                           color: c.text,

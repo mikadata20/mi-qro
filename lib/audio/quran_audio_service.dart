@@ -87,6 +87,72 @@ class QariCatalog {
   }
 }
 
+/// Playback mode governing whether Murottal plays Arabic recitation,
+/// Indonesian audio translation, or both back-to-back per verse.
+enum QuranAudioPlaybackMode {
+  arabicOnly(
+    id: 'arabic',
+    shortLabel: 'Arab',
+  ),
+  indonesianTranslationOnly(
+    id: 'id_translation',
+    shortLabel: 'Arti ID',
+  ),
+  arabicThenIndonesianTranslation(
+    id: 'bilingual_id',
+    shortLabel: 'Arab + Arti',
+  );
+
+  final String id;
+  final String shortLabel;
+
+  const QuranAudioPlaybackMode({
+    required this.id,
+    required this.shortLabel,
+  });
+
+  bool get includesArabic =>
+      this == arabicOnly || this == arabicThenIndonesianTranslation;
+
+  bool get includesTranslation =>
+      this == indonesianTranslationOnly ||
+      this == arabicThenIndonesianTranslation;
+
+  static QuranAudioPlaybackMode fromId(String? id) {
+    for (final mode in values) {
+      if (mode.id == id) return mode;
+    }
+    return arabicOnly;
+  }
+}
+
+/// Catalog metadata for Indonesian per-Ayah translation audio derived from
+/// Kemenag/LPMQ translation (`insanalamin/quran-terjemahan-indonesia-audio-by-ayah`).
+///
+/// Licensed strictly for free non-commercial educational, religious listening,
+/// and accessibility use.
+class QuranTranslationAudioCatalog {
+  QuranTranslationAudioCatalog._();
+
+  static const String datasetUrl =
+      'https://huggingface.co/datasets/insanalamin/quran-terjemahan-indonesia-audio-by-ayah';
+  static const String baseUrl =
+      '$datasetUrl/resolve/main/audio_m4a';
+  static const String localFolderName = 'id_translation_kemenag_m4a';
+  static const double avgAyahSizeKb = 101.1; // 615.42 MB / 6,236 ayahs
+
+  static String formatFileName(int surah, int ayah) {
+    final s = surah.toString().padLeft(3, '0');
+    final a = ayah.toString().padLeft(3, '0');
+    return '$s$a.m4a';
+  }
+
+  static String getAudioUrl(int surah, int ayah) {
+    final s = surah.toString().padLeft(3, '0');
+    return '$baseUrl/$s/${formatFileName(surah, ayah)}';
+  }
+}
+
 /// Optional A–B verse range loop settings for Hifz & repetitive listening.
 class AudioLoopConfig {
   final bool enabled;
@@ -161,6 +227,9 @@ class QuranAudioService {
       isPlayingNotifier.value = playing;
       onPlayingChanged?.call(playing);
     };
+    _player.onTranslationSegmentChanged = (isTrans) {
+      isPlayingTranslationSegmentNotifier.value = isTrans;
+    };
   }
   static final QuranAudioService instance = QuranAudioService._();
 
@@ -168,11 +237,16 @@ class QuranAudioService {
 
   static const String _prefQariKey = 'quran_audio_qari_v1';
   static const String _prefSpeedKey = 'quran_audio_speed_v1';
+  static const String _prefAudioModeKey = 'quran_audio_mode_v1';
   static const List<double> speedOptions = [0.75, 0.9, 1.0, 1.15, 1.25, 1.5];
 
   final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<QariReciter> selectedQariNotifier =
       ValueNotifier<QariReciter>(QariCatalog.husary);
+  final ValueNotifier<QuranAudioPlaybackMode> playbackModeNotifier =
+      ValueNotifier<QuranAudioPlaybackMode>(QuranAudioPlaybackMode.arabicOnly);
+  final ValueNotifier<bool> isPlayingTranslationSegmentNotifier =
+      ValueNotifier<bool>(false);
   final ValueNotifier<double> playbackSpeedNotifier =
       ValueNotifier<double>(1.0);
   final ValueNotifier<AudioLoopConfig> loopConfigNotifier =
@@ -188,6 +262,9 @@ class QuranAudioService {
   ValueChanged<bool>? onPlayingChanged;
 
   QariReciter get selectedQari => selectedQariNotifier.value;
+  QuranAudioPlaybackMode get playbackMode => playbackModeNotifier.value;
+  bool get isPlayingTranslationSegment =>
+      isPlayingTranslationSegmentNotifier.value;
   double get playbackSpeed => playbackSpeedNotifier.value;
   AudioLoopConfig get loopConfig => loopConfigNotifier.value;
   Duration? get sleepTimerRemaining => sleepTimerRemainingNotifier.value;
@@ -198,9 +275,30 @@ class QuranAudioService {
       final prefs = await SharedPreferences.getInstance();
       final qari = QariCatalog.byId(prefs.getString(_prefQariKey));
       selectedQariNotifier.value = qari;
+      playbackModeNotifier.value =
+          QuranAudioPlaybackMode.fromId(prefs.getString(_prefAudioModeKey));
       final spd = (prefs.getDouble(_prefSpeedKey) ?? 1.0).clamp(0.5, 2.0);
       playbackSpeedNotifier.value = spd;
     } catch (_) {}
+  }
+
+  Future<void> setPlaybackMode(QuranAudioPlaybackMode mode) async {
+    if (playbackModeNotifier.value == mode) return;
+    playbackModeNotifier.value = mode;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefAudioModeKey, mode.id);
+    } catch (_) {}
+
+    final curS = activeSurah ?? _player.currentSurah;
+    final curA = activeAyah ?? _player.currentAyah;
+    if ((isPlaying || isPaused) &&
+        !isSingleWordMode &&
+        curS != null &&
+        curA != null) {
+      await _player.stop();
+      await play(surah: curS, ayah: curA, continuous: _player._isContinuous);
+    }
   }
 
   Future<void> setQari(QariReciter qari) async {
@@ -353,17 +451,36 @@ class QuranAudioService {
     }
   }
 
-  /// Plays the specified [ayah] in [surah] recited by Mahmoud Khalil Al-Husary.
+  /// Plays the specified [ayah] in [surah] using the active [playbackMode]
+  /// (Arabic recitation, Indonesian translation, or bilingual sequence).
   Future<void> play({
     required int surah,
     required int ayah,
     required bool continuous,
+    QuranAudioPlaybackMode? modeOverride,
   }) async {
     _wordLoopSession++;
     await _player.play(
       surah: surah,
       ayah: ayah,
       continuous: continuous,
+      modeOverride: modeOverride,
+    );
+  }
+
+  /// Convenience shortcut to play Indonesian Kemenag translation audio for a verse
+  /// without changing the user's saved Murottal mode.
+  Future<void> playTranslationOnly({
+    required int surah,
+    required int ayah,
+    bool continuous = false,
+  }) async {
+    _wordLoopSession++;
+    await _player.play(
+      surah: surah,
+      ayah: ayah,
+      continuous: continuous,
+      modeOverride: QuranAudioPlaybackMode.indonesianTranslationOnly,
     );
   }
 
@@ -465,6 +582,18 @@ typedef AudioProgressCallback = void Function({
   bool? isPaused,
 });
 
+class _PlaylistTrackItem {
+  final int surah;
+  final int ayah;
+  final bool isTranslation;
+
+  const _PlaylistTrackItem({
+    required this.surah,
+    required this.ayah,
+    required this.isTranslation,
+  });
+}
+
 class VerseAudioPlayer {
   static const String everyAyahHusaryBaseUrl =
       'https://everyayah.com/data/Husary_64kbps';
@@ -486,8 +615,9 @@ class VerseAudioPlayer {
   double _lastCompleteTime = 0.0;
 
   // Gapless continuous playlist state
-  List<int> _playlistAyahs = [];
+  List<_PlaylistTrackItem> _playlistTracks = [];
   int? _playlistSurah;
+  QuranAudioPlaybackMode _activePlaybackMode = QuranAudioPlaybackMode.arabicOnly;
   bool _isPreparingNewTrack = false;
 
   // Single word auditioning mode state
@@ -504,12 +634,14 @@ class VerseAudioPlayer {
 
   AudioProgressCallback? onAudioProgress;
   ValueChanged<bool>? onPlayingChanged;
+  ValueChanged<bool>? onTranslationSegmentChanged;
 
   int? _activeSurah;
   int? _activeAyah;
   int? _activeWordIndex;
   bool _isPlaying = false;
   bool _isBuffering = false;
+  bool _isPlayingTranslationSegment = false;
 
   bool get isPaused => _isPaused;
   bool get isPreparingNewTrack => _isPreparingNewTrack;
@@ -518,12 +650,20 @@ class VerseAudioPlayer {
   int? get pausedWordIndex => _pausedWordIndex;
   bool get isPlaying => _isPlaying;
   bool get isBuffering => _isBuffering;
+  bool get isPlayingTranslationSegment => _isPlayingTranslationSegment;
   bool get isSingleWordMode => _isSingleWordMode;
   int? get activeWordIndex => _activeWordIndex ?? _targetWordIndex;
   int? get currentSurah => _activeSurah ?? _currentSurah;
   int? get currentAyah => _activeAyah ?? _currentAyah;
   int? get activeSurah => _activeSurah;
   int? get activeAyah => _activeAyah;
+
+  void _setTranslationSegment(bool isTrans) {
+    if (_isPlayingTranslationSegment != isTrans) {
+      _isPlayingTranslationSegment = isTrans;
+      onTranslationSegmentChanged?.call(isTrans);
+    }
+  }
 
   void _notifyProgress() {
     onAudioProgress?.call(
@@ -596,19 +736,19 @@ class VerseAudioPlayer {
     return '${active.baseUrl}/${formatAyahAudioFileName(surah, ayah)}';
   }
 
+  /// Returns the streaming URL for an Indonesian Kemenag audio translation Ayah (.m4a).
+  static String getTranslationAudioUrl(int surah, int ayah) =>
+      QuranTranslationAudioCatalog.getAudioUrl(surah, ayah);
+
   /// Backward-compatible URL helper.
   static String getSurahAudioUrl(int surah) => getAyahAudioUrl(surah, 1);
 
   static final Map<String, String> _cachedAudioDirPaths = {};
 
-  /// Resolves the local disk cache file for an Ayah & Qari.
-  static Future<File> getLocalAyahFile(
-    int surah,
-    int ayah, {
-    QariReciter? qari,
-  }) async {
-    final active = qari ?? QuranAudioService.instance.selectedQari;
-    final folder = active.everyAyahFolder;
+  static Future<File> _resolveLocalAudioFile(
+    String folder,
+    String filename,
+  ) async {
     var cachedPath = _cachedAudioDirPaths[folder];
     if (cachedPath == null) {
       final dir = await getApplicationSupportDirectory();
@@ -619,23 +759,39 @@ class VerseAudioPlayer {
       cachedPath = audioDir.path;
       _cachedAudioDirPaths[folder] = cachedPath;
     }
-    return File('$cachedPath/${formatAyahAudioFileName(surah, ayah)}');
+    return File('$cachedPath/$filename');
   }
 
-  /// Creates an AudioSource for an Ayah, utilizing local cached file if present,
-  /// or progressive streaming URL.
-  static Future<AudioSource> createAyahAudioSource(
+  /// Resolves the local disk cache file for an Ayah & Qari.
+  static Future<File> getLocalAyahFile(
     int surah,
     int ayah, {
     QariReciter? qari,
-  }) async {
+  }) {
     final active = qari ?? QuranAudioService.instance.selectedQari;
-    final url = getAyahAudioUrl(surah, ayah, qari: active);
+    return _resolveLocalAudioFile(
+      active.everyAyahFolder,
+      formatAyahAudioFileName(surah, ayah),
+    );
+  }
+
+  /// Resolves the local disk cache file for an Indonesian audio translation Ayah.
+  static Future<File> getLocalTranslationAyahFile(int surah, int ayah) {
+    return _resolveLocalAudioFile(
+      QuranTranslationAudioCatalog.localFolderName,
+      QuranTranslationAudioCatalog.formatFileName(surah, ayah),
+    );
+  }
+
+  static Future<AudioSource> _createAudioSourceForFile({
+    required String url,
+    required Future<File> Function() resolveFile,
+  }) async {
     if (kIsWeb) {
       return AudioSource.uri(Uri.parse(url));
     }
     try {
-      final file = await getLocalAyahFile(surah, ayah, qari: active);
+      final file = await resolveFile();
       if (file.existsSync() && file.lengthSync() > 1024) {
         return AudioSource.file(file.path);
       }
@@ -645,27 +801,45 @@ class VerseAudioPlayer {
     }
   }
 
-  static final Set<String> _inFlightDownloads = {};
-
-  /// Fast first-time cache: checks local disk first (0ms), otherwise downloads
-  /// the tiny ~20KB file to disk once for instant offline playback.
-  static Future<String> ensureAyahDownloaded(
+  /// Creates an AudioSource for an Ayah, utilizing local cached file if present,
+  /// or progressive streaming URL.
+  static Future<AudioSource> createAyahAudioSource(
     int surah,
     int ayah, {
     QariReciter? qari,
-  }) async {
+  }) {
     final active = qari ?? QuranAudioService.instance.selectedQari;
-    final url = getAyahAudioUrl(surah, ayah, qari: active);
+    return _createAudioSourceForFile(
+      url: getAyahAudioUrl(surah, ayah, qari: active),
+      resolveFile: () => getLocalAyahFile(surah, ayah, qari: active),
+    );
+  }
+
+  /// Creates an AudioSource for Indonesian audio translation (.m4a),
+  /// preferring local cached file if present, otherwise streaming via CDN.
+  static Future<AudioSource> createTranslationAudioSource(int surah, int ayah) {
+    return _createAudioSourceForFile(
+      url: getTranslationAudioUrl(surah, ayah),
+      resolveFile: () => getLocalTranslationAyahFile(surah, ayah),
+    );
+  }
+
+  static final Set<String> _inFlightDownloads = {};
+
+  static Future<String> _ensureAudioFileDownloaded({
+    required String cacheKey,
+    required String url,
+    required Future<File> Function() resolveFile,
+  }) async {
     if (kIsWeb) {
       return url;
     }
     try {
-      final file = await getLocalAyahFile(surah, ayah, qari: active);
+      final file = await resolveFile();
       if (file.existsSync() && file.lengthSync() > 1024) {
         return file.path;
       }
-
-      await _downloadAndCacheAyah(surah, ayah, file, qari: active);
+      await _downloadAudioBytesToFile(cacheKey: cacheKey, url: url, file: file);
       if (file.existsSync() && file.lengthSync() > 1024) {
         return file.path;
       }
@@ -675,21 +849,41 @@ class VerseAudioPlayer {
     }
   }
 
-  static Future<void> _downloadAndCacheAyah(
+  /// Fast first-time cache: checks local disk first (0ms), otherwise downloads
+  /// the tiny file to disk once for instant offline playback.
+  static Future<String> ensureAyahDownloaded(
     int surah,
-    int ayah,
-    File file, {
+    int ayah, {
     QariReciter? qari,
+  }) {
+    final active = qari ?? QuranAudioService.instance.selectedQari;
+    return _ensureAudioFileDownloaded(
+      cacheKey: '${active.id}:$surah:$ayah',
+      url: getAyahAudioUrl(surah, ayah, qari: active),
+      resolveFile: () => getLocalAyahFile(surah, ayah, qari: active),
+    );
+  }
+
+  /// Fast first-time cache for Indonesian translation audio (.m4a).
+  static Future<String> ensureTranslationAyahDownloaded(int surah, int ayah) {
+    return _ensureAudioFileDownloaded(
+      cacheKey: 'trans_id:$surah:$ayah',
+      url: getTranslationAudioUrl(surah, ayah),
+      resolveFile: () => getLocalTranslationAyahFile(surah, ayah),
+    );
+  }
+
+  static Future<void> _downloadAudioBytesToFile({
+    required String cacheKey,
+    required String url,
+    required File file,
   }) async {
     if (kIsWeb) return;
-    final active = qari ?? QuranAudioService.instance.selectedQari;
-    final key = '${active.id}:$surah:$ayah';
-    if (_inFlightDownloads.contains(key)) return;
-    _inFlightDownloads.add(key);
+    if (_inFlightDownloads.contains(cacheKey)) return;
+    _inFlightDownloads.add(cacheKey);
 
     final client = http.Client();
     try {
-      final url = getAyahAudioUrl(surah, ayah, qari: active);
       final res = await client.get(
         Uri.parse(url),
         headers: {
@@ -712,7 +906,7 @@ class VerseAudioPlayer {
     } catch (_) {
       // Background cache failure is non-fatal; playback continues via HTTP stream
     } finally {
-      _inFlightDownloads.remove(key);
+      _inFlightDownloads.remove(cacheKey);
       client.close();
     }
   }
@@ -825,32 +1019,51 @@ class VerseAudioPlayer {
     });
   }
 
-  /// Handles playlist index changes for seamless gapless transition between Ayahs.
+  Future<String> _ensureTrackCached(_PlaylistTrackItem track) {
+    if (track.isTranslation) {
+      return ensureTranslationAyahDownloaded(track.surah, track.ayah);
+    }
+    return ensureAyahDownloaded(
+      track.surah,
+      track.ayah,
+      qari: QuranAudioService.instance.selectedQari,
+    );
+  }
+
+  /// Handles playlist index changes for seamless gapless transition between tracks.
   void _handleIndexChanged(int? index) {
     if (_isSingleWordMode || _isPaused) return;
-    if (_playlistAyahs.isEmpty) return;
-    if (index == null || index < 0 || index >= _playlistAyahs.length) return;
+    if (_playlistTracks.isEmpty) return;
+    if (index == null || index < 0 || index >= _playlistTracks.length) return;
 
-    final newAyah = _playlistAyahs[index];
-    final surah = _playlistSurah ?? _currentSurah;
-    if (surah == null) return;
+    final track = _playlistTracks[index];
+    final newAyah = track.ayah;
+    final surah = _playlistSurah ?? track.surah;
+
+    _setTranslationSegment(track.isTranslation);
 
     if (_currentAyah != newAyah || _currentSurah != surah) {
       _currentAyah = newAyah;
       _currentSurah = surah;
       _setVerse(surah, newAyah);
+      _setWordIndex(track.isTranslation ? null : 0);
+    } else if (track.isTranslation) {
+      _setWordIndex(null);
+    } else {
       _setWordIndex(0);
     }
 
-    final maxAyahs = QuranMetadata.getAyahCount(surah);
-
-    // Pre-cache next Ayah to disk in background
-    if (newAyah < maxAyahs) {
-      unawaited(ensureAyahDownloaded(surah, newAyah + 1));
+    // Pre-cache upcoming track in background
+    if (index + 1 < _playlistTracks.length) {
+      unawaited(_ensureTrackCached(_playlistTracks[index + 1]));
     } else if (surah < 114) {
-      // Near end of Surah: pre-load next Surah's first Ayah and timings!
-      unawaited(ensureAyahDownloaded(surah + 1, 1));
-      unawaited(QuranTimingService.instance.ensureSurahLoaded(surah + 1));
+      if (_activePlaybackMode.includesArabic) {
+        unawaited(ensureAyahDownloaded(surah + 1, 1));
+        unawaited(QuranTimingService.instance.ensureSurahLoaded(surah + 1));
+      }
+      if (_activePlaybackMode.includesTranslation) {
+        unawaited(ensureTranslationAyahDownloaded(surah + 1, 1));
+      }
     }
   }
 
@@ -875,7 +1088,10 @@ class VerseAudioPlayer {
     _targetWordIndex = wordIndex;
     _isContinuous = false;
     _playlistSurah = surah;
-    _playlistAyahs = [ayah];
+    _playlistTracks = [
+      _PlaylistTrackItem(surah: surah, ayah: ayah, isTranslation: false),
+    ];
+    _setTranslationSegment(false);
 
     _setVerse(surah, ayah);
     _setWordIndex(wordIndex);
@@ -1011,17 +1227,19 @@ class VerseAudioPlayer {
     }
   }
 
-  /// Plays [ayah] in [surah] recited by  Mahmoud Khalil Al-Husary (64kbps) with
-  /// gapless 0ms playlist queuing matching `quran_library`.
+  /// Plays [ayah] in [surah] in the requested [modeOverride] (or active mode)
+  /// with gapless 0ms playlist queuing across Arabic and/or Indonesian translation tracks.
   Future<void> play({
     required int surah,
     required int ayah,
     required bool continuous,
+    QuranAudioPlaybackMode? modeOverride,
   }) async {
     final int session = ++_sessionId;
+    final effectiveMode = modeOverride ?? QuranAudioService.instance.playbackMode;
 
     _isPreparingNewTrack = true;
-    _playlistAyahs = [];
+    _playlistTracks = [];
 
     // Synchronously stop any active audio immediately so no old playback or
     // position callbacks leak through while loading the new verse.
@@ -1029,9 +1247,10 @@ class VerseAudioPlayer {
       _player?.stop();
     } catch (_) {}
 
-    // Fast-path resume if this exact Ayah was paused (and not single-word mode)
+    // Fast-path resume if this exact Ayah & mode were paused (and not single-word mode)
     if (!_isSingleWordMode &&
         _player != null &&
+        _activePlaybackMode == effectiveMode &&
         _currentSurah == surah &&
         _currentAyah == ayah &&
         _player!.processingState == ProcessingState.ready &&
@@ -1042,6 +1261,7 @@ class VerseAudioPlayer {
       return;
     }
 
+    _activePlaybackMode = effectiveMode;
     _isSingleWordMode = false;
     _targetWordIndex = null;
     _targetWordEndMs = null;
@@ -1051,13 +1271,16 @@ class VerseAudioPlayer {
     _isContinuous = continuous;
     _playlistSurah = surah;
 
+    _setTranslationSegment(effectiveMode == QuranAudioPlaybackMode.indonesianTranslationOnly);
     _setVerse(surah, ayah);
-    _setWordIndex(0);
+    _setWordIndex(effectiveMode == QuranAudioPlaybackMode.indonesianTranslationOnly ? null : 0);
     _setBuffering(true);
     _setPlaying(false);
 
-    // Pre-warm Surah timing in background
-    unawaited(QuranTimingService.instance.ensureSurahLoaded(surah));
+    // Pre-warm Surah timing in background when Arabic track is active
+    if (effectiveMode.includesArabic) {
+      unawaited(QuranTimingService.instance.ensureSurahLoaded(surah));
+    }
     unawaited(QuranAudioHandler.ensureInitialized());
 
     try {
@@ -1065,34 +1288,48 @@ class VerseAudioPlayer {
       final player = _audioPlayer;
       final int maxAyahs = QuranMetadata.getAyahCount(surah);
 
-      // Ensure current Ayah audio is cached
       final activeQari = QuranAudioService.instance.selectedQari;
       final loopCfg = QuranAudioService.instance.loopConfig;
       final bool useLoopRange = loopCfg.enabled && loopCfg.surah == surah;
-      await ensureAyahDownloaded(surah, ayah, qari: activeQari);
-      if (session != _sessionId) {
-        _isPreparingNewTrack = false;
-        return;
-      }
 
-      // In A-B loop mode on this Surah, queue [startAyah..endAyah].
-      // In continuous mode, build playlist starting directly at [ayah] through the rest of the Surah.
+      // Determine ayah span
+      final List<int> ayahs;
       if (useLoopRange) {
         final int clampedStart = loopCfg.startAyah.clamp(1, maxAyahs);
         final int clampedEnd = loopCfg.endAyah.clamp(clampedStart, maxAyahs);
         final int startAt =
             (ayah >= clampedStart && ayah <= clampedEnd) ? ayah : clampedStart;
-        _playlistAyahs = [for (int a = startAt; a <= clampedEnd; a++) a];
+        ayahs = [for (int a = startAt; a <= clampedEnd; a++) a];
       } else {
-        _playlistAyahs = continuous
+        ayahs = continuous
             ? [for (int a = ayah; a <= maxAyahs; a++) a]
             : [ayah];
       }
+
+      // Build flattened track queue (supports Arab-only, Arti-ID-only, or Arab -> Arti ID)
+      final tracks = <_PlaylistTrackItem>[
+        for (final a in ayahs) ...[
+          if (effectiveMode.includesArabic)
+            _PlaylistTrackItem(surah: surah, ayah: a, isTranslation: false),
+          if (effectiveMode.includesTranslation)
+            _PlaylistTrackItem(surah: surah, ayah: a, isTranslation: true),
+        ],
+      ];
+      _playlistTracks = tracks;
       _playlistSurah = surah;
 
+      if (tracks.isNotEmpty) {
+        await _ensureTrackCached(tracks.first);
+      }
+      if (session != _sessionId) {
+        _isPreparingNewTrack = false;
+        return;
+      }
+
       final sources = await Future.wait(
-        _playlistAyahs
-            .map((a) => createAyahAudioSource(surah, a, qari: activeQari)),
+        tracks.map((t) => t.isTranslation
+            ? createTranslationAudioSource(t.surah, t.ayah)
+            : createAyahAudioSource(t.surah, t.ayah, qari: activeQari)),
       );
       if (session != _sessionId) {
         _isPreparingNewTrack = false;
@@ -1124,16 +1361,15 @@ class VerseAudioPlayer {
       _isPreparingNewTrack = false;
       _setBuffering(false);
       _setPlaying(true);
-      _setWordIndex(0); // Highlight first word as sound starts
+      final firstTrack = tracks.first;
+      _setTranslationSegment(firstTrack.isTranslation);
+      _setWordIndex(firstTrack.isTranslation ? null : 0);
 
-      // Pre-cache current and next Ayah in background
-      unawaited(ensureAyahDownloaded(surah, ayah));
-      if (ayah < maxAyahs) {
-        unawaited(ensureAyahDownloaded(surah, ayah + 1));
+      // Pre-cache upcoming track in background
+      if (tracks.length > 1) {
+        unawaited(_ensureTrackCached(tracks[1]));
       }
 
-      // Single-word playback uses normal 1.0x speed so pronunciation stays clear
-      await player.setSpeed(1.0);
       await player.play();
     } catch (e, stack) {
       _isPreparingNewTrack = false;
@@ -1145,7 +1381,7 @@ class VerseAudioPlayer {
     }
   }
 
-  /// Real-time position listener for word-by-word tracking.
+  /// Real-time position listener for word-by-word tracking & track completion.
   void _handlePosition(Duration pos) {
     if (_isPaused || !isPlaying || !(_player?.playing ?? false)) return;
     if (_player?.processingState != ProcessingState.ready) return;
@@ -1159,18 +1395,21 @@ class VerseAudioPlayer {
       return;
     }
 
-    if (_playlistAyahs.isEmpty) return;
+    if (_playlistTracks.isEmpty) return;
 
     final int? playerIndex = _player?.currentIndex;
     if (playerIndex == null ||
         playerIndex < 0 ||
-        playerIndex >= _playlistAyahs.length) {
+        playerIndex >= _playlistTracks.length) {
       return;
     }
 
-    final int playingAyah = _playlistAyahs[playerIndex];
-    final int? playingSurah = _playlistSurah ?? _currentSurah;
-    if (playingSurah == null) return;
+    final track = _playlistTracks[playerIndex];
+    final int playingAyah = track.ayah;
+    final int playingSurah = _playlistSurah ?? track.surah;
+    final bool isTerminalTrack = playerIndex >= _playlistTracks.length - 1;
+
+    _setTranslationSegment(track.isTranslation);
 
     // Synchronize current Ayah state with the exact track playing in hardware
     if (_currentAyah != playingAyah || _currentSurah != playingSurah) {
@@ -1180,57 +1419,60 @@ class VerseAudioPlayer {
     }
 
     final int posMs = pos.inMilliseconds;
-    final bool hasExactWordTiming =
+    final bool hasExactWordTiming = !track.isTranslation &&
         QuranAudioService.instance.selectedQari.supportsWordTiming;
 
-    // Single-ayah mode (e.g. record mode):
-    // Stop cleanly when the last word ends (Husary) or track approaches EOF.
+    // Single-ayah mode (note: bilingual mode has 2 tracks for 1 ayah, so only stop on terminal track):
     if (!_isContinuous) {
-      if (hasExactWordTiming) {
-        final ayahTiming = QuranTimingService.instance
-            .getCachedAyahTiming(playingSurah, playingAyah);
-        if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
-          final lastWordEndMs = ayahTiming.words.last.endMs;
-          if (posMs >= lastWordEndMs + 80) {
+      if (isTerminalTrack) {
+        if (hasExactWordTiming) {
+          final ayahTiming = QuranTimingService.instance
+              .getCachedAyahTiming(playingSurah, playingAyah);
+          if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
+            final lastWordEndMs = ayahTiming.words.last.endMs;
+            if (posMs >= lastWordEndMs + 80) {
+              stop();
+              return;
+            }
+          }
+        } else {
+          final int? durationMs = _player?.duration?.inMilliseconds;
+          if (durationMs != null && durationMs > 0 && posMs >= durationMs - 80) {
             stop();
             return;
           }
         }
-      } else {
-        final int? durationMs = _player?.duration?.inMilliseconds;
-        if (durationMs != null && durationMs > 0 && posMs >= durationMs - 80) {
-          stop();
-          return;
-        }
       }
-    } else {
-      // Continuous / A-B loop mode at final queued Ayah:
-      final int terminalAyah = _playlistAyahs.last;
-      if (playingAyah >= terminalAyah &&
-          !_isAdvancingSurah &&
-          !_isHandlingComplete) {
-        final ayahTiming = hasExactWordTiming
-            ? QuranTimingService.instance
-                .getCachedAyahTiming(playingSurah, playingAyah)
-            : null;
-        final int? lastWordEndMs =
-            (ayahTiming != null && ayahTiming.words.isNotEmpty)
-                ? ayahTiming.words.last.endMs
-                : null;
-        final int? durationMs = _player?.duration?.inMilliseconds;
-        final bool finishedByTiming =
-            lastWordEndMs != null && posMs >= lastWordEndMs + 80;
-        final bool finishedByDuration =
-            durationMs != null && durationMs > 0 && posMs >= durationMs - 120;
-        if (finishedByTiming || finishedByDuration) {
-          _handleTrackComplete();
-          return;
-        }
+    } else if (isTerminalTrack && !_isAdvancingSurah && !_isHandlingComplete) {
+      // Continuous / A-B loop mode at final queued track:
+      final ayahTiming = hasExactWordTiming
+          ? QuranTimingService.instance
+              .getCachedAyahTiming(playingSurah, playingAyah)
+          : null;
+      final int? lastWordEndMs =
+          (ayahTiming != null && ayahTiming.words.isNotEmpty)
+              ? ayahTiming.words.last.endMs
+              : null;
+      final int? durationMs = _player?.duration?.inMilliseconds;
+      final bool finishedByTiming =
+          lastWordEndMs != null && posMs >= lastWordEndMs + 80;
+      final bool finishedByDuration =
+          durationMs != null && durationMs > 0 && posMs >= durationMs - 120;
+      if (finishedByTiming || finishedByDuration) {
+        _handleTrackComplete();
+        return;
       }
     }
 
-    // Continuous recitation mode: lookup active word index (exact timing for Husary,
-    // proportional track duration estimate for other Qaris).
+    // During Indonesian translation playback, highlight the whole ayah without Arabic word cursor.
+    if (track.isTranslation) {
+      if (_activeWordIndex != null) {
+        _setWordIndex(null);
+      }
+      return;
+    }
+
+    // Continuous Arabic recitation mode: lookup active word index.
     int? activeIdx = hasExactWordTiming
         ? QuranTimingService.instance.getActiveWordIndexAtMs(
             surah: playingSurah,
@@ -1239,8 +1481,6 @@ class VerseAudioPlayer {
           )
         : null;
 
-    // Fallback if timing data is still downloading or offline:
-    // Estimate word index proportionally from track duration or safe average
     if (activeIdx == null) {
       if (QuranTimingService.instance.getSurahTiming(playingSurah) == null) {
         unawaited(QuranTimingService.instance.ensureSurahLoaded(playingSurah));
@@ -1301,6 +1541,7 @@ class VerseAudioPlayer {
                 surah: loopCfg.surah,
                 ayah: loopCfg.startAyah,
                 continuous: true,
+                modeOverride: _activePlaybackMode,
               );
             } finally {
               _isAdvancingSurah = false;
@@ -1323,11 +1564,8 @@ class VerseAudioPlayer {
 
       final maxAyahs = QuranMetadata.getAyahCount(surah);
 
-      // Verify that the Surah has TRULY reached its final Ayah before advancing.
-      // This strictly prevents premature jumping between Surahs.
       final next = QuranMetadata.getNextAyah(surah, ayah);
       if (ayah >= maxAyahs && next != null) {
-        // Entire Surah finished in playlist; roll seamlessly to next Surah Ayah 1
         _isAdvancingSurah = true;
         unawaited(() async {
           try {
@@ -1335,6 +1573,7 @@ class VerseAudioPlayer {
               surah: next.$1,
               ayah: next.$2,
               continuous: true,
+              modeOverride: _activePlaybackMode,
             );
           } finally {
             _isAdvancingSurah = false;
@@ -1433,8 +1672,9 @@ class VerseAudioPlayer {
     _pausedWordIndex = null;
     _currentSurah = null;
     _currentAyah = null;
-    _playlistAyahs = [];
+    _playlistTracks = [];
     _playlistSurah = null;
+    _setTranslationSegment(false);
 
     _activeWordIndex = null;
     _activeAyah = null;
@@ -1457,6 +1697,20 @@ class VerseAudioPlayer {
   Future<void> skipToNextAyah() async {
     final player = _player;
     if (player == null) return;
+    final int? curIdx = player.currentIndex;
+    if (curIdx != null &&
+        curIdx >= 0 &&
+        curIdx < _playlistTracks.length) {
+      final int curAyah = _playlistTracks[curIdx].ayah;
+      final int nextIdx = _playlistTracks.indexWhere(
+        (t) => t.ayah != curAyah,
+        curIdx + 1,
+      );
+      if (nextIdx != -1) {
+        await player.seek(Duration.zero, index: nextIdx);
+        return;
+      }
+    }
     if (player.hasNext) {
       await player.seekToNext();
     } else {
@@ -1465,7 +1719,12 @@ class VerseAudioPlayer {
       if (s != null && a != null) {
         final next = QuranMetadata.getNextAyah(s, a);
         if (next != null) {
-          await play(surah: next.$1, ayah: next.$2, continuous: true);
+          await play(
+            surah: next.$1,
+            ayah: next.$2,
+            continuous: true,
+            modeOverride: _activePlaybackMode,
+          );
         }
       }
     }
@@ -1475,6 +1734,26 @@ class VerseAudioPlayer {
   Future<void> skipToPreviousAyah() async {
     final player = _player;
     if (player == null) return;
+    final int? curIdx = player.currentIndex;
+    if (curIdx != null &&
+        curIdx >= 0 &&
+        curIdx < _playlistTracks.length) {
+      final int curAyah = _playlistTracks[curIdx].ayah;
+      // Jump to start of previous distinct ayah in queued list if available
+      for (int i = curIdx - 1; i >= 0; i--) {
+        if (_playlistTracks[i].ayah != curAyah) {
+          final int targetAyah = _playlistTracks[i].ayah;
+          final int startIdx = _playlistTracks.indexWhere(
+            (t) => t.ayah == targetAyah,
+          );
+          await player.seek(
+            Duration.zero,
+            index: startIdx >= 0 ? startIdx : i,
+          );
+          return;
+        }
+      }
+    }
     if (player.hasPrevious) {
       await player.seekToPrevious();
     } else {
@@ -1482,11 +1761,21 @@ class VerseAudioPlayer {
       final a = _currentAyah;
       if (s != null && a != null) {
         if (a > 1) {
-          await play(surah: s, ayah: a - 1, continuous: true);
+          await play(
+            surah: s,
+            ayah: a - 1,
+            continuous: true,
+            modeOverride: _activePlaybackMode,
+          );
         } else if (s > 1) {
           final prevSurah = s - 1;
           final prevMax = QuranMetadata.getAyahCount(prevSurah);
-          await play(surah: prevSurah, ayah: prevMax, continuous: true);
+          await play(
+            surah: prevSurah,
+            ayah: prevMax,
+            continuous: true,
+            modeOverride: _activePlaybackMode,
+          );
         }
       }
     }

@@ -1,25 +1,37 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../../audio/quran_audio_service.dart';
 import '../../../audio/quran_download_service.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import 'dialog_base.dart';
 
-/// Ultra-lightweight modal dialog for downloading Quran recitation.
-///
-/// Fingerprint:
-/// - Built on [AppDialog] and [DialogTokens] for 100% theme consistency.
-/// - Single unified Surah table with 120 FPS fixed-extent list.
-/// - Real-time zero-lag size calculation via O(1) in-memory lookup.
+/// Ultra-lightweight modal dialog for downloading Quran recitation (Arabic)
+/// or Indonesian Kemenag translation audio (.m4a).
 class AudioDownloadDialog extends StatefulWidget {
-  const AudioDownloadDialog({super.key});
+  final AudioDownloadPackage initialPackage;
+
+  const AudioDownloadDialog({
+    super.key,
+    this.initialPackage = AudioDownloadPackage.murottal,
+  });
 
   /// Displays the download dialog modally.
-  static Future<void> show(BuildContext context) {
+  static Future<void> show(
+    BuildContext context, {
+    AudioDownloadPackage? initialPackage,
+  }) {
     QuranDownloadService.instance.setMinimized(false);
     return showDialog<void>(
       context: context,
       barrierColor: DialogTokens.barrierColor,
-      builder: (_) => const AudioDownloadDialog(),
+      builder: (_) => AudioDownloadDialog(
+        initialPackage: initialPackage ??
+            (QuranAudioService.instance.playbackMode ==
+                    QuranAudioPlaybackMode.indonesianTranslationOnly
+                ? AudioDownloadPackage.indonesianTranslation
+                : AudioDownloadPackage.murottal),
+      ),
     );
   }
 
@@ -28,6 +40,7 @@ class AudioDownloadDialog extends StatefulWidget {
 }
 
 class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
+  late AudioDownloadPackage _package;
   final Set<int> _selected = {for (int i = 1; i <= 114; i++) i};
   Set<int> _downloaded = {};
   Map<int, double> _remainingMap = {};
@@ -36,6 +49,7 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
   @override
   void initState() {
     super.initState();
+    _package = widget.initialPackage;
     _loadStatus();
     QuranDownloadService.instance.isDownloading.addListener(_onStateChange);
   }
@@ -53,7 +67,10 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
   }
 
   Future<void> _loadStatus() async {
-    final status = await QuranDownloadService.getCachedStatus();
+    setState(() => _loading = true);
+    final status = await QuranDownloadService.getCachedStatus(
+      package: _package,
+    );
     if (mounted) {
       setState(() {
         _downloaded = status.downloadedSurahs;
@@ -61,6 +78,20 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
         _loading = false;
       });
     }
+  }
+
+  void _switchPackage(AudioDownloadPackage nextPkg) {
+    if (_package == nextPkg) return;
+    setState(() => _package = nextPkg);
+    _loadStatus();
+  }
+
+  void _selectJuz30() {
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll([for (int i = 78; i <= 114; i++) i]);
+    });
   }
 
   double get _totalRemainingMb =>
@@ -80,7 +111,10 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
 
   void _start() {
     final list = _selected.toList()..sort();
-    QuranDownloadService.instance.startDownload(surahs: list);
+    QuranDownloadService.instance.startDownload(
+      surahs: list,
+      package: _package,
+    );
   }
 
   @override
@@ -103,22 +137,29 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
       ]),
       builder: (context, _) {
         final isDownloading = QuranDownloadService.instance.isDownloading.value;
+        final activePkg = isDownloading
+            ? QuranDownloadService.instance.activePackage.value
+            : _package;
 
         return Directionality(
           textDirection: TextDirection.ltr,
           child: AppDialog(
-            maxWidth: 390,
+            maxWidth: 400,
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
             heroIcon: AppDialogHeroIcon(
               icon: isDownloading
                   ? Icons.downloading_rounded
-                  : Icons.cloud_download_rounded,
+                  : (activePkg == AudioDownloadPackage.indonesianTranslation
+                      ? Icons.translate_rounded
+                      : Icons.cloud_download_rounded),
               iconSize: 26,
               padding: 12,
             ),
             title: isDownloading
-                ? (isId ? 'Mengunduh Murottal' : 'Downloading')
-                : (isId ? 'Unduh Audio Murottal' : 'Download Recitation'),
+                ? (activePkg == AudioDownloadPackage.indonesianTranslation
+                    ? (isId ? 'Mengunduh Arti ID' : 'Downloading ID Translation')
+                    : (isId ? 'Mengunduh Murottal' : 'Downloading'))
+                : (isId ? 'Unduh Audio Offline' : 'Download Offline Audio'),
             content: isDownloading
                 ? _buildDownloading(c, isId, isDark)
                 : _buildSelection(context, c, isId, isDark),
@@ -137,18 +178,68 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
   ) {
     final allSelected = _selected.length == 114;
     final remainingMb = _totalRemainingMb;
-    final canDownload = _selected.isNotEmpty && remainingMb > 0;
+    final canDownload = !kIsWeb && _selected.isNotEmpty && remainingMb > 0;
     final tableHeight =
-        (MediaQuery.sizeOf(context).height * 0.35).clamp(180.0, 260.0);
+        (MediaQuery.sizeOf(context).height * 0.31).clamp(165.0, 235.0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 12),
-        // Toolbar: Select All Checkbox + Surah Counter
+        const SizedBox(height: 10),
+        // Package Selector: Murottal Arab vs Arti Indonesia (.m4a)
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.border.withValues(alpha: 0.6)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _PackageTabButton(
+                  label: isId
+                      ? 'Murottal (${QuranAudioService.instance.selectedQari.shortName})'
+                      : 'Arabic (${QuranAudioService.instance.selectedQari.shortName})',
+                  selected: _package == AudioDownloadPackage.murottal,
+                  c: c,
+                  onTap: () => _switchPackage(AudioDownloadPackage.murottal),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: _PackageTabButton(
+                  label: isId ? 'Arti ID (Gratis)' : 'ID Translation (Free)',
+                  selected:
+                      _package == AudioDownloadPackage.indonesianTranslation,
+                  c: c,
+                  onTap: () => _switchPackage(
+                      AudioDownloadPackage.indonesianTranslation),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_package == AudioDownloadPackage.indonesianTranslation) ...[
+          const SizedBox(height: 6),
+          Text(
+            isId
+                ? 'Audio Terjemahan Kemenag/LPMQ (M4A • Non-komersial gratis).'
+                : 'Kemenag/LPMQ Indonesian translation audio (M4A • Free non-commercial).',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'cairo',
+              color: c.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        // Toolbar: Select All + Juz 30 Preset + Surah Counter
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -165,21 +256,29 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
                     size: 20,
                     color: allSelected || _selected.isNotEmpty ? c.primary : c.muted,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Text(
                     allSelected
-                        ? (isId ? 'Batal Pilih Semua' : 'Deselect All')
-                        : (isId ? 'Pilih Semua' : 'Select All'),
+                        ? (isId ? 'Batal Semua' : 'Clear')
+                        : (isId ? 'Semua' : 'All'),
                     style: TextStyle(
                       fontFamily: 'cairo',
                       color: c.text,
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],
               ),
             ),
+            const SizedBox(width: 10),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              label: const Text('Juz 30', style: TextStyle(fontSize: 11)),
+              onPressed: _selectJuz30,
+            ),
+            const Spacer(),
             Text(
               '${_selected.length} / 114',
               style: TextStyle(
@@ -220,10 +319,11 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
                 final isDown = _downloaded.contains(s);
                 final app = AppState.instance;
                 final isAr = app.isArabic;
-                final isId = app.isIndonesian;
                 final name = QuranMetadata.getSurahNameArabic(s);
                 final sizeMb =
-                    ((QuranMetadata.getAyahCount(s) * 95) / 1024).toStringAsFixed(1);
+                    ((QuranMetadata.getAyahCount(s) * _package.avgAyahSizeKb) /
+                            1024)
+                        .toStringAsFixed(1);
 
                 return Material(
                   color: Colors.transparent,
@@ -379,10 +479,12 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
                   ),
                 ),
                 child: Text(
-                  isId ? 'Mulai Unduh' : 'Download',
+                  kIsWeb
+                      ? (isId ? 'Streaming Otomatis (Web)' : 'Auto-Streams on Web')
+                      : (isId ? 'Mulai Unduh' : 'Download'),
                   style: const TextStyle(
                     fontFamily: 'cairo',
-                    fontSize: 15,
+                    fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -545,6 +647,47 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _PackageTabButton extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final ThemeColors c;
+  final VoidCallback onTap;
+
+  const _PackageTabButton({
+    required this.label,
+    required this.selected,
+    required this.c,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? c.primary : Colors.transparent,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : c.textSecondary,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

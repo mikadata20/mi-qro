@@ -739,15 +739,14 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       SettingDivider(c: c),
 
-                      // 2.0d Kontrol Audio Murottal (Qari, Speed, A-B Loop, Sleep Timer)
+                      // 2.0d Kontrol Audio Murottal (Qari, Mode Arti ID, Speed, A-B Loop, Sleep Timer)
                       SettingTile(
                         icon: Icons.headphones_rounded,
                         title: isId
-                            ? 'Qari, Kecepatan Audio & Loop A–B'
-                            : 'Qari, Playback Speed & A–B Loop',
-                        subtitle: isId
-                            ? '${QuranAudioService.instance.selectedQari.shortName} • ${QuranAudioService.instance.playbackSpeed}x'
-                            : '${QuranAudioService.instance.selectedQari.shortName} • ${QuranAudioService.instance.playbackSpeed}x',
+                            ? 'Qari, Suara Arti ID, Kecepatan & Loop A–B'
+                            : 'Qari, Audio Mode, Speed & A–B Loop',
+                        subtitle:
+                            '${QuranAudioService.instance.selectedQari.shortName} • ${QuranAudioService.instance.playbackMode.shortLabel} • ${QuranAudioService.instance.playbackSpeed}x',
                         c: c,
                         trailing: const Icon(
                           Icons.chevron_right_rounded,
