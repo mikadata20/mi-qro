@@ -528,6 +528,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
           listenable: Listenable.merge([
             analyzer.revision,
             analyzer.userTonicHzNotifier,
+            analyzer.autoTonicEnabledNotifier,
             analyzer.isCalibratingNotifier,
             analyzer.incomingRemoteGuideNotifier,
             synth.isPlayingNotifier,
@@ -693,7 +694,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                 ),
               ),
               Text(
-                'YIN Microtonal • 7 Maqamat • Qarar ${analyzer.userTonicHz.round()} Hz',
+                'YIN Microtonal • 7 Maqamat • Qarar ${analyzer.userTonicHz.round()} Hz${analyzer.autoTonicEnabled ? " (Auto)" : ""}',
                 style: TextStyle(
                   fontFamily: 'cairo',
                   fontSize: 11,
@@ -1050,22 +1051,40 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                         ),
                       ),
                       _TonicPresetChip(
-                        label: 'Bas 110',
-                        active: (analyzer.userTonicHz - 110).abs() < 12,
+                        label: 'Auto',
+                        active: analyzer.autoTonicEnabled,
                         c: c,
-                        onTap: () => analyzer.setUserTonicHz(110.0),
+                        onTap: () => analyzer.setAutoTonicEnabled(true),
+                      ),
+                      _TonicPresetChip(
+                        label: 'Bas 110',
+                        active: !analyzer.autoTonicEnabled &&
+                            (analyzer.userTonicHz - 110).abs() < 12,
+                        c: c,
+                        onTap: () => analyzer.setUserTonicHz(
+                          110.0,
+                          disableAutoLock: true,
+                        ),
                       ),
                       _TonicPresetChip(
                         label: 'Tenor 147',
-                        active: (analyzer.userTonicHz - 146.8).abs() < 12,
+                        active: !analyzer.autoTonicEnabled &&
+                            (analyzer.userTonicHz - 146.8).abs() < 12,
                         c: c,
-                        onTap: () => analyzer.setUserTonicHz(146.8),
+                        onTap: () => analyzer.setUserTonicHz(
+                          146.8,
+                          disableAutoLock: true,
+                        ),
                       ),
                       _TonicPresetChip(
                         label: 'Wanita 220',
-                        active: (analyzer.userTonicHz - 220).abs() < 16,
+                        active: !analyzer.autoTonicEnabled &&
+                            (analyzer.userTonicHz - 220).abs() < 16,
                         c: c,
-                        onTap: () => analyzer.setUserTonicHz(220.0),
+                        onTap: () => analyzer.setUserTonicHz(
+                          220.0,
+                          disableAutoLock: true,
+                        ),
                       ),
                     ],
                   ),
@@ -1290,10 +1309,11 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                 painter: _LivePitchRibbonPainter(
                   preset: preset,
                   scaleDegrees: scaleDegrees,
-                  userCurve: result.userCurve,
+                  timelineSemitones: result.timelineSemitones,
                   isLiveRollingMode:
                       _practiceMode == _NaghamPracticeMode.liveMirror,
                   playbackProgress: activeProgress,
+                  phraseSpeed: _synthSpeed,
                   isDark: isDark,
                   textColor: c.textSecondary,
                 ),
@@ -1785,40 +1805,59 @@ class _LegendDot extends StatelessWidget {
 class _LivePitchRibbonPainter extends CustomPainter {
   final MaqamPhrasePreset preset;
   final List<double> scaleDegrees;
-  final List<double> userCurve;
+  final List<double?> timelineSemitones;
   final bool isLiveRollingMode;
   final double? playbackProgress;
+  final double phraseSpeed;
   final bool isDark;
   final Color textColor;
 
   _LivePitchRibbonPainter({
     required this.preset,
     required this.scaleDegrees,
-    required this.userCurve,
+    required this.timelineSemitones,
     required this.isLiveRollingMode,
     required this.playbackProgress,
+    required this.phraseSpeed,
     required this.isDark,
     required this.textColor,
   });
 
-  static const double _minSt = -2.2;
-  static const double _maxSt = 12.2;
-  static const double _leftAxisPad = 28.0;
+  static const double _leftAxisPad = 32.0;
 
-  double _yForSemitone(double st, Size size) {
-    final norm = ((st.clamp(_minSt, _maxSt) - _minSt) / (_maxSt - _minSt));
+  (double, double) _computeAdaptiveYRange() {
+    double yMin = -2.2;
+    double yMax = 12.2;
+    for (final v in preset.curveSemitones) {
+      if (v - 1.2 < yMin) yMin = v - 1.2;
+      if (v + 1.2 > yMax) yMax = v + 1.2;
+    }
+    for (final v in timelineSemitones) {
+      if (v == null) continue;
+      if (v - 1.2 < yMin) yMin = v - 1.2;
+      if (v + 1.2 > yMax) yMax = v + 1.2;
+    }
+    return (yMin.clamp(-14.5, -2.0), yMax.clamp(11.5, 16.0));
+  }
+
+  double _yForSemitone(double st, Size size, double yMin, double yMax) {
+    final span = math.max(1.0, yMax - yMin);
+    final norm = ((st.clamp(yMin, yMax) - yMin) / span);
     return size.height - 14.0 - norm * (size.height - 30.0);
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     final plotWidth = math.max(10.0, size.width - _leftAxisPad);
+    final bounds = _computeAdaptiveYRange();
+    final double yMin = bounds.$1;
+    final double yMax = bounds.$2;
 
     // 1. Draw Maqam scale degree gridlines (highlighting 1/4 tone degrees with ¼ badge)
     final gridPaint = Paint()..strokeWidth = 0.8;
     for (final deg in scaleDegrees) {
-      if (deg < _minSt || deg > _maxSt) continue;
-      final y = _yForSemitone(deg, size);
+      if (deg < yMin || deg > yMax) continue;
+      final y = _yForSemitone(deg, size, yMin, yMax);
       final bool isQuarterTone = ((deg * 2).round() % 2 != 0);
       final bool isTonic = deg == 0.0;
 
@@ -1870,9 +1909,9 @@ class _LivePitchRibbonPainter extends CustomPainter {
 
       for (int i = 0; i < ref.length; i++) {
         final x = _leftAxisPad + (i / (ref.length - 1)) * plotWidth;
-        final y = _yForSemitone(ref[i], size);
-        upperPts.add(Offset(x, _yForSemitone(ref[i] + 0.55, size)));
-        lowerPts.add(Offset(x, _yForSemitone(ref[i] - 0.55, size)));
+        final y = _yForSemitone(ref[i], size, yMin, yMax);
+        upperPts.add(Offset(x, _yForSemitone(ref[i] + 0.55, size, yMin, yMax)));
+        lowerPts.add(Offset(x, _yForSemitone(ref[i] - 0.55, size, yMin, yMax)));
         if (i == 0) {
           centerPath.moveTo(x, y);
         } else {
@@ -1910,7 +1949,8 @@ class _LivePitchRibbonPainter extends CustomPainter {
       for (final cue in preset.cues) {
         final double cx = _leftAxisPad + cue.progress.clamp(0.05, 0.94) * plotWidth;
         final double cy =
-            (_yForSemitone(preset.targetAtProgress(cue.progress), size) - 16.0)
+            (_yForSemitone(preset.targetAtProgress(cue.progress), size, yMin, yMax) -
+                    16.0)
                 .clamp(2.0, size.height - 22.0);
         final tp = TextPainter(
           text: TextSpan(
@@ -1930,7 +1970,12 @@ class _LivePitchRibbonPainter extends CustomPainter {
     // 3. Draw animated synth / Talqin playhead line & target dot
     if (playbackProgress != null) {
       final px = _leftAxisPad + playbackProgress!.clamp(0.0, 1.0) * plotWidth;
-      final py = _yForSemitone(preset.targetAtProgress(playbackProgress!), size);
+      final py = _yForSemitone(
+        preset.targetAtProgress(playbackProgress!),
+        size,
+        yMin,
+        yMax,
+      );
 
       canvas.drawLine(
         Offset(px, 4),
@@ -1951,57 +1996,75 @@ class _LivePitchRibbonPainter extends CustomPainter {
       );
     }
 
-    // 4. Draw color-graded User Voice Pitch Trail
-    if (userCurve.length >= 2) {
+    // 4. Draw time-aligned User Voice Pitch Trail with clean silence breaks (null)
+    if (timelineSemitones.isNotEmpty) {
+      final int expectedPhraseTicks =
+          ((preset.durationSeconds / phraseSpeed.clamp(0.5, 2.0)) / 0.032)
+              .round()
+              .clamp(60, 220);
+
+      final List<double?> visible = isLiveRollingMode
+          ? (timelineSemitones.length > 140
+              ? timelineSemitones.sublist(timelineSemitones.length - 140)
+              : timelineSemitones)
+          : timelineSemitones;
       final int denom = isLiveRollingMode
-          ? math.max(userCurve.length - 1, 70)
-          : math.max(userCurve.length - 1, 90);
+          ? 139
+          : math.max(expectedPhraseTicks - 1, visible.length - 1);
 
-      for (int i = 1; i < userCurve.length; i++) {
-        final double p0 = (i - 1) / denom;
-        final double p1 = i / denom;
-        final x0 = _leftAxisPad + p0.clamp(0.0, 1.0) * plotWidth;
-        final x1 = _leftAxisPad + p1.clamp(0.0, 1.0) * plotWidth;
-        final y0 = _yForSemitone(userCurve[i - 1], size);
-        final y1 = _yForSemitone(userCurve[i], size);
+      Offset? lastVoicedPt;
+      double lastVoicedProg = 0.0;
+      double lastVoicedVal = 0.0;
 
-        final double targetAtPoint = preset.targetAtProgress(p1.clamp(0.0, 1.0));
-        final double err = (userCurve[i] - targetAtPoint).abs();
-        final Color segColor = err <= 0.65
-            ? const Color(0xFF10B981)
-            : (err <= 1.35 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+      for (int i = 0; i < visible.length; i++) {
+        final cur = visible[i];
+        if (cur == null) continue;
+        final double p1 = (i / denom).clamp(0.0, 1.0);
+        final x1 = _leftAxisPad + p1 * plotWidth;
+        final y1 = _yForSemitone(cur, size, yMin, yMax);
+        final curPt = Offset(x1, y1);
 
-        canvas.drawLine(
-          Offset(x0, y0),
-          Offset(x1, y1),
-          Paint()
-            ..color = segColor
-            ..strokeWidth = 3.2
-            ..strokeCap = StrokeCap.round,
-        );
+        final double? prev = i > 0 ? visible[i - 1] : null;
+        if (prev != null) {
+          final double p0 = ((i - 1) / denom).clamp(0.0, 1.0);
+          final x0 = _leftAxisPad + p0 * plotWidth;
+          final y0 = _yForSemitone(prev, size, yMin, yMax);
+          final double targetAtPoint = preset.targetAtProgress(p1);
+          final double err = (cur - targetAtPoint).abs();
+          final Color segColor = err <= 0.65
+              ? const Color(0xFF10B981)
+              : (err <= 1.35 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+          canvas.drawLine(
+            Offset(x0, y0),
+            curPt,
+            Paint()
+              ..color = segColor
+              ..strokeWidth = 3.0
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+        lastVoicedPt = curPt;
+        lastVoicedProg = p1;
+        lastVoicedVal = cur;
       }
 
-      // Live glowing cursor at user's latest pitch
-      final double lastProg = ((userCurve.length - 1) / denom).clamp(0.0, 1.0);
-      final lastPt = Offset(
-        _leftAxisPad + lastProg * plotWidth,
-        _yForSemitone(userCurve.last, size),
-      );
-      final double lastErr =
-          (userCurve.last - preset.targetAtProgress(lastProg)).abs();
-      final Color headColor = lastErr <= 0.65
-          ? const Color(0xFF10B981)
-          : (lastErr <= 1.35 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
-      canvas.drawCircle(
-        lastPt,
-        7.0,
-        Paint()..color = headColor.withValues(alpha: 0.28),
-      );
-      canvas.drawCircle(
-        lastPt,
-        4.0,
-        Paint()..color = headColor,
-      );
+      if (lastVoicedPt != null) {
+        final double lastErr =
+            (lastVoicedVal - preset.targetAtProgress(lastVoicedProg)).abs();
+        final Color headColor = lastErr <= 0.65
+            ? const Color(0xFF10B981)
+            : (lastErr <= 1.35 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+        canvas.drawCircle(
+          lastVoicedPt,
+          7.0,
+          Paint()..color = headColor.withValues(alpha: 0.28),
+        );
+        canvas.drawCircle(
+          lastVoicedPt,
+          4.0,
+          Paint()..color = headColor,
+        );
+      }
     }
   }
 

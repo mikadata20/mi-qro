@@ -139,12 +139,16 @@ class MaqamPhrasePreset {
 }
 
 /// One live timestamped F0 sample extracted from the 16 kHz microphone stream.
+/// When [hz] is 0.0, the frame represents an unvoiced/silent timeline tick so
+/// real-time phrases stay time-aligned without collapsing pauses together.
 class PitchSample {
   final int timestampMs;
   final double hz;
   final double semitoneRelTonic;
   final double confidence;
   final double rms;
+
+  bool get isVoiced => hz > 0.0;
 
   const PitchSample({
     required this.timestampMs,
@@ -162,7 +166,8 @@ class MaqamAnalysisResult {
   final int intervalAccuracyPct; // Snap accuracy to true microtonal maqam scale
   final int stabilityVibratoPct; // Pitch steadiness & natural tarkib vibrato quality
   final int overallScorePct;
-  final List<double> userCurve;
+  final List<double> userCurve; // Voiced-only curve for DTW & resynthesis
+  final List<double?> timelineSemitones; // Time-aligned curve preserving silent gaps
   final List<double> referenceCurve;
   final double avgHz;
   final double detectedTonicHz;
@@ -177,6 +182,7 @@ class MaqamAnalysisResult {
     this.stabilityVibratoPct = 0,
     this.overallScorePct = 0,
     required this.userCurve,
+    this.timelineSemitones = const [],
     required this.referenceCurve,
     required this.avgHz,
     this.detectedTonicHz = 146.8,
@@ -195,14 +201,16 @@ class PitchMaqamAnalyzer {
   static final PitchMaqamAnalyzer instance = PitchMaqamAnalyzer._();
 
   static const int sampleRate = 16000;
-  static const int maxCurvePoints = 220; // ~7 seconds at ~31 Hz resolution
+  static const int maxCurvePoints = 220; // ~7 seconds at 31.25 Hz (32ms ticks)
   static const int _hopSamples = 512; // 32 ms per sub-frame = 31.25 Hz
   static const int _windowSamples = 1024;
   static const String _prefTonicKey = 'pitch_maqam_user_tonic_hz_v1';
+  static const String _prefAutoTonicKey = 'pitch_maqam_auto_tonic_v1';
 
   /// Live UI rebuild signal whenever pitch samples or calibration state change.
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
   final ValueNotifier<double> userTonicHzNotifier = ValueNotifier<double>(146.8);
+  final ValueNotifier<bool> autoTonicEnabledNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> isCalibratingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<PitchSample?> latestSampleNotifier =
       ValueNotifier<PitchSample?>(null);
@@ -212,12 +220,17 @@ class PitchMaqamAnalyzer {
   final List<PitchSample> _samples = [];
   final List<double> _calibrationHz = [];
   final List<double> _medianWindow = [];
+  double? _emaHz;
+  int _consecutiveSilenceTicks = 0;
   int _syntheticTimeMs = 0;
 
   double get userTonicHz => userTonicHzNotifier.value;
+  bool get autoTonicEnabled => autoTonicEnabledNotifier.value;
   bool get isCalibrating => isCalibratingNotifier.value;
-  List<PitchSample> get samples => List.unmodifiable(_samples);
-  List<double> get rawHz => _samples.map((s) => s.hz).toList(growable: false);
+  List<PitchSample> get samples =>
+      _samples.where((s) => s.isVoiced).toList(growable: false);
+  List<double> get rawHz =>
+      _samples.where((s) => s.isVoiced).map((s) => s.hz).toList(growable: false);
 
   /// Canonical Arab Maqam scale intervals in semitones relative to Qarar (0.0 .. +12.0).
   /// Half-values (1.5, 3.5, 6.5, 10.5) represent true Arab quarter-tone degrees (Sikah / Half-flat).
@@ -800,6 +813,10 @@ class PitchMaqamAnalyzer {
   Future<void> loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedAuto = prefs.getBool(_prefAutoTonicKey);
+      if (savedAuto != null) {
+        autoTonicEnabledNotifier.value = savedAuto;
+      }
       final savedTonic = prefs.getDouble(_prefTonicKey);
       if (savedTonic != null && savedTonic >= 80.0 && savedTonic <= 360.0) {
         userTonicHzNotifier.value = savedTonic;
@@ -807,26 +824,50 @@ class PitchMaqamAnalyzer {
     } catch (_) {}
   }
 
-  /// Persists a manual or calibrated user vocal Qarar / tonic frequency (Hz).
-  Future<void> setUserTonicHz(double hz) async {
+  /// Toggles dynamic Auto-Qarar tracking that centers live plots onto the singer's voice.
+  Future<void> setAutoTonicEnabled(bool enabled) async {
+    autoTonicEnabledNotifier.value = enabled;
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefAutoTonicKey, enabled);
+    } catch (_) {}
+  }
+
+  /// Sets or persists a user vocal Qarar / tonic frequency (Hz),
+  /// smoothly re-normalizing all live samples without losing them.
+  Future<void> setUserTonicHz(
+    double hz, {
+    bool disableAutoLock = false,
+    bool persist = true,
+  }) async {
+    if (disableAutoLock) {
+      autoTonicEnabledNotifier.value = false;
+    }
     final clamped = hz.clamp(80.0, 360.0);
     userTonicHzNotifier.value = clamped;
-    // Re-normalize existing samples smoothly to the new tonic
     for (int i = 0; i < _samples.length; i++) {
       final s = _samples[i];
       _samples[i] = PitchSample(
         timestampMs: s.timestampMs,
         hz: s.hz,
-        semitoneRelTonic: _hzToSemitones(s.hz, clamped).clamp(-12.0, 12.0),
+        semitoneRelTonic: s.isVoiced
+            ? _hzToSemitones(s.hz, clamped).clamp(-16.0, 16.0)
+            : 0.0,
         confidence: s.confidence,
         rms: s.rms,
       );
     }
     revision.value++;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setDouble(_prefTonicKey, clamped);
-    } catch (_) {}
+    if (persist) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setDouble(_prefTonicKey, clamped);
+        if (disableAutoLock) {
+          await prefs.setBool(_prefAutoTonicKey, false);
+        }
+      } catch (_) {}
+    }
   }
 
   /// Starts 1.5–2s vocal tonic calibration ("Ucapkan Aaa... nada nyaman").
@@ -849,7 +890,7 @@ class PitchMaqamAnalyzer {
     final end = math.max(start + 1, (sorted.length * 0.8).ceil());
     final trimmed = sorted.sublist(start, end);
     final double avg = trimmed.reduce((a, b) => a + b) / trimmed.length;
-    await setUserTonicHz(avg);
+    await setUserTonicHz(avg, disableAutoLock: true);
     return avg;
   }
 
@@ -857,6 +898,8 @@ class PitchMaqamAnalyzer {
     _samples.clear();
     _medianWindow.clear();
     _calibrationHz.clear();
+    _emaHz = null;
+    _consecutiveSilenceTicks = 0;
     _syntheticTimeMs = 0;
     latestSampleNotifier.value = null;
     revision.value++;
@@ -867,14 +910,15 @@ class PitchMaqamAnalyzer {
     revision.value++;
   }
 
-  /// Extracts multiple overlapping high-density YIN F0 samples (~31 Hz rate)
-  /// from a 16 kHz Float32 PCM audio chunk without allocating large objects.
+  /// Extracts multiple overlapping high-density YIN F0 samples (~31.25 Hz rate)
+  /// from a 16 kHz Float32 PCM audio chunk, preserving brief unvoiced gaps for
+  /// exact timeline synchronization with Arabic target phrases.
   void onAudioChunk(Float32List chunk) {
     if (chunk.length < 512) return;
 
     final int hop = chunk.length >= _windowSamples ? _hopSamples : chunk.length;
     final int winLen = math.min(_windowSamples, chunk.length);
-    bool addedAny = false;
+    bool updatedTimeline = false;
 
     for (int offset = 0; offset + winLen <= chunk.length; offset += hop) {
       final est = estimatePitchDetailed(
@@ -886,15 +930,19 @@ class PitchMaqamAnalyzer {
       _syntheticTimeMs += ((hop / sampleRate) * 1000.0).round();
 
       if (est.hz > 0) {
-        final double smoothedHz = _pushMedianSmooth(est.hz);
+        _consecutiveSilenceTicks = 0;
+        final double medHz = _pushMedianSmooth(est.hz);
+        final double smoothedHz = _applyEma(medHz);
+
         if (isCalibratingNotifier.value) {
           _calibrationHz.add(smoothedHz);
         }
+
         final sample = PitchSample(
           timestampMs: _syntheticTimeMs,
           hz: smoothedHz,
           semitoneRelTonic:
-              _hzToSemitones(smoothedHz, userTonicHz).clamp(-12.0, 12.0),
+              _hzToSemitones(smoothedHz, userTonicHz).clamp(-16.0, 16.0),
           confidence: est.confidence,
           rms: est.rms,
         );
@@ -903,14 +951,88 @@ class PitchMaqamAnalyzer {
           _samples.removeAt(0);
         }
         latestSampleNotifier.value = sample;
-        addedAny = true;
+        updatedTimeline = true;
+
+        // Auto-Qarar: once the reciter sings >= 5 stable voiced frames and their vocal
+        // range sits > 3.2 semitones away from current tonic, align Qarar automatically
+        // so live curves never clip flat against the bottom/top axis!
+        if (autoTonicEnabledNotifier.value && !isCalibratingNotifier.value) {
+          _maybeAutoAlignQarar();
+        }
+      } else {
+        _consecutiveSilenceTicks++;
+        if (_consecutiveSilenceTicks >= 3) {
+          _medianWindow.clear();
+          _emaHz = null;
+          latestSampleNotifier.value = null;
+        }
+        // Only record silence breaks AFTER singing has begun (avoids dead pre-roll space)
+        if (_samples.isNotEmpty && _consecutiveSilenceTicks <= 45) {
+          _samples.add(
+            PitchSample(
+              timestampMs: _syntheticTimeMs,
+              hz: 0.0,
+              semitoneRelTonic: 0.0,
+              confidence: 0.0,
+              rms: est.rms,
+            ),
+          );
+          if (_samples.length > maxCurvePoints) {
+            _samples.removeAt(0);
+          }
+          updatedTimeline = true;
+        }
       }
       if (hop == chunk.length) break;
     }
 
-    if (addedAny) {
+    if (updatedTimeline) {
       revision.value++;
     }
+  }
+
+  void _maybeAutoAlignQarar() {
+    final voiced = _samples.where((s) => s.isVoiced).toList(growable: false);
+    if (voiced.length < 5) return;
+    // Sample from the earliest settled opening/recent phrase baseline
+    final slice = voiced.length > 24 ? voiced.sublist(0, 24) : voiced;
+    final sorted = slice.map((s) => s.hz).toList()..sort();
+    // 25th percentile anchors cleanly to natural speaking/reciting Qarar floor
+    final double naturalBaseline = sorted[(sorted.length * 0.25).floor()];
+    final double diffSt = _hzToSemitones(naturalBaseline, userTonicHz).abs();
+    if (diffSt >= 3.2) {
+      userTonicHzNotifier.value = naturalBaseline.clamp(80.0, 360.0);
+      final double newTonic = userTonicHzNotifier.value;
+      for (int i = 0; i < _samples.length; i++) {
+        final s = _samples[i];
+        if (!s.isVoiced) continue;
+        _samples[i] = PitchSample(
+          timestampMs: s.timestampMs,
+          hz: s.hz,
+          semitoneRelTonic: _hzToSemitones(s.hz, newTonic).clamp(-16.0, 16.0),
+          confidence: s.confidence,
+          rms: s.rms,
+        );
+      }
+    }
+  }
+
+  double _applyEma(double hz) {
+    final prev = _emaHz;
+    if (prev == null) {
+      _emaHz = hz;
+      return hz;
+    }
+    // Preserve intentional wide Maqam leaps (>= 2.2 st) instantly without lag,
+    // while smoothing micro-jitter smoothly across steady vowels.
+    final stJump = _hzToSemitones(hz, prev).abs();
+    if (stJump >= 2.2) {
+      _emaHz = hz;
+      return hz;
+    }
+    final next = prev * 0.42 + hz * 0.58;
+    _emaHz = next;
+    return next;
   }
 
   double _pushMedianSmooth(double hz) {
@@ -945,13 +1067,23 @@ class PitchMaqamAnalyzer {
     if (avail < 256) return (hz: 0.0, confidence: 0.0, rms: 0.0);
     final int len = math.min(length ?? _windowSamples, avail);
 
+    // Subtract DC offset so electrical mic bias never inflates RMS or YIN dips
+    double mean = 0.0;
+    for (int i = 0; i < len; i++) {
+      mean += samples[offset + i];
+    }
+    mean /= len;
+
+    final centered = Float64List(len);
     double sumSq = 0.0;
     for (int i = 0; i < len; i++) {
-      final s = samples[offset + i];
+      final s = samples[offset + i] - mean;
+      centered[i] = s;
       sumSq += s * s;
     }
     final double rms = math.sqrt(sumSq / len);
-    if (rms < 0.011) return (hz: 0.0, confidence: 0.0, rms: rms);
+    // Raised sub-noise floor (0.017) prevents quiet laptop fans / 50-150Hz room hum from locking
+    if (rms < 0.017) return (hz: 0.0, confidence: 0.0, rms: rms);
 
     final int halfLen = len ~/ 2;
     final int minLag = math.max(8, sampleRate ~/ 520); // ~31 at 16 kHz
@@ -968,15 +1100,15 @@ class PitchMaqamAnalyzer {
     for (int tau = 1; tau <= maxLag; tau++) {
       double diffSum = 0.0;
       for (int i = 0; i < halfLen; i++) {
-        final d = samples[offset + i] - samples[offset + i + tau];
+        final d = centered[i] - centered[i + tau];
         diffSum += d * d;
       }
       runningSum += diffSum;
       cmndf[tau] = runningSum > 1e-9 ? diffSum * tau / runningSum : 1.0;
     }
 
-    // Step 3: YIN absolute threshold (pick first dip < threshold instead of global subharmonic)
-    const double threshold = 0.22;
+    // Step 3: Tight YIN threshold (0.17) prevents non-harmonic noise from triggering flat tones
+    const double threshold = 0.17;
     int bestTau = -1;
     double bestVal = 1.0;
 
@@ -991,7 +1123,7 @@ class PitchMaqamAnalyzer {
       }
     }
 
-    // Soft fallback for breathy quiet tilawah voices
+    // Soft fallback only when voice signal is genuinely strong (rms >= 0.032)
     if (bestTau == -1) {
       double minCmndf = 1.0;
       int minIdx = -1;
@@ -1001,7 +1133,7 @@ class PitchMaqamAnalyzer {
           minIdx = tau;
         }
       }
-      if (minIdx != -1 && minCmndf < 0.34 && rms > 0.016) {
+      if (minIdx != -1 && minCmndf < 0.25 && rms >= 0.032) {
         bestTau = minIdx;
         bestVal = minCmndf;
       }
@@ -1048,7 +1180,17 @@ class PitchMaqamAnalyzer {
     final activePreset = preset ?? defaultPresetFor(maqam);
     final ref = activePreset.curveSemitones;
 
-    if (_samples.length < 3) {
+    final timelineSemitones = _samples
+        .map<double?>(
+          (s) => s.isVoiced
+              ? _hzToSemitones(s.hz, userTonicHz).clamp(-16.0, 16.0)
+              : null,
+        )
+        .toList(growable: false);
+
+    final voicedSamples =
+        _samples.where((s) => s.isVoiced).toList(growable: false);
+    if (voicedSamples.length < 3) {
       return MaqamAnalysisResult(
         maqam: maqam,
         similarityPct: 0,
@@ -1056,23 +1198,23 @@ class PitchMaqamAnalyzer {
         stabilityVibratoPct: 0,
         overallScorePct: 0,
         userCurve: const [],
+        timelineSemitones: timelineSemitones,
         referenceCurve: ref,
         avgHz: 0,
         detectedTonicHz: userTonicHz,
       );
     }
 
-    final hzValues = _samples.map((s) => s.hz).toList(growable: false);
+    final hzValues = voicedSamples.map((s) => s.hz).toList(growable: false);
     final avgHz = hzValues.reduce((a, b) => a + b) / hzValues.length;
 
-    // 1. Align tonic intelligently between persisted Qarar and observed first phrase low-mode
+    // 1. Align cleanly relative to active Qarar without clamping real voice undulations flat
     final sortedHz = List<double>.from(hzValues)..sort();
     final p15Hz = sortedHz[(sortedHz.length * 0.15).floor()];
-    // Blend toward user's calibrated tonic so intentional high Jawab phrases don't auto-shift tonic up
     final effectiveTonic = userTonicHz;
 
     final userRelTonic = hzValues
-        .map((hz) => _hzToSemitones(hz, effectiveTonic).clamp(-8.0, 14.0))
+        .map((hz) => _hzToSemitones(hz, effectiveTonic).clamp(-16.0, 16.0))
         .toList(growable: false);
 
     // Zero-centered copy for pure shape DTW (key-independent contour comparison)
@@ -1181,6 +1323,7 @@ class PitchMaqamAnalyzer {
       stabilityVibratoPct: stabilityPct,
       overallScorePct: overall,
       userCurve: userRelTonic,
+      timelineSemitones: timelineSemitones,
       referenceCurve: ref,
       avgHz: avgHz,
       detectedTonicHz: p15Hz,
