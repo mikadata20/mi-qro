@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/mushaf_study_lens_service.dart';
 import '../core/quran_study_service.dart';
 
 /// Ultra-lightweight, zero-allocation single-pass overlay/underlay painters
@@ -82,6 +83,103 @@ class MushafOverlays {
         _cachedPainterEn!.layout(minWidth: w, maxWidth: w);
       }
       return _cachedPainterEn!;
+    }
+  }
+
+  /// Paints Al-Qosbah style Tikrar color blocks (K1..K4) along the margins
+  /// and translucent pastel bands across page line spans.
+  static void paintAlQosbahBlocks(
+    Canvas canvas,
+    Size size,
+    QvpPage page,
+    QvpLayout? layout, {
+    required bool isDark,
+    required Set<int> concealedBlocks,
+    required Set<int> memorizedBlocks,
+  }) {
+    if (page.isDisposed) return;
+    final blocks = MushafStudyLensService.buildBlocksForPage(page, layout: layout);
+    if (blocks.isEmpty) return;
+
+    final ribbonPaint = Paint()..style = PaintingStyle.fill;
+    final bandPaint = Paint()..style = PaintingStyle.fill;
+    final hairlinePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+
+    for (final blk in blocks) {
+      final top = blk.bandTop;
+      final bottom = blk.bandBottom;
+      if (bottom <= top) continue;
+
+      final bool isConcealed = concealedBlocks.contains(blk.blockIndex);
+      final bool isMemorized = memorizedBlocks.contains(blk.blockIndex);
+
+      // Subtle pastel band tint behind block lines (Al-Qosbah 8-block palette)
+      bandPaint.color = blk.color.withValues(
+        alpha: isConcealed
+            ? (isDark ? 0.14 : 0.10)
+            : (isDark ? 0.065 : 0.048),
+      );
+      canvas.drawRect(
+        Rect.fromLTRB(4.0, top, size.width - 4.0, bottom),
+        bandPaint,
+      );
+
+      // Vibrant margin guide stripe on both edges
+      ribbonPaint.color = blk.color.withValues(alpha: isDark ? 0.78 : 0.72);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(3.0, top + 1.5, 6.8, bottom - 1.5),
+          const Radius.circular(2.0),
+        ),
+        ribbonPaint,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(size.width - 6.8, top + 1.5, size.width - 3.0, bottom - 1.5),
+          const Radius.circular(2.0),
+        ),
+        ribbonPaint,
+      );
+
+      // Separator hairline between consecutive blocks
+      if (blk.blockIndex > 0) {
+        hairlinePaint.color = blk.color.withValues(alpha: isDark ? 0.30 : 0.25);
+        canvas.drawLine(
+          Offset(8.0, top),
+          Offset(size.width - 8.0, top),
+          hairlinePaint,
+        );
+      }
+
+      // Crisp K1..K4 pill anchored at left margin center of block
+      final pillCenterY = (top + bottom) * 0.5;
+      final String badgeText = isConcealed
+          ? '${blk.code}🔒'
+          : (isMemorized ? '${blk.code}✓' : blk.code);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: badgeText,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 8.0,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      final double pillW = tp.width + 6.0;
+      final double pillH = tp.height + 2.5;
+      final RRect pillRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(8.5, pillCenterY - pillH * 0.5, pillW, pillH),
+        const Radius.circular(4.0),
+      );
+      ribbonPaint.color = blk.color.withValues(alpha: isDark ? 0.88 : 0.85);
+      canvas.drawRRect(pillRect, ribbonPaint);
+      tp.paint(canvas, Offset(11.5, pillCenterY - tp.height * 0.5));
     }
   }
 
@@ -304,6 +402,9 @@ class MushafOverlays {
     required HighlightingController controller,
     required AppState app,
     required bool isRecording,
+    bool showTajwidColors = false,
+    Set<int> concealedWordIndices = const {},
+    String? penActiveWordKey,
   }) {
     if (page.isDisposed) return;
 
@@ -315,6 +416,7 @@ class MushafOverlays {
     final l = cache.layout;
     if (l == null) return;
     final wordsByAyah = cache.wordsByAyah;
+    final tajwidByWord = cache.tajwidByWordIdx;
 
     final c = app.colors;
     final double ls = l.scale;
@@ -333,7 +435,11 @@ class MushafOverlays {
     for (final entry in wordsByAyah.entries) {
       final key = entry.key;
       final bool isActive = (key.$1 == activeSurah && key.$2 == activeAyah);
-      if (!isActive && !controller.hasAyahHighlights(key.$1, key.$2)) {
+      final bool hasAiHighlights = controller.hasAyahHighlights(key.$1, key.$2);
+      final bool hasActivePenInAyah =
+          penActiveWordKey != null && penActiveWordKey.startsWith('${key.$1}:${key.$2}:');
+
+      if (!isActive && !hasAiHighlights && !showTajwidColors && !hasActivePenInAyah) {
         continue;
       }
 
@@ -344,14 +450,76 @@ class MushafOverlays {
       final ayahWords = entry.value;
       for (final w in ayahWords) {
         if (w.nPaths <= 0) continue;
+        if (concealedWordIndices.contains(w.index)) continue;
 
         final int? status =
             controller.getWordStatus(w.ayah, w.word - 1, surah: w.surah);
 
-        // ONLY word text is colored when FALSE / RIGHT (evaluated words):
-        final Color? color = status == 1
+        // Priority 1: Live AI evaluation colors (Right green, Tajweed yellow, Error red)
+        Color? color = status == 1
             ? c.green
             : (status == 2 ? c.warning : (status == 3 ? c.red : null));
+
+        final MushafTajwidRuleInfo? tajwidRule = tajwidByWord[w.index];
+        final bool isPenWord = penActiveWordKey == w.wordKey;
+
+        // Priority 2: Al-Jazeerah direct Tajweed coloring when toggle is active
+        if (color == null && showTajwidColors && tajwidRule != null && tajwidRule.hasRule) {
+          color = tajwidRule.color;
+        } else if (color == null && isPenWord) {
+          color = (tajwidRule != null && tajwidRule.hasRule)
+              ? tajwidRule.color
+              : const Color(0xFF0EA5E9);
+        }
+
+        if (isPenWord) {
+          final box = page.wordBoxView(w.index, layout: l);
+          final padRect = Rect.fromLTRB(
+            box.x0 - 2.0,
+            box.y0 - 2.0,
+            box.x1 + 2.0,
+            box.y1 + 2.0,
+          );
+          final focusColor = (tajwidRule != null && tajwidRule.hasRule)
+              ? tajwidRule.color
+              : const Color(0xFF0EA5E9);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(padRect, const Radius.circular(4.0)),
+            Paint()..color = focusColor.withValues(alpha: 0.14),
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(padRect, const Radius.circular(4.0)),
+            Paint()
+              ..color = focusColor.withValues(alpha: 0.85)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2,
+          );
+
+          if (tajwidRule != null && tajwidRule.hasRule) {
+            final badgeTp = TextPainter(
+              text: TextSpan(
+                text: tajwidRule.code,
+                style: const TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            final bw = badgeTp.width + 6.0;
+            final bh = badgeTp.height + 2.0;
+            final badgeRect = RRect.fromRectAndRadius(
+              Rect.fromLTWH(padRect.center.dx - bw * 0.5, padRect.top - bh - 1.5, bw, bh),
+              const Radius.circular(3.5),
+            );
+            canvas.drawRRect(badgeRect, Paint()..color = tajwidRule.color);
+            badgeTp.paint(
+              canvas,
+              Offset(padRect.center.dx - badgeTp.width * 0.5, padRect.top - bh - 0.5),
+            );
+          }
+        }
 
         if (color == null) continue;
 
@@ -712,6 +880,7 @@ class _PageWordLayoutCache {
   final Map<(int, int), List<QvpWordInfo>> wordsByAyah;
   final Map<(int, int), int> maxWordPerAyah;
   final Map<int, QvpPlacement> placementOfPath;
+  final Map<int, MushafTajwidRuleInfo> tajwidByWordIdx;
   final Map<(int, int), List<_LineHighlightGeometry>> _lineGeometriesCache = {};
 
   _PageWordLayoutCache._({
@@ -719,18 +888,34 @@ class _PageWordLayoutCache {
     required this.wordsByAyah,
     required this.maxWordPerAyah,
     required this.placementOfPath,
+    required this.tajwidByWordIdx,
   });
 
   factory _PageWordLayoutCache.fromPage(QvpPage page,
       [QvpLayout? currentLayout]) {
     final wordsByAyah = <(int, int), List<QvpWordInfo>>{};
     final maxWordPerAyah = <(int, int), int>{};
-    for (final w in page.words) {
+    final tajwidByWordIdx = <int, MushafTajwidRuleInfo>{};
+    final int total = page.words.length;
+    for (int i = 0; i < total; i++) {
+      final w = page.words[i];
       final key = (w.surah, w.ayah);
       (wordsByAyah[key] ??= []).add(w);
       final currentMax = maxWordPerAyah[key] ?? 0;
       if (w.word > currentMax) {
         maxWordPerAyah[key] = w.word;
+      }
+      final nextWord = (i + 1 < total &&
+              page.words[i + 1].surah == w.surah &&
+              page.words[i + 1].ayah == w.ayah)
+          ? page.words[i + 1].text
+          : null;
+      final rule = MushafTajwidAndLatinAnalyzer.analyzeWord(
+        w.text,
+        nextArabicWord: nextWord,
+      );
+      if (rule.hasRule) {
+        tajwidByWordIdx[w.index] = rule;
       }
     }
 
@@ -752,6 +937,7 @@ class _PageWordLayoutCache {
       wordsByAyah: wordsByAyah,
       maxWordPerAyah: maxWordPerAyah,
       placementOfPath: placementOfPath,
+      tajwidByWordIdx: tajwidByWordIdx,
     );
   }
 

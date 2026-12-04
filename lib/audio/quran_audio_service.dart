@@ -183,6 +183,7 @@ class QuranAudioService {
       ValueNotifier<bool>(false);
 
   Timer? _sleepTimer;
+  int _wordLoopSession = 0;
   AudioProgressCallback? onAudioProgress;
   ValueChanged<bool>? onPlayingChanged;
 
@@ -311,6 +312,7 @@ class QuranAudioService {
     required int wordIndex,
     int? endWordIndex,
   }) async {
+    _wordLoopSession++;
     await _player.playWord(
       surah: surah,
       ayah: ayah,
@@ -319,12 +321,45 @@ class QuranAudioService {
     );
   }
 
+  /// Repeats a word (or multi-word span) [repeatCount] times (Pen Belajar 3x mode).
+  Future<void> playWordLoop({
+    required int surah,
+    required int ayah,
+    required int wordIndex,
+    int? endWordIndex,
+    int repeatCount = 3,
+  }) async {
+    final int mySession = ++_wordLoopSession;
+    for (int i = 0; i < repeatCount; i++) {
+      if (mySession != _wordLoopSession) return;
+      await _player.playWord(
+        surah: surah,
+        ayah: ayah,
+        wordIndex: wordIndex,
+        endWordIndex: endWordIndex,
+      );
+      if (mySession != _wordLoopSession) return;
+      // Wait for single-word clip completion (up to 6s guard)
+      final deadline = DateTime.now().add(const Duration(seconds: 6));
+      while (mySession == _wordLoopSession &&
+          (_player.isPlaying || _player.isBuffering) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 90));
+      }
+      if (mySession != _wordLoopSession) return;
+      if (i < repeatCount - 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+      }
+    }
+  }
+
   /// Plays the specified [ayah] in [surah] recited by Mahmoud Khalil Al-Husary.
   Future<void> play({
     required int surah,
     required int ayah,
     required bool continuous,
   }) async {
+    _wordLoopSession++;
     await _player.play(
       surah: surah,
       ayah: ayah,
@@ -334,6 +369,7 @@ class QuranAudioService {
 
   /// Pauses the active playback.
   Future<void> pause() async {
+    _wordLoopSession++;
     await _player.pause();
   }
 
@@ -344,6 +380,7 @@ class QuranAudioService {
 
   /// Completely stops playback and resets state.
   Future<void> stop() async {
+    _wordLoopSession++;
     await _player.stop();
   }
 

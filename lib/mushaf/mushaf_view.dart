@@ -7,12 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:qvp_flutter/qvp_flutter.dart';
+import '../audio/quran_audio_service.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/mushaf_study_lens_service.dart';
 import '../core/platform_utils.dart';
 import '../core/quran_study_service.dart';
 import '../maglis/maglis_controller.dart';
 import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
+import 'mushaf_kitab_panel.dart';
 import 'mushaf_overlays.dart';
 import 'mushaf_provider.dart';
 
@@ -261,6 +264,13 @@ class _MushafViewState extends State<MushafView>
     app.mushafPageLayoutNotifier.addListener(_onLayoutPreferencesChanged);
     QuranStudyService.instance.bookmarksRevision
         .addListener(_onBookmarksChanged);
+    final lens = MushafStudyLensService.instance;
+    lens.showColorBlocksNotifier.addListener(_onStudyLensChanged);
+    lens.showTajwidColorsNotifier.addListener(_onStudyLensChanged);
+    lens.penModeEnabledNotifier.addListener(_onStudyLensChanged);
+    lens.concealedBlocksRevision.addListener(_onStudyLensChanged);
+    lens.activeLensWordNotifier.addListener(_onStudyLensChanged);
+    lens.kitabPanelOpenNotifier.addListener(_onStudyKitabPanelChanged);
     MaglisController.instance.sessionListenable
         .addListener(_onMaglisSessionChanged);
     AppModalRouteObserver.instance.activeModalsNotifier
@@ -302,6 +312,18 @@ class _MushafViewState extends State<MushafView>
   void _onBookmarksChanged() {
     if (!mounted) return;
     _staticRepaintTrigger.value++;
+  }
+
+  void _onStudyLensChanged() {
+    if (!mounted) return;
+    _syncVisuals();
+    _staticRepaintTrigger.value++;
+    _overlayRepaintTrigger.value++;
+  }
+
+  void _onStudyKitabPanelChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   @override
@@ -422,6 +444,13 @@ class _MushafViewState extends State<MushafView>
     _secondaryYellowWordsNotifier.dispose();
     QuranStudyService.instance.bookmarksRevision
         .removeListener(_onBookmarksChanged);
+    final lens = MushafStudyLensService.instance;
+    lens.showColorBlocksNotifier.removeListener(_onStudyLensChanged);
+    lens.showTajwidColorsNotifier.removeListener(_onStudyLensChanged);
+    lens.penModeEnabledNotifier.removeListener(_onStudyLensChanged);
+    lens.concealedBlocksRevision.removeListener(_onStudyLensChanged);
+    lens.activeLensWordNotifier.removeListener(_onStudyLensChanged);
+    lens.kitabPanelOpenNotifier.removeListener(_onStudyKitabPanelChanged);
     _khatamDwellTimer?.cancel();
     AppModalRouteObserver.instance.activeModalsNotifier
         .removeListener(_onModalStateChanged);
@@ -1053,17 +1082,20 @@ class _MushafViewState extends State<MushafView>
         isSecondary ? _secondaryYellowWordsNotifier : _yellowWordsNotifier;
     final lastHidden =
         isSecondary ? _lastSecondaryHiddenWords : _lastHiddenWords;
+    final List<int> concealedBlockWords =
+        MushafStudyLensService.instance.concealedWordIndicesForPage(page);
 
     if (!isBlurEffective &&
         !needsTajweedTooltip &&
         !currentlyMasked &&
+        concealedBlockWords.isEmpty &&
         yellowNotifier.value.isEmpty) {
       return;
     }
 
     final int wordCount = page.words.length;
     final List<int> yellowWords = [];
-    final List<int> hiddenWords = [];
+    final Set<int> hiddenWordSet = {...concealedBlockWords};
     final Set<int> seenAyahsWithYellow = {};
 
     for (int i = 0; i < wordCount; i++) {
@@ -1077,9 +1109,10 @@ class _MushafViewState extends State<MushafView>
           yellowWords.add(i);
         }
       } else if (isBlurEffective && state == 0) {
-        hiddenWords.add(i);
+        hiddenWordSet.add(i);
       }
     }
+    final List<int> hiddenWords = hiddenWordSet.toList(growable: false)..sort();
 
     // Hifz Concealing masks (Native vector invisible ink)
     if (hiddenWords.isNotEmpty) {
@@ -1172,6 +1205,38 @@ class _MushafViewState extends State<MushafView>
       return;
     }
 
+    // Study Mushaf Pen 3x / Tajwid / Color Block Word Inspector
+    final lens = MushafStudyLensService.instance;
+    final String? nextWordText = (effectiveIndex + 1 < page.words.length &&
+            page.words[effectiveIndex + 1].surah == surah &&
+            page.words[effectiveIndex + 1].ayah == ayah)
+        ? page.words[effectiveIndex + 1].text
+        : null;
+    if (lens.penModeEnabled || lens.showTajwidColors || lens.showColorBlocks) {
+      lens.inspectWord(
+        page: page.page,
+        surah: surah,
+        ayah: ayah,
+        wordIndex1: w.word,
+        arabicWord: w.text,
+        nextArabicWord: nextWordText,
+      );
+      if (lens.penModeEnabled && !widget.isRecording) {
+        HapticFeedback.selectionClick();
+        widget.controller.setManualAyah(surah, ayah);
+        unawaited(
+          QuranAudioService.instance.playWordLoop(
+            surah: surah,
+            ayah: ayah,
+            wordIndex: wordIndex0,
+            repeatCount: 3,
+          ),
+        );
+        _notifyUnderlayIfRelevant();
+        return;
+      }
+    }
+
     QuranInteractionService.handleWordTap(
       context: context,
       surah: surah,
@@ -1200,6 +1265,23 @@ class _MushafViewState extends State<MushafView>
   void _paintStaticUnderlay(
       ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) {
     if (page.isDisposed) return;
+    final lens = MushafStudyLensService.instance;
+    if (lens.showColorBlocks) {
+      final blocks = MushafStudyLensService.buildBlocksForPage(page);
+      final memSet = <int>{
+        for (final blk in blocks)
+          if (lens.isBlockMemorized(page.page, blk.blockIndex)) blk.blockIndex,
+      };
+      MushafOverlays.paintAlQosbahBlocks(
+        canvas,
+        size,
+        page,
+        layout,
+        isDark: AppState.instance.isDarkMode,
+        concealedBlocks: lens.concealedBlocksForPage(page.page),
+        memorizedBlocks: memSet,
+      );
+    }
     MushafOverlays.paintSurahHeaders(
       canvas,
       page,
@@ -1267,6 +1349,15 @@ class _MushafViewState extends State<MushafView>
     final app = AppState.instance;
     final c = app.colors;
 
+    final lens = MushafStudyLensService.instance;
+    final activeLensWord = lens.activeLensWordNotifier.value;
+    final String? penKey =
+        (activeLensWord != null && activeLensWord.page == page.page)
+            ? activeLensWord.wordKey
+            : null;
+    final Set<int> concealedWordSet =
+        lens.concealedWordIndicesForPage(page).toSet();
+
     MushafOverlays.paintWordColorHighlights(
       canvas,
       page,
@@ -1274,6 +1365,9 @@ class _MushafViewState extends State<MushafView>
       controller: widget.controller,
       app: app,
       isRecording: widget.isRecording,
+      showTajwidColors: lens.showTajwidColors,
+      concealedWordIndices: concealedWordSet,
+      penActiveWordKey: penKey,
     );
 
     MushafOverlays.paintAyahMarks(
@@ -1374,19 +1468,28 @@ class _MushafViewState extends State<MushafView>
               _switchPagerLayoutMode(twoPageMode);
             }
 
+            final bool canShowSplitKitab =
+                (constraints.maxWidth >= 820 && !twoPageMode) ||
+                    constraints.maxWidth >= 1080;
+            final bool showSplitKitab =
+                canShowSplitKitab && MushafStudyLensService.instance.kitabPanelOpen;
+            final double splitKitabWidth = showSplitKitab ? 344.0 : 0.0;
+
             final double usableHeight = math.max(
                 0.0, constraints.maxHeight - topPadding - bottomPadding);
             final double usableWidth = math.max(
               0.0,
-              constraints.maxWidth - (layout.isTv ? 28.0 : 0.0),
+              constraints.maxWidth -
+                  (layout.isTv ? 28.0 : 0.0) -
+                  (showSplitKitab ? (splitKitabWidth + 18.0) : 0.0),
             );
 
-            final bool isWideScreen = constraints.maxWidth > 650;
+            final bool isWideScreen = usableWidth > 650;
             final double singlePageWidth = twoPageMode
                 ? math.min(usableHeight * 0.71, usableWidth * 0.46)
                 : (isWideScreen
-                    ? math.min(constraints.maxWidth, usableHeight * 0.72)
-                    : constraints.maxWidth);
+                    ? math.min(usableWidth, usableHeight * 0.72)
+                    : usableWidth);
             const double spineWidth = 10.0;
             final double pageContainerWidth = twoPageMode
                 ? (singlePageWidth * 2.0 + spineWidth)
@@ -1404,62 +1507,102 @@ class _MushafViewState extends State<MushafView>
               });
             }
 
+            final double mushafAreaWidth = showSplitKitab
+                ? math.max(singlePageWidth, constraints.maxWidth - splitKitabWidth - 18.0)
+                : constraints.maxWidth;
             final double horizontalMargin =
-                math.max(0.0, (constraints.maxWidth - pageContainerWidth) / 2.0);
+                math.max(0.0, (mushafAreaWidth - pageContainerWidth) / 2.0);
             final double pageLabelLeft = twoPageMode
                 ? (horizontalMargin + 16.0)
-                : (isWideScreen && constraints.maxWidth > pageContainerWidth
+                : (isWideScreen && mushafAreaWidth > pageContainerWidth
                     ? (horizontalMargin + 16.0)
                     : (safeLeft + 16.0));
             final double pageLabelRight =
                 twoPageMode ? (horizontalMargin + 16.0) : (safeRight + 16.0);
 
+            void openOrToggleKitabPanel() {
+              final lens = MushafStudyLensService.instance;
+              if (canShowSplitKitab) {
+                lens.setKitabPanelOpen(!lens.kitabPanelOpen);
+              } else {
+                MushafKitabSidePanel.showSheet(
+                  context,
+                  page: _currentPageObject,
+                  pageNumber: _currentPage,
+                  controller: widget.controller,
+                );
+              }
+            }
+
+            final Widget mushafPagerArea = Padding(
+              padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+              child: Center(
+                child: SizedBox(
+                  width: pageContainerWidth,
+                  height: usableHeight,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (notification) {
+                      if (notification is ScrollStartNotification) {
+                        MushafProvider.instance.isPageScrolling.value = true;
+                      } else if (notification is ScrollEndNotification) {
+                        _onScrollEnd();
+                      } else if (notification is UserScrollNotification) {
+                        if (notification.direction == ScrollDirection.idle) {
+                          _onScrollEnd();
+                        } else {
+                          MushafProvider.instance.isPageScrolling.value = true;
+                        }
+                      }
+                      return false;
+                    },
+                    child: PageView.builder(
+                      key: ValueKey<bool>(twoPageMode),
+                      controller: _pageController,
+                      itemCount:
+                          twoPageMode ? _spreadCount : QuranMetadata.maxPage,
+                      padEnds: false,
+                      physics: const ClampingScrollPhysics(),
+                      onPageChanged: _onPageChangedFromScroll,
+                      itemBuilder: (context, index) => twoPageMode
+                          ? _buildSpreadItem(context, index)
+                          : _buildPageItem(context, index + 1),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
             return Listener(
               onPointerSignal: _onPointerSignal,
               child: Stack(
                 children: [
-                  Padding(
-                    padding:
-                        EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-                    child: Center(
-                      child: SizedBox(
-                        width: pageContainerWidth,
-                        height: usableHeight,
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: (notification) {
-                            if (notification is ScrollStartNotification) {
-                              MushafProvider.instance.isPageScrolling.value =
-                                  true;
-                            } else if (notification is ScrollEndNotification) {
-                              _onScrollEnd();
-                            } else if (notification is UserScrollNotification) {
-                              if (notification.direction ==
-                                  ScrollDirection.idle) {
-                                _onScrollEnd();
-                              } else {
-                                MushafProvider.instance.isPageScrolling.value =
-                                    true;
-                              }
-                            }
-                            return false;
-                          },
-                          child: PageView.builder(
-                            key: ValueKey<bool>(twoPageMode),
-                            controller: _pageController,
-                            itemCount: twoPageMode
-                                ? _spreadCount
-                                : QuranMetadata.maxPage,
-                            padEnds: false,
-                            physics: const ClampingScrollPhysics(),
-                            onPageChanged: _onPageChangedFromScroll,
-                            itemBuilder: (context, index) => twoPageMode
-                                ? _buildSpreadItem(context, index)
-                                : _buildPageItem(context, index + 1),
+                  if (showSplitKitab)
+                    Row(
+                      textDirection: TextDirection.ltr,
+                      children: [
+                        Expanded(child: mushafPagerArea),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            0,
+                            topPadding,
+                            math.max(10.0, safeRight + 8.0),
+                            bottomPadding,
+                          ),
+                          child: SizedBox(
+                            width: splitKitabWidth,
+                            child: MushafKitabSidePanel(
+                              page: _currentPageObject,
+                              pageNumber: _currentPage,
+                              controller: widget.controller,
+                              onClose: () => MushafStudyLensService.instance
+                                  .setKitabPanelOpen(false),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  ),
+                      ],
+                    )
+                  else
+                    mushafPagerArea,
 
                   // Quick Spread Turn Arrows in 2-Page PC / TV Mode
                   if (twoPageMode && horizontalMargin >= 36.0) ...[
@@ -1503,7 +1646,9 @@ class _MushafViewState extends State<MushafView>
                     Positioned(
                       top: headerTop,
                       left: math.max(safeLeft + 10.0, horizontalMargin + 8.0),
-                      right: math.max(safeRight + 10.0, horizontalMargin + 8.0),
+                      right: showSplitKitab
+                          ? (splitKitabWidth + 24.0)
+                          : math.max(safeRight + 10.0, horizontalMargin + 8.0),
                       child: Directionality(
                         textDirection: TextDirection.ltr,
                         child: _MushafStudyHeaderBar(
@@ -1511,9 +1656,22 @@ class _MushafViewState extends State<MushafView>
                           fallbackPage: _currentPage,
                           onOpenNavigatorTap: widget.onOpenNavigatorTap,
                           onOpenBookmarksTap: widget.onOpenBookmarksTap,
+                          onToggleKitabTap: openOrToggleKitabPanel,
                         ),
                       ),
                     ),
+
+                  // Floating Al-Jazeerah Smart Word Lens (Latin + Meaning + Tajwid + Pen 3x)
+                  Positioned(
+                    left: showSplitKitab ? 12.0 : math.max(0.0, safeLeft),
+                    right: showSplitKitab
+                        ? (splitKitabWidth + 20.0)
+                        : math.max(0.0, safeRight),
+                    bottom: bottomPadding + 4.0,
+                    child: MushafSmartWordLensCard(
+                      onOpenKitabTap: openOrToggleKitabPanel,
+                    ),
+                  ),
 
                   if (widget.showBottomPageNumber)
                     ValueListenableBuilder<int>(
@@ -1994,18 +2152,21 @@ class _MushafStudyHeaderBar extends StatelessWidget {
   final int fallbackPage;
   final VoidCallback? onOpenNavigatorTap;
   final VoidCallback? onOpenBookmarksTap;
+  final VoidCallback? onToggleKitabTap;
 
   const _MushafStudyHeaderBar({
     required this.controller,
     required this.fallbackPage,
     this.onOpenNavigatorTap,
     this.onOpenBookmarksTap,
+    this.onToggleKitabTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final app = AppState.instance;
     final study = QuranStudyService.instance;
+    final lens = MushafStudyLensService.instance;
     final bool isDark = app.isDarkMode;
     final bool isId = app.isIndonesian;
 
@@ -2015,6 +2176,10 @@ class _MushafStudyHeaderBar extends StatelessWidget {
         controller.activeAyah,
         study.bookmarksRevision,
         study.khatamRevision,
+        lens.showColorBlocksNotifier,
+        lens.showTajwidColorsNotifier,
+        lens.penModeEnabledNotifier,
+        lens.kitabPanelOpenNotifier,
       ]),
       builder: (context, _) {
         final int page = QuranMetadata.clampPage(
@@ -2244,6 +2409,49 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ),
+                  ],
+                  if (onToggleKitabTap != null) ...[
+                    Container(width: 1, height: 14, color: border),
+                    Builder(
+                      builder: (context) {
+                        final bool anyStudyActive = lens.kitabPanelOpen ||
+                            lens.showColorBlocks ||
+                            lens.showTajwidColors ||
+                            lens.penModeEnabled;
+                        final Color activeCol = const Color(0xFF0EA5E9);
+                        return Tooltip(
+                          message: isId
+                              ? 'Kitab Belajar Al-Qosbah (Blok Warna, Tajwid, Pen 3x, QR)'
+                              : 'Study Kitab Panel (Blocks, Tajweed, Pen 3x, QR)',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: onToggleKitabTap,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 7),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.auto_stories_rounded,
+                                    size: 14,
+                                    color: anyStudyActive ? activeCol : mutedCol,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    isId ? 'Kitab' : 'Study',
+                                    style: TextStyle(
+                                      color: anyStudyActive ? activeCol : mutedCol,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ],

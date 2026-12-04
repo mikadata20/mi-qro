@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../main.dart';
 import '../ui/widgets/dialogs/dialog_service.dart';
 import 'app_state.dart';
+import 'highlighting_controller.dart';
 import 'platform_utils.dart';
 
 /// MaglisLinkService
@@ -31,6 +32,7 @@ class MaglisLinkService {
 
   bool isAppReady = false;
   String? _pendingRoomCode;
+  ({int page, int? surah, int? ayah})? _pendingPageTarget;
 
   /// Whether a room code arrived before the app finished initialization
   bool get hasPendingRoomCode => _pendingRoomCode != null;
@@ -151,6 +153,10 @@ class MaglisLinkService {
         if (code != null) {
           _pendingRoomCode = code;
         }
+        final pageNav = extractPageTarget(Uri.base);
+        if (pageNav != null) {
+          _pendingPageTarget = pageNav;
+        }
       } catch (_) {}
       return;
     }
@@ -172,9 +178,30 @@ class MaglisLinkService {
     } catch (_) {}
   }
 
+  static ({int page, int? surah, int? ayah})? extractPageTarget(Uri uri) {
+    final pRaw = uri.queryParameters['p'] ?? uri.queryParameters['page'];
+    if (pRaw == null) return null;
+    final p = int.tryParse(pRaw.trim());
+    if (p == null || p < 1 || p > 604) return null;
+    final s = int.tryParse(uri.queryParameters['s'] ?? '');
+    final a = int.tryParse(uri.queryParameters['a'] ?? '');
+    return (page: QuranMetadata.clampPage(p), surah: s, ayah: a);
+  }
+
   void _handleIncomingUri(Uri uri) {
+    final pageNav = extractPageTarget(uri);
     final code = extractRoomCode(uri);
-    if (code == null) return;
+    if (code == null) {
+      if (pageNav != null) {
+        final ctx = QuranApp.navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted && isAppReady) {
+          _openMushafPage(pageNav);
+        } else {
+          _pendingPageTarget = pageNav;
+        }
+      }
+      return;
+    }
 
     // Debounce duplicate triggers within 3 seconds
     final now = DateTime.now();
@@ -194,13 +221,31 @@ class MaglisLinkService {
     }
   }
 
-  /// Consumes cached room code after MaterialApp and Orchestrator are ready
+  /// Consumes cached room code or Mushaf QR page target after initialization
   void consumePendingIfAny(BuildContext context) {
     final code = _pendingRoomCode;
     _pendingRoomCode = null;
     if (code != null) {
       _openJoinDialog(code);
+      return;
     }
+    final pageNav = _pendingPageTarget;
+    _pendingPageTarget = null;
+    if (pageNav != null) {
+      _openMushafPage(pageNav);
+    }
+  }
+
+  void _openMushafPage(({int page, int? surah, int? ayah}) target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final app = AppState.instance;
+      if (target.surah != null && target.ayah != null) {
+        app.saveLastPosition(target.surah!, target.ayah!);
+      }
+      app.saveMushafPage(target.page);
+      app.setMushafMode(true);
+      app.setHomeMode(false);
+    });
   }
 
   void _openJoinDialog(String code) {

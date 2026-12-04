@@ -43,6 +43,7 @@ import 'maglis/maglis_core.dart';
 import 'core/maglis_link_service.dart';
 import 'core/app_audio_processor.dart';
 import 'core/platform_utils.dart';
+import 'core/mushaf_study_lens_service.dart';
 import 'core/tv_voice_remote_service.dart';
 import 'core/model_asset_manager.dart';
 import 'mushaf/web/mushaf_web_storage.dart'
@@ -130,6 +131,7 @@ void main() async {
       await QuranStudyService.instance.load();
       await QuranAudioService.instance.loadPreferences();
       await PitchMaqamAnalyzer.instance.loadPreferences();
+      await MushafStudyLensService.instance.loadPreferences();
       runApp(const QuranApp());
     },
     (error, stack) {

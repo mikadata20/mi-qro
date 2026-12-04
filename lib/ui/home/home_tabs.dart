@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../audio/mistake_audio_service.dart';
@@ -5,6 +6,7 @@ import '../../audio/murojaah_audio_mode_sheet.dart';
 import '../../audio/pitch_maqam_sheet.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/mushaf_study_lens_service.dart';
 import '../../core/quran_study_service.dart';
 import '../../core/quran_translation_service.dart';
 import '../../core/subscription_service.dart';
@@ -266,6 +268,26 @@ class HomeBelajarTab extends StatelessWidget {
                   ? 'Mode hands-free: dengar ayat → jeda baca → lanjut otomatis'
                   : 'Hands-free listen → recite pause → auto-advance',
               onTap: () => MurojaahAudioModeSheet.show(context),
+            ),
+            const SizedBox(height: 9),
+            _LearnActionTile(
+              p: p,
+              icon: Icons.auto_stories_rounded,
+              gradient: const [Color(0xFF0EA5E9), Color(0xFF10B981)],
+              title: isId
+                  ? 'Mushaf Belajar Al-Qosbah (Blok & Pen 3x)'
+                  : 'Study Mushaf (Color Blocks & Pen 3x)',
+              subtitle: isId
+                  ? 'Blok hafalan warna, Tajwid langsung, transliterasi & QR halaman'
+                  : 'Color Hifz blocks, Tajweed ink, Latin per-word & page QR',
+              onTap: () {
+                final lens = MushafStudyLensService.instance;
+                unawaited(lens.setShowColorBlocks(true));
+                unawaited(lens.setShowTajwidColors(true));
+                unawaited(lens.setPenModeEnabled(true));
+                AppState.instance.setMushafMode(true);
+                onOpenTajweedMode();
+              },
             ),
             const SizedBox(height: 9),
             _LearnActionTile(
