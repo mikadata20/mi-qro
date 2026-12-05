@@ -418,6 +418,9 @@ class MaglisController extends ChangeNotifier {
         break;
 
       case TadarusControlAction.naghamGuide:
+        if (pkt.participantName != null && pkt.participantName!.isNotEmpty) {
+          _peerDisplayNames[pkt.senderId] = pkt.participantName!;
+        }
         if (pkt.customPayload != null && pkt.customPayload!.isNotEmpty) {
           final decoded = MaqamPhrasePreset.decodeCompactWire(
             pkt.customPayload!,
@@ -441,10 +444,19 @@ class MaglisController extends ChangeNotifier {
           }
         }
         break;
+
+      case TadarusControlAction.videoState:
+        if (pkt.participantName != null && pkt.participantName!.isNotEmpty) {
+          _peerDisplayNames[pkt.senderId] = pkt.participantName!;
+        }
+        _remoteVideoHints[pkt.senderId] = pkt.customPayload == '1';
+        _refreshVideoState();
+        break;
     }
   }
 
   void _notifySessionChanged() {
+    _refreshSpotlightPeer();
     _sessionNotifier.notifyListeners();
   }
 
@@ -620,6 +632,143 @@ class MaglisController extends ChangeNotifier {
       notifyListeners();
     }
   }
+  final ValueNotifier<bool> localVideoEnabledNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> frontCameraNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<Map<String, RTCVideoRenderer>> remoteVideoRenderersNotifier =
+      ValueNotifier<Map<String, RTCVideoRenderer>>(const {});
+  final ValueNotifier<String?> spotlightPeerIdNotifier = ValueNotifier<String?>(null);
+
+  final Map<String, String> _peerDisplayNames = {};
+  final Map<String, bool> _remoteVideoHints = {};
+  StreamSubscription<void>? _videoStateSub;
+
+  bool get isVideoEnabled => _session?.net.isVideoEnabled ?? false;
+  bool get isFrontCamera => _session?.net.isFrontCamera ?? true;
+  RTCVideoRenderer? get localVideoRenderer => _session?.net.localVideoRenderer;
+
+  /// Pure deterministic spotlight selection:
+  /// 1. Active reciter if streaming video (and != localPeerId)
+  /// 2. Room host if streaming video
+  /// 3. First remote peer actively streaming video
+  static String? selectSpotlightPeerId({
+    required String localPeerId,
+    String? activeReciterId,
+    String? hostPeerId,
+    required Iterable<String> availableRemoteVideoPeerIds,
+  }) {
+    final candidates = availableRemoteVideoPeerIds.toList(growable: false);
+    if (candidates.isEmpty) return null;
+    if (activeReciterId != null &&
+        activeReciterId.isNotEmpty &&
+        activeReciterId != localPeerId &&
+        candidates.contains(activeReciterId)) {
+      return activeReciterId;
+    }
+    if (hostPeerId != null &&
+        hostPeerId.isNotEmpty &&
+        hostPeerId != localPeerId &&
+        candidates.contains(hostPeerId)) {
+      return hostPeerId;
+    }
+    return candidates.first;
+  }
+
+  String peerDisplayName(String peerId) {
+    final stored = _peerDisplayNames[peerId];
+    if (stored != null && stored.isNotEmpty) return stored;
+    if (peerId == localPeerId) {
+      final custom = AppState.instance.maglisUserName;
+      if (custom.isNotEmpty) return custom;
+      return isHost ? 'Host / Ustadz' : 'Saya';
+    }
+    final short = peerId.length >= 4 ? peerId.substring(0, 4) : peerId;
+    return 'Peserta $short';
+  }
+
+  void _refreshSpotlightPeer() {
+    final s = _session;
+    if (s == null) {
+      spotlightPeerIdNotifier.value = null;
+      return;
+    }
+    final available = remoteVideoRenderersNotifier.value.keys;
+    spotlightPeerIdNotifier.value = selectSpotlightPeerId(
+      localPeerId: s.localPeerId,
+      activeReciterId: s.activeReciterId,
+      hostPeerId: s.net.knownHostPeerId,
+      availableRemoteVideoPeerIds: available,
+    );
+  }
+
+  void _refreshVideoState() {
+    final s = _session;
+    if (s == null) {
+      localVideoEnabledNotifier.value = false;
+      frontCameraNotifier.value = true;
+      remoteVideoRenderersNotifier.value = const {};
+      spotlightPeerIdNotifier.value = null;
+      return;
+    }
+
+    localVideoEnabledNotifier.value = s.net.isVideoEnabled;
+    frontCameraNotifier.value = s.net.isFrontCamera;
+
+    final raw = s.net.remoteVideoRenderers;
+    final activeMap = s.net.remoteVideoActive;
+    final visible = <String, RTCVideoRenderer>{};
+    raw.forEach((peerId, renderer) {
+      final isTrackActive = activeMap[peerId] ?? true;
+      final hintActive = _remoteVideoHints[peerId] ?? true;
+      if (isTrackActive && hintActive) {
+        visible[peerId] = renderer;
+      }
+    });
+    remoteVideoRenderersNotifier.value = Map.unmodifiable(visible);
+    _refreshSpotlightPeer();
+    notifyListeners();
+  }
+
+  Future<bool> setVideoEnabled(bool enabled) async {
+    final s = _session;
+    if (s == null) return false;
+    final actual = await s.net.setVideoEnabled(enabled);
+    final customName = AppState.instance.maglisUserName;
+    final senderName =
+        customName.isNotEmpty ? customName : (isHost ? 'Host / Ustadz' : 'Peserta');
+    try {
+      s.net.sendTadarusControl(TadarusControlPacket(
+        action: TadarusControlAction.videoState,
+        senderId: localPeerId,
+        participantName: senderName,
+        customPayload: actual ? '1' : '0',
+        ts: DateTime.now().millisecondsSinceEpoch,
+      ));
+    } catch (_) {}
+    _refreshVideoState();
+    _notifySessionChanged();
+    return actual;
+  }
+
+  Future<bool> toggleVideo() async {
+    return setVideoEnabled(!isVideoEnabled);
+  }
+
+  Future<bool> switchCamera() async {
+    final s = _session;
+    if (s == null) return false;
+    final switched = await s.net.switchCamera();
+    _refreshVideoState();
+    return switched;
+  }
+
+  /// Disables local camera safely when the app moves into background so OS
+  /// foreground-service microphone permissions stay compliant.
+  Future<void> onAppBackgrounded() async {
+    if (_session != null && isVideoEnabled) {
+      await setVideoEnabled(false);
+    }
+  }
+
   Map<String, MaglisPeerDiagnostics> get peerDiagnostics =>
       _session?.net.peerDiagnostics ?? const {};
 
@@ -732,6 +881,11 @@ class MaglisController extends ChangeNotifier {
       );
       _session = session;
       connectionHealthNotifier.value = MaglisConnectionHealth.connecting;
+      unawaited(_videoStateSub?.cancel());
+      _videoStateSub = net.onVideoStateChanged.listen((_) {
+        if (_session != session) return;
+        _refreshVideoState();
+      });
 
       session.pktSub = net.onPacket.listen(_handleIncomingPacket);
       session.stateSub = net.onPeerStates.listen((map) {
@@ -1610,6 +1764,14 @@ class MaglisController extends ChangeNotifier {
 
     () async {
       _isLeaving = true;
+      unawaited(_videoStateSub?.cancel());
+      _videoStateSub = null;
+      _remoteVideoHints.clear();
+      _peerDisplayNames.clear();
+      localVideoEnabledNotifier.value = false;
+      frontCameraNotifier.value = true;
+      remoteVideoRenderersNotifier.value = const {};
+      spotlightPeerIdNotifier.value = null;
       try {
         await onBeforeSessionDisposed?.call();
       } catch (_) {}

@@ -1692,6 +1692,66 @@ class BottomActionBar extends StatelessWidget {
                     ],
                     if (MaglisController.instance.inSession) ...[
                       _buildToolsTile(
+                        icon: MaglisController.instance.isVideoEnabled
+                            ? Icons.videocam_rounded
+                            : Icons.videocam_outlined,
+                        title: isId
+                            ? (MaglisController.instance.isVideoEnabled
+                                ? 'Matikan Kamera Video Majlis'
+                                : 'Nyalakan Kamera Video Majlis (PiP)')
+                            : (isAr
+                                ? 'تبديل كاميرا المجلس (فيديو)'
+                                : (MaglisController.instance.isVideoEnabled
+                                    ? 'Turn Off Majlis Camera'
+                                    : 'Turn On Majlis Video PiP')),
+                        subtitle: isId
+                            ? 'Video mengambang di atas Mushaf (otomatis sorot pembaca)'
+                            : 'Floating PiP overlay spotlighting the active reciter',
+                        isDark: isDark,
+                        textCol: textCol,
+                        subCol: subCol,
+                        onTap: () async {
+                          Navigator.of(sheetCtx).pop();
+                          final ok = await MaglisController.instance.toggleVideo();
+                          if (!ok && MaglisController.instance.inSession) {
+                            AppState.instance.showBanner(AppBannerInfo(
+                              id: 'maglis_cam_perm',
+                              messageAr: 'تعذر تشغيل الكاميرا، تحقق من الأذونات',
+                              messageEn: 'Could not enable camera. Check permission.',
+                              messageId: 'Kamera gagal diaktifkan. Cek izin kamera.',
+                              icon: Icons.videocam_off_rounded,
+                              isWarning: true,
+                              customDuration: const Duration(seconds: 3),
+                            ));
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      _buildToolsTile(
+                        icon: Icons.chat_rounded,
+                        title: isId
+                            ? 'Undang Video Call via WhatsApp'
+                            : (isAr ? 'دعوة فيديو عبر واتساب' : 'Invite Video Call via WhatsApp'),
+                        subtitle: isId
+                            ? 'Kirim tautan langsung ke grup atau kontak WhatsApp'
+                            : 'Send direct Video & AI Mushaf link to WhatsApp',
+                        isDark: isDark,
+                        textCol: const Color(0xFF25D366),
+                        subCol: subCol,
+                        onTap: () async {
+                          Navigator.of(sheetCtx).pop();
+                          final code = MaglisController.instance.roomCode;
+                          if (code.isNotEmpty) {
+                            await MaglisLinkService.launchWhatsAppInvite(
+                              code,
+                              isArabic: isAr,
+                              isIndonesian: isId,
+                            );
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      _buildToolsTile(
                         icon: Icons.share_rounded,
                         title: isId
                             ? 'Undang Teman (Salin / Bagikan Link)'

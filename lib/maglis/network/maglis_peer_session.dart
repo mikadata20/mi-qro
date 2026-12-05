@@ -30,6 +30,7 @@ class MaglisPeerSession {
   final void Function(String peerId)? onPeerLeaveSignal;
   final void Function(List<String> discoveredPeers) onPeerListDiscovered;
   final void Function() checkSocketSleepState;
+  final VoidCallback? onVideoStateChanged;
 
   MaglisPeerSession({
     required this.roomCode,
@@ -47,12 +48,18 @@ class MaglisPeerSession {
     this.onPeerLeaveSignal,
     required this.onPeerListDiscovered,
     required this.checkSocketSleepState,
+    this.onVideoStateChanged,
   }) {
     _startHeartbeatTimer();
   }
 
   MediaStream? localStream;
+  MediaStream? localVideoStream;
+  MediaStreamTrack? localVideoTrack;
+  RTCVideoRenderer? localVideoRenderer;
   bool isMicMuted = false;
+  bool isVideoEnabled = false;
+  bool isFrontCamera = true;
   bool disposed = false;
   Timer? _heartbeatTimer;
 
@@ -83,6 +90,11 @@ class MaglisPeerSession {
   final Set<String> departedPeers = {};
   final Map<String, List<MediaStreamTrack>> remoteTracks = {};
   final Map<String, List<MediaStream>> remoteStreams = {};
+  final Map<String, RTCVideoRenderer> remoteVideoRenderers = {};
+  final Map<String, MediaStream> _remoteVideoStreams = {};
+  final Map<String, bool> remoteVideoActive = {};
+  final Map<String, RTCRtpSender> _videoSenders = {};
+  final Set<String> _mediaRenegotiatePending = {};
   final Map<String, RTCVideoRenderer> _audioRenderers = {};
   final Set<String> peersNeedingCatchup = <String>{};
   final Set<String> renegotiatePending = <String>{};
@@ -250,7 +262,7 @@ class MaglisPeerSession {
       final offer = await pc.createOffer(const {
         'mandatory': {
           'OfferToReceiveAudio': true,
-          'OfferToReceiveVideo': false
+          'OfferToReceiveVideo': true
         },
         'optional': []
       });
@@ -309,6 +321,22 @@ class MaglisPeerSession {
         } catch (e) {
           debugPrint('[MaglisPeerSession] addTrack error: $e');
         }
+      }
+    }
+
+    // Add local opt-in video track when camera is currently enabled
+    if (isVideoEnabled &&
+        localVideoStream != null &&
+        localVideoTrack != null) {
+      try {
+        localVideoTrack!.enabled = true;
+        final senders = await pc.getSenders();
+        if (!senders.any((s) => s.track?.kind == 'video')) {
+          final sender = await pc.addTrack(localVideoTrack!, localVideoStream!);
+          _videoSenders[remoteId] = sender;
+        }
+      } catch (e) {
+        debugPrint('[MaglisPeerSession] addTrack video error: $e');
       }
     }
 
@@ -502,6 +530,8 @@ class MaglisPeerSession {
           }
         }
         MaglisPlatform.setSpeaker(true);
+      } else if (ev.track.kind == 'video') {
+        unawaited(_handleRemoteVideoTrack(remoteId, pc, ev));
       }
     };
 
@@ -559,12 +589,12 @@ class MaglisPeerSession {
               ? const {
                   'iceRestart': true,
                   'offerToReceiveAudio': true,
-                  'offerToReceiveVideo': false,
+                  'offerToReceiveVideo': true,
                 }
               : const {
                   'mandatory': {
                     'OfferToReceiveAudio': true,
-                    'OfferToReceiveVideo': false,
+                    'OfferToReceiveVideo': true,
                   },
                   'optional': [
                     {'iceRestart': true},
@@ -660,7 +690,7 @@ class MaglisPeerSession {
         final offer = await pc.createOffer(const {
           'mandatory': {
             'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': false
+            'OfferToReceiveVideo': true
           },
           'optional': []
         });
@@ -1182,6 +1212,7 @@ class MaglisPeerSession {
     String sdp, {
     bool isIceRestart = false,
     bool isDataChannelRecovery = false,
+    bool isMediaRenegotiation = false,
   }) async {
     if (departedPeers.contains(remoteId)) return;
     return runPeerExclusive(remoteId, () async {
@@ -1191,7 +1222,8 @@ class MaglisPeerSession {
       }
 
       final isInitiator = localPeerId.compareTo(remoteId) < 0;
-      final bool isRenegotiation = isIceRestart || isDataChannelRecovery;
+      final bool isRenegotiation =
+          isIceRestart || isDataChannelRecovery || isMediaRenegotiation;
 
       if (isInitiator && !isRenegotiation && peers.containsKey(remoteId)) {
         return;
@@ -1232,8 +1264,19 @@ class MaglisPeerSession {
         final curSigState = await pc.getSignalingState() ?? pc.signalingState;
         if (curSigState == RTCSignalingState.RTCSignalingStateHaveLocalOffer) {
           if (localPeerId.compareTo(remoteId) > 0) {
-            await cleanupPeerInternal(remoteId, isReconnecting: true);
-            pc = await createPeerInternal(remoteId);
+            if (isMediaRenegotiation) {
+              try {
+                await pc.setLocalDescription(
+                  RTCSessionDescription('', 'rollback'),
+                );
+              } catch (_) {
+                await cleanupPeerInternal(remoteId, isReconnecting: true);
+                pc = await createPeerInternal(remoteId);
+              }
+            } else {
+              await cleanupPeerInternal(remoteId, isReconnecting: true);
+              pc = await createPeerInternal(remoteId);
+            }
           } else {
             return;
           }
@@ -1274,10 +1317,19 @@ class MaglisPeerSession {
           } catch (_) {}
         }
 
+        if (isVideoEnabled &&
+            localVideoStream != null &&
+            localVideoTrack != null) {
+          try {
+            localVideoTrack!.enabled = true;
+            await _ensureLocalVideoAttached(remoteId, pc, triggerOffer: false);
+          } catch (_) {}
+        }
+
         final answer = await pc.createAnswer(const {
           'mandatory': {
             'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': false
+            'OfferToReceiveVideo': true
           },
           'optional': []
         });
@@ -1290,7 +1342,9 @@ class MaglisPeerSession {
             targetId: remoteId, data: {'sdp': mungedSdp});
       } catch (e) {
         debugPrint('[MaglisPeerSession] handleOffer SDP exchange error: $e');
-        await cleanupPeerInternal(remoteId);
+        if (!isMediaRenegotiation) {
+          await cleanupPeerInternal(remoteId);
+        }
       } finally {
         negotiatingPeers.remove(remoteId);
       }
@@ -1320,7 +1374,9 @@ class MaglisPeerSession {
         answerInFlight[remoteId] = false;
       }
 
-      if (renegotiatePending.remove(remoteId) && !disposed) {
+      if (_mediaRenegotiatePending.remove(remoteId) && !disposed) {
+        unawaited(renegotiateMedia(remoteId));
+      } else if (renegotiatePending.remove(remoteId) && !disposed) {
         final isInitiator = localPeerId.compareTo(remoteId) < 0;
         if (isInitiator) {
           unawaited(triggerIceRestart(remoteId));
@@ -1500,6 +1556,10 @@ class MaglisPeerSession {
       }
     }
 
+    _videoSenders.remove(peerId);
+    _mediaRenegotiatePending.remove(peerId);
+    await _cleanupRemoteVideo(peerId);
+
     try {
       final dc = channels.remove(peerId);
       if (dc != null) {
@@ -1577,7 +1637,8 @@ class MaglisPeerSession {
     _lastRelayedClaimTs.clear();
     _taskQueue.clear();
 
-    // 1. Immediately stop hardware mic track to terminate native audio recording and buffer
+    // 1. Immediately stop hardware mic & optional camera tracks
+    await _disposeLocalVideoInternal(notify: false);
     try {
       localStream?.getTracks().forEach((t) {
         try {
@@ -1616,8 +1677,405 @@ class MaglisPeerSession {
       } catch (_) {}
     }
     _audioRenderers.clear();
+    for (final r in List<RTCVideoRenderer>.from(remoteVideoRenderers.values)) {
+      try {
+        r.srcObject = null;
+        await r.dispose();
+      } catch (_) {}
+    }
+    remoteVideoRenderers.clear();
+    for (final s in List<MediaStream>.from(_remoteVideoStreams.values)) {
+      try {
+        await s.dispose();
+      } catch (_) {}
+    }
+    _remoteVideoStreams.clear();
+    remoteVideoActive.clear();
+    _videoSenders.clear();
+    _mediaRenegotiatePending.clear();
     remoteStreams.clear();
     remoteTracks.clear();
+  }
+
+  Future<void> _handleRemoteVideoTrack(
+    String remoteId,
+    RTCPeerConnection pc,
+    RTCTrackEvent ev,
+  ) async {
+    if (disposed || peers[remoteId] != pc || departedPeers.contains(remoteId)) {
+      return;
+    }
+    try {
+      final track = ev.track;
+      track.enabled = true;
+
+      MediaStream stream;
+      if (ev.streams.isNotEmpty) {
+        stream = ev.streams.first;
+      } else {
+        final existingStream = _remoteVideoStreams[remoteId];
+        if (existingStream != null) {
+          await existingStream.addTrack(track);
+          stream = existingStream;
+        } else {
+          stream = await createLocalMediaStream('remote_vid_$remoteId');
+          await stream.addTrack(track);
+        }
+      }
+
+      if (disposed ||
+          peers[remoteId] != pc ||
+          departedPeers.contains(remoteId)) {
+        return;
+      }
+
+      _remoteVideoStreams[remoteId] = stream;
+      var renderer = remoteVideoRenderers[remoteId];
+      if (renderer == null) {
+        renderer = RTCVideoRenderer();
+        await renderer.initialize();
+        if (disposed ||
+            peers[remoteId] != pc ||
+            departedPeers.contains(remoteId)) {
+          await renderer.dispose();
+          return;
+        }
+        remoteVideoRenderers[remoteId] = renderer;
+      }
+      renderer.srcObject = stream;
+      remoteVideoActive[remoteId] = true;
+
+      track.onMute = () {
+        if (disposed) return;
+        remoteVideoActive[remoteId] = false;
+        onVideoStateChanged?.call();
+      };
+      track.onUnMute = () {
+        if (disposed) return;
+        remoteVideoActive[remoteId] = true;
+        onVideoStateChanged?.call();
+      };
+      track.onEnded = () {
+        if (disposed) return;
+        remoteVideoActive[remoteId] = false;
+        onVideoStateChanged?.call();
+      };
+
+      onVideoStateChanged?.call();
+    } catch (e) {
+      debugPrint('[MaglisPeerSession] Remote video attach error: $e');
+    }
+  }
+
+  Future<void> _cleanupRemoteVideo(String peerId) async {
+    remoteVideoActive.remove(peerId);
+    final renderer = remoteVideoRenderers.remove(peerId);
+    if (renderer != null) {
+      try {
+        renderer.srcObject = null;
+        await renderer.dispose();
+      } catch (_) {}
+    }
+    final stream = _remoteVideoStreams.remove(peerId);
+    if (stream != null) {
+      try {
+        await stream.dispose();
+      } catch (_) {}
+    }
+    if (!disposed) {
+      onVideoStateChanged?.call();
+    }
+  }
+
+  Future<void> _disposeLocalVideoInternal({bool notify = true}) async {
+    isVideoEnabled = false;
+    final renderer = localVideoRenderer;
+    localVideoRenderer = null;
+    if (renderer != null) {
+      try {
+        renderer.srcObject = null;
+        await renderer.dispose();
+      } catch (_) {}
+    }
+    final track = localVideoTrack;
+    localVideoTrack = null;
+    if (track != null) {
+      try {
+        track.enabled = false;
+        await track.stop();
+      } catch (_) {}
+    }
+    final stream = localVideoStream;
+    localVideoStream = null;
+    if (stream != null) {
+      try {
+        await stream.dispose();
+      } catch (_) {}
+    }
+    if (notify && !disposed) {
+      onVideoStateChanged?.call();
+    }
+  }
+
+  Future<RTCRtpSender?> _findVideoSender(RTCPeerConnection pc, String peerId) async {
+    final cached = _videoSenders[peerId];
+    if (cached != null) return cached;
+    try {
+      final transceivers = await pc.getTransceivers();
+      for (final tr in transceivers) {
+        if (tr.receiver.track?.kind == 'video' ||
+            tr.sender.track?.kind == 'video') {
+          _videoSenders[peerId] = tr.sender;
+          return tr.sender;
+        }
+      }
+      final senders = await pc.getSenders();
+      for (final s in senders) {
+        if (s.track?.kind == 'video') {
+          _videoSenders[peerId] = s;
+          return s;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _ensureLocalVideoAttached(
+    String remoteId,
+    RTCPeerConnection pc, {
+    required bool triggerOffer,
+  }) async {
+    final stream = localVideoStream;
+    final track = localVideoTrack;
+    if (stream == null || track == null || disposed) return;
+
+    final existingSender = await _findVideoSender(pc, remoteId);
+    if (existingSender != null) {
+      await existingSender.replaceTrack(track);
+      bool directionChanged = false;
+      try {
+        final transceivers = await pc.getTransceivers();
+        for (final tr in transceivers) {
+          if (tr.sender.senderId == existingSender.senderId ||
+              tr.receiver.track?.kind == 'video') {
+            final dir = await tr.getDirection();
+            if (dir != TransceiverDirection.SendRecv &&
+                dir != TransceiverDirection.SendOnly) {
+              await tr.setDirection(TransceiverDirection.SendRecv);
+              directionChanged = true;
+            }
+          }
+        }
+      } catch (_) {}
+      if (triggerOffer && directionChanged) {
+        await _renegotiateMediaInternal(remoteId);
+      }
+    } else {
+      final sender = await pc.addTrack(track, stream);
+      _videoSenders[remoteId] = sender;
+      if (triggerOffer) {
+        await _renegotiateMediaInternal(remoteId);
+      }
+    }
+  }
+
+  Future<void> renegotiateMedia(String remoteId) {
+    if (disposed || departedPeers.contains(remoteId)) return Future.value();
+    return runPeerExclusive(
+        remoteId, () => _renegotiateMediaInternal(remoteId));
+  }
+
+  Future<void> _renegotiateMediaInternal(String remoteId) async {
+    final pc = peers[remoteId];
+    if (pc == null ||
+        disposed ||
+        departedPeers.contains(remoteId) ||
+        negotiatingPeers.contains(remoteId)) {
+      return;
+    }
+
+    final curSigState = await pc.getSignalingState() ?? pc.signalingState;
+    if (curSigState != RTCSignalingState.RTCSignalingStateStable) {
+      _mediaRenegotiatePending.add(remoteId);
+      return;
+    }
+
+    negotiatingPeers.add(remoteId);
+    try {
+      final offer = await pc.createOffer(const {
+        'mandatory': {
+          'OfferToReceiveAudio': true,
+          'OfferToReceiveVideo': true,
+        },
+        'optional': [],
+      });
+      final mungedSdp = MaglisMediaHelper.mungeOpusSdp(offer.sdp ?? '');
+      await pc.setLocalDescription(
+        RTCSessionDescription(mungedSdp, offer.type),
+      );
+      lastOfferSentMs[remoteId] = DateTime.now().millisecondsSinceEpoch;
+      await sendSignal(
+        'offer',
+        targetId: remoteId,
+        data: {
+          'sdp': mungedSdp,
+          'mediaRenegotiate': true,
+        },
+      );
+    } catch (e) {
+      debugPrint('[MaglisPeerSession] Media renegotiate error: $e');
+    } finally {
+      negotiatingPeers.remove(remoteId);
+    }
+  }
+
+  Future<bool> setVideoEnabled(bool enabled) async {
+    if (disposed) return false;
+
+    if (!enabled) {
+      isVideoEnabled = false;
+      for (final peerId in List<String>.from(peers.keys)) {
+        if (departedPeers.contains(peerId)) continue;
+        unawaited(runPeerExclusive(peerId, () async {
+          final pc = peers[peerId];
+          if (pc == null) return;
+          final sender = await _findVideoSender(pc, peerId);
+          if (sender != null) {
+            try {
+              await sender.replaceTrack(null);
+            } catch (_) {}
+          }
+        }));
+      }
+      await _disposeLocalVideoInternal(notify: true);
+      return false;
+    }
+
+    try {
+      if (localVideoStream == null || localVideoTrack == null) {
+        final vidStream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+          'audio': false,
+          'video': MaglisMediaHelper.buildVideoConstraints(
+            frontCamera: isFrontCamera,
+          ),
+        });
+        if (disposed) {
+          for (final t in vidStream.getTracks()) {
+            try {
+              await t.stop();
+            } catch (_) {}
+          }
+          await vidStream.dispose();
+          return false;
+        }
+        final tracks = vidStream.getVideoTracks();
+        if (tracks.isEmpty) {
+          await vidStream.dispose();
+          return false;
+        }
+        localVideoStream = vidStream;
+        localVideoTrack = tracks.first;
+      }
+      localVideoTrack!.enabled = true;
+
+      var renderer = localVideoRenderer;
+      if (renderer == null) {
+        renderer = RTCVideoRenderer();
+        await renderer.initialize();
+        if (disposed) {
+          await renderer.dispose();
+          return false;
+        }
+        localVideoRenderer = renderer;
+      }
+      renderer.srcObject = localVideoStream;
+      isVideoEnabled = true;
+      onVideoStateChanged?.call();
+
+      for (final peerId in List<String>.from(peers.keys)) {
+        if (departedPeers.contains(peerId)) continue;
+        unawaited(runPeerExclusive(peerId, () async {
+          final pc = peers[peerId];
+          if (pc == null || disposed) return;
+          await _ensureLocalVideoAttached(peerId, pc, triggerOffer: true);
+        }));
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[MaglisPeerSession] Enable camera failed: $e');
+      await _disposeLocalVideoInternal(notify: true);
+      return false;
+    }
+  }
+
+  Future<bool> switchCamera() async {
+    if (disposed || !isVideoEnabled || localVideoTrack == null) return false;
+    final nextFront = !isFrontCamera;
+    if (!kIsWeb) {
+      try {
+        await Helper.switchCamera(localVideoTrack!);
+        isFrontCamera = nextFront;
+        onVideoStateChanged?.call();
+        return true;
+      } catch (_) {}
+    }
+
+    // Fallback for Web/Desktop or browsers rejecting in-place switchCamera
+    try {
+      final newStream =
+          await navigator.mediaDevices.getUserMedia(<String, dynamic>{
+        'audio': false,
+        'video': MaglisMediaHelper.buildVideoConstraints(
+          frontCamera: nextFront,
+        ),
+      });
+      final newTracks = newStream.getVideoTracks();
+      if (newTracks.isEmpty || disposed) {
+        await newStream.dispose();
+        return false;
+      }
+      final newTrack = newTracks.first;
+      newTrack.enabled = true;
+
+      final oldTrack = localVideoTrack;
+      final oldStream = localVideoStream;
+
+      localVideoStream = newStream;
+      localVideoTrack = newTrack;
+      isFrontCamera = nextFront;
+      localVideoRenderer?.srcObject = newStream;
+      onVideoStateChanged?.call();
+
+      for (final peerId in List<String>.from(peers.keys)) {
+        if (departedPeers.contains(peerId)) continue;
+        unawaited(runPeerExclusive(peerId, () async {
+          final pc = peers[peerId];
+          if (pc == null || disposed) return;
+          final sender = await _findVideoSender(pc, peerId);
+          if (sender != null) {
+            try {
+              await sender.replaceTrack(newTrack);
+            } catch (_) {}
+          }
+        }));
+      }
+
+      if (oldTrack != null) {
+        try {
+          oldTrack.enabled = false;
+          await oldTrack.stop();
+        } catch (_) {}
+      }
+      if (oldStream != null) {
+        try {
+          await oldStream.dispose();
+        } catch (_) {}
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[MaglisPeerSession] switchCamera error: $e');
+      return false;
+    }
   }
 
   void _attachWebAudioRenderer(String remoteId, MediaStream stream) {

@@ -1637,6 +1637,52 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                       ),
                       const SizedBox(width: 8),
 
+                      // 2b. 1-Tap WhatsApp Video Invite Button
+                      InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => unawaited(
+                          MaglisLinkService.launchWhatsAppInvite(
+                            _newCode,
+                            isArabic: false,
+                            isIndonesian: isId,
+                            scheduledTime: _scheduledDateTime,
+                          ),
+                        ),
+                        child: Container(
+                          height: 34,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF25D366)
+                                .withValues(alpha: isDark ? 0.18 : 0.12),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: const Color(0xFF25D366)
+                                  .withValues(alpha: isDark ? 0.45 : 0.35),
+                              width: 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.chat_rounded,
+                                  color: Color(0xFF25D366), size: 15),
+                              const SizedBox(width: 5),
+                              Text(
+                                isId ? 'WhatsApp' : 'WhatsApp',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: isDark
+                                      ? const Color(0xFF4ADE80)
+                                      : const Color(0xFF15803D),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+
                       // 3. QR Code Button
                       InkWell(
                         borderRadius: BorderRadius.circular(18),

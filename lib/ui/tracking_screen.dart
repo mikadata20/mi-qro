@@ -19,6 +19,7 @@ import 'widgets/dialogs/dialog_service.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
 import '../core/app_state.dart';
 import 'widgets/mic_bar.dart';
+import 'widgets/maglis_video_pip_overlay.dart';
 import '../mushaf/mushaf_view.dart';
 import '../verse_list/verse_list_view.dart';
 import '../maglis/maglis_controller.dart';
@@ -180,6 +181,9 @@ class _TrackingScreenState extends State<TrackingScreen>
         if (widget.isVoiceSearching) {
           widget.onVoiceSearchToggle();
         }
+        // Release camera hardware when mobile app is backgrounded so
+        // Android foregroundServiceType="microphone" stays compliant.
+        unawaited(MaglisController.instance.onAppBackgrounded());
       }
     }
   }
@@ -1127,6 +1131,13 @@ class _TrackingScreenState extends State<TrackingScreen>
                           app,
                           overlayBottomBase,
                           pageLabelLeft,
+                        ),
+
+                      // Floating Draggable Majlis Video Call PiP + 1-Tap WA Invite
+                      if (!widget.isVoiceSearching && !app.isPrayerMode)
+                        MaglisVideoPipOverlay(
+                          bottomSafeMargin: overlayBottomBase + 10,
+                          topSafeMargin: layout.isTv ? 68 : 54,
                         ),
 
                       // Modern Floating Slide-Up Banner

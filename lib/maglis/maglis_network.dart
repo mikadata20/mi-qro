@@ -69,6 +69,7 @@ class MaglisNetworkEngine {
           : null;
   bool _isHost;
   bool get isHost => _isHost;
+  String? get knownHostPeerId => _knownHostPeerId;
   bool get hasRelayConnection => _relayFleet.sockets.isNotEmpty;
   final MaglisPacket Function() onBuildSnapshot;
   final void Function(String peerId)? onParticipantJoined;
@@ -95,9 +96,19 @@ class MaglisNetworkEngine {
       StreamController<Map<String, RTCIceConnectionState>>.broadcast();
   final _natFailCtrl = StreamController<String>.broadcast();
   final _participantCountCtrl = StreamController<int>.broadcast();
+  final _videoStateCtrl = StreamController<void>.broadcast();
 
   Stream<MaglisChatMessage> get onChatMessage => _chatCtrl.stream;
   Stream<TadarusControlPacket> get onTadarusControl => _tadarusCtrl.stream;
+  Stream<void> get onVideoStateChanged => _videoStateCtrl.stream;
+
+  bool get isVideoEnabled => _peerSession.isVideoEnabled;
+  bool get isFrontCamera => _peerSession.isFrontCamera;
+  RTCVideoRenderer? get localVideoRenderer => _peerSession.localVideoRenderer;
+  Map<String, RTCVideoRenderer> get remoteVideoRenderers =>
+      Map.unmodifiable(_peerSession.remoteVideoRenderers);
+  Map<String, bool> get remoteVideoActive =>
+      Map.unmodifiable(_peerSession.remoteVideoActive);
 
   final ParticipantCollection remoteParticipants = ParticipantCollection();
   final Set<String> _admittedPeers = <String>{};
@@ -228,6 +239,11 @@ class MaglisNetworkEngine {
         }
       },
       checkSocketSleepState: () => _relayFleet.checkSocketSleepState(),
+      onVideoStateChanged: () {
+        if (!_disposed && !_videoStateCtrl.isClosed) {
+          _videoStateCtrl.add(null);
+        }
+      },
     );
   }
 
@@ -594,6 +610,11 @@ class MaglisNetworkEngine {
         break;
 
       case 'reconnect_request':
+        if (sig.data['reason'] == 'media_renegotiate' &&
+            sig.data['iceRestart'] != true) {
+          unawaited(_peerSession.renegotiateMedia(remoteId));
+          break;
+        }
         final isInitiator = localPeerId.compareTo(remoteId) < 0;
         if (isInitiator && !_peerSession.negotiatingPeers.contains(remoteId)) {
           final pc = _peerSession.peers[remoteId];
@@ -706,6 +727,7 @@ class MaglisNetworkEngine {
             sdp,
             isIceRestart: sig.data['iceRestart'] == true,
             isDataChannelRecovery: sig.data['dcRecovery'] == true,
+            isMediaRenegotiation: sig.data['mediaRenegotiate'] == true,
           );
         }
         break;
@@ -890,6 +912,14 @@ class MaglisNetworkEngine {
     await _peerSession.setMicMuted(muted);
   }
 
+  Future<bool> setVideoEnabled(bool enabled) async {
+    return _peerSession.setVideoEnabled(enabled);
+  }
+
+  Future<bool> switchCamera() async {
+    return _peerSession.switchCamera();
+  }
+
   Future<void> retryConnections() async {
     if (_disposed) return;
     await _relayFleet.reconnectAllRelays();
@@ -932,5 +962,6 @@ class MaglisNetworkEngine {
     await _statesCtrl.close();
     await _natFailCtrl.close();
     await _participantCountCtrl.close();
+    await _videoStateCtrl.close();
   }
 }

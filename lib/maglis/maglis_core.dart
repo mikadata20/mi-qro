@@ -1075,6 +1075,7 @@ enum TadarusControlAction {
   muteAll,         // Host requests all peers to mute mic
   setAyahLimit,    // Host/Ustadz sets auto ayah limit per turn (0 = free, 3, 5, 7, 10)
   naghamGuide,     // Ustadz/participant shares a compact Nagham pitch contour curve across room
+  videoState,      // Participant announces camera on/off and display name for PiP spotlight
 }
 
 /// Wire model for Tadarus Turn-Taking, Queue, and Simakan Corrections.

@@ -48,6 +48,19 @@ class MaglisMediaHelper {
   }
 
   /// High-definition audio constraints with Auto Gain Control for loud output on all platforms.
+  /// Lightweight low-bandwidth video constraints for Majlis video call PiP.
+  /// Leaves Tajweed 48kHz audio pipeline completely untouched and safe for mobile data.
+  static Map<String, dynamic> buildVideoConstraints({
+    bool frontCamera = true,
+  }) {
+    return <String, dynamic>{
+      'facingMode': frontCamera ? 'user' : 'environment',
+      'width': <String, dynamic>{'ideal': 480, 'max': 640},
+      'height': <String, dynamic>{'ideal': 360, 'max': 480},
+      'frameRate': <String, dynamic>{'ideal': 15, 'max': 20},
+    };
+  }
+
   static Map<String, dynamic> buildAudioConstraints({String? inputDeviceId}) {
     return {
       'audio': {
