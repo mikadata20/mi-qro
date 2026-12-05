@@ -17,9 +17,11 @@ import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../prayer_flow_setup_sheet.dart';
+import '../sholat_tutor_view.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
+import '../widgets/prayer_posture_widget.dart';
 import 'home_tabs.dart';
 import 'home_visuals.dart';
 
@@ -1734,6 +1736,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _buildJuzAmmaHeroCard(p, isId),
         ],
 
+        const SizedBox(height: 11),
+        _buildSholatTutorHeroCard(p, isId),
+
         const SizedBox(height: 16),
 
         // 7. "Fitur Lainnya" Section (Opsi A — 100% Real Features)
@@ -2103,6 +2108,102 @@ class _HomeScreenState extends State<HomeScreen> {
                     isId
                         ? "Belajar & hafalan Juz 30 (An-Naba' – An-Nas)"
                         : "Read & memorize Juz 30 (An-Naba' – An-Nas)",
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            HomeArrowCircle(p: p, size: 34),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSholatTutorHeroCard(HomePalette p, bool isId) {
+    return HomeTapScale(
+      onTap: () => unawaited(SholatTutorScreen.show(context)),
+      child: HomeGlowCard(
+        p: p,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        radius: 22,
+        child: Row(
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF10B981), Color(0xFF065F46)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.30),
+                    blurRadius: 10,
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: const PrayerPostureAvatar(
+                posture: SholatPosture.ruku,
+                size: 42,
+                accentColor: Color(0xFFFDE68A),
+                figureColor: Colors.white,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          isId
+                              ? 'Panduan Sholat Otonom'
+                              : 'Autonomous Sholat Tutor',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD4AF37).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '5 WAKTU',
+                          style: const TextStyle(
+                            color: Color(0xFFD4AF37),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isId
+                        ? 'Putar otomatis animasi gerakan Niat – Salam, suara Qori, Latin & arti'
+                        : 'Auto-play prayer postures, Qori recitation, Latin & translation',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

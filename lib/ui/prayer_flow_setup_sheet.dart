@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_schedule_service.dart';
+import 'sholat_tutor_view.dart';
 
 /// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
 /// Rakaat Flow and Inter-Ayah Countdown settings.
@@ -337,6 +338,38 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                         ),
                       ),
                       if (!isCompact) modeSwitch,
+                      Tooltip(
+                        message: _id
+                            ? 'Buka Panduan Sholat Otonom'
+                            : 'Open Autonomous Sholat Tutor',
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: gold,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            final slot = _draft.prayerSlot;
+                            Navigator.pop(context);
+                            unawaited(
+                              SholatTutorScreen.show(
+                                context,
+                                initialSlot: slot,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.school_rounded, size: 16),
+                          label: Text(
+                            _id ? 'Belajar' : 'Tutor',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
                       IconButton(
                         icon: Icon(Icons.close_rounded, color: mutedText, size: 20),
                         onPressed: () => Navigator.pop(context),

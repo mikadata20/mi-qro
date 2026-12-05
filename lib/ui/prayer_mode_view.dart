@@ -13,6 +13,7 @@ import '../core/platform_utils.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_schedule_service.dart';
 import 'prayer_flow_setup_sheet.dart';
+import 'sholat_tutor_view.dart';
 import 'widgets/dialogs/dialog_base.dart';
 import 'widgets/prayer_posture_widget.dart';
 
@@ -4978,6 +4979,36 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     _restartFlowFromBeginning();
                   },
                 ),
+              ListTile(
+                leading: const Icon(Icons.accessibility_new_rounded,
+                    color: Color(0xFFD4AF37)),
+                title: Text(
+                  isId
+                      ? 'Panduan Sholat Otonom (Belajar Gerakan)'
+                      : 'Autonomous Sholat Tutor (Learn Postures)',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  isId
+                      ? 'Pemutar interaktif Niat–Salam: animasi gerakan, suara Qori & arti'
+                      : 'Interactive player from Niat to Salam with Qori audio & guide',
+                  style: TextStyle(
+                    color: _localDark ? Colors.white60 : Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    SholatTutorScreen.show(
+                      context,
+                      initialSlot: _flow.prayerSlot,
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.menu_book_rounded,
                     color: Color(0xFF10B981)),

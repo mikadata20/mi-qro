@@ -294,16 +294,69 @@ class IqroAudioService {
     }
   }
 
-  Future<bool> _trySpeakArabicTts(String cleanArabic, int gen) async {
+  /// Speaks an instructional phrase or dhikr in Arabic (`ar-SA`) or Indonesian (`id-ID`)
+  /// using the shared platform TTS channel/Web Speech API without disturbing method channels.
+  Future<bool> speakTtsPhrase({
+    required String text,
+    String lang = 'ar-SA',
+    double rateMultiplier = 1.0,
+    int maxWaitMs = 9500,
+  }) async {
+    final int gen = ++_playGeneration;
+    _completeActiveTts();
+    if (kIsWeb) {
+      stopWebLatinTts();
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _ttsChannel.invokeMethod('stop');
+      } catch (_) {}
+    }
+    try {
+      await _player?.stop();
+    } catch (_) {}
+
+    final clean = text
+        .replaceAll(RegExp(r'[۝○●◯•\(\)×]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty || gen != _playGeneration) return false;
+    return _trySpeakTtsWithLocale(
+      cleanText: clean,
+      gen: gen,
+      lang: lang,
+      rateMultiplier: rateMultiplier,
+      maxWaitMs: maxWaitMs,
+    );
+  }
+
+  Future<bool> _trySpeakArabicTts(String cleanArabic, int gen) {
+    return _trySpeakTtsWithLocale(
+      cleanText: cleanArabic,
+      gen: gen,
+      lang: 'ar-SA',
+      rateMultiplier: 1.0,
+      maxWaitMs: (cleanArabic.length * 200).clamp(2500, 12000),
+    );
+  }
+
+  Future<bool> _trySpeakTtsWithLocale({
+    required String cleanText,
+    required int gen,
+    required String lang,
+    required double rateMultiplier,
+    required int maxWaitMs,
+  }) async {
+    final double effectiveRate =
+        (_ttsSpeechRate * tempoNotifier.value * rateMultiplier).clamp(0.45, 1.35);
     if (kIsWeb) {
       final completer = Completer<void>();
       _activeTtsCompleter = completer;
       isPlayingNotifier.value = true;
 
       final ok = await speakWebArabicTts(
-        text: cleanArabic,
-        rate: _ttsSpeechRate * tempoNotifier.value,
-        lang: 'ar-SA',
+        text: cleanText,
+        rate: effectiveRate,
+        lang: lang,
         onComplete: () {
           if (gen == _playGeneration) {
             _completeActiveTts();
@@ -319,7 +372,7 @@ class IqroAudioService {
       }
 
       try {
-        await completer.future.timeout(const Duration(seconds: 8));
+        await completer.future.timeout(Duration(milliseconds: maxWaitMs));
       } catch (_) {
         _completeActiveTts();
       } finally {
@@ -339,10 +392,10 @@ class IqroAudioService {
 
       try {
         final bool started = await _ttsChannel.invokeMethod<bool>('speak', {
-              'text': cleanArabic,
-              'lang': 'ar',
+              'text': cleanText,
+              'lang': lang.startsWith('id') ? 'id' : 'ar',
               'utteranceId': utteranceId,
-              'rate': _ttsSpeechRate * tempoNotifier.value,
+              'rate': effectiveRate,
             }) ??
             false;
 
@@ -356,8 +409,6 @@ class IqroAudioService {
           return false;
         }
 
-        // Wait for UtteranceProgressListener.onDone (bounded so mic never stays paused forever)
-        final maxWaitMs = (cleanArabic.length * 200).clamp(2500, 12000);
         try {
           await completer.future.timeout(Duration(milliseconds: maxWaitMs));
         } catch (_) {
@@ -371,7 +422,7 @@ class IqroAudioService {
         }
         return true;
       } catch (e) {
-        debugPrint('[IqroAudioService] Android Arabic TTS error: $e');
+        debugPrint('[IqroAudioService] Android TTS error: $e');
         if (_activeUtteranceId == utteranceId) {
           _completeActiveTts();
         }

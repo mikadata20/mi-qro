@@ -12,6 +12,7 @@ import '../../core/quran_translation_service.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../iqro/iqro_repository.dart';
+import '../sholat_tutor_view.dart';
 import '../widgets/dialogs/app_language_sheet.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
@@ -222,6 +223,21 @@ class HomeBelajarTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
+
+            _LearnActionTile(
+              p: p,
+              icon: Icons.accessibility_new_rounded,
+              gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+              title: isId
+                  ? 'Panduan Sholat Otonom (Niat – Salam)'
+                  : 'Autonomous Sholat Tutor (Niat – Salam)',
+              subtitle: isId
+                  ? 'Putar otomatis animasi gerakan sholat 5 waktu, suara Qori & Latin/Arti'
+                  : 'Auto-play 5-daily prayer animations, Qori audio, Latin & meaning',
+              badge: isId ? 'OTONOM' : 'AUTO',
+              onTap: () => unawaited(SholatTutorScreen.show(context)),
+            ),
+            const SizedBox(height: 9),
 
             _LearnActionTile(
               p: p,
