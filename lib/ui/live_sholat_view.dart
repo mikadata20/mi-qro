@@ -66,13 +66,18 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
   late LiveSholatEngine _engine;
   final LiveSholatMicMonitor _mic = LiveSholatMicMonitor();
   StreamSubscription<bool>? _proxSub;
+  StreamSubscription<double>? _lightSub;
   Timer? _tickTimer;
   final Stopwatch _clock = Stopwatch();
 
   bool _micAvailable = false;
+  bool _asrActive = false;
   bool _proximityAvailable = false;
+  bool _lightAvailable = false;
   LiveSholatReport? _report;
 
+  String? _matchedCueText;
+  Timer? _matchedCueTimer;
   String? _alertBanner;
   Color _alertColor = const Color(0xFF10B981);
   Timer? _alertTimer;
@@ -85,7 +90,7 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
         : PrayerSlotKind.subuh;
     _engine = _createEngine();
     unawaited(QuranAudioService.instance.stop());
-    unawaited(_probeProximity());
+    unawaited(_probeSensors());
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)) {
@@ -107,9 +112,12 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
       plan: plan,
       useVoice: _useVoice,
       useProximity: _useProximity,
+      useLightSensor: _useProximity,
       tempo: _tempo,
     );
     engine.proximityAvailable = _proximityAvailable;
+    engine.lightSensorAvailable = _lightAvailable;
+    engine.onKeywordConsumed = AppState.instance.requestLiveSholatAsrReset;
     engine.onStageChanged = _handleStageChanged;
     engine.onAlert = _handleAlert;
     engine.onFinished = _handleFinished;
@@ -117,12 +125,17 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
     return engine;
   }
 
-  Future<void> _probeProximity() async {
-    final ok = await ProximitySensorService.instance.isAvailable();
+  Future<void> _probeSensors() async {
+    final results = await Future.wait<bool>([
+      ProximitySensorService.instance.isAvailable(),
+      AmbientLightSensorService.instance.isAvailable(),
+    ]);
     if (!mounted) return;
     setState(() {
-      _proximityAvailable = ok;
-      _engine.proximityAvailable = ok;
+      _proximityAvailable = results[0];
+      _lightAvailable = results[1];
+      _engine.proximityAvailable = _proximityAvailable;
+      _engine.lightSensorAvailable = _lightAvailable;
     });
   }
 
@@ -157,15 +170,32 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
 
   Future<void> _attachLiveSensors() async {
     if (_useVoice) {
-      final ok = await _mic.start();
+      final asrOk = await AppState.instance.setLiveSholatAsrListening(
+        true,
+        onTranscript: _onAsrTranscript,
+      );
       if (!mounted || !_engine.started || _report != null) {
-        await _mic.stop();
+        if (asrOk) {
+          unawaited(AppState.instance.setLiveSholatAsrListening(false));
+        }
         return;
       }
-      _micAvailable = ok;
+      _asrActive = asrOk;
+      final micOk = await _mic.start(preferPassive: asrOk);
+      if (!mounted || !_engine.started || _report != null) {
+        await _mic.stop();
+        if (asrOk) {
+          unawaited(AppState.instance.setLiveSholatAsrListening(false));
+        }
+        return;
+      }
+      _micAvailable = micOk;
       _mic.speaking.removeListener(_onMicSpeakingChanged);
       _mic.speaking.addListener(_onMicSpeakingChanged);
+      _mic.calibrating.removeListener(_onCalibratingChanged);
+      _mic.calibrating.addListener(_onCalibratingChanged);
     } else {
+      _asrActive = false;
       _micAvailable = false;
     }
 
@@ -175,7 +205,35 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
         _engine.onProximity(near, _nowSec);
       });
     }
+    if (_useProximity && _lightAvailable) {
+      await _lightSub?.cancel();
+      _lightSub = AmbientLightSensorService.instance.watch().listen((lux) {
+        _engine.onLightLux(lux, _nowSec);
+      });
+    }
     if (mounted) setState(() {});
+  }
+
+  void _onCalibratingChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onAsrTranscript(String text, bool isFinal) {
+    final bool matched = _engine.onTranscript(text, _nowSec, isFinal: isFinal);
+    if (!matched || !mounted) return;
+    final kw = _engine.lastKeyword;
+    if (kw == null) return;
+    final String label = switch (kw) {
+      LiveSholatKeyword.takbir => 'Allahu Akbar ✓',
+      LiveSholatKeyword.samiAllah => "Sami'allahu ✓",
+      LiveSholatKeyword.fatihahEnd => 'Al-Fatihah ✓',
+      LiveSholatKeyword.salam => 'Salam ✓',
+    };
+    _matchedCueTimer?.cancel();
+    setState(() => _matchedCueText = label);
+    _matchedCueTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _matchedCueText = null);
+    });
   }
 
   void _onMicSpeakingChanged() {
@@ -185,10 +243,19 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
   Future<void> _stopLiveHardware() async {
     _tickTimer?.cancel();
     _tickTimer = null;
+    _matchedCueTimer?.cancel();
+    _matchedCueTimer = null;
     _mic.speaking.removeListener(_onMicSpeakingChanged);
+    _mic.calibrating.removeListener(_onCalibratingChanged);
     await _mic.stop();
+    if (_asrActive || AppState.instance.isLiveSholatAsrListening) {
+      _asrActive = false;
+      unawaited(AppState.instance.setLiveSholatAsrListening(false));
+    }
     await _proxSub?.cancel();
     _proxSub = null;
+    await _lightSub?.cancel();
+    _lightSub = null;
   }
 
   void _handleStageChanged(
@@ -289,10 +356,16 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
   @override
   void dispose() {
     _alertTimer?.cancel();
+    _matchedCueTimer?.cancel();
     _tickTimer?.cancel();
     _mic.speaking.removeListener(_onMicSpeakingChanged);
+    _mic.calibrating.removeListener(_onCalibratingChanged);
     _mic.dispose();
+    if (_asrActive || AppState.instance.isLiveSholatAsrListening) {
+      unawaited(AppState.instance.setLiveSholatAsrListening(false));
+    }
     unawaited(_proxSub?.cancel());
+    unawaited(_lightSub?.cancel());
     _engine.removeListener(_onEngineChanged);
     _engine.dispose();
     super.dispose();
@@ -330,56 +403,68 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Row(
-            children: [
-              IconButton(
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isId
-                          ? 'Mode Live Sholat (Sajadah Pintar)'
-                          : 'Live Sholat Mode (Smart Mat)',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      isId
-                          ? 'Letakkan HP di ujung sajadah • layar gambar gerak otomatis'
-                          : 'Place phone at mat edge • full-screen posture auto-follows',
-                      style: const TextStyle(
-                        color: Colors.white60,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ],
+        // Compact 48px Setup Header Row
+        SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                IconButton(
+                  constraints:
+                      const BoxConstraints.tightFor(width: 34, height: 34),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.arrow_back_rounded,
+                      color: Colors.white, size: 20),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    isId ? 'Mode Live Sholat' : 'Live Sholat Mode',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: emerald.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: emerald.withValues(alpha: 0.4)),
+                  ),
+                  child: Text(
+                    isId ? 'Sajadah Pintar' : 'Smart Mat',
+                    style: const TextStyle(
+                      color: emerald,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Preview stage card
+                // Compact Preview stage card
                 Container(
-                  padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 14),
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                   decoration: BoxDecoration(
                     color: const Color(0xFF0A1411),
-                    borderRadius: BorderRadius.circular(24),
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(
                       color: emerald.withValues(alpha: 0.35),
                     ),
@@ -388,29 +473,29 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                     children: [
                       AnimatedSholatRig(
                         posture: SholatPosture.qiyamRead,
-                        size: 132,
+                        size: 110,
                         accentColor: emerald,
                         figureColor: Colors.white,
                         isPlaying: true,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Text(
                         '${_slot.label(isId: isId)} • $totalRakaat ${isId ? "Rakaat" : "Rakaats"}',
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 18,
+                          fontSize: 16.5,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(
                         isId
-                            ? 'Layar OLED gelap, angka rakaat besar, dan penjaga anti-lupa rakaat.'
-                            : 'Pure OLED black, giant rakaat display, and anti-forget guard.',
+                            ? 'Layar OLED gelap, deteksi kata Arab offline AI + sensor sujud'
+                            : 'Pure OLED canvas, offline Arabic AI keyword + sujud fusion',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Colors.white60,
-                          fontSize: 12,
+                          fontSize: 11.5,
                         ),
                       ),
                     ],
@@ -514,33 +599,35 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                 ),
                 const SizedBox(height: 8),
                 _buildOptionTile(
-                  icon: Icons.mic_rounded,
+                  icon: Icons.auto_awesome_rounded,
                   color: emerald,
-                  title: isId ? 'Deteksi Suara (Mic)' : 'Voice Detection (Mic)',
+                  title: isId
+                      ? 'AI Kata Bacaan & Kalibrasi Mic'
+                      : 'AI Arabic Keywords & Mic Calibration',
                   subtitle: isId
-                      ? 'Ikuti takbir, bacaan jahr, dan jeda antar rukun'
-                      : 'Follows takbir, audible recitation, and pauses',
+                      ? 'Kenali Allahu Akbar, Sami\'allahu, Aamiin, Salam + kalibrasi 1,5 dtk'
+                      : 'Recognizes Allahu Akbar, Sami\'allahu, Aamiin, Salam + 1.5s auto-cal',
                   value: _useVoice,
                   onChanged: (v) => setState(() => _useVoice = v),
                 ),
                 const SizedBox(height: 8),
                 _buildOptionTile(
                   icon: Icons.sensors_rounded,
-                  color: _proximityAvailable
+                  color: (_proximityAvailable || _lightAvailable)
                       ? const Color(0xFF38BDF8)
                       : Colors.white38,
                   title: isId
-                      ? 'Sensor Proximity (Deteksi Sujud)'
-                      : 'Proximity Sensor (Sujud Detect)',
-                  subtitle: _proximityAvailable
+                      ? 'Fusion Sensor Sujud (Proximity + Cahaya)'
+                      : 'Sujud Sensor Fusion (Proximity + Light)',
+                  subtitle: (_proximityAvailable || _lightAvailable)
                       ? (isId
-                          ? 'Aktif — wajah mendekat ke HP saat sujud otomatis hitung rakaat'
-                          : 'Active — forehead approaching phone counts sujud & rakaat')
+                          ? 'Aktif — deteksi dahi & bayangan cahaya saat sujud otomatis hitung rakaat'
+                          : 'Active — forehead proximity & light-drop shadow detection count sujud')
                       : (isId
-                          ? 'Tidak tersedia di perangkat/web ini (otomatis pakai Mic + Timer)'
-                          : 'Not available on this device/web (uses Mic + Timer)'),
-                  value: _useProximity && _proximityAvailable,
-                  onChanged: _proximityAvailable
+                          ? 'Tidak tersedia di perangkat/web ini (otomatis pakai AI + Mic + Timer)'
+                          : 'Not available on this device/web (uses AI + Mic + Timer)'),
+                  value: _useProximity && (_proximityAvailable || _lightAvailable),
+                  onChanged: (_proximityAvailable || _lightAvailable)
                       ? (v) => setState(() => _useProximity = v)
                       : null,
                 ),
@@ -780,17 +867,59 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                   ValueListenableBuilder<double>(
                     valueListenable: _mic.level,
                     builder: (_, lvl, __) => _sensorChip(
-                      icon: Icons.mic_rounded,
-                      active: _engine.isSpeaking || lvl > 0.12,
+                      icon: _asrActive
+                          ? Icons.auto_awesome_rounded
+                          : Icons.mic_rounded,
+                      active: _engine.isSpeaking || lvl > 0.12 || _asrActive,
                       color: emerald,
                     ),
                   ),
-                if (_engine.proximityActive) ...[
+                if (_mic.calibrating.value && _micAvailable) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: gold.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: gold.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      isId ? 'Kalibrasi' : 'Calibrating',
+                      style: const TextStyle(
+                        color: gold,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+                if (_engine.sujudSensorActive) ...[
                   const SizedBox(width: 6),
                   _sensorChip(
                     icon: Icons.sensors_rounded,
                     active: _engine.isNear,
                     color: const Color(0xFF38BDF8),
+                  ),
+                ],
+                if (_matchedCueText != null) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: emerald.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: emerald.withValues(alpha: 0.7)),
+                    ),
+                    child: Text(
+                      _matchedCueText!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ],
                 const Spacer(),
@@ -1222,8 +1351,8 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                       const SizedBox(height: 6),
                       Text(
                         isId
-                            ? 'Total durasi ${_formatDuration(report.totalSeconds)} • ${report.proximityTransitions} deteksi proximity • ${report.voiceTransitions} deteksi suara'
-                            : 'Total ${_formatDuration(report.totalSeconds)} • ${report.proximityTransitions} proximity • ${report.voiceTransitions} voice',
+                            ? 'Total durasi ${_formatDuration(report.totalSeconds)} • ${report.keywordTransitions} kata AI • ${report.proximityTransitions + report.lightTransitions} sensor sujud • ${report.voiceTransitions} jeda suara'
+                            : 'Total ${_formatDuration(report.totalSeconds)} • ${report.keywordTransitions} AI keywords • ${report.proximityTransitions + report.lightTransitions} sujud sensors • ${report.voiceTransitions} voice',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Colors.white70,

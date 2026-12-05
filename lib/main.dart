@@ -329,6 +329,7 @@ class _OrchestratorState extends State<_Orchestrator>
   bool _showIntro = true;
   bool _isInit = true;
   bool _isRecording = false;
+  bool _liveSholatOwnsRecording = false;
   String _initStatus = 'Starting…';
   bool _isToggling = false; // Prevents double-tap hardware crashes
   bool _isEngineLoading =
@@ -465,6 +466,12 @@ class _OrchestratorState extends State<_Orchestrator>
     );
     _transcriptionSub?.cancel();
     _transcriptionSub = _engine.transcriptionStream.listen((res) {
+      if (AppState.instance.isLiveSholatAsrListening && _isRecording && mounted) {
+        if (res.text.isNotEmpty || res.isFinal) {
+          AppState.instance.onLiveSholatAsrTranscript?.call(res.text, res.isFinal);
+        }
+        return;
+      }
       if (AppState.instance.isIqroMode && _isRecording && mounted) {
         final int prevCorrect = IqroController.instance.correctCount;
         IqroController.instance.onTranscription(
@@ -535,6 +542,9 @@ class _OrchestratorState extends State<_Orchestrator>
     WidgetsBinding.instance.addObserver(this);
     AppState.instance.prayerAsrResetNonce
         .addListener(_onPrayerAsrResetRequested);
+    AppState.instance.liveSholatAsrResetNonce
+        .addListener(_onLiveSholatAsrResetRequested);
+    AppState.instance.onLiveSholatAsrToggleRequested = _setLiveSholatAsrActive;
     TvVoiceRemoteService.instance.init(
       onTriggerRecite: () {
         if (_isToggling) return;
@@ -838,6 +848,53 @@ class _OrchestratorState extends State<_Orchestrator>
     _resetStuckWatchdog();
   }
 
+  void _onLiveSholatAsrResetRequested() {
+    if (_isRecording && AppState.instance.isLiveSholatAsrListening) {
+      _engine.resetBuffer();
+    }
+  }
+
+  Future<bool> _setLiveSholatAsrActive(bool active) async {
+    if (active) {
+      if (!await _ensureMicPermission(PermissionReason.tracking)) {
+        AppState.instance.isLiveSholatAsrListening = false;
+        return false;
+      }
+      if (!await _ensureEngineReady()) {
+        AppState.instance.isLiveSholatAsrListening = false;
+        return false;
+      }
+      _engine.resetBuffer();
+      _audio.clearBuffer();
+      if (!_isRecording) {
+        _liveSholatOwnsRecording = true;
+        if (mounted) {
+          setState(() => _isRecording = true);
+        } else {
+          _isRecording = true;
+        }
+        AppState.instance.setIsRecording(true);
+        await _startAudioRecordingStream();
+      }
+      return true;
+    } else {
+      AppState.instance.isLiveSholatAsrListening = false;
+      AppState.instance.onLiveSholatAsrTranscript = null;
+      if (_liveSholatOwnsRecording && _isRecording) {
+        _liveSholatOwnsRecording = false;
+        await _audio.stop();
+        _engine.resetBuffer();
+        if (mounted) {
+          setState(() => _isRecording = false);
+        } else {
+          _isRecording = false;
+        }
+        AppState.instance.setIsRecording(false);
+      }
+      return false;
+    }
+  }
+
   void _onWebXenditRedirectResult() {
     if (!mounted) return;
     final res = SubscriptionService.instance.webRedirectEventNotifier.value;
@@ -870,6 +927,14 @@ class _OrchestratorState extends State<_Orchestrator>
         .removeListener(_onWebXenditRedirectResult);
     AppState.instance.prayerAsrResetNonce
         .removeListener(_onPrayerAsrResetRequested);
+    AppState.instance.liveSholatAsrResetNonce
+        .removeListener(_onLiveSholatAsrResetRequested);
+    if (identical(
+      AppState.instance.onLiveSholatAsrToggleRequested,
+      _setLiveSholatAsrActive,
+    )) {
+      AppState.instance.onLiveSholatAsrToggleRequested = null;
+    }
     HardwareKeyboard.instance.removeHandler(_handleGlobalTvVoiceShortcut);
     MaglisLinkService.instance.dispose();
     MaglisController.instance.sessionListenable
@@ -1216,6 +1281,23 @@ class _OrchestratorState extends State<_Orchestrator>
               (AppState.instance.isPrayerMode &&
                   AppState.instance.isPrayerAsrPaused) ||
               !_isRecording) {
+            return;
+          }
+          if (AppState.instance.isLiveSholatAsrListening) {
+            if (chunk.isNotEmpty) {
+              double sumAbs = 0.0;
+              int samples = 0;
+              for (int i = 0; i < chunk.length; i += 8) {
+                sumAbs += chunk[i].abs();
+                samples++;
+              }
+              if (samples > 0) {
+                final double micLevel =
+                    ((sumAbs / samples) * 14.0).clamp(0.0, 1.0);
+                AppState.instance.liveMicLevelNotifier.value = micLevel;
+              }
+            }
+            _engine.transcribe(chunk, isFinal: isFinal);
             return;
           }
           if (AppState.instance.isPrayerMode &&

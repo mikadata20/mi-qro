@@ -4,7 +4,87 @@ import 'prayer_flow_models.dart';
 import 'sholat_posture.dart';
 
 /// Which signal caused a stage transition in Live Sholat.
-enum LiveSholatSource { start, voice, proximity, timer, manual }
+enum LiveSholatSource {
+  start,
+  voice,
+  keyword,
+  proximity,
+  lightSensor,
+  timer,
+  manual,
+}
+
+/// Prayer transition keywords recognized from offline Sherpa-ONNX Arabic transcripts.
+enum LiveSholatKeyword { takbir, samiAllah, fatihahEnd, salam }
+
+/// Pure phonetic/orthographic keyword matcher for prayer phrases recognized by Sherpa-ONNX.
+class LiveSholatKeywordMatcher {
+  LiveSholatKeywordMatcher._();
+
+  static final RegExp _diacritics =
+      RegExp(r'[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]');
+  static final RegExp _nonArabicOrSpace = RegExp(r'[^\u0621-\u064A\s]');
+  static final RegExp _multiSpace = RegExp(r'\s+');
+  static final RegExp _ameenWord = RegExp(r'(?:^|\s)امين(?:\s|$)');
+
+  static String normalizeArabic(String input) {
+    if (input.isEmpty) return '';
+    var s = input.replaceAll(_diacritics, '');
+    s = s
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ٱ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ؤ', 'و')
+        .replaceAll('ئ', 'ي');
+    s = s.replaceAll(_nonArabicOrSpace, ' ');
+    return s.replaceAll(_multiSpace, ' ').trim();
+  }
+
+  /// Matches the highest-priority canonical prayer keyword in [rawArabic].
+  /// Guards against Tashahhud phrases ("السلام عليك أيها النبي" / "السلام علينا")
+  /// and plain Bismillah/Alhamdulillah ("الله" alone).
+  static LiveSholatKeyword? match(String rawArabic) {
+    final norm = normalizeArabic(rawArabic);
+    if (norm.isEmpty) return null;
+
+    // 1. Salam (guard against Tashahhud phrases "أيها" and "علينا")
+    if (!norm.contains('ايها') &&
+        !norm.contains('علينا') &&
+        (norm.contains('السلام عليكم') ||
+            norm.contains('سلام عليكم') ||
+            norm.contains('السلام عليك') ||
+            norm.contains('عليكم ورحمه'))) {
+      return LiveSholatKeyword.salam;
+    }
+
+    // 2. Sami'allahu liman hamidah (Ruku' -> I'tidal lock)
+    if (norm.contains('سمع الله') ||
+        norm.contains('لمن حمده') ||
+        norm.contains('سمع الله لمن')) {
+      return LiveSholatKeyword.samiAllah;
+    }
+
+    // 3. End of Al-Fatihah ("Walad-dhallin" / standalone "Ameen")
+    if (norm.contains('ولا الضالين') ||
+        norm.contains('الضالين') ||
+        _ameenWord.hasMatch(norm)) {
+      return LiveSholatKeyword.fatihahEnd;
+    }
+
+    // 4. Takbir ("Allahu Akbar" — never match plain "Allah" / "Bismillah")
+    if (norm.contains('الله اكبر') ||
+        norm.contains('لله اكبر') ||
+        norm.contains('الله كبر') ||
+        norm.contains('الله اكب')) {
+      return LiveSholatKeyword.takbir;
+    }
+
+    return null;
+  }
+}
 
 /// Informational / warning events raised while praying live.
 enum LiveSholatAlert {
@@ -186,6 +266,8 @@ class LiveSholatReport {
   final int rakaatCorrections;
   final int proximityTransitions;
   final int voiceTransitions;
+  final int keywordTransitions;
+  final int lightTransitions;
 
   const LiveSholatReport({
     required this.slot,
@@ -200,6 +282,8 @@ class LiveSholatReport {
     required this.rakaatCorrections,
     required this.proximityTransitions,
     required this.voiceTransitions,
+    this.keywordTransitions = 0,
+    this.lightTransitions = 0,
   });
 
   /// True when the prayer was ended before reaching the final rakaat.
@@ -225,6 +309,7 @@ class LiveSholatEngine extends ChangeNotifier {
     required this.plan,
     this.useVoice = true,
     this.useProximity = true,
+    this.useLightSensor = true,
     this.tempo = 1.0,
   });
 
@@ -239,6 +324,7 @@ class LiveSholatEngine extends ChangeNotifier {
   final LiveSholatPlan plan;
   bool useVoice;
   bool useProximity;
+  bool useLightSensor;
 
   /// >1.0 = slower (more time per stage), <1.0 = faster.
   double tempo;
@@ -249,6 +335,10 @@ class LiveSholatEngine extends ChangeNotifier {
 
   /// Called for reminders / warnings.
   void Function(LiveSholatAlert alert)? onAlert;
+
+  /// Called when an offline ASR keyword is consumed so the audio host flushes
+  /// Sherpa's buffer before the next stage.
+  VoidCallback? onKeywordConsumed;
 
   /// Called once the final Salam completes.
   VoidCallback? onFinished;
@@ -263,8 +353,13 @@ class LiveSholatEngine extends ChangeNotifier {
   double _startTime = 0;
 
   bool proximityAvailable = false;
+  bool lightSensorAvailable = false;
   bool _near = false;
+  bool _proxNear = false;
+  bool _luxNear = false;
   double _nearSince = 0;
+  double? _baselineLux;
+  double _luxDropSince = -1;
 
   bool _speaking = false;
   double _speechInStage = 0;
@@ -272,12 +367,20 @@ class LiveSholatEngine extends ChangeNotifier {
   double _silenceSince = 0;
   bool _onsetAfterSilenceInStage = false;
 
+  LiveSholatKeyword? lastKeyword;
+  String lastHeardText = '';
+  bool fatihahCompletedInRakaat = false;
+  double _lastKeywordAt = -10.0;
+  double _learnedPaceScale = 1.0;
+
   final List<LiveStageRecord> _records = [];
   int _unexpectedSujud = 0;
   int _sujudBeforeSalam = 0;
   int _rakaatCorrections = 0;
   int _proximityTransitions = 0;
   int _voiceTransitions = 0;
+  int _keywordTransitions = 0;
+  int _lightTransitions = 0;
 
   bool get started => _started;
   bool get finished => _finished;
@@ -293,9 +396,14 @@ class LiveSholatEngine extends ChangeNotifier {
   List<LiveStageRecord> get records => List.unmodifiable(_records);
   double get elapsedInStage => _paused ? _pausedAt - _stageStart : _now - _stageStart;
   double get totalElapsed => _now - _startTime;
+  double get learnedPaceScale => _learnedPaceScale;
 
-  /// Whether sujud-related stages are anchored by the proximity sensor.
+  /// Whether proximity sensor alone is anchoring sujud stages.
   bool get proximityActive => useProximity && proximityAvailable;
+
+  /// True when either proximity OR ambient light drop fusion can detect sujud.
+  bool get sujudSensorActive =>
+      proximityActive || (useLightSensor && lightSensorAvailable);
 
   void start(double now) {
     _started = true;
@@ -312,6 +420,18 @@ class LiveSholatEngine extends ChangeNotifier {
     _rakaatCorrections = 0;
     _proximityTransitions = 0;
     _voiceTransitions = 0;
+    _keywordTransitions = 0;
+    _lightTransitions = 0;
+    _proxNear = false;
+    _luxNear = false;
+    _near = false;
+    _baselineLux = null;
+    _luxDropSince = -1;
+    lastKeyword = null;
+    lastHeardText = '';
+    fatihahCompletedInRakaat = false;
+    _lastKeywordAt = -10.0;
+    _learnedPaceScale = 1.0;
     onStageChanged?.call(null, currentStage, LiveSholatSource.start);
     notifyListeners();
   }
@@ -365,26 +485,192 @@ class LiveSholatEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Proximity input: `near == true` when the face/forehead is close to phone.
-  void onProximity(bool near, double now) {
-    if (!_started || _finished) return;
+  /// Feeds an offline Sherpa-ONNX Arabic transcript into the FSM keyword spotter.
+  /// Returns true when a keyword triggers or locks a prayer stage event.
+  bool onTranscript(String rawArabic, double now, {bool isFinal = false}) {
+    if (!_started || _finished || _paused || !useVoice) return false;
     _now = now;
-    if (near == _near) return;
-    _near = near;
-    if (near) _nearSince = now;
-    notifyListeners();
-    if (_paused || !proximityActive) return;
+    if (rawArabic.trim().isNotEmpty) {
+      lastHeardText = rawArabic.trim();
+    }
+    final kw = LiveSholatKeywordMatcher.match(rawArabic);
+    if (kw == null) return false;
 
     final stage = currentStage;
     final el = elapsedInStage;
 
-    if (near) {
+    // Fatihah end marks Al-Fatihah done without forcing immediate ruku (allows Surah in R1-R2)
+    if (kw == LiveSholatKeyword.fatihahEnd) {
+      if (stage.posture == SholatPosture.qiyamRead && !fatihahCompletedInRakaat) {
+        fatihahCompletedInRakaat = true;
+        lastKeyword = kw;
+        _lastKeywordAt = now;
+        onKeywordConsumed?.call();
+        notifyListeners();
+        return true;
+      }
+      return false;
+    }
+
+    if (now - _lastKeywordAt < 1.6) return false;
+
+    bool triggered = false;
+    switch (kw) {
+      case LiveSholatKeyword.takbir:
+        switch (stage.posture) {
+          case SholatPosture.takbir:
+            if (el >= 0.4) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.qiyamRead:
+            final double minQiyam = fatihahCompletedInRakaat ? 6.0 : stage.minSeconds;
+            if (el >= minQiyam) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.itidal:
+          case SholatPosture.qunut:
+            if (el >= 1.5) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.sujud1:
+          case SholatPosture.sujud2:
+            if (el >= 1.8) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.dudukAntaraDuaSujud:
+            if (el >= 1.2) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.tasyahudAwal:
+            if (el >= 6.0) {
+              _advance(LiveSholatSource.keyword);
+              triggered = true;
+            }
+            break;
+          case SholatPosture.ruku:
+          case SholatPosture.tasyahudAkhir:
+          case SholatPosture.salam:
+          case SholatPosture.sujudTilawah:
+          case SholatPosture.dzikir:
+            break;
+        }
+        break;
+
+      case LiveSholatKeyword.samiAllah:
+        if (stage.posture == SholatPosture.ruku && el >= 1.5) {
+          _advance(LiveSholatSource.keyword);
+          triggered = true;
+        }
+        break;
+
+      case LiveSholatKeyword.salam:
+        if (stage.posture == SholatPosture.tasyahudAkhir && el >= 6.0) {
+          _advance(LiveSholatSource.keyword);
+          triggered = true;
+        } else if (stage.posture == SholatPosture.salam && el >= 1.5) {
+          _advance(LiveSholatSource.keyword);
+          triggered = true;
+        }
+        break;
+
+      case LiveSholatKeyword.fatihahEnd:
+        break;
+    }
+
+    if (triggered) {
+      lastKeyword = kw;
+      _lastKeywordAt = now;
+      onKeywordConsumed?.call();
+      notifyListeners();
+    }
+    return triggered;
+  }
+
+  /// Proximity input: `near == true` when the face/forehead is close to phone.
+  void onProximity(bool near, double now) {
+    if (!_started || _finished) return;
+    _now = now;
+    if (near == _proxNear) return;
+    _proxNear = near;
+    if (!proximityActive) {
+      _near = _proxNear || _luxNear;
+      notifyListeners();
+      return;
+    }
+    _handleSujudSensorEdge(
+      _proxNear || _luxNear,
+      now,
+      LiveSholatSource.proximity,
+    );
+  }
+
+  /// Ambient light sensor input (lux) for Proximity + Lux-Drop sujud fusion.
+  void onLightLux(double lux, double now) {
+    if (!_started || _finished) return;
+    _now = now;
+    if (lux > 5.0 && !_luxNear && !_proxNear && !currentStage.isSujud) {
+      _baselineLux =
+          _baselineLux == null ? lux : (_baselineLux! * 0.90 + lux * 0.10);
+    }
+    if (_paused || !useLightSensor || !lightSensorAvailable) return;
+    final baseline = _baselineLux;
+    if (baseline == null || baseline < 15.0) return;
+
+    if (!_luxNear && lux <= baseline * 0.28) {
+      if (_luxDropSince < 0) {
+        _luxDropSince = now;
+      } else if (now - _luxDropSince >= 0.25) {
+        _luxNear = true;
+        _handleSujudSensorEdge(
+          _proxNear || _luxNear,
+          now,
+          LiveSholatSource.lightSensor,
+        );
+      }
+    } else if (!_luxNear) {
+      _luxDropSince = -1;
+    } else if (_luxNear && lux >= baseline * 0.55) {
+      _luxNear = false;
+      _luxDropSince = -1;
+      _handleSujudSensorEdge(
+        _proxNear || _luxNear,
+        now,
+        LiveSholatSource.lightSensor,
+      );
+    }
+  }
+
+  void _handleSujudSensorEdge(
+    bool effectiveNear,
+    double now,
+    LiveSholatSource source,
+  ) {
+    if (effectiveNear == _near) return;
+    _near = effectiveNear;
+    if (effectiveNear) _nearSince = now;
+    notifyListeners();
+    if (_paused || !sujudSensorActive) return;
+
+    final stage = currentStage;
+    final el = elapsedInStage;
+
+    if (effectiveNear) {
       switch (stage.posture) {
         case SholatPosture.sujud1:
         case SholatPosture.sujud2:
           return;
         case SholatPosture.dudukAntaraDuaSujud:
-          _advance(LiveSholatSource.proximity);
+          _advance(source);
           return;
         case SholatPosture.takbir:
         case SholatPosture.qiyamRead:
@@ -394,7 +680,7 @@ class LiveSholatEngine extends ChangeNotifier {
           // Going down to sujud: jump to Sujud 1 of this rakaat.
           final target = _indexOfInRakaat(stage.rakaat, SholatPosture.sujud1);
           if (target != null) {
-            _jumpTo(target, LiveSholatSource.proximity);
+            _jumpTo(target, source);
           }
           return;
         case SholatPosture.tasyahudAkhir:
@@ -417,7 +703,7 @@ class LiveSholatEngine extends ChangeNotifier {
     } else {
       final nearDuration = now - _nearSince;
       if (stage.isSujud && nearDuration >= 0.8) {
-        _advance(LiveSholatSource.proximity);
+        _advance(source);
       }
     }
   }
@@ -488,6 +774,8 @@ class LiveSholatEngine extends ChangeNotifier {
       rakaatCorrections: _rakaatCorrections,
       proximityTransitions: _proximityTransitions,
       voiceTransitions: _voiceTransitions,
+      keywordTransitions: _keywordTransitions,
+      lightTransitions: _lightTransitions,
     );
   }
 
@@ -497,7 +785,8 @@ class LiveSholatEngine extends ChangeNotifier {
     final stage = currentStage;
     final el = elapsedInStage;
     if (el < stage.minSeconds) return;
-    final expected = stage.expectedSeconds * tempo;
+    final expected =
+        stage.expectedSeconds * tempo * (stage.rakaat >= 2 ? _learnedPaceScale : 1.0);
     final silence = _speaking ? 0.0 : _now - _silenceSince;
     final speech = _speechInStage + (_speaking ? _now - _speechStartedAt : 0.0);
     final voiceOn = useVoice;
@@ -536,7 +825,7 @@ class LiveSholatEngine extends ChangeNotifier {
       case SholatPosture.sujud1:
       case SholatPosture.dudukAntaraDuaSujud:
       case SholatPosture.sujud2:
-        if (proximityActive) {
+        if (sujudSensorActive) {
           // Anchored by the sensor; timer only as safety net.
           if (el >= expected * 4.0) _advance(LiveSholatSource.timer);
         } else if (el >= expected) {
@@ -587,11 +876,33 @@ class LiveSholatEngine extends ChangeNotifier {
     ));
     if (by == LiveSholatSource.proximity) _proximityTransitions++;
     if (by == LiveSholatSource.voice) _voiceTransitions++;
+    if (by == LiveSholatSource.keyword) _keywordTransitions++;
+    if (by == LiveSholatSource.lightSensor) _lightTransitions++;
+  }
+
+  void _maybeLearnSirrPaceScale(LiveSholatStage completedStage) {
+    if (completedStage.rakaat != 1 ||
+        completedStage.posture != SholatPosture.sujud2 ||
+        completedStage.isJahr) {
+      return;
+    }
+    double actualR1 = 0.0;
+    double plannedR1 = 0.0;
+    for (final r in _records) {
+      if (r.stage.rakaat == 1 && r.stage.posture != SholatPosture.takbir) {
+        actualR1 += r.seconds;
+        plannedR1 += r.stage.expectedSeconds * tempo;
+      }
+    }
+    if (plannedR1 > 0 && actualR1 > 5.0) {
+      _learnedPaceScale = (actualR1 / plannedR1).clamp(0.65, 1.5);
+    }
   }
 
   void _advance(LiveSholatSource by) {
     final from = currentStage;
     _recordCurrent(by);
+    _maybeLearnSirrPaceScale(from);
     if (_stageIndex + 1 >= plan.stages.length) {
       _finished = true;
       notifyListeners();
@@ -600,6 +911,10 @@ class LiveSholatEngine extends ChangeNotifier {
     }
     _stageIndex++;
     _stageStart = _now;
+    if (currentStage.posture == SholatPosture.qiyamRead ||
+        currentStage.rakaat != from.rakaat) {
+      fatihahCompletedInRakaat = false;
+    }
     _resetVoiceStageState(_now);
     _emitStage(from, by);
   }
@@ -610,6 +925,10 @@ class LiveSholatEngine extends ChangeNotifier {
     if (record) _recordCurrent(by);
     _stageIndex = target.clamp(0, plan.stages.length - 1);
     _stageStart = _now;
+    if (currentStage.posture == SholatPosture.qiyamRead ||
+        currentStage.rakaat != from.rakaat) {
+      fatihahCompletedInRakaat = false;
+    }
     _resetVoiceStageState(_now);
     _emitStage(from, by);
   }

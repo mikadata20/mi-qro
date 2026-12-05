@@ -46,6 +46,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -59,9 +60,13 @@ class MainActivity : FlutterActivity() {
     private val TV_REMOTE_CHANNEL = "com.ngabar.app/tv_remote"
     private val PROXIMITY_CHANNEL = "com.ngabar.app/proximity"
     private val PROXIMITY_EVENTS_CHANNEL = "com.ngabar.app/proximity_events"
+    private val LIGHT_CHANNEL = "com.ngabar.app/light"
+    private val LIGHT_EVENTS_CHANNEL = "com.ngabar.app/light_events"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
+    private var lightSensorManager: SensorManager? = null
+    private var lightSensorListener: SensorEventListener? = null
 
     companion object {
         private const val REQ_SCREEN_RECORD = 9401
@@ -130,6 +135,11 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
         proximitySensorListener = null
         proximitySensorManager = null
+        try {
+            lightSensorListener?.let { lightSensorManager?.unregisterListener(it) }
+        } catch (_: Exception) {}
+        lightSensorListener = null
+        lightSensorManager = null
         ScreenRecordService.onStateChanged = null
         try {
             iqroTts?.stop()
@@ -242,6 +252,57 @@ class MainActivity : FlutterActivity() {
                         proximitySensorListener?.let { proximitySensorManager?.unregisterListener(it) }
                     } catch (_: Exception) {}
                     proximitySensorListener = null
+                }
+            }
+        )
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LIGHT_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAvailable" -> {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    result.success(sm?.getDefaultSensor(Sensor.TYPE_LIGHT) != null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, LIGHT_EVENTS_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val sensor = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+                    if (sm == null || sensor == null || events == null) {
+                        return
+                    }
+                    lightSensorListener?.let { sm.unregisterListener(it) }
+                    var lastEmittedLux = -1.0f
+                    val listener = object : SensorEventListener {
+                        override fun onSensorChanged(event: SensorEvent) {
+                            val lux = event.values.firstOrNull() ?: return
+                            val shouldEmit = lastEmittedLux < 0f ||
+                                abs(lux - lastEmittedLux) >= 1.0f ||
+                                (lastEmittedLux > 0f && abs(lux - lastEmittedLux) / lastEmittedLux >= 0.15f)
+                            if (!shouldEmit) return
+                            lastEmittedLux = lux
+                            runOnUiThread {
+                                try {
+                                    events.success(lux.toDouble())
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                    }
+                    lightSensorManager = sm
+                    lightSensorListener = listener
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    try {
+                        lightSensorListener?.let { lightSensorManager?.unregisterListener(it) }
+                    } catch (_: Exception) {}
+                    lightSensorListener = null
                 }
             }
         )

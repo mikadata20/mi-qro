@@ -722,6 +722,45 @@ class AppState extends ChangeNotifier {
   /// [isPrayerAutoWakeListening] is active.
   void Function(String text)? onPrayerAutoWakeTranscript;
 
+  /// True while Live Sholat ("Sajadah Pintar") streams mic chunks through offline
+  /// Sherpa-ONNX ASR for Arabic keyword spotting (Allahu Akbar, Sami'allahu, Aamiin, Salam).
+  bool isLiveSholatAsrListening = false;
+
+  /// Callback invoked by the ASR host whenever a partial or final transcript arrives
+  /// during an active Live Sholat session.
+  void Function(String text, bool isFinal)? onLiveSholatAsrTranscript;
+
+  /// Callback registered by the app audio host to start or stop the shared microphone +
+  /// Sherpa-ONNX stream on behalf of Live Sholat.
+  Future<bool> Function(bool active)? onLiveSholatAsrToggleRequested;
+
+  /// Incremented when Live Sholat consumes a keyword so Sherpa flushes its buffer
+  /// and does not re-emit the same word across consecutive stages.
+  final ValueNotifier<int> liveSholatAsrResetNonce = ValueNotifier<int>(0);
+
+  Future<bool> setLiveSholatAsrListening(
+    bool active, {
+    void Function(String text, bool isFinal)? onTranscript,
+  }) async {
+    onLiveSholatAsrTranscript = active ? onTranscript : null;
+    isLiveSholatAsrListening = active;
+    final handler = onLiveSholatAsrToggleRequested;
+    if (handler == null) {
+      if (active) isLiveSholatAsrListening = false;
+      return false;
+    }
+    final ok = await handler(active);
+    if (!ok) {
+      isLiveSholatAsrListening = false;
+      if (active) onLiveSholatAsrTranscript = null;
+    }
+    return ok;
+  }
+
+  void requestLiveSholatAsrReset() {
+    liveSholatAsrResetNonce.value++;
+  }
+
   void setPrayerAsrGate({
     required bool paused,
     bool autoWakeListening = false,
