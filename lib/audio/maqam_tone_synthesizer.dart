@@ -94,6 +94,57 @@ class MaqamToneSynthesizer {
     return encodeWavMono16(pcm, sampleRate: sampleRate);
   }
 
+  static void _renderHarmonicNote({
+    required Int16List pcm,
+    required int baseOffset,
+    required int toneSamples,
+    required double hz,
+    required double volume,
+    int atkSamples = 550,
+    int relSamples = 1200,
+  }) {
+    final int atk = atkSamples.clamp(1, math.max(1, toneSamples ~/ 3));
+    final int rel = relSamples.clamp(1, math.max(1, toneSamples ~/ 2));
+    double phase = 0.0;
+
+    for (int i = 0; i < toneSamples; i++) {
+      phase += (2.0 * math.pi * hz) / sampleRate;
+      final double s = math.sin(phase) * 0.65 +
+          math.sin(phase * 2.0) * 0.22 +
+          math.sin(phase * 3.0) * 0.08;
+      double env = 1.0;
+      if (i < atk) {
+        env = i / atk;
+      } else if (i >= toneSamples - rel) {
+        env = (toneSamples - 1 - i) / rel;
+      }
+      pcm[baseOffset + i] =
+          (s * env * volume * 32767.0).round().clamp(-32767, 32767);
+    }
+  }
+
+  /// Synthesizes a single pure microtonal note (for tappable Scale Notes & Tuner reference).
+  static Uint8List synthesizeSingleNoteWav({
+    required double semitone,
+    required double tonicHz,
+    double durationSec = 0.68,
+    double volume = 0.78,
+  }) {
+    final int totalSamples =
+        ((durationSec.clamp(0.25, 2.5)) * sampleRate).round();
+    final pcm = Int16List(totalSamples);
+    final double hz =
+        tonicHz.clamp(65.0, 520.0) * math.pow(2.0, semitone / 12.0);
+    _renderHarmonicNote(
+      pcm: pcm,
+      baseOffset: 0,
+      toneSamples: totalSamples,
+      hz: hz,
+      volume: volume,
+    );
+    return encodeWavMono16(pcm, sampleRate: sampleRate);
+  }
+
   /// Synthesizes a clean ascending-descending microtonal Sullam (scale ladder)
   /// with crisp inter-note articulation so every quarter-tone degree is audible.
   static Uint8List synthesizeScaleStepsWav({
@@ -111,36 +162,23 @@ class MaqamToneSynthesizer {
       ...base.reversed.skip(1),
     ];
     final double noteSec =
-        (noteDurationSec / speed.clamp(0.5, 2.0)).clamp(0.22, 0.9);
+        (noteDurationSec / speed.clamp(0.45, 2.0)).clamp(0.20, 1.05);
     final int noteSamples = (noteSec * sampleRate).round();
     final int gapSamples = (noteSamples * 0.14).round();
     final int toneSamples = math.max(128, noteSamples - gapSamples);
     final int totalSamples = sequence.length * noteSamples;
     final pcm = Int16List(totalSamples);
 
-    final int atk = math.max(1, (sampleRate * 0.025).round());
-    final int rel = math.max(1, (sampleRate * 0.055).round());
-
     for (int n = 0; n < sequence.length; n++) {
       final double hz =
-          tonicHz.clamp(75.0, 420.0) * math.pow(2.0, sequence[n] / 12.0);
-      final int baseOffset = n * noteSamples;
-      double phase = 0.0;
-
-      for (int i = 0; i < toneSamples; i++) {
-        phase += (2.0 * math.pi * hz) / sampleRate;
-        double s = math.sin(phase) * 0.65 +
-            math.sin(phase * 2.0) * 0.22 +
-            math.sin(phase * 3.0) * 0.08;
-        double env = 1.0;
-        if (i < atk) {
-          env = i / atk;
-        } else if (i >= toneSamples - rel) {
-          env = (toneSamples - 1 - i) / rel;
-        }
-        pcm[baseOffset + i] =
-            (s * env * volume * 32767.0).round().clamp(-32767, 32767);
-      }
+          tonicHz.clamp(65.0, 520.0) * math.pow(2.0, sequence[n] / 12.0);
+      _renderHarmonicNote(
+        pcm: pcm,
+        baseOffset: n * noteSamples,
+        toneSamples: toneSamples,
+        hz: hz,
+        volume: volume,
+      );
     }
 
     return encodeWavMono16(pcm, sampleRate: sampleRate);
@@ -179,6 +217,61 @@ class MaqamToneSynthesizer {
     );
   }
 
+  Future<void> _playWavBytes(
+    Uint8List wavBytes, {
+    required int mySession,
+    double volume = 0.9,
+  }) async {
+    final player = await _ensurePlayer();
+    if (mySession != _sessionId) return;
+
+    final double expectedDurMs = _wavDurationMs(wavBytes);
+    playbackProgressNotifier.value = 0.0;
+    isPlayingNotifier.value = true;
+
+    if (kIsWeb) {
+      await player.setAudioSource(_InMemoryWavSource(wavBytes));
+    } else {
+      final dir = await getTemporaryDirectory();
+      if (mySession != _sessionId) return;
+      final path = '${dir.path}/nagham_guide_${mySession % 4}.wav';
+      _lastTempPath = path;
+      await io.File(path).writeAsBytes(wavBytes, flush: true);
+      if (mySession != _sessionId) return;
+      await player.setFilePath(path);
+    }
+
+    if (mySession != _sessionId) return;
+    _startProgressTicker(mySession, expectedDurMs);
+    await player.setVolume(volume);
+    await player.play();
+  }
+
+  /// Plays one crisp Maqam scale degree note on tap (used by interactive Scale Notes strip & Tuner).
+  Future<void> playSingleNote({
+    required double semitone,
+    required double tonicHz,
+    double durationSec = 0.68,
+    VoidCallback? onCompleted,
+  }) async {
+    await stop();
+    final int mySession = ++_sessionId;
+    _onCompletedCallback = onCompleted;
+    try {
+      final wavBytes = synthesizeSingleNoteWav(
+        semitone: semitone,
+        tonicHz: tonicHz,
+        durationSec: durationSec,
+      );
+      await _playWavBytes(wavBytes, mySession: mySession);
+    } catch (e) {
+      debugPrint('[MaqamToneSynthesizer] playSingleNote error: $e');
+      if (mySession == _sessionId) {
+        await stop();
+      }
+    }
+  }
+
   /// Plays synthesized guide tone in memory and animates [playbackProgressNotifier] 0 -> 1.
   Future<void> playCurve({
     required List<double> curveSemitones,
@@ -209,29 +302,7 @@ class MaqamToneSynthesizer {
               speed: speed,
             );
 
-      final player = await _ensurePlayer();
-      if (mySession != _sessionId) return;
-
-      final double expectedDurMs = _wavDurationMs(wavBytes);
-      playbackProgressNotifier.value = 0.0;
-      isPlayingNotifier.value = true;
-
-      if (kIsWeb) {
-        await player.setAudioSource(_InMemoryWavSource(wavBytes));
-      } else {
-        final dir = await getTemporaryDirectory();
-        if (mySession != _sessionId) return;
-        final path = '${dir.path}/nagham_guide_${mySession % 4}.wav';
-        _lastTempPath = path;
-        await io.File(path).writeAsBytes(wavBytes, flush: true);
-        if (mySession != _sessionId) return;
-        await player.setFilePath(path);
-      }
-
-      if (mySession != _sessionId) return;
-      _startProgressTicker(mySession, expectedDurMs);
-      await player.setVolume(0.9);
-      await player.play();
+      await _playWavBytes(wavBytes, mySession: mySession);
     } catch (e) {
       debugPrint('[MaqamToneSynthesizer] playCurve error: $e');
       if (mySession == _sessionId) {

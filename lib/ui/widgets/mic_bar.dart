@@ -1875,11 +1875,11 @@ class BottomActionBar extends StatelessWidget {
                     _buildToolsTile(
                       icon: Icons.graphic_eq_rounded,
                       title: isId
-                          ? 'Tarannum & Nagham Studio (Live)'
-                          : 'Tarannum & Maqam Studio (Live)',
+                          ? 'Tarannum & Perpustakaan Maqam'
+                          : 'Tarannum & Maqam Studio',
                       subtitle: isId
-                          ? 'Grafik gelombang 7 Maqam, Talqin & kirim pola ke Majlis'
-                          : 'Live YIN pitch ribbon, 7 Maqamat & Majlis wave guide',
+                          ? '8 Maqam, Tuner ¼ nada, Perpustakaan & kirim contoh ke Majlis'
+                          : '8 Maqamat, microtonal tuner, Library & Majlis wave guide',
                       isActive: false,
                       isDark: isDark,
                       textCol: textCol,

@@ -11,6 +11,7 @@ enum TilawahMaqam {
   saba,
   sika,
   ajam,
+  kurd,
 }
 
 /// Classical Thabaqah (vocal register / structural stage) of a Tilawah phrase.
@@ -192,6 +193,71 @@ class MaqamAnalysisResult {
   });
 }
 
+/// Curated EveryAyah Qari verse example illustrating an authentic Maqam rendition.
+class MaqamQariClip {
+  final String qariId;
+  final int surah;
+  final int startAyah;
+  final int endAyah;
+  final String noteId;
+  final String noteEn;
+
+  const MaqamQariClip({
+    required this.qariId,
+    required this.surah,
+    required this.startAyah,
+    required this.endAyah,
+    required this.noteId,
+    required this.noteEn,
+  });
+}
+
+/// Curated didactic card data for the Perpustakaan Maqam (Maqam Library) view.
+class MaqamLibraryEntry {
+  final TilawahMaqam maqam;
+  final int accentColorHex;
+  final String moodId;
+  final String moodEn;
+  final String quranicUsageId;
+  final String quranicUsageEn;
+  final List<String> degreeLabels;
+  final List<MaqamQariClip> qariClips;
+
+  const MaqamLibraryEntry({
+    required this.maqam,
+    required this.accentColorHex,
+    required this.moodId,
+    required this.moodEn,
+    required this.quranicUsageId,
+    required this.quranicUsageEn,
+    required this.degreeLabels,
+    required this.qariClips,
+  });
+}
+
+/// Instantaneous microtonal tuner measurement relative to the active Maqam scale.
+class MicrotonalTunerReading {
+  final double hz;
+  final double semitonesFromTonic;
+  final int nearestDegreeIndex;
+  final double nearestDegreeSemitone;
+  final String degreeLabel;
+  final double centsDelta;
+  final bool isQuarterTone;
+  final bool isInTune;
+
+  const MicrotonalTunerReading({
+    required this.hz,
+    required this.semitonesFromTonic,
+    required this.nearestDegreeIndex,
+    required this.nearestDegreeSemitone,
+    required this.degreeLabel,
+    required this.centsDelta,
+    required this.isQuarterTone,
+    required this.isInTune,
+  });
+}
+
 /// High-density YIN / CMNDF F0 pitch tracker, quarter-tone Arab Maqam scale matcher,
 /// vocal Qarar calibrator, and Dynamic Time Warping (DTW) contour analyzer.
 /// Runs passively in pure Dart on 16kHz Float32 PCM chunks with zero native FFI overhead
@@ -206,12 +272,20 @@ class PitchMaqamAnalyzer {
   static const int _windowSamples = 1024;
   static const String _prefTonicKey = 'pitch_maqam_user_tonic_hz_v1';
   static const String _prefAutoTonicKey = 'pitch_maqam_auto_tonic_v1';
+  static const String _prefVocalMinHzKey = 'pitch_maqam_vocal_min_hz_v1';
+  static const String _prefVocalMaxHzKey = 'pitch_maqam_vocal_max_hz_v1';
+  static const String _prefHeadphoneModeKey = 'pitch_maqam_headphone_mode_v1';
+  static const String _prefUseOriginalKey = 'pitch_maqam_use_original_key_v1';
 
   /// Live UI rebuild signal whenever pitch samples or calibration state change.
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
   final ValueNotifier<double> userTonicHzNotifier = ValueNotifier<double>(146.8);
   final ValueNotifier<bool> autoTonicEnabledNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> isCalibratingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<double?> vocalMinHzNotifier = ValueNotifier<double?>(null);
+  final ValueNotifier<double?> vocalMaxHzNotifier = ValueNotifier<double?>(null);
+  final ValueNotifier<bool> headphoneModeNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> useOriginalKeyNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<PitchSample?> latestSampleNotifier =
       ValueNotifier<PitchSample?>(null);
   final ValueNotifier<MaqamPhrasePreset?> incomingRemoteGuideNotifier =
@@ -227,6 +301,10 @@ class PitchMaqamAnalyzer {
   double get userTonicHz => userTonicHzNotifier.value;
   bool get autoTonicEnabled => autoTonicEnabledNotifier.value;
   bool get isCalibrating => isCalibratingNotifier.value;
+  bool get headphoneMode => headphoneModeNotifier.value;
+  bool get useOriginalKey => useOriginalKeyNotifier.value;
+  double? get vocalMinHz => vocalMinHzNotifier.value;
+  double? get vocalMaxHz => vocalMaxHzNotifier.value;
   List<PitchSample> get samples =>
       _samples.where((s) => s.isVoiced).toList(growable: false);
   List<double> get rawHz =>
@@ -242,7 +320,335 @@ class PitchMaqamAnalyzer {
     TilawahMaqam.saba: [0.0, 1.5, 3.0, 4.0, 7.0, 8.0, 10.0, 12.0],
     TilawahMaqam.sika: [0.0, 1.5, 3.5, 5.0, 6.5, 8.5, 10.5, 12.0],
     TilawahMaqam.ajam: [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0, 12.0],
+    TilawahMaqam.kurd: [0.0, 1.0, 3.0, 5.0, 7.0, 8.0, 10.0, 12.0],
   };
+
+  /// Classical acoustic Qarar / tonic pitch (Hz) per Maqam in traditional Maqam pedagogy.
+  static double canonicalTonicHzFor(TilawahMaqam m) => switch (m) {
+        TilawahMaqam.bayyati => 146.83, // D3 (Dukar)
+        TilawahMaqam.hijaz => 146.83, // D3 (Dukar)
+        TilawahMaqam.nahawand => 130.81, // C3 (Rast)
+        TilawahMaqam.rast => 130.81, // C3 (Rast)
+        TilawahMaqam.saba => 146.83, // D3 (Dukar)
+        TilawahMaqam.sika => 151.14, // E half-flat 3 (Sikah)
+        TilawahMaqam.ajam => 130.81, // C3 (Ajam transpose)
+        TilawahMaqam.kurd => 146.83, // D3 (Dukar)
+      };
+
+  /// Active guide frequency (Hz): either canonical Maqam reference key or personal vocal Qarar.
+  double effectiveGuideTonicHz(TilawahMaqam maqam) =>
+      useOriginalKeyNotifier.value ? canonicalTonicHzFor(maqam) : userTonicHz;
+
+  /// Rich Maqam Library cards with Arabic degree names, mood tags & authentic EveryAyah Qari examples.
+  static const Map<TilawahMaqam, MaqamLibraryEntry> libraryCatalog = {
+    TilawahMaqam.bayyati: MaqamLibraryEntry(
+      maqam: TilawahMaqam.bayyati,
+      accentColorHex: 0xFF10B981,
+      moodId: 'Khusyuk • Hangat & Mengundang',
+      moodEn: 'Humble • Warm & Inviting',
+      quranicUsageId:
+          'Pembukaan surah, ayat Al-Fatihah, ayat doa & narasi lembut.',
+      quranicUsageEn:
+          'Opening phrases, Al-Fatihah, supplications & gentle narration.',
+      degreeLabels: [
+        'Dukar',
+        'Segah -¼',
+        'Jaharkah',
+        'Nawa',
+        'Husayni',
+        'Ajam',
+        'Kardan',
+        'Muhayyar',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'husary_64',
+          surah: 1,
+          startAyah: 1,
+          endAyah: 4,
+          noteId: 'Pembukaan Bayyati tenang & terjaga tartilnya',
+          noteEn: 'Measured Bayyati opening in Al-Fatihah',
+        ),
+        MaqamQariClip(
+          qariId: 'alafasy_128',
+          surah: 2,
+          startAyah: 1,
+          endAyah: 5,
+          noteId: 'Alur Bayyati pembuka awal Al-Baqarah',
+          noteEn: 'Classic Bayyati opening cadence in Al-Baqarah',
+        ),
+      ],
+    ),
+    TilawahMaqam.hijaz: MaqamLibraryEntry(
+      maqam: TilawahMaqam.hijaz,
+      accentColorHex: 0xFFF59E0B,
+      moodId: 'Agung • Dramatis & Menggetarkan',
+      moodEn: 'Majestic • Dramatic & Awe-Inspiring',
+      quranicUsageId:
+          'Ayat kebesaran Allah, hari akhir, keagungan wahyu & peringatan.',
+      quranicUsageEn:
+          'Verses of Divine majesty, Day of Judgment & solemn warnings.',
+      degreeLabels: [
+        'Dukar',
+        'Kurdi',
+        'Hijaz +',
+        'Nawa',
+        'Husayni',
+        'Ajam',
+        'Kardan',
+        'Muhayyar',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'abdul_basit_64',
+          surah: 59,
+          startAyah: 22,
+          endAyah: 24,
+          noteId: 'Lompatan +3 semitone Asmaul Husna penutup Al-Hasyr',
+          noteEn: 'Signature Hijaz interval leap in late Al-Hashr',
+        ),
+        MaqamQariClip(
+          qariId: 'minshawi_128',
+          surah: 39,
+          startAyah: 67,
+          endAyah: 69,
+          noteId: 'Penekanan tegas Hijaz ayat kebesaran Ilahi',
+          noteEn: 'Powerful Hijaz phrasing in Az-Zumar',
+        ),
+      ],
+    ),
+    TilawahMaqam.nahawand: MaqamLibraryEntry(
+      maqam: TilawahMaqam.nahawand,
+      accentColorHex: 0xFF8B5CF6,
+      moodId: 'Syahdu • Lembut & Menyentuh',
+      moodEn: 'Emotional • Tender & Heartfelt',
+      quranicUsageId:
+          'Ayat Al-Fatihah penuh pengharapan, kisah para nabi & munajat malam.',
+      quranicUsageEn:
+          'Heartfelt prayers, prophetic stories & late-night contemplation.',
+      degreeLabels: [
+        'Rast',
+        'Dukar',
+        'Kurd',
+        'Jaharkah',
+        'Nawa',
+        'Hisar',
+        'Kardan ♮',
+        'Jawab',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'alafasy_128',
+          surah: 1,
+          startAyah: 5,
+          endAyah: 7,
+          noteId: 'Permohonan syahdu Iyyaaka na‘budu dalam Nahawand',
+          noteEn: 'Flowing Nahawand petition in Al-Fatihah',
+        ),
+        MaqamQariClip(
+          qariId: 'ghamadi_40',
+          surah: 19,
+          startAyah: 1,
+          endAyah: 6,
+          noteId: 'Nuansa lembut kisah Nabi Zakariya AS',
+          noteEn: 'Warm Nahawand narration opening Surah Maryam',
+        ),
+      ],
+    ),
+    TilawahMaqam.rast: MaqamLibraryEntry(
+      maqam: TilawahMaqam.rast,
+      accentColorHex: 0xFF0EA5E9,
+      moodId: 'Tegas • Berwibawa & Seimbang',
+      moodEn: 'Assertive • Balanced & Dignified',
+      quranicUsageId:
+          'Ayat hukum, perintah langsung, dzikir agung & pernyataan prinsip.',
+      quranicUsageEn:
+          'Divine injunctions, authoritative decrees & foundational statements.',
+      degreeLabels: [
+        'Rast',
+        'Dukar',
+        'Sikah -¼',
+        'Jaharkah',
+        'Nawa',
+        'Husayni',
+        'Awj -¼',
+        'Kardan',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'husary_64',
+          surah: 2,
+          startAyah: 255,
+          endAyah: 255,
+          noteId: 'Ayat Kursi berwibawa dengan kestabilan nada Rast',
+          noteEn: 'Measured Rast authority on Ayat al-Kursi',
+        ),
+        MaqamQariClip(
+          qariId: 'sudais_192',
+          surah: 3,
+          startAyah: 18,
+          endAyah: 20,
+          noteId: 'Tegas dan jernih pada ayat kesaksian tauhid',
+          noteEn: 'Strong Haramain Rast declaration in Ali Imran',
+        ),
+      ],
+    ),
+    TilawahMaqam.saba: MaqamLibraryEntry(
+      maqam: TilawahMaqam.saba,
+      accentColorHex: 0xFFEC4899,
+      moodId: 'Haru • Sendu & Penuh Taubat',
+      moodEn: 'Sorrowful • Pleading & Penitent',
+      quranicUsageId:
+          'Ayat ujian kesabaran, permohonan ampun & kesedihan mendalam.',
+      quranicUsageEn:
+          'Repentance, patience in hardship & poignant emotional scenes.',
+      degreeLabels: [
+        'Dukar',
+        'Segah -¼',
+        'Jaharkah',
+        'Hijaz b',
+        'Husayni',
+        'Ajam',
+        'Kardan',
+        'Muhayyar',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'minshawi_128',
+          surah: 12,
+          startAyah: 84,
+          endAyah: 87,
+          noteId: 'Duka Nabi Ya‘qub AS berbalut cengkok Saba klasik',
+          noteEn: 'Poignant Saba delivery in Surah Yusuf',
+        ),
+        MaqamQariClip(
+          qariId: 'abdul_basit_64',
+          surah: 39,
+          startAyah: 53,
+          endAyah: 55,
+          noteId: 'Seruan taubat penuh haru Laa taqnathuu',
+          noteEn: 'Deeply moving Saba mercy call in Az-Zumar',
+        ),
+      ],
+    ),
+    TilawahMaqam.sika: MaqamLibraryEntry(
+      maqam: TilawahMaqam.sika,
+      accentColorHex: 0xFF14B8A6,
+      moodId: 'Sejuk • Cerah & Penuh Harap',
+      moodEn: 'Serene • Bright & Uplifting',
+      quranicUsageId:
+          'Ayat kabar gembira, nikmat surga & pengikat haru dengan harapan.',
+      quranicUsageEn:
+          'Glad tidings, gardens of mercy & gentle joyous transitions.',
+      degreeLabels: [
+        'Sikah -¼',
+        'Jaharkah',
+        'Nawa -¼',
+        'Husayni',
+        'Awj -¼',
+        'Kardan -¼',
+        'Muhayyar -¼',
+        'Jawab',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'alafasy_128',
+          surah: 93,
+          startAyah: 1,
+          endAyah: 8,
+          noteId: 'Kelembutan +1.5 & +3.5 nada khas Sika di Surah Ad-Dhuha',
+          noteEn: 'Quarter-tone Sika brightness across Ad-Dhuha',
+        ),
+        MaqamQariClip(
+          qariId: 'minshawi_128',
+          surah: 9,
+          startAyah: 111,
+          endAyah: 112,
+          noteId: 'Nuansa sejuk wa basysyiril mu‘minin',
+          noteEn: 'Lifting Sika cadences in At-Tawbah',
+        ),
+      ],
+    ),
+    TilawahMaqam.ajam: MaqamLibraryEntry(
+      maqam: TilawahMaqam.ajam,
+      accentColorHex: 0xFF3B82F6,
+      moodId: 'Ceria • Megah & Optimis',
+      moodEn: 'Triumphant • Bright & Declarative',
+      quranicUsageId:
+          'Ayat kemenangan iman, keagungan ciptaan Allah & janji kemuliaan.',
+      quranicUsageEn:
+          'Verses of victory, cosmic majesty & confident praise.',
+      degreeLabels: [
+        'Ajam',
+        'Iraq',
+        'Buselik',
+        'Jaharkah',
+        'Nawa',
+        'Husayni',
+        'Mahur',
+        'Jawab',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'sudais_192',
+          surah: 67,
+          startAyah: 1,
+          endAyah: 4,
+          noteId: 'Skala mayor murni penuh wibawa membuka Tabarakalladzi',
+          noteEn: 'Clear major Ajam opening of Surah Al-Mulk',
+        ),
+        MaqamQariClip(
+          qariId: 'alafasy_128',
+          surah: 110,
+          startAyah: 1,
+          endAyah: 3,
+          noteId: 'Optimisme kemenangan An-Nashr dalam Maqam Ajam',
+          noteEn: 'Joyful Ajam triumph in Surah An-Nasr',
+        ),
+      ],
+    ),
+    TilawahMaqam.kurd: MaqamLibraryEntry(
+      maqam: TilawahMaqam.kurd,
+      accentColorHex: 0xFF6366F1,
+      moodId: 'Puitis • Mengalir & Menyentuh Hati',
+      moodEn: 'Lyrical • Modern & Deeply Expressive',
+      quranicUsageId:
+          'Gaya tilawah Haramain/modern, ayat rahmat, Surah Ar-Rahman & tasbih.',
+      quranicUsageEn:
+          'Modern expressive style, mercy verses & Ar-Rahman refrains.',
+      degreeLabels: [
+        'Dukar',
+        'Kurdi b',
+        'Jaharkah',
+        'Nawa',
+        'Husayni',
+        'Ajam b',
+        'Kardan b',
+        'Muhayyar',
+      ],
+      qariClips: [
+        MaqamQariClip(
+          qariId: 'alafasy_128',
+          surah: 55,
+          startAyah: 1,
+          endAyah: 13,
+          noteId: 'Cengkok Kurd mengalir halus & populer pada Ar-Rahman',
+          noteEn: 'Expressive Kurd phrasing opening Surah Ar-Rahman',
+        ),
+        MaqamQariClip(
+          qariId: 'ghamadi_40',
+          surah: 36,
+          startAyah: 55,
+          endAyah: 58,
+          noteId: 'Ketenangan lembut salamun qawlan min rabbin rahim',
+          noteEn: 'Gentle lyrical Kurd passage in Surah Ya-Sin',
+        ),
+      ],
+    ),
+  };
+
+  static MaqamLibraryEntry libraryEntryFor(TilawahMaqam m) =>
+      libraryCatalog[m] ?? libraryCatalog[TilawahMaqam.bayyati]!;
 
   /// Quick base contours (kept aligned with legacy callers while enriched for 7 Maqamat).
   static final Map<TilawahMaqam, List<double>> maqamContours = {
@@ -649,6 +1055,36 @@ class PitchMaqamAnalyzer {
           MaqamCueMarker(progress: 0.86, arabicLabel: 'ٱلْمُلْكُ'),
         ],
       ),
+
+      // 8. KURD (0, 1.0, 3.0, 5.0, 7.0, 8.0, 10.0, 12.0)
+      MaqamPhrasePreset(
+        id: 'kurd_nawa',
+        maqam: TilawahMaqam.kurd,
+        level: MaqamLevel.nawa,
+        titleId: 'Kurd • Puitis & Mengalir',
+        titleEn: 'Kurd • Lyrical & Expressive',
+        arabicText: 'فَبِأَىِّ ءَالَآءِ رَبِّكُمَا تُكَذِّبَانِ',
+        referenceDesc: 'Ar-Rahman : 13 • Sentuhan half-step +1 semitone yang syahdu & populer',
+        linkedSurah: 55,
+        linkedAyah: 13,
+        durationSeconds: 4.5,
+        curveSemitones: _interpolateWaypoints(const [
+          (0.00, 0.0),
+          (0.16, 1.0),
+          (0.32, 3.0),
+          (0.50, 5.0),
+          (0.66, 7.0),
+          (0.80, 3.0),
+          (0.91, 1.0),
+          (1.00, 0.0),
+        ]),
+        cues: const [
+          MaqamCueMarker(progress: 0.14, arabicLabel: 'فَبِأَىِّ'),
+          MaqamCueMarker(progress: 0.42, arabicLabel: 'ءَالَآءِ'),
+          MaqamCueMarker(progress: 0.68, arabicLabel: 'رَبِّكُمَا'),
+          MaqamCueMarker(progress: 0.88, arabicLabel: 'تُكَذِّبَانِ'),
+        ],
+      ),
     ];
   }
 
@@ -773,6 +1209,7 @@ class PitchMaqamAnalyzer {
         TilawahMaqam.saba => 'Saba',
         TilawahMaqam.sika => 'Sika',
         TilawahMaqam.ajam => 'Ajam',
+        TilawahMaqam.kurd => 'Kurd',
       };
 
   static String maqamArabicName(TilawahMaqam m) => switch (m) {
@@ -783,6 +1220,7 @@ class PitchMaqamAnalyzer {
         TilawahMaqam.saba => 'الصبا',
         TilawahMaqam.sika => 'السيكاه',
         TilawahMaqam.ajam => 'العجم',
+        TilawahMaqam.kurd => 'الكرد',
       };
 
   static String levelName(MaqamLevel l) => switch (l) {
@@ -807,9 +1245,11 @@ class PitchMaqamAnalyzer {
           'Cerah, sejuk & melankolis penuh harap — sering menutup atau menyambung ayat kabar gembira',
         TilawahMaqam.ajam =>
           'Terang, ceria & megah (skala mayor murni) — cocok untuk ayat kabar gembira & surga',
+        TilawahMaqam.kurd =>
+          'Puitis, lembut & ekspresif modern (+1 semitone khas Kurd) — populer di bacaan Haramain',
       };
 
-  /// Loads persisted vocal tonic calibration from SharedPreferences.
+  /// Loads persisted vocal tonic calibration, vocal range & studio toggles from SharedPreferences.
   Future<void> loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -820,6 +1260,64 @@ class PitchMaqamAnalyzer {
       final savedTonic = prefs.getDouble(_prefTonicKey);
       if (savedTonic != null && savedTonic >= 80.0 && savedTonic <= 360.0) {
         userTonicHzNotifier.value = savedTonic;
+      }
+      final savedMin = prefs.getDouble(_prefVocalMinHzKey);
+      if (savedMin != null && savedMin >= 65.0 && savedMin <= 360.0) {
+        vocalMinHzNotifier.value = savedMin;
+      }
+      final savedMax = prefs.getDouble(_prefVocalMaxHzKey);
+      if (savedMax != null && savedMax >= 90.0 && savedMax <= 600.0) {
+        vocalMaxHzNotifier.value = savedMax;
+      }
+      final savedHp = prefs.getBool(_prefHeadphoneModeKey);
+      if (savedHp != null) {
+        headphoneModeNotifier.value = savedHp;
+      }
+      final savedOrig = prefs.getBool(_prefUseOriginalKey);
+      if (savedOrig != null) {
+        useOriginalKeyNotifier.value = savedOrig;
+      }
+    } catch (_) {}
+  }
+
+  /// Toggles headphone monitor mode (lowers quiet vocal RMS floor safely when speakers don't leak).
+  Future<void> setHeadphoneMode(bool enabled) async {
+    headphoneModeNotifier.value = enabled;
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefHeadphoneModeKey, enabled);
+    } catch (_) {}
+  }
+
+  /// Toggles between personal calibrated Qarar key and classical Maqam pedagogy key.
+  Future<void> setUseOriginalKey(bool enabled) async {
+    useOriginalKeyNotifier.value = enabled;
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefUseOriginalKey, enabled);
+    } catch (_) {}
+  }
+
+  /// Persists personal comfort vocal low/high limits (Hz) measured by the 3-step Vocal Range Finder.
+  Future<void> setVocalRange({double? minHz, double? maxHz}) async {
+    vocalMinHzNotifier.value =
+        minHz == null ? null : minHz.clamp(65.0, 360.0);
+    vocalMaxHzNotifier.value =
+        maxHz == null ? null : maxHz.clamp(90.0, 600.0);
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (vocalMinHzNotifier.value == null) {
+        await prefs.remove(_prefVocalMinHzKey);
+      } else {
+        await prefs.setDouble(_prefVocalMinHzKey, vocalMinHzNotifier.value!);
+      }
+      if (vocalMaxHzNotifier.value == null) {
+        await prefs.remove(_prefVocalMaxHzKey);
+      } else {
+        await prefs.setDouble(_prefVocalMaxHzKey, vocalMaxHzNotifier.value!);
       }
     } catch (_) {}
   }
@@ -877,21 +1375,116 @@ class PitchMaqamAnalyzer {
     revision.value++;
   }
 
-  /// Finishes vocal calibration, sets personal Qarar from median stable Hz, and returns it.
-  Future<double?> finishCalibration() async {
+  /// Extracts a trimmed percentile pitch (Hz) from active calibration frames
+  /// without mutating [userTonicHz] directly; shared by 1-step & 3-step wizards.
+  double? finishCalibrationSample({double quantile = 0.5}) {
     isCalibratingNotifier.value = false;
     if (_calibrationHz.length < 4) {
       revision.value++;
       return null;
     }
     final sorted = List<double>.from(_calibrationHz)..sort();
-    // Trimmed interquartile median resists onset/offset jitter
-    final start = (sorted.length * 0.2).floor();
-    final end = math.max(start + 1, (sorted.length * 0.8).ceil());
+    final start = (sorted.length * 0.15).floor();
+    final end = math.max(start + 1, (sorted.length * 0.85).ceil());
     final trimmed = sorted.sublist(start, end);
-    final double avg = trimmed.reduce((a, b) => a + b) / trimmed.length;
+    if (trimmed.length == 1) {
+      revision.value++;
+      return trimmed.first;
+    }
+    final q = quantile.clamp(0.0, 1.0);
+    if ((q - 0.5).abs() < 0.08) {
+      revision.value++;
+      return trimmed.reduce((a, b) => a + b) / trimmed.length;
+    }
+    final idx = (q * (trimmed.length - 1)).round().clamp(0, trimmed.length - 1);
+    revision.value++;
+    return trimmed[idx];
+  }
+
+  /// Finishes vocal calibration, sets personal Qarar from median stable Hz, and returns it.
+  Future<double?> finishCalibration() async {
+    final avg = finishCalibrationSample(quantile: 0.5);
+    if (avg == null) return null;
     await setUserTonicHz(avg, disableAutoLock: true);
     return avg;
+  }
+
+  /// Computes instantaneous microtonal tuner readout relative to [maqam] scale degrees.
+  MicrotonalTunerReading? computeTunerReading({
+    required double hz,
+    required TilawahMaqam maqam,
+    double? referenceTonicHz,
+  }) {
+    if (hz <= 0.0) return null;
+    final double tonic = (referenceTonicHz ?? effectiveGuideTonicHz(maqam))
+        .clamp(75.0, 420.0);
+    final double st = _hzToSemitones(hz, tonic);
+    final degrees = maqamScaleDegrees[maqam] ?? const [0.0, 2.0, 3.0, 5.0, 7.0];
+    final labels = libraryEntryFor(maqam).degreeLabels;
+
+    int bestIdx = 0;
+    double bestOctaveDeg = degrees.first;
+    double bestDiff = double.infinity;
+
+    // Fold scale across -1..+1 octaves so low Qarar dips & high Jawab register stay accurate
+    for (int oct = -1; oct <= 1; oct++) {
+      for (int i = 0; i < degrees.length; i++) {
+        final double cand = degrees[i] + (oct * 12.0);
+        final double d = (st - cand).abs();
+        if (d < bestDiff) {
+          bestDiff = d;
+          bestIdx = i;
+          bestOctaveDeg = cand;
+        }
+      }
+    }
+
+    final double rawCents = ((st - bestOctaveDeg) * 100.0).clamp(-50.0, 50.0);
+    final double baseDeg = degrees[bestIdx];
+    final bool isQt = ((baseDeg * 2).round() % 2 != 0);
+    final String label =
+        bestIdx < labels.length ? labels[bestIdx] : '+${baseDeg.toStringAsFixed(1)}';
+
+    return MicrotonalTunerReading(
+      hz: hz,
+      semitonesFromTonic: st,
+      nearestDegreeIndex: bestIdx,
+      nearestDegreeSemitone: baseDeg,
+      degreeLabel: label,
+      centsDelta: rawCents,
+      isQuarterTone: isQt,
+      isInTune: rawCents.abs() <= 25.0,
+    );
+  }
+
+  /// Converts the user's current voiced pitch recording into a reusable Maqam guide preset.
+  MaqamPhrasePreset? buildCustomPresetFromSession({
+    required TilawahMaqam maqam,
+    required MaqamLevel level,
+    String? title,
+  }) {
+    final voiced = samples;
+    if (voiced.length < 12) return null;
+    final rawCurve = voiced
+        .map((s) => s.semitoneRelTonic.clamp(-12.0, 14.0))
+        .toList(growable: false);
+    final resampled = _resampleCurve(rawCurve, targetLen: 44);
+    final dur = (voiced.length * 0.036).clamp(2.2, 8.5);
+    final label = (title != null && title.trim().isNotEmpty)
+        ? title.trim()
+        : 'Rekaman Ustadz (${maqamName(maqam)})';
+    return MaqamPhrasePreset(
+      id: 'custom_${DateTime.now().millisecondsSinceEpoch}',
+      maqam: maqam,
+      level: level,
+      titleId: label,
+      titleEn: label,
+      arabicText: 'تِلَاوَة مُخَصَّصَة',
+      referenceDesc:
+          'Contoh suara pribadi • Siap dijadikan panduan Talqin atau dikirim via Majlis',
+      durationSeconds: dur,
+      curveSemitones: resampled,
+    );
   }
 
   void reset() {
@@ -926,6 +1519,7 @@ class PitchMaqamAnalyzer {
         sampleRate,
         offset: offset,
         length: winLen,
+        rmsGate: headphoneModeNotifier.value ? 0.008 : 0.017,
       );
       _syntheticTimeMs += ((hop / sampleRate) * 1000.0).round();
 
@@ -1062,6 +1656,7 @@ class PitchMaqamAnalyzer {
     int sampleRate, {
     int offset = 0,
     int? length,
+    double rmsGate = 0.017,
   }) {
     final int avail = samples.length - offset;
     if (avail < 256) return (hz: 0.0, confidence: 0.0, rms: 0.0);
@@ -1082,8 +1677,7 @@ class PitchMaqamAnalyzer {
       sumSq += s * s;
     }
     final double rms = math.sqrt(sumSq / len);
-    // Raised sub-noise floor (0.017) prevents quiet laptop fans / 50-150Hz room hum from locking
-    if (rms < 0.017) return (hz: 0.0, confidence: 0.0, rms: rms);
+    if (rms < rmsGate) return (hz: 0.0, confidence: 0.0, rms: rms);
 
     final int halfLen = len ~/ 2;
     final int minLag = math.max(8, sampleRate ~/ 520); // ~31 at 16 kHz

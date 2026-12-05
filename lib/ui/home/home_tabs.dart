@@ -298,9 +298,25 @@ class HomeBelajarTab extends StatelessWidget {
                   ? 'Tarannum & Nagham Studio'
                   : 'Tarannum & Maqam Studio',
               subtitle: isId
-                  ? 'Latihan gelombang live 7 Maqam (Nahawand, Bayyati, Hijaz, Saba, Sika)'
-                  : 'Live pitch-ribbon trainer for 7 Maqamat + auto Qarar key',
+                  ? 'Latihan gelombang live 8 Maqam (Bayyati–Kurd) + Rentang Vokal 3-Tahap'
+                  : 'Live pitch-ribbon trainer for 8 Maqamat + 3-step vocal range finder',
               onTap: () => PitchMaqamSheet.show(context),
+            ),
+            const SizedBox(height: 9),
+            _LearnActionTile(
+              p: p,
+              icon: Icons.library_music_rounded,
+              gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
+              title: isId
+                  ? 'Perpustakaan 8 Maqam & Tuner ¼ Nada'
+                  : '8-Maqam Library & Microtonal Tuner',
+              subtitle: isId
+                  ? 'Kartu not interaktif, contoh Qari + Loop A–B & Drill Bidik Nada'
+                  : 'Tappable scale notes, Qari A–B clips & live ±cents pitch drill',
+              onTap: () => PitchMaqamSheet.show(
+                context,
+                initialTab: NaghamStudioTab.library,
+              ),
             ),
             const SizedBox(height: 9),
             _LearnActionTile(

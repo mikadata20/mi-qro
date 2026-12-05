@@ -642,14 +642,31 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.graphic_eq_rounded,
           gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
           title: isId
-              ? 'Tarannum & Nagham Studio'
-              : 'Tarannum & Maqam Studio',
+              ? 'Tarannum & Nagham Studio (8 Maqamat)'
+              : 'Tarannum & Maqam Studio (8 Maqamat)',
           subtitle: isId
-              ? 'Tiru gelombang 7 Maqam (Nahawand, Bayyati, dll) + kalibrasi vokal'
-              : 'Live pitch ribbon for 7 Maqamat with Nay guide & calibration',
+              ? 'Studio gelombang vokal, Rentang Vokal, Tuner ¼ nada & Talqin'
+              : 'Live pitch ribbon, 3-step vocal range, microtonal tuner & Talqin',
           onTap: () {
             Navigator.of(context).pop();
             PitchMaqamSheet.show(context);
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.library_music_rounded,
+          gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
+          title: isId
+              ? 'Perpustakaan Maqam & Tuner'
+              : 'Maqam Library & Tuner',
+          subtitle: isId
+              ? 'Notasi 8 Maqam interaktif, contoh Qari Loop A–B & Drill Bidik Nada'
+              : 'Interactive 8 Maqamat cards, Qari A–B loops & ±cents drill',
+          onTap: () {
+            Navigator.of(context).pop();
+            PitchMaqamSheet.show(
+              context,
+              initialTab: NaghamStudioTab.library,
+            );
           },
         ),
         _QuickSheetAction(
@@ -1777,10 +1794,13 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: _MiniToolTile(
                 p: p,
-                icon: Icons.graphic_eq_rounded,
+                icon: Icons.library_music_rounded,
                 gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                label: isId ? 'Studio\nMaqam' : 'Maqam\nStudio',
-                onTap: () => PitchMaqamSheet.show(context),
+                label: isId ? 'Maqam\nLibrary' : 'Maqam\nLibrary',
+                onTap: () => PitchMaqamSheet.show(
+                  context,
+                  initialTab: NaghamStudioTab.library,
+                ),
               ),
             ),
             const SizedBox(width: 7),

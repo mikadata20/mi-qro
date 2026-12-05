@@ -1495,11 +1495,11 @@ class SettingsSheet extends StatelessWidget {
                       SettingTile(
                         icon: Icons.graphic_eq_rounded,
                         title: isId
-                            ? 'Tarannum & Nagham Studio (Live)'
-                            : 'Tarannum & Maqam Studio (Live)',
+                            ? 'Tarannum & Perpustakaan Maqam'
+                            : 'Tarannum & Maqam Library',
                         subtitle: isId
-                            ? '7 Maqam, kalibrasi vokal Qarar & kurva pita nada real-time'
-                            : '7 Maqamat, vocal Qarar calibration & live pitch ribbon',
+                            ? '8 Maqam, Tuner ±cents, Ukur Rentang Vokal & kurva nada live'
+                            : '8 Maqamat, ±cents tuner, vocal range finder & live pitch ribbon',
                         c: c,
                         trailing: const Icon(
                           Icons.chevron_right_rounded,
