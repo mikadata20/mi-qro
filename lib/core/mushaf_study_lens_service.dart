@@ -585,8 +585,19 @@ class MushafStudyLensService {
         _memorizedBlockKeys
           ..clear()
           ..addAll(mem);
+      } else {
+        _memorizedBlockKeys.clear();
       }
     } catch (_) {}
+  }
+
+  /// Clears in-memory Hifz/Lens concealments and reloads clean defaults.
+  Future<void> resetAll() async {
+    _memorizedBlockKeys.clear();
+    _concealedBlocksByPage.clear();
+    concealedBlocksRevision.value++;
+    pageDataRevision.value++;
+    await loadPreferences();
   }
 
   Future<void> setShowColorBlocks(bool v) async {

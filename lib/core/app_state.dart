@@ -1642,6 +1642,30 @@ class AppState extends ChangeNotifier {
       DebugLogger.logSimple('AppState', "Error loading settings: $e");
     }
   }
+
+  /// Restores all cached in-memory settings to factory defaults and reloads from SharedPreferences.
+  Future<void> resetToFactoryDefaults() async {
+    _lang = AppLanguage.id;
+    _deviceLayoutPreference = DeviceLayoutPreference.auto;
+    deviceLayoutNotifier.value = DeviceLayoutPreference.auto;
+    _tvPreferredMicId = null;
+    tvPreferredMicIdNotifier.value = null;
+    _tvPreferVoiceRecognitionSource = true;
+    tvPreferVoiceRecognitionSourceNotifier.value = true;
+    _tvRemoteMicAction = TvRemoteMicAction.auto;
+    tvRemoteMicActionNotifier.value = TvRemoteMicAction.auto;
+    _mushafPageLayoutMode = MushafPageLayoutMode.auto;
+    mushafPageLayoutNotifier.value = MushafPageLayoutMode.auto;
+    currentMushafPage.value = 1;
+    maglisContinuityNotifier.value = null;
+    fontSizeNotifier.value = 28.0;
+    prayerFlowConfig = PrayerFlowConfig.defaultConfig();
+    prayerFlowConfigNotifier.value = PrayerFlowConfig.defaultConfig();
+    savedPrayerPresets = const [];
+    savedPrayerPresetsNotifier.value = const [];
+    _seenBannerIds.clear();
+    await load();
+  }
 }
 
 /// Curated authentic Tajweed color palette for static vector marks.

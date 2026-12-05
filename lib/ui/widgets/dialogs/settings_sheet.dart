@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../audio/camcorder_sound_helper.dart';
@@ -7,12 +8,14 @@ import '../../../audio/quran_download_service.dart';
 import '../../../audio/quran_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
 import '../../../core/app_state.dart';
+import '../../../core/dev_admin_service.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/platform_utils.dart';
 import '../../../core/subscription_service.dart';
 import '../../../core/quran_translation_service.dart';
 import '../../../core/tv_voice_remote_service.dart';
 import 'app_language_sheet.dart';
+import 'dev_admin_sheet.dart';
 import 'dialog_service.dart';
 import 'subscription_paywall_sheet.dart';
 import 'translation_language_sheet.dart';
@@ -1647,6 +1650,28 @@ class SettingsSheet extends StatelessWidget {
                         SettingDivider(c: c),
                         AutoScrollSliderTile(c: c, app: app, isAr: isAr),
                       ],
+
+                      // 8. Developer & Admin Menu (compile-time stripped on Play Store / App Store builds)
+                      if (kEnableDevAdmin) ...[
+                        SettingDivider(c: c),
+                        SettingTile(
+                          icon: Icons.admin_panel_settings_rounded,
+                          title: isId
+                              ? 'Developer & Admin Mode'
+                              : 'Developer & Admin Mode',
+                          subtitle: isId
+                              ? 'Unlock Pro internal, diagnostik & Hard Reset (Hanya Dev Build)'
+                              : 'Internal Pro unlock, diagnostics & Hard Reset (Dev Build Only)',
+                          c: c,
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Color(0xFFF59E0B),
+                          ),
+                          onTap: () => unawaited(
+                            DevAdminSheet.showPromptAndOpen(context),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1759,6 +1784,60 @@ class SettingsSheet extends StatelessWidget {
                                         .withValues(alpha: 0.70),
                                     fontSize: 12,
                                     fontWeight: FontWeight.w500,
+                                    height: 1.1,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      Container(
+                        width: 3,
+                        height: 3,
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        decoration: BoxDecoration(
+                          color: c.textSecondary.withValues(alpha: 0.35),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+
+                      // 4. Hard Reset Total (Store-safe full wipe with confirmation)
+                      Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () async {
+                            final didReset =
+                                await HardResetConfirmDialog.show(context);
+                            if (didReset && context.mounted) {
+                              Navigator.of(context).pop();
+                              app.showSettingsResetBanner();
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.delete_forever_rounded,
+                                  size: 13,
+                                  color: const Color(0xFFEF4444)
+                                      .withValues(alpha: 0.8),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  app.isIndonesian
+                                      ? 'Hard Reset'
+                                      : 'Hard Reset',
+                                  style: TextStyle(
+                                    color: const Color(0xFFEF4444)
+                                        .withValues(alpha: 0.85),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
                                     height: 1.1,
                                   ),
                                 ),
