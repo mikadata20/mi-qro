@@ -1721,19 +1721,6 @@ class _PrayerModeViewState extends State<PrayerModeView>
       }
     }
 
-    // Build compact Rakaat Flow status pill label
-    final String flowPillLabel = _flowActive
-        ? (_phase == _PrayerPhase.finished
-            ? (isId ? 'Selesai (${_flow.rakaatCount}R)' : 'Done (${_flow.rakaatCount}R)')
-            : _phase == _PrayerPhase.rakaatPause
-                ? 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • ${isId ? "Jeda" : "Pause"}'
-                : _phase == _PrayerPhase.aminPause
-                    ? 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • Aamiin'
-                    : _phase == _PrayerPhase.fatihah
-                        ? 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • Al-Fatihah'
-                        : 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • ${_currentRakaat.startAyah}–${_currentRakaat.endAyah}')
-        : (isId ? 'Rakaat' : 'Rakaat');
-
     final bool showBasmalahBanner = _flowActive &&
         _phase == _PrayerPhase.surah &&
         ayah == _currentRakaat.startAyah &&
@@ -1849,29 +1836,41 @@ class _PrayerModeViewState extends State<PrayerModeView>
               ),
             );
 
+            final Color hudAccent = (_flowActive &&
+                    _flow.isSirriyahRakaat(_currentRakaatIndex))
+                ? const Color(0xFF38BDF8)
+                : const Color(0xFF10B981);
+            final String compactPostureHeaderText = _flowActive
+                ? (isPortrait
+                    ? 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • Qiyam'
+                    : (_flow.prayerSlot == PrayerSlotKind.custom
+                        ? 'Rakaat ${_currentRakaatIndex + 1}/${_flow.rakaatCount} • Qiyam'
+                        : 'R${_currentRakaatIndex + 1}/${_flow.rakaatCount} • ${_flow.prayerSlot.label(isId: isId)} • Qiyam'))
+                : 'Qiyam';
+
             final Widget rakaatFlowPill = _TopPill(
               compact: isPortrait,
               onTap: _openFlowSetup,
               bg: _flowActive
-                  ? const Color(0xFFD4AF37).withValues(alpha: 0.16)
+                  ? hudAccent.withValues(alpha: 0.14)
                   : pillBg,
               border: _flowActive
-                  ? const Color(0xFFD4AF37).withValues(alpha: 0.55)
+                  ? hudAccent.withValues(alpha: 0.50)
                   : pillBorder,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    _flowActive
-                        ? Icons.format_list_numbered_rounded
-                        : Icons.tune_rounded,
-                    size: 13.5,
-                    color: _flowActive ? const Color(0xFFD4AF37) : mutedText,
+                  PrayerPostureAvatar(
+                    posture: SholatPosture.qiyamRead,
+                    size: isPortrait ? 16 : 18,
+                    showMat: false,
+                    accentColor: _flowActive ? hudAccent : const Color(0xFFD4AF37),
+                    figureColor: primaryText,
                   ),
                   const SizedBox(width: 4),
                   Flexible(
                     child: Text(
-                      flowPillLabel,
+                      compactPostureHeaderText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1888,6 +1887,67 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 ],
               ),
             );
+
+            final Widget? sirrHeaderPill = (_flowActive &&
+                    !isPauseOrFinished &&
+                    _flow.isSirriyahRakaat(_currentRakaatIndex))
+                ? _TopPill(
+                    compact: isPortrait,
+                    onTap: () {
+                      setState(() {
+                        _sirrAutoPlayOverride = !_sirrAutoPlayOverride;
+                      });
+                      _syncSirrAutoPaceTimer();
+                    },
+                    bg: _isSirrPacingActive
+                        ? const Color(0xFF38BDF8).withValues(alpha: 0.18)
+                        : pillBg,
+                    border: _isSirrPacingActive
+                        ? const Color(0xFF38BDF8).withValues(alpha: 0.6)
+                        : pillBorder,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _sirrAutoPlayOverride
+                              ? Icons.pause_circle_outline_rounded
+                              : Icons.speed_rounded,
+                          size: 13.5,
+                          color: _isSirrPacingActive
+                              ? const Color(0xFF38BDF8)
+                              : mutedText,
+                        ),
+                        if (!isPortrait) ...[
+                          const SizedBox(width: 4),
+                          Text(
+                            _isSirrPacingActive ? 'Sirr ON' : 'Sirr',
+                            style: TextStyle(
+                              color: _isSirrPacingActive
+                                  ? const Color(0xFF7DD3FC)
+                                  : primaryText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                : null;
+
+            final Widget? lockHeaderPill = (_flowActive && !isPauseOrFinished)
+                ? _TopPill(
+                    compact: true,
+                    onTap: () => setState(() => _touchLocked = true),
+                    bg: pillBg,
+                    border: pillBorder,
+                    child: const Icon(
+                      Icons.lock_outline_rounded,
+                      size: 14,
+                      color: Color(0xFFD4AF37),
+                    ),
+                  )
+                : null;
 
             final int ayahSec = _flow.interAyahDelaySeconds;
             final int surahSec = _flow.interSurahDelaySeconds;
@@ -2178,6 +2238,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        if (sirrHeaderPill != null) ...[
+                                          sirrHeaderPill,
+                                          const SizedBox(width: 5),
+                                        ],
+                                        if (lockHeaderPill != null) ...[
+                                          lockHeaderPill,
+                                          const SizedBox(width: 5),
+                                        ],
                                         darkTogglePill,
                                         const SizedBox(width: 5),
                                         autoNextPill,
@@ -2235,6 +2303,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        if (sirrHeaderPill != null) ...[
+                                          sirrHeaderPill,
+                                          const SizedBox(width: 6),
+                                        ],
+                                        if (lockHeaderPill != null) ...[
+                                          lockHeaderPill,
+                                          const SizedBox(width: 6),
+                                        ],
                                         darkTogglePill,
                                         const SizedBox(width: 6),
                                         autoNextPill,
@@ -2294,150 +2370,6 @@ class _PrayerModeViewState extends State<PrayerModeView>
                         ],
                       ),
                     ),
-                  ),
-
-                // ── Live Rakaat HUD + Posture Illustration Banner ───────────
-                if (!isPauseOrFinished)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      isPortrait ? 10 : 18,
-                      2,
-                      isPortrait ? 10 : 18,
-                      4,
-                    ),
-                    child: _flowActive
-                        ? Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            alignment: WrapAlignment.center,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              PrayerRakaatAndPostureHud(
-                                currentRakaatOneBased: _currentRakaatIndex + 1,
-                                totalRakaats: _flow.rakaatCount,
-                                posture: SholatPosture.qiyamRead,
-                                slotKind: _flow.prayerSlot,
-                                isSirriyah: _flow
-                                    .isSirriyahRakaat(_currentRakaatIndex),
-                                isId: isId,
-                                isDark: effectiveDark,
-                                compact: isPortrait,
-                                onTap: _openFlowSetup,
-                              ),
-                              if (_flow.isSirriyahRakaat(_currentRakaatIndex))
-                                _TopPill(
-                                  compact: isPortrait,
-                                  onTap: () {
-                                    setState(() {
-                                      _sirrAutoPlayOverride =
-                                          !_sirrAutoPlayOverride;
-                                    });
-                                    _syncSirrAutoPaceTimer();
-                                  },
-                                  bg: _isSirrPacingActive
-                                      ? const Color(0xFF38BDF8)
-                                          .withValues(alpha: 0.18)
-                                      : pillBg,
-                                  border: _isSirrPacingActive
-                                      ? const Color(0xFF38BDF8)
-                                          .withValues(alpha: 0.6)
-                                      : pillBorder,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        _sirrAutoPlayOverride
-                                            ? Icons.pause_circle_outline_rounded
-                                            : Icons.speed_rounded,
-                                        size: 14,
-                                        color: _isSirrPacingActive
-                                            ? const Color(0xFF38BDF8)
-                                            : mutedText,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _isSirrPacingActive
-                                            ? (isId ? 'Sirr Auto ON' : 'Sirr ON')
-                                            : (isId ? 'Sirr Auto' : 'Sirr Auto'),
-                                        style: TextStyle(
-                                          color: _isSirrPacingActive
-                                              ? const Color(0xFF7DD3FC)
-                                              : primaryText,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              _TopPill(
-                                compact: isPortrait,
-                                onTap: () {
-                                  setState(() => _touchLocked = true);
-                                },
-                                bg: pillBg,
-                                border: pillBorder,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.lock_outline_rounded,
-                                      size: 13.5,
-                                      color: const Color(0xFFD4AF37),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      isId ? 'Kunci Layar' : 'Lock',
-                                      style: TextStyle(
-                                        color: primaryText,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          )
-                        : GestureDetector(
-                            onTap: _openFlowSetup,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: pillBg,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: const Color(0xFF10B981)
-                                      .withValues(alpha: 0.35),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  PrayerPostureAvatar(
-                                    posture: SholatPosture.qiyamRead,
-                                    size: 26,
-                                    accentColor: const Color(0xFF10B981),
-                                    figureColor: primaryText,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    isId
-                                        ? 'Posisi: Berdiri (Qiyam) • Atur Sholat 5 Waktu'
-                                        : 'Posture: Qiyam • Setup 5-Prayer Flow',
-                                    style: TextStyle(
-                                      color: mutedText,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
                   ),
 
                 // ── Center Stage: Countdown / Pause / Finished OR Ayah ─────
@@ -3186,92 +3118,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       ),
                   ],
                 ),
-                _buildGhostPeekNextAyah(
-                  surah: surah,
-                  ayah: ayah,
-                  mutedText: mutedText,
-                  isId: isId,
-                  isTv: isTv,
-                ),
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGhostPeekNextAyah({
-    required int surah,
-    required int ayah,
-    required Color mutedText,
-    required bool isId,
-    required bool isTv,
-  }) {
-    int? nextS;
-    int? nextA;
-    if (_flowActive) {
-      final r = _currentRakaat;
-      if (_phase == _PrayerPhase.fatihah) {
-        if (ayah < 7) {
-          nextS = 1;
-          nextA = ayah + 1;
-        } else if (r.hasSurah) {
-          nextS = r.surahNumber;
-          nextA = r.startAyah;
-        }
-      } else if (_phase == _PrayerPhase.surah && ayah < r.endAyah) {
-        nextS = surah;
-        nextA = ayah + 1;
-      }
-    } else {
-      final maxA = QuranMetadata.getAyahCount(surah);
-      if (ayah < maxA) {
-        nextS = surah;
-        nextA = ayah + 1;
-      } else if (surah < QuranMetadata.maxSurah) {
-        nextS = surah + 1;
-        nextA = 1;
-      }
-    }
-    if (nextS == null || nextA == null) return const SizedBox.shrink();
-    final nextVerse = widget.controller.repository.getVerse(nextS, nextA);
-    if (nextVerse == null || nextVerse.uthmaniWords.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final String preview = nextVerse.uthmaniWords.take(4).join(' ');
-    final String labelPrefix = nextS != surah
-        ? '${_surahNameEn(nextS)} $nextA:'
-        : (isId ? 'Lanjutan ($nextA):' : 'Next ($nextA):');
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Opacity(
-        opacity: 0.68,
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 2,
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              labelPrefix,
-              style: TextStyle(
-                color: mutedText,
-                fontSize: isTv ? 13 : 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            Text(
-              '$preview ...',
-              textDirection: TextDirection.rtl,
-              style: TextStyle(
-                fontFamily: QuranTypography.quranWordsFont,
-                fontSize: isTv ? 20 : 16,
-                color: mutedText,
-              ),
-            ),
-          ],
         ),
       ),
     );
