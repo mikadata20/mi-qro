@@ -12,6 +12,7 @@ import '../core/prayer_schedule_service.dart';
 import '../core/sholat_posture.dart';
 import '../core/sholat_tutor_models.dart';
 import '../iqro/iqro_audio_service.dart';
+import 'live_sholat_view.dart';
 import 'widgets/animated_sholat_rig.dart';
 
 /// Autonomous Sholat Tutor Player (Mode Pembelajaran Sholat Otonom):
@@ -415,6 +416,47 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                       ],
                     ),
                   ),
+                  // Quick switch to Live Sholat (Sajadah Pintar)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      _stopAutonomousEngine();
+                      unawaited(
+                        LiveSholatScreen.show(context, initialSlot: _slot),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: emerald.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: emerald.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.sensors_rounded,
+                            size: 14,
+                            color: emerald,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Live',
+                            style: TextStyle(
+                              color: primaryText,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   // Tempo Speed Pill (0.75x Pemula / 1.0x Normal)
                   InkWell(
                     borderRadius: BorderRadius.circular(14),

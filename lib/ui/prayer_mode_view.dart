@@ -12,6 +12,7 @@ import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_schedule_service.dart';
+import 'live_sholat_view.dart';
 import 'prayer_flow_setup_sheet.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/dialogs/dialog_base.dart';
@@ -4828,6 +4829,36 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     _restartFlowFromBeginning();
                   },
                 ),
+              ListTile(
+                leading: const Icon(Icons.sensors_rounded,
+                    color: Color(0xFF10B981)),
+                title: Text(
+                  isId
+                      ? 'Mode Live Sholat (Sajadah Pintar)'
+                      : 'Live Sholat Mode (Full-Screen Picture)',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  isId
+                      ? 'Praktek langsung mode gambar penuh + Mic + Proximity + Rapor Khusyuk'
+                      : 'Hands-free full-screen posture, Mic, Proximity & Khusyuk report',
+                  style: TextStyle(
+                    color: _localDark ? Colors.white60 : Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    LiveSholatScreen.show(
+                      context,
+                      initialSlot: _flow.prayerSlot,
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.accessibility_new_rounded,
                     color: Color(0xFFD4AF37)),

@@ -12,6 +12,7 @@ import '../../core/quran_translation_service.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../iqro/iqro_repository.dart';
+import '../live_sholat_view.dart';
 import '../sholat_tutor_view.dart';
 import '../widgets/dialogs/app_language_sheet.dart';
 import '../widgets/dialogs/dialog_service.dart';
@@ -223,6 +224,21 @@ class HomeBelajarTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
+
+            _LearnActionTile(
+              p: p,
+              icon: Icons.sensors_rounded,
+              gradient: const [Color(0xFF059669), Color(0xFF0D9488)],
+              title: isId
+                  ? 'Mode Live Sholat (Sajadah Pintar)'
+                  : 'Live Sholat Mode (Smart Prayer Mat)',
+              subtitle: isId
+                  ? 'Praktek sholat langsung layar gambar penuh + Mic + Proximity + Rapor'
+                  : 'Hands-free full-screen posture guide with Mic, Proximity & Report',
+              badge: 'LIVE',
+              onTap: () => unawaited(LiveSholatScreen.show(context)),
+            ),
+            const SizedBox(height: 9),
 
             _LearnActionTile(
               p: p,

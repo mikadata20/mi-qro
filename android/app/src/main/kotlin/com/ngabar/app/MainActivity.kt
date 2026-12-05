@@ -13,6 +13,10 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
@@ -37,6 +41,7 @@ import com.cloudwebrtc.webrtc.audio.AudioSwitchManager
 // import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
@@ -52,6 +57,11 @@ class MainActivity : FlutterActivity() {
     private val SCREEN_RECORD_CHANNEL = "com.ngabar.app/screen_record"
     private val IQRO_TTS_CHANNEL = "com.ngabar.app/iqro_tts"
     private val TV_REMOTE_CHANNEL = "com.ngabar.app/tv_remote"
+    private val PROXIMITY_CHANNEL = "com.ngabar.app/proximity"
+    private val PROXIMITY_EVENTS_CHANNEL = "com.ngabar.app/proximity_events"
+
+    private var proximitySensorManager: SensorManager? = null
+    private var proximitySensorListener: SensorEventListener? = null
 
     companion object {
         private const val REQ_SCREEN_RECORD = 9401
@@ -115,6 +125,11 @@ class MainActivity : FlutterActivity() {
         try {
             unregisterReceiver(screenReceiver)
         } catch (_: Exception) {}
+        try {
+            proximitySensorListener?.let { proximitySensorManager?.unregisterListener(it) }
+        } catch (_: Exception) {}
+        proximitySensorListener = null
+        proximitySensorManager = null
         ScreenRecordService.onStateChanged = null
         try {
             iqroTts?.stop()
@@ -183,6 +198,53 @@ class MainActivity : FlutterActivity() {
         }
 
         val tvChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TV_REMOTE_CHANNEL)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PROXIMITY_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAvailable" -> {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    result.success(sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY) != null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, PROXIMITY_EVENTS_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val sensor = sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+                    if (sm == null || sensor == null || events == null) {
+                        return
+                    }
+                    proximitySensorListener?.let { sm.unregisterListener(it) }
+                    val maxRange = sensor.maximumRange
+                    val listener = object : SensorEventListener {
+                        override fun onSensorChanged(event: SensorEvent) {
+                            val dist = event.values.firstOrNull() ?: return
+                            val isNear = dist < maxRange && dist <= 5.0f
+                            runOnUiThread {
+                                try {
+                                    events.success(isNear)
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                    }
+                    proximitySensorManager = sm
+                    proximitySensorListener = listener
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    try {
+                        proximitySensorListener?.let { proximitySensorManager?.unregisterListener(it) }
+                    } catch (_: Exception) {}
+                    proximitySensorListener = null
+                }
+            }
+        )
         tvRemoteChannel = tvChannel
         tvChannel.setMethodCallHandler { call, result ->
             when (call.method) {

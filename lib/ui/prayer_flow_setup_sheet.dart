@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_schedule_service.dart';
+import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
 
 /// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
@@ -338,6 +339,38 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                         ),
                       ),
                       if (!isCompact) modeSwitch,
+                      Tooltip(
+                        message: _id
+                            ? 'Buka Mode Live Sholat (Sajadah Pintar)'
+                            : 'Open Live Sholat Mode',
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: accent,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            final slot = _draft.prayerSlot;
+                            Navigator.pop(context);
+                            unawaited(
+                              LiveSholatScreen.show(
+                                context,
+                                initialSlot: slot,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.sensors_rounded, size: 16),
+                          label: const Text(
+                            'Live',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
                       Tooltip(
                         message: _id
                             ? 'Buka Panduan Sholat Otonom'
