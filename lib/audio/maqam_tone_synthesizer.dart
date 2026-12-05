@@ -221,11 +221,12 @@ class MaqamToneSynthesizer {
     Uint8List wavBytes, {
     required int mySession,
     double volume = 0.9,
+    double speed = 1.0,
   }) async {
     final player = await _ensurePlayer();
     if (mySession != _sessionId) return;
 
-    final double expectedDurMs = _wavDurationMs(wavBytes);
+    final double expectedDurMs = _wavDurationMs(wavBytes) / speed.clamp(0.45, 2.0);
     playbackProgressNotifier.value = 0.0;
     isPlayingNotifier.value = true;
 
@@ -242,9 +243,36 @@ class MaqamToneSynthesizer {
     }
 
     if (mySession != _sessionId) return;
+    await player.setSpeed(speed.clamp(0.45, 2.0));
     _startProgressTicker(mySession, expectedDurMs);
     await player.setVolume(volume);
     await player.play();
+  }
+
+  /// Plays any encoded WAV audio bytes (such as saved vocal takes or uploaded references)
+  /// while driving [playbackProgressNotifier] 0 -> 1 cleanly.
+  Future<void> playWavBytes(
+    Uint8List wavBytes, {
+    double speed = 1.0,
+    double volume = 0.95,
+    VoidCallback? onCompleted,
+  }) async {
+    await stop();
+    final int mySession = ++_sessionId;
+    _onCompletedCallback = onCompleted;
+    try {
+      await _playWavBytes(
+        wavBytes,
+        mySession: mySession,
+        volume: volume,
+        speed: speed,
+      );
+    } catch (e) {
+      debugPrint('[MaqamToneSynthesizer] playWavBytes error: $e');
+      if (mySession == _sessionId) {
+        await stop();
+      }
+    }
   }
 
   /// Plays one crisp Maqam scale degree note on tap (used by interactive Scale Notes strip & Tuner).
@@ -405,6 +433,14 @@ class MaqamToneSynthesizer {
   }
 
   static double _wavDurationMs(Uint8List wavBytes) {
+    if (wavBytes.length >= 44) {
+      final bd = ByteData.sublistView(wavBytes);
+      final byteRate = bd.getUint32(28, Endian.little);
+      if (byteRate > 0) {
+        final dataBytes = math.max(0, wavBytes.length - 44);
+        return (dataBytes / byteRate) * 1000.0;
+      }
+    }
     final pcmBytes = math.max(0, wavBytes.length - 44);
     final samples = pcmBytes ~/ 2;
     return (samples / sampleRate) * 1000.0;

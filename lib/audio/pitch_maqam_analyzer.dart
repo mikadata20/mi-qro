@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Seven canonical Maqamat of Tilawah Al-Quran.
@@ -52,6 +57,7 @@ class MaqamPhrasePreset {
   final bool isCustomRemote;
   final String? remoteSenderName;
   final double? remoteTonicHz;
+  final String? customWavKey;
 
   const MaqamPhrasePreset({
     required this.id,
@@ -69,6 +75,7 @@ class MaqamPhrasePreset {
     this.isCustomRemote = false,
     this.remoteSenderName,
     this.remoteTonicHz,
+    this.customWavKey,
   });
 
   String title(bool isIndonesian) => isIndonesian ? titleId : titleEn;
@@ -258,6 +265,144 @@ class MicrotonalTunerReading {
   });
 }
 
+/// Timestamped self-review note pinned along a Practice Studio curve or clip.
+class NaghamClipNote {
+  final String id;
+  final String presetId;
+  final double progress;
+  final double timeSec;
+  final String text;
+  final int createdAtMs;
+
+  const NaghamClipNote({
+    required this.id,
+    required this.presetId,
+    required this.progress,
+    required this.timeSec,
+    required this.text,
+    required this.createdAtMs,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'presetId': presetId,
+        'progress': progress,
+        'timeSec': timeSec,
+        'text': text,
+        'createdAtMs': createdAtMs,
+      };
+
+  static NaghamClipNote? fromJson(Map<String, dynamic> json) {
+    final id = json['id']?.toString() ?? '';
+    final presetId = json['presetId']?.toString() ?? '';
+    final text = json['text']?.toString() ?? '';
+    if (id.isEmpty || presetId.isEmpty || text.isEmpty) return null;
+    return NaghamClipNote(
+      id: id,
+      presetId: presetId,
+      progress: ((json['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0),
+      timeSec: ((json['timeSec'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 300.0),
+      text: text,
+      createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Saved vocal practice attempt with 3D Maqam scores & optional persisted WAV recording.
+class NaghamTakeRecord {
+  final String id;
+  final TilawahMaqam maqam;
+  final MaqamLevel level;
+  final String presetId;
+  final String presetTitle;
+  final double tonicHz;
+  final int overallScorePct;
+  final int similarityPct;
+  final int intervalAccuracyPct;
+  final int stabilityVibratoPct;
+  final double durationSec;
+  final int createdAtMs;
+  final String? wavFilePath;
+  final List<double> curveSemitones;
+
+  const NaghamTakeRecord({
+    required this.id,
+    required this.maqam,
+    required this.level,
+    required this.presetId,
+    required this.presetTitle,
+    required this.tonicHz,
+    required this.overallScorePct,
+    required this.similarityPct,
+    required this.intervalAccuracyPct,
+    required this.stabilityVibratoPct,
+    required this.durationSec,
+    required this.createdAtMs,
+    this.wavFilePath,
+    this.curveSemitones = const [],
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'maqam': maqam.index,
+        'level': level.index,
+        'presetId': presetId,
+        'presetTitle': presetTitle,
+        'tonicHz': tonicHz,
+        'overallScorePct': overallScorePct,
+        'similarityPct': similarityPct,
+        'intervalAccuracyPct': intervalAccuracyPct,
+        'stabilityVibratoPct': stabilityVibratoPct,
+        'durationSec': durationSec,
+        'createdAtMs': createdAtMs,
+        if (wavFilePath != null) 'wavFilePath': wavFilePath,
+        'curveSemitones':
+            curveSemitones.map((v) => double.parse(v.toStringAsFixed(2))).toList(),
+      };
+
+  static NaghamTakeRecord? fromJson(Map<String, dynamic> json) {
+    final id = json['id']?.toString() ?? '';
+    if (id.isEmpty) return null;
+    final mIdx = (json['maqam'] as num?)?.toInt() ?? 0;
+    final lIdx = (json['level'] as num?)?.toInt() ?? 0;
+    final rawCurve = (json['curveSemitones'] as List?) ?? const [];
+    return NaghamTakeRecord(
+      id: id,
+      maqam: TilawahMaqam.values[mIdx.clamp(0, TilawahMaqam.values.length - 1)],
+      level: MaqamLevel.values[lIdx.clamp(0, MaqamLevel.values.length - 1)],
+      presetId: json['presetId']?.toString() ?? '',
+      presetTitle: json['presetTitle']?.toString() ?? 'Latihan Maqam',
+      tonicHz: ((json['tonicHz'] as num?)?.toDouble() ?? 146.8).clamp(70.0, 420.0),
+      overallScorePct: (json['overallScorePct'] as num?)?.toInt() ?? 0,
+      similarityPct: (json['similarityPct'] as num?)?.toInt() ?? 0,
+      intervalAccuracyPct: (json['intervalAccuracyPct'] as num?)?.toInt() ?? 0,
+      stabilityVibratoPct: (json['stabilityVibratoPct'] as num?)?.toInt() ?? 0,
+      durationSec: ((json['durationSec'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 60.0),
+      createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+      wavFilePath: json['wavFilePath']?.toString(),
+      curveSemitones: rawCurve
+          .whereType<num>()
+          .map((e) => e.toDouble())
+          .toList(growable: false),
+    );
+  }
+}
+
+/// One target note step inside Drill mode (either Scale Degree or Phrase Note).
+class MaqamDrillNote {
+  final int stepIndex;
+  final String label;
+  final double semitone;
+  final bool isQuarterTone;
+
+  const MaqamDrillNote({
+    required this.stepIndex,
+    required this.label,
+    required this.semitone,
+    required this.isQuarterTone,
+  });
+}
+
 /// High-density YIN / CMNDF F0 pitch tracker, quarter-tone Arab Maqam scale matcher,
 /// vocal Qarar calibrator, and Dynamic Time Warping (DTW) contour analyzer.
 /// Runs passively in pure Dart on 16kHz Float32 PCM chunks with zero native FFI overhead
@@ -268,6 +413,7 @@ class PitchMaqamAnalyzer {
 
   static const int sampleRate = 16000;
   static const int maxCurvePoints = 220; // ~7 seconds at 31.25 Hz (32ms ticks)
+  static const int _maxRecordedPcmSamples = sampleRate * 15; // 15s continuous voice buffer
   static const int _hopSamples = 512; // 32 ms per sub-frame = 31.25 Hz
   static const int _windowSamples = 1024;
   static const String _prefTonicKey = 'pitch_maqam_user_tonic_hz_v1';
@@ -276,6 +422,10 @@ class PitchMaqamAnalyzer {
   static const String _prefVocalMaxHzKey = 'pitch_maqam_vocal_max_hz_v1';
   static const String _prefHeadphoneModeKey = 'pitch_maqam_headphone_mode_v1';
   static const String _prefUseOriginalKey = 'pitch_maqam_use_original_key_v1';
+  static const String _prefHistoryKey = 'nagham_practice_history_v1';
+  static const String _prefNotesKey = 'nagham_clip_notes_v1';
+  static const String _prefStreakDaysKey = 'nagham_streak_days_v1';
+  static const String _prefLastPracticeDayKey = 'nagham_last_practice_day_v1';
 
   /// Live UI rebuild signal whenever pitch samples or calibration state change.
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
@@ -290,8 +440,16 @@ class PitchMaqamAnalyzer {
       ValueNotifier<PitchSample?>(null);
   final ValueNotifier<MaqamPhrasePreset?> incomingRemoteGuideNotifier =
       ValueNotifier<MaqamPhrasePreset?>(null);
+  final ValueNotifier<List<NaghamTakeRecord>> historyNotifier =
+      ValueNotifier<List<NaghamTakeRecord>>([]);
+  final ValueNotifier<List<NaghamClipNote>> notesNotifier =
+      ValueNotifier<List<NaghamClipNote>>([]);
+  final ValueNotifier<int> streakDaysNotifier = ValueNotifier<int>(0);
 
   final List<PitchSample> _samples = [];
+  final List<int> _recordedPcm16 = [];
+  final Map<String, Uint8List> _takeWavMemoryCache = {};
+  final Map<String, Uint8List> _referenceWavCache = {};
   final List<double> _calibrationHz = [];
   final List<double> _medianWindow = [];
   double? _emaHz;
@@ -305,6 +463,20 @@ class PitchMaqamAnalyzer {
   bool get useOriginalKey => useOriginalKeyNotifier.value;
   double? get vocalMinHz => vocalMinHzNotifier.value;
   double? get vocalMaxHz => vocalMaxHzNotifier.value;
+  int get streakDays => streakDaysNotifier.value;
+  bool get hasRecordedTakeAudio => _recordedPcm16.length >= 3200;
+  List<NaghamTakeRecord> get practiceHistory => historyNotifier.value;
+  List<NaghamClipNote> notesForPreset(String presetId) => notesNotifier.value
+      .where((n) => n.presetId == presetId)
+      .toList(growable: false);
+  Uint8List? referenceWavFor(String? key) =>
+      key == null ? null : _referenceWavCache[key];
+  void cacheReferenceWav(String key, Uint8List wavBytes) {
+    if (_referenceWavCache.length >= 8) {
+      _referenceWavCache.remove(_referenceWavCache.keys.first);
+    }
+    _referenceWavCache[key] = wavBytes;
+  }
   List<PitchSample> get samples =>
       _samples.where((s) => s.isVoiced).toList(growable: false);
   List<double> get rawHz =>
@@ -1277,6 +1449,45 @@ class PitchMaqamAnalyzer {
       if (savedOrig != null) {
         useOriginalKeyNotifier.value = savedOrig;
       }
+      final savedStreak = prefs.getInt(_prefStreakDaysKey);
+      if (savedStreak != null && savedStreak >= 0) {
+        streakDaysNotifier.value = savedStreak;
+      }
+      final rawHistory = prefs.getString(_prefHistoryKey);
+      if (rawHistory != null && rawHistory.isNotEmpty) {
+        final decoded = jsonDecode(rawHistory);
+        if (decoded is List) {
+          final parsed = <NaghamTakeRecord>[];
+          for (final item in decoded) {
+            if (item is Map<String, dynamic>) {
+              final rec = NaghamTakeRecord.fromJson(item);
+              if (rec != null) parsed.add(rec);
+            } else if (item is Map) {
+              final rec = NaghamTakeRecord.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              if (rec != null) parsed.add(rec);
+            }
+          }
+          historyNotifier.value = parsed;
+        }
+      }
+      final rawNotes = prefs.getString(_prefNotesKey);
+      if (rawNotes != null && rawNotes.isNotEmpty) {
+        final decoded = jsonDecode(rawNotes);
+        if (decoded is List) {
+          final parsed = <NaghamClipNote>[];
+          for (final item in decoded) {
+            if (item is Map) {
+              final note = NaghamClipNote.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              if (note != null) parsed.add(note);
+            }
+          }
+          notesNotifier.value = parsed;
+        }
+      }
     } catch (_) {}
   }
 
@@ -1462,6 +1673,7 @@ class PitchMaqamAnalyzer {
     required TilawahMaqam maqam,
     required MaqamLevel level,
     String? title,
+    String? customWavKey,
   }) {
     final voiced = samples;
     if (voiced.length < 12) return null;
@@ -1484,11 +1696,421 @@ class PitchMaqamAnalyzer {
           'Contoh suara pribadi • Siap dijadikan panduan Talqin atau dikirim via Majlis',
       durationSeconds: dur,
       curveSemitones: resampled,
+      remoteTonicHz: userTonicHz,
+      customWavKey: customWavKey,
     );
+  }
+
+  /// Segments either Maqam 8 scale steps or phrase melody anchors for step-by-step Drill.
+  static List<MaqamDrillNote> buildDrillNotesForPreset(
+    MaqamPhrasePreset preset, {
+    bool scaleMode = false,
+  }) {
+    final maqam = preset.maqam;
+    final degrees =
+        maqamScaleDegrees[maqam] ?? const [0.0, 2.0, 3.0, 5.0, 7.0];
+    final labels = libraryEntryFor(maqam).degreeLabels;
+
+    if (scaleMode || preset.curveSemitones.length < 6) {
+      return [
+        for (int i = 0; i < degrees.length; i++)
+          MaqamDrillNote(
+            stepIndex: i,
+            label: i < labels.length
+                ? labels[i]
+                : '+${degrees[i].toStringAsFixed(1)}',
+            semitone: degrees[i],
+            isQuarterTone: ((degrees[i] * 2).round() % 2 != 0),
+          ),
+      ];
+    }
+
+    double nearestScaleSnap(double st) {
+      double best = degrees.first;
+      double bestDist = double.infinity;
+      for (int oct = -1; oct <= 1; oct++) {
+        for (final d in degrees) {
+          final cand = d + oct * 12.0;
+          final dist = (st - cand).abs();
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = cand;
+          }
+        }
+      }
+      return best;
+    }
+
+    final out = <MaqamDrillNote>[];
+    if (preset.cues.length >= 2) {
+      for (final cue in preset.cues) {
+        final rawSt = preset.targetAtProgress(cue.progress);
+        final snapped = nearestScaleSnap(rawSt);
+        out.add(
+          MaqamDrillNote(
+            stepIndex: out.length,
+            label: cue.arabicLabel,
+            semitone: snapped,
+            isQuarterTone: ((snapped * 2).round() % 2 != 0),
+          ),
+        );
+      }
+      return out;
+    }
+
+    // Divide arbitrary/custom phrase contour cleanly into 6 melodic note steps
+    const int segments = 6;
+    for (int s = 0; s < segments; s++) {
+      final t = (s + 0.5) / segments;
+      final snapped = nearestScaleSnap(preset.targetAtProgress(t));
+      if (out.isEmpty || (out.last.semitone - snapped).abs() >= 0.4) {
+        out.add(
+          MaqamDrillNote(
+            stepIndex: out.length,
+            label: 'Nada ${out.length + 1} (${snapped >= 0 ? "+" : ""}${snapped.toStringAsFixed(snapped == snapped.roundToDouble() ? 0 : 1)})',
+            semitone: snapped,
+            isQuarterTone: ((snapped * 2).round() % 2 != 0),
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  /// Pure-Dart RIFF/WAVE decoder converting 8/16/24/32-bit mono/stereo WAV into 16kHz Float32 PCM.
+  static Float32List? decodeWavTo16kHzMono(Uint8List wavBytes) {
+    if (wavBytes.length < 44) return null;
+    if (String.fromCharCodes(wavBytes.sublist(0, 4)) != 'RIFF' ||
+        String.fromCharCodes(wavBytes.sublist(8, 12)) != 'WAVE') {
+      return null;
+    }
+
+    final bd = ByteData.sublistView(wavBytes);
+    int pos = 12;
+    int audioFormat = 1;
+    int channels = 1;
+    int srcSampleRate = 16000;
+    int bitsPerSample = 16;
+    int? dataOffset;
+    int dataLength = 0;
+
+    while (pos + 8 <= wavBytes.length) {
+      final chunkId = String.fromCharCodes(wavBytes.sublist(pos, pos + 4));
+      final chunkSize = bd.getUint32(pos + 4, Endian.little);
+      final bodyStart = pos + 8;
+      if (chunkId == 'fmt ' && bodyStart + 16 <= wavBytes.length) {
+        audioFormat = bd.getUint16(bodyStart, Endian.little);
+        channels = bd.getUint16(bodyStart + 2, Endian.little).clamp(1, 8);
+        srcSampleRate = bd.getUint32(bodyStart + 4, Endian.little).clamp(4000, 192000);
+        bitsPerSample = bd.getUint16(bodyStart + 14, Endian.little);
+      } else if (chunkId == 'data') {
+        dataOffset = bodyStart;
+        dataLength = math.min(chunkSize, wavBytes.length - bodyStart);
+        break;
+      }
+      pos = bodyStart + chunkSize + (chunkSize.isOdd ? 1 : 0);
+    }
+
+    if (dataOffset == null || dataLength <= 0) return null;
+    if (audioFormat != 1 && audioFormat != 3) return null;
+    final int bytesPerSample = bitsPerSample ~/ 8;
+    if (bytesPerSample == 0) return null;
+    final int frameStride = bytesPerSample * channels;
+    final int totalFrames = dataLength ~/ frameStride;
+    if (totalFrames < 512) return null;
+
+    // Decode mono mix capped cleanly to first 15 source seconds
+    final int maxSrcFrames = math.min(totalFrames, srcSampleRate * 15);
+    final monoSrc = Float32List(maxSrcFrames);
+
+    for (int f = 0; f < maxSrcFrames; f++) {
+      double sum = 0.0;
+      final int frameBase = dataOffset + f * frameStride;
+      for (int ch = 0; ch < channels; ch++) {
+        final int p = frameBase + ch * bytesPerSample;
+        double s = 0.0;
+        if (audioFormat == 3 && bitsPerSample == 32) {
+          s = bd.getFloat32(p, Endian.little);
+        } else if (bitsPerSample == 16) {
+          s = bd.getInt16(p, Endian.little) / 32768.0;
+        } else if (bitsPerSample == 8) {
+          s = (wavBytes[p] - 128) / 128.0;
+        } else if (bitsPerSample == 24) {
+          int v = wavBytes[p] | (wavBytes[p + 1] << 8) | (wavBytes[p + 2] << 16);
+          if ((v & 0x800000) != 0) v -= 0x1000000;
+          s = v / 8388608.0;
+        } else if (bitsPerSample == 32) {
+          s = bd.getInt32(p, Endian.little) / 2147483648.0;
+        }
+        sum += s;
+      }
+      monoSrc[f] = (sum / channels).clamp(-1.0, 1.0);
+    }
+
+    if (srcSampleRate == sampleRate) return monoSrc;
+
+    // Linear resample down/up cleanly to 16000 Hz
+    final int targetLen =
+        ((maxSrcFrames * sampleRate) / srcSampleRate).round().clamp(512, _maxRecordedPcmSamples);
+    final resampled = Float32List(targetLen);
+    for (int i = 0; i < targetLen; i++) {
+      final double srcPos = (i * (maxSrcFrames - 1)) / math.max(1, targetLen - 1);
+      final int idx = srcPos.floor().clamp(0, maxSrcFrames - 2);
+      final double frac = srcPos - idx;
+      resampled[i] = monoSrc[idx] * (1.0 - frac) + monoSrc[idx + 1] * frac;
+    }
+    return resampled;
+  }
+
+  /// Extracts a pitch trajectory from any 16 kHz Float32 mono audio buffer
+  /// to create an instant custom reference guide (Practice Studio "Use Your Own Audio").
+  MaqamPhrasePreset? extractCustomPresetFrom16kHz({
+    required Float32List samples16kHz,
+    required TilawahMaqam maqam,
+    required MaqamLevel level,
+    required String title,
+    Uint8List? backingWavBytes,
+  }) {
+    if (samples16kHz.length < _windowSamples) return null;
+    final voicedHz = <double>[];
+    for (int off = 0; off + _windowSamples <= samples16kHz.length; off += _hopSamples) {
+      final est = estimatePitchDetailed(
+        samples16kHz,
+        sampleRate,
+        offset: off,
+        length: _windowSamples,
+        rmsGate: 0.011,
+      );
+      if (est.hz > 0.0 && est.confidence >= 0.55) {
+        voicedHz.add(est.hz);
+      }
+    }
+    if (voicedHz.length < 8) return null;
+
+    final sorted = List<double>.from(voicedHz)..sort();
+    final double tonic = sorted[(sorted.length * 0.25).floor()].clamp(75.0, 420.0);
+    final rawSemis = voicedHz
+        .map((hz) => _hzToSemitones(hz, tonic).clamp(-12.0, 14.0))
+        .toList(growable: false);
+    final smoothed = _resampleCurve(rawSemis, targetLen: 48);
+    final id = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+    if (backingWavBytes != null) {
+      cacheReferenceWav(id, backingWavBytes);
+    }
+    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 15.0);
+    return MaqamPhrasePreset(
+      id: id,
+      maqam: maqam,
+      level: level,
+      titleId: title,
+      titleEn: title,
+      arabicText: 'مَقْطَع صَوْتِي مُخَصَّص',
+      referenceDesc:
+          'Audio referensi kustom (${dur.toStringAsFixed(1)}d • Qarar ${tonic.round()} Hz)',
+      durationSeconds: dur,
+      curveSemitones: smoothed,
+      remoteTonicHz: tonic,
+      customWavKey: backingWavBytes != null ? id : null,
+    );
+  }
+
+  /// Exports captured raw 16 kHz mono PCM16 audio for the active take (or null if < 0.2s).
+  Int16List? exportRecordedPcm16() {
+    if (_recordedPcm16.length < 3200) return null;
+    return Int16List.fromList(_recordedPcm16);
+  }
+
+  /// Returns cached/disk WAV bytes for a saved practice take.
+  Future<Uint8List?> loadTakeWavBytes(NaghamTakeRecord take) async {
+    final mem = _takeWavMemoryCache[take.id];
+    if (mem != null) return mem;
+    if (!kIsWeb && take.wavFilePath != null) {
+      try {
+        final f = io.File(take.wavFilePath!);
+        if (await f.exists()) {
+          final bytes = await f.readAsBytes();
+          _takeWavMemoryCache[take.id] = bytes;
+          return bytes;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Persists a completed vocal practice take, score metrics, WAV recording & daily streak.
+  Future<NaghamTakeRecord?> saveCurrentTake({
+    required TilawahMaqam maqam,
+    required MaqamLevel level,
+    required MaqamPhrasePreset preset,
+    required MaqamAnalysisResult result,
+    Uint8List? wavBytes,
+  }) async {
+    if (result.userCurve.length < 4 && wavBytes == null) return null;
+    final now = DateTime.now();
+    final id = 'take_${now.millisecondsSinceEpoch}';
+    String? savedPath;
+
+    if (wavBytes != null) {
+      if (_takeWavMemoryCache.length >= 15) {
+        _takeWavMemoryCache.remove(_takeWavMemoryCache.keys.first);
+      }
+      _takeWavMemoryCache[id] = wavBytes;
+
+      if (!kIsWeb) {
+        try {
+          final dir = await getApplicationDocumentsDirectory();
+          final takesDir = io.Directory('${dir.path}/nagham_takes');
+          if (!await takesDir.exists()) {
+            await takesDir.create(recursive: true);
+          }
+          final file = io.File('${takesDir.path}/$id.wav');
+          await file.writeAsBytes(wavBytes, flush: true);
+          savedPath = file.path;
+        } catch (_) {}
+      }
+    }
+
+    final double durSec = wavBytes != null && wavBytes.length > 44
+        ? ((wavBytes.length - 44) / (sampleRate * 2)).clamp(0.4, 30.0)
+        : (result.userCurve.length * 0.036).clamp(0.5, 15.0);
+
+    final record = NaghamTakeRecord(
+      id: id,
+      maqam: maqam,
+      level: level,
+      presetId: preset.id,
+      presetTitle: preset.titleId,
+      tonicHz: userTonicHz,
+      overallScorePct: result.overallScorePct,
+      similarityPct: result.similarityPct,
+      intervalAccuracyPct: result.intervalAccuracyPct,
+      stabilityVibratoPct: result.stabilityVibratoPct,
+      durationSec: durSec,
+      createdAtMs: now.millisecondsSinceEpoch,
+      wavFilePath: savedPath,
+      curveSemitones: _resampleCurve(result.userCurve, targetLen: 40),
+    );
+
+    final nextList = <NaghamTakeRecord>[record, ...historyNotifier.value];
+    if (nextList.length > 25) {
+      final removed = nextList.sublist(25);
+      nextList.removeRange(25, nextList.length);
+      for (final old in removed) {
+        _takeWavMemoryCache.remove(old.id);
+        if (!kIsWeb && old.wavFilePath != null) {
+          unawaited(
+            io.File(old.wavFilePath!)
+                .delete()
+                .catchError((_) => io.File(old.wavFilePath!)),
+          );
+        }
+      }
+    }
+    historyNotifier.value = nextList;
+    await _updateStreakAndPersistHistory(now);
+    revision.value++;
+    return record;
+  }
+
+  Future<void> deleteTake(String takeId) async {
+    final next = <NaghamTakeRecord>[];
+    for (final rec in historyNotifier.value) {
+      if (rec.id == takeId) {
+        _takeWavMemoryCache.remove(rec.id);
+        if (!kIsWeb && rec.wavFilePath != null) {
+          try {
+            await io.File(rec.wavFilePath!).delete();
+          } catch (_) {}
+        }
+      } else {
+        next.add(rec);
+      }
+    }
+    historyNotifier.value = next;
+    await _persistHistoryOnly();
+    revision.value++;
+  }
+
+  Future<void> _updateStreakAndPersistHistory(DateTime now) async {
+    final String todayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final yest = now.subtract(const Duration(days: 1));
+    final String yestKey =
+        '${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lastDay = prefs.getString(_prefLastPracticeDayKey);
+      int streak = prefs.getInt(_prefStreakDaysKey) ?? streakDaysNotifier.value;
+      if (lastDay == todayKey) {
+        streak = math.max(1, streak);
+      } else if (lastDay == yestKey) {
+        streak = math.max(1, streak + 1);
+      } else {
+        streak = 1;
+      }
+      streakDaysNotifier.value = streak;
+      await prefs.setInt(_prefStreakDaysKey, streak);
+      await prefs.setString(_prefLastPracticeDayKey, todayKey);
+      await prefs.setString(
+        _prefHistoryKey,
+        jsonEncode(historyNotifier.value.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _persistHistoryOnly() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefHistoryKey,
+        jsonEncode(historyNotifier.value.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> addClipNote({
+    required String presetId,
+    required double progress,
+    required double timeSec,
+    required String text,
+  }) async {
+    final cleaned = text.trim();
+    if (cleaned.isEmpty) return;
+    final note = NaghamClipNote(
+      id: 'note_${DateTime.now().millisecondsSinceEpoch}',
+      presetId: presetId,
+      progress: progress.clamp(0.0, 1.0),
+      timeSec: timeSec.clamp(0.0, 300.0),
+      text: cleaned,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    notesNotifier.value = [note, ...notesNotifier.value];
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefNotesKey,
+        jsonEncode(notesNotifier.value.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> deleteClipNote(String noteId) async {
+    notesNotifier.value =
+        notesNotifier.value.where((n) => n.id != noteId).toList(growable: false);
+    revision.value++;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefNotesKey,
+        jsonEncode(notesNotifier.value.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
   }
 
   void reset() {
     _samples.clear();
+    _recordedPcm16.clear();
     _medianWindow.clear();
     _calibrationHz.clear();
     _emaHz = null;
@@ -1578,6 +2200,16 @@ class PitchMaqamAnalyzer {
         }
       }
       if (hop == chunk.length) break;
+    }
+
+    if (!isCalibratingNotifier.value &&
+        (_samples.isNotEmpty || updatedTimeline) &&
+        _recordedPcm16.length < _maxRecordedPcmSamples) {
+      final int avail = _maxRecordedPcmSamples - _recordedPcm16.length;
+      final int toCopy = math.min(chunk.length, avail);
+      for (int i = 0; i < toCopy; i++) {
+        _recordedPcm16.add((chunk[i] * 32767.0).round().clamp(-32767, 32767));
+      }
     }
 
     if (updatedTimeline) {

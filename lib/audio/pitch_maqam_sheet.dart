@@ -1,18 +1,21 @@
 import 'dart:async';
+import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
 import '../core/app_state.dart';
 import '../maglis/maglis_controller.dart';
 import '../ui/widgets/dialogs/dialog_base.dart';
 import 'mad_duration_meter.dart';
 import 'maqam_tone_synthesizer.dart';
+import 'nagham_audio_import.dart';
 import 'pitch_maqam_analyzer.dart';
 import 'quran_audio_service.dart';
 
-enum NaghamStudioTab { library, talqin, liveMirror, sullam, tunerDrill }
+enum NaghamStudioTab { library, talqin, liveMirror, sullam, tunerDrill, history }
 
 /// Interactive Tarannum & Nagham Studio:
 /// - Perpustakaan 8 Maqamat (Bayyati, Hijaz, Nahawand, Rast, Saba, Sika, Ajam, Kurd)
@@ -61,7 +64,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
   static const int _studioSampleRate = 16000;
   static const int _studioSliceSamples = 512; // 32ms low-latency slices
   static const int _studioSliceBytes = _studioSliceSamples * 2;
-  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.5];
+  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5];
 
   late TilawahMaqam _selectedMaqam;
   late TilawahMaqam _expandedLibraryMaqam;
@@ -69,6 +72,8 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
   late NaghamStudioTab _practiceMode;
   MaqamPhrasePreset? _activeRemotePreset;
   double _synthSpeed = 1.0;
+  int? _customTargetSurah;
+  int? _customTargetAyah;
 
   AudioRecorder? _studioRecorder;
   StreamSubscription<Uint8List>? _micSub;
@@ -77,21 +82,28 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
   bool _micStarting = false;
   String? _micError;
 
-  // Calibration & 3-Step Vocal Range Finder
+  // Calibration, 3-Step Vocal Range Finder & Manual Set-By-Ear
   Timer? _calibrationTimer;
   double _calibrationProgress = 0.0;
   int? _rangeWizardStep; // null | 1 (Qarar) | 2 (Lowest) | 3 (Highest)
   double? _pendingRangeMinHz;
+  bool _manualRangeOpen = false;
+  double _manualMinHz = 110.0;
+  double _manualMaxHz = 330.0;
 
-  // Talqin auto-handover workflow timers
+  // Talqin auto-handover & Teacher Audio Reference Capture workflow timers
   bool _talqinAwaitingUserAfterAudio = false;
+  bool _capturingTeacherRef = false;
   Timer? _talqinPostAudioDelay;
   Timer? _talqinCaptureWindowTimer;
   double _talqinUserProgress = 0.0;
 
-  // Library interactive note tap state & Tuner Drill state
+  // Library interactive note tap state & Tuner/Drill state
   TilawahMaqam? _tappedDegreeMaqam;
   int? _tappedDegreeIndex;
+  double? _capturedTunerTargetHz;
+  bool _tunerPlayingScale = false;
+  bool _drillPhraseMode = false;
   int _drillStepIndex = 0;
   double _drillHoldProgress = 0.0;
   final Set<int> _drillPassedSteps = <int>{};
@@ -112,8 +124,16 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
       _expandedLibraryMaqam = _selectedMaqam;
       _selectedLevel = _activeRemotePreset!.level;
     }
+    _manualMinHz = analyzer.vocalMinHz ?? 110.0;
+    _manualMaxHz = analyzer.vocalMaxHz ?? 330.0;
     analyzer.revision.addListener(_onAnalyzerTick);
-    unawaited(analyzer.loadPreferences());
+    unawaited(analyzer.loadPreferences().then((_) {
+      if (!mounted) return;
+      setState(() {
+        _manualMinHz = analyzer.vocalMinHz ?? _manualMinHz;
+        _manualMaxHz = analyzer.vocalMaxHz ?? _manualMaxHz;
+      });
+    }));
   }
 
   @override
@@ -127,6 +147,12 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     unawaited(MaqamToneSynthesizer.instance.stop());
     super.dispose();
   }
+
+  List<MaqamDrillNote> get _activeDrillNotes =>
+      PitchMaqamAnalyzer.buildDrillNotesForPreset(
+        _currentPreset,
+        scaleMode: !_drillPhraseMode,
+      );
 
   void _onAnalyzerTick() {
     if (!mounted || _practiceMode != NaghamStudioTab.tunerDrill) return;
@@ -151,24 +177,27 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
       return;
     }
 
-    final reading = analyzer.computeTunerReading(
-      hz: sample.hz,
-      maqam: _selectedMaqam,
-    );
-    if (reading == null) return;
+    final notes = _activeDrillNotes;
+    if (notes.isEmpty) return;
+    final int safeStep = _drillStepIndex.clamp(0, notes.length - 1);
+    final double targetSt = notes[safeStep].semitone;
+    final double tonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
+    final double singerSt = 12.0 * (math.log(sample.hz / tonic) / math.ln2);
+    double bestErr = double.infinity;
+    for (int oct = -1; oct <= 1; oct++) {
+      final err = (singerSt - (targetSt + oct * 12.0)).abs();
+      if (err < bestErr) bestErr = err;
+    }
+    final bool onTarget = bestErr <= 0.38;
 
-    final bool onTarget = reading.nearestDegreeIndex == _drillStepIndex &&
-        reading.centsDelta.abs() <= 35.0;
     if (onTarget) {
       final double nextProg = (_drillHoldProgress + dtMs / 900.0).clamp(0.0, 1.0);
       if (nextProg >= 1.0) {
-        final degrees = PitchMaqamAnalyzer.maqamScaleDegrees[_selectedMaqam] ??
-            const [0.0, 2.0, 3.0, 5.0, 7.0];
         setState(() {
-          _drillPassedSteps.add(_drillStepIndex);
+          _drillPassedSteps.add(safeStep);
           _drillHoldProgress = 0.0;
-          if (_drillStepIndex + 1 < degrees.length) {
-            _drillStepIndex++;
+          if (safeStep + 1 < notes.length) {
+            _drillStepIndex = safeStep + 1;
           } else {
             _drillCompleted = true;
           }
@@ -506,17 +535,19 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
 
   void _cancelTalqinWorkflow() {
     _talqinAwaitingUserAfterAudio = false;
+    _capturingTeacherRef = false;
     _talqinPostAudioDelay?.cancel();
     _talqinCaptureWindowTimer?.cancel();
     _talqinUserProgress = 0.0;
   }
 
-  /// Plays synth guide and (in Talqin mode) hands over cleanly to the live microphone
-  /// right after audio finishes so the user traces the contour onto the graph without speaker echo!
+  /// Plays synth guide (or authentic custom recorded/uploaded WAV if attached) and
+  /// (in Talqin mode) hands over cleanly to the live microphone without speaker echo!
   Future<void> _playGuide({required bool handOverToMic}) async {
     _cancelTalqinWorkflow();
     final synth = MaqamToneSynthesizer.instance;
     if (synth.isPlaying) {
+      _tunerPlayingScale = false;
       await synth.stop();
       if (mounted) setState(() {});
       return;
@@ -533,25 +564,39 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
       analyzer.reset();
     }
     final bool isSullam = _practiceMode == NaghamStudioTab.sullam;
+    final Uint8List? customWav =
+        !isSullam ? analyzer.referenceWavFor(preset.customWavKey) : null;
+    _tunerPlayingScale = isSullam;
 
-    await synth.playPreset(
-      preset,
-      tonicHz: analyzer.effectiveGuideTonicHz(_selectedMaqam),
-      speed: _synthSpeed,
-      asScaleSteps: isSullam,
-      onCompleted: () {
-        if (!mounted || !handOverToMic) return;
-        _talqinAwaitingUserAfterAudio = true;
-        setState(() => _talqinUserProgress = 0.0);
-        // 220ms room echo fade guard before opening mic automatically (skipped with headphones)
-        final int delayMs = analyzer.headphoneMode ? 60 : 220;
-        _talqinPostAudioDelay?.cancel();
-        _talqinPostAudioDelay = Timer(Duration(milliseconds: delayMs), () {
-          if (!mounted || !_talqinAwaitingUserAfterAudio) return;
-          unawaited(_beginTalqinImitationWindow(preset));
-        });
-      },
-    );
+    void onFinishPlayback() {
+      if (!mounted) return;
+      _tunerPlayingScale = false;
+      if (!handOverToMic) return;
+      _talqinAwaitingUserAfterAudio = true;
+      setState(() => _talqinUserProgress = 0.0);
+      final int delayMs = analyzer.headphoneMode ? 60 : 220;
+      _talqinPostAudioDelay?.cancel();
+      _talqinPostAudioDelay = Timer(Duration(milliseconds: delayMs), () {
+        if (!mounted || !_talqinAwaitingUserAfterAudio) return;
+        unawaited(_beginTalqinImitationWindow(preset));
+      });
+    }
+
+    if (customWav != null) {
+      await synth.playWavBytes(
+        customWav,
+        speed: _synthSpeed,
+        onCompleted: onFinishPlayback,
+      );
+    } else {
+      await synth.playPreset(
+        preset,
+        tonicHz: analyzer.effectiveGuideTonicHz(_selectedMaqam),
+        speed: _synthSpeed,
+        asScaleSteps: isSullam,
+        onCompleted: onFinishPlayback,
+      );
+    }
     if (mounted) setState(() {});
   }
 
@@ -579,8 +624,547 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
         if (_practiceMode == NaghamStudioTab.talqin && _studioMicActive) {
           unawaited(_stopStudioMic());
         }
+        // Auto-save real voice take cleanly when imitation capture completes
+        if (PitchMaqamAnalyzer.instance.samples.length >= 10) {
+          unawaited(_saveActiveTakeToHistory(silent: true));
+        }
       }
     });
+  }
+
+  Future<void> _saveActiveTakeToHistory({bool silent = false}) async {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final preset = _currentPreset;
+    final result = analyzer.analyzeAgainst(_selectedMaqam, preset: preset);
+    if (result.userCurve.length < 4 && !analyzer.hasRecordedTakeAudio) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Belum ada suara terekam untuk disimpan.',
+              style: TextStyle(fontFamily: 'cairo'),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final pcm16 = analyzer.exportRecordedPcm16();
+    final Uint8List? wavBytes = pcm16 == null
+        ? null
+        : MaqamToneSynthesizer.encodeWavMono16(
+            pcm16,
+            sampleRate: PitchMaqamAnalyzer.sampleRate,
+          );
+    final saved = await analyzer.saveCurrentTake(
+      maqam: _selectedMaqam,
+      level: _selectedLevel,
+      preset: preset,
+      result: result,
+      wavBytes: wavBytes,
+    );
+    if (!mounted || saved == null) return;
+    if (!silent) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Take tersimpan ke Riwayat (Skor ${saved.overallScorePct}%)!',
+            style: const TextStyle(fontFamily: 'cairo'),
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _replayOriginalVoiceTake() async {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final pcm16 = analyzer.exportRecordedPcm16();
+    if (pcm16 == null) {
+      await _replayUserMelody();
+      return;
+    }
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    final wav = MaqamToneSynthesizer.encodeWavMono16(
+      pcm16,
+      sampleRate: PitchMaqamAnalyzer.sampleRate,
+    );
+    await MaqamToneSynthesizer.instance.playWavBytes(wav, speed: _synthSpeed);
+  }
+
+  Future<void> _playHistoryTake(NaghamTakeRecord take) async {
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final wav = await analyzer.loadTakeWavBytes(take);
+    if (wav != null) {
+      await MaqamToneSynthesizer.instance.playWavBytes(wav, speed: _synthSpeed);
+      return;
+    }
+    if (take.curveSemitones.length >= 3) {
+      await MaqamToneSynthesizer.instance.playCurve(
+        curveSemitones: take.curveSemitones,
+        tonicHz: take.tonicHz,
+        durationSeconds: take.durationSec.clamp(1.8, 8.0),
+        speed: _synthSpeed,
+      );
+    }
+  }
+
+  Future<void> _shareHistoryTake(NaghamTakeRecord take) async {
+    final text =
+        'Latihan Maqam ${PitchMaqamAnalyzer.maqamName(take.maqam)} — ${take.presetTitle}\n'
+        'Skor Total: ${take.overallScorePct}% (Interval ${take.intervalAccuracyPct}% | Cengkok ${take.similarityPct}% | Napas ${take.stabilityVibratoPct}%)';
+    try {
+      if (!kIsWeb &&
+          take.wavFilePath != null &&
+          await io.File(take.wavFilePath!).exists()) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(take.wavFilePath!, mimeType: 'audio/wav')],
+            text: text,
+          ),
+        );
+        return;
+      }
+      await SharePlus.instance.share(ShareParams(text: text));
+    } catch (_) {}
+  }
+
+  Future<void> _startTeacherReferenceCapture() async {
+    _cancelTalqinWorkflow();
+    await MaqamToneSynthesizer.instance.stop();
+    await QuranAudioService.instance.stop();
+    final analyzer = PitchMaqamAnalyzer.instance;
+    analyzer.reset();
+    await _startStudioMic(resetExisting: true);
+    if (!mounted || !_isAnyMicCapturing) return;
+
+    setState(() {
+      _capturingTeacherRef = true;
+      _talqinUserProgress = 0.0;
+    });
+    const double totalMs = 8000.0;
+    final sw = Stopwatch()..start();
+    _talqinCaptureWindowTimer?.cancel();
+    _talqinCaptureWindowTimer =
+        Timer.periodic(const Duration(milliseconds: 40), (t) {
+      if (!mounted || !_capturingTeacherRef) {
+        t.cancel();
+        return;
+      }
+      final p = (sw.elapsedMilliseconds / totalMs).clamp(0.0, 1.0);
+      setState(() => _talqinUserProgress = p);
+      if (p >= 1.0) {
+        t.cancel();
+        unawaited(_finishTeacherReferenceCapture());
+      }
+    });
+  }
+
+  Future<void> _finishTeacherReferenceCapture() async {
+    _talqinCaptureWindowTimer?.cancel();
+    _capturingTeacherRef = false;
+    if (_studioMicActive) {
+      await _stopStudioMic();
+    }
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final pcm16 = analyzer.exportRecordedPcm16();
+    Uint8List? wavBytes;
+    MaqamPhrasePreset? custom;
+    if (pcm16 != null) {
+      wavBytes = MaqamToneSynthesizer.encodeWavMono16(
+        pcm16,
+        sampleRate: PitchMaqamAnalyzer.sampleRate,
+      );
+      final floats = Float32List(pcm16.length);
+      for (int i = 0; i < pcm16.length; i++) {
+        floats[i] = pcm16[i] / 32768.0;
+      }
+      custom = analyzer.extractCustomPresetFrom16kHz(
+        samples16kHz: floats,
+        maqam: _selectedMaqam,
+        level: _selectedLevel,
+        title: 'Contoh Audio Guru (${PitchMaqamAnalyzer.maqamName(_selectedMaqam)})',
+        backingWavBytes: wavBytes,
+      );
+    }
+    custom ??= analyzer.buildCustomPresetFromSession(
+      maqam: _selectedMaqam,
+      level: _selectedLevel,
+    );
+
+    if (!mounted) return;
+    if (custom == null) {
+      setState(() => _talqinUserProgress = 0.0);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Suara belum cukup panjang untuk dijadikan referensi — coba rekam 2–8 detik.',
+            style: TextStyle(fontFamily: 'cairo'),
+          ),
+        ),
+      );
+      return;
+    }
+    analyzer.reset();
+    setState(() {
+      _talqinUserProgress = 0.0;
+      _activeRemotePreset = custom;
+      _practiceMode = NaghamStudioTab.talqin;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Audio & kurva guru berhasil dimuat! Ketuk "Putar & Tiru" untuk berlatih.',
+          style: TextStyle(fontFamily: 'cairo'),
+        ),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<void> _openAddNoteDialog(
+    MaqamPhrasePreset preset,
+    double? activeProgress,
+  ) async {
+    final c = AppState.instance.colors;
+    final double prog = (activeProgress ?? 0.5).clamp(0.0, 1.0);
+    final double timeSec = prog * preset.durationSeconds;
+    final ctrl = TextEditingController();
+    final quickTags = [
+      'Ambil napas',
+      'Cengkok -¼ nada',
+      'Nada tinggi (Jawab)',
+      'Tahan lembut (Mad)',
+    ];
+    final String? resultText = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: c.surface,
+        title: Text(
+          'Catat di Detik ${timeSec.toStringAsFixed(1)}d',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: c.text,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in quickTags)
+                  ActionChip(
+                    label: Text(tag, style: const TextStyle(fontSize: 11)),
+                    onPressed: () {
+                      ctrl.text = tag;
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Tulis catatan teknik / titik napas...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
+            child: const Text('Simpan Catatan'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (resultText != null && resultText.isNotEmpty) {
+      await PitchMaqamAnalyzer.instance.addClipNote(
+        presetId: preset.id,
+        progress: prog,
+        timeSec: timeSec,
+        text: resultText,
+      );
+    }
+  }
+
+  Future<void> _openCustomAudioSourceDialog() async {
+    final c = AppState.instance.colors;
+    int pickSurah = _customTargetSurah ??
+        widget.initialSurah ??
+        _currentPreset.linkedSurah ??
+        1;
+    int pickAyah = _customTargetAyah ??
+        widget.initialAyah ??
+        _currentPreset.linkedAyah ??
+        1;
+    QariReciter pickQari = QuranAudioService.instance.selectedQari;
+    final pathCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: c.surface,
+          title: Text(
+            'Gunakan Audio Sendiri / Qari Lain',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: c.text,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. Impor file audio (Web Audio API MP3/WAV/M4A or native .wav)
+                if (supportsBrowserAudioImport)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0EA5E9),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () async {
+                      final imported = await pickAndDecodeAudioFile16kHz();
+                      if (imported == null || !mounted) return;
+                      final int len = imported.samples16kHz.length;
+                      final pcm16 = Int16List(len);
+                      for (int i = 0; i < len; i++) {
+                        pcm16[i] = (imported.samples16kHz[i] * 32767.0)
+                            .round()
+                            .clamp(-32767, 32767);
+                      }
+                      final wav = MaqamToneSynthesizer.encodeWavMono16(
+                        pcm16,
+                        sampleRate: PitchMaqamAnalyzer.sampleRate,
+                      );
+                      final preset = PitchMaqamAnalyzer.instance
+                          .extractCustomPresetFrom16kHz(
+                        samples16kHz: imported.samples16kHz,
+                        maqam: _selectedMaqam,
+                        level: _selectedLevel,
+                        title: 'Audio: ${imported.fileName}',
+                        backingWavBytes: wav,
+                      );
+                      if (!dlgCtx.mounted) return;
+                      Navigator.of(dlgCtx).pop();
+                      if (preset == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Vokal tidak terdeteksi jelas di file audio tersebut.',
+                              style: TextStyle(fontFamily: 'cairo'),
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      PitchMaqamAnalyzer.instance.reset();
+                      setState(() {
+                        _activeRemotePreset = preset;
+                        _practiceMode = NaghamStudioTab.talqin;
+                      });
+                    },
+                    icon: const Icon(Icons.upload_file_rounded, size: 18),
+                    label: const Text(
+                      'Impor File Audio (MP3 / WAV / M4A)',
+                      style: TextStyle(fontFamily: 'cairo', fontSize: 12),
+                    ),
+                  )
+                else ...[
+                  Text(
+                    'Muat File .WAV Lokal:',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.text,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: pathCtrl,
+                          decoration: const InputDecoration(
+                            hintText: '/storage/.../contoh.wav',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final rawPath = pathCtrl.text.trim();
+                          if (rawPath.isEmpty) return;
+                          try {
+                            final f = io.File(rawPath);
+                            if (!await f.exists()) return;
+                            final rawBytes = await f.readAsBytes();
+                            final samples = PitchMaqamAnalyzer
+                                .decodeWavTo16kHzMono(rawBytes);
+                            if (samples == null) return;
+                            final preset = PitchMaqamAnalyzer.instance
+                                .extractCustomPresetFrom16kHz(
+                              samples16kHz: samples,
+                              maqam: _selectedMaqam,
+                              level: _selectedLevel,
+                              title:
+                                  'WAV: ${rawPath.split(RegExp(r"[/\\]")).last}',
+                              backingWavBytes: rawBytes,
+                            );
+                            if (preset != null && mounted && dlgCtx.mounted) {
+                              Navigator.of(dlgCtx).pop();
+                              PitchMaqamAnalyzer.instance.reset();
+                              setState(() {
+                                _activeRemotePreset = preset;
+                                _practiceMode = NaghamStudioTab.talqin;
+                              });
+                            }
+                          } catch (_) {}
+                        },
+                        child: const Text('Muat'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                // 2. Rekam langsung dari mic / speaker (kaset / guru / YouTube)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(dlgCtx).pop();
+                    unawaited(_startTeacherReferenceCapture());
+                  },
+                  icon: const Icon(Icons.mic_rounded, size: 17),
+                  label: const Text(
+                    'Rekam Suara Guru / Speaker (maks 8d)',
+                    style: TextStyle(fontFamily: 'cairo', fontSize: 11.5),
+                  ),
+                ),
+                const Divider(height: 20),
+                // 3. Pilih Ayat & Qari EveryAyah bebas
+                Text(
+                  'Atau Pilih Ayat & Qari Referensi (EveryAyah):',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: pickSurah,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Surah',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (int s = 1; s <= 114; s++)
+                            DropdownMenuItem(value: s, child: Text('QS $s')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => pickSurah = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: pickAyah.clamp(1, 286),
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Ayat',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (int a = 1; a <= 286; a++)
+                            DropdownMenuItem(value: a, child: Text('Ayat $a')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => pickAyah = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: pickQari.id,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Qari',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final q in QariCatalog.all)
+                      DropdownMenuItem(value: q.id, child: Text(q.shortName)),
+                  ],
+                  onChanged: (id) {
+                    if (id != null) setDlg(() => pickQari = QariCatalog.byId(id));
+                  },
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    Navigator.of(dlgCtx).pop();
+                    setState(() {
+                      _customTargetSurah = pickSurah;
+                      _customTargetAyah = pickAyah;
+                    });
+                    unawaited(QuranAudioService.instance.setQari(pickQari));
+                    unawaited(
+                      QuranAudioService.instance.play(
+                        surah: pickSurah,
+                        ayah: pickAyah,
+                        continuous: false,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.record_voice_over_rounded, size: 17),
+                  label: Text('Terapkan QS $pickSurah:$pickAyah & Putar'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      ),
+    );
+    pathCtrl.dispose();
   }
 
   Future<void> _playDegreeTap(TilawahMaqam maqam, int degreeIdx) async {
@@ -749,6 +1333,9 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
             analyzer.headphoneModeNotifier,
             analyzer.useOriginalKeyNotifier,
             analyzer.incomingRemoteGuideNotifier,
+            analyzer.historyNotifier,
+            analyzer.notesNotifier,
+            analyzer.streakDaysNotifier,
             synth.isPlayingNotifier,
             synth.playbackProgressNotifier,
             QuranAudioService.instance.isPlayingNotifier,
@@ -802,11 +1389,69 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                       incomingRemote,
                     ),
 
-                  // 2. Mode Switcher (Perpustakaan | Talqin | Live Mirror | Sullam | Tuner & Drill)
+                  // Recording Teacher Reference Banner when active
+                  if (_capturingTeacherRef)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444)
+                            .withValues(alpha: isDark ? 0.2 : 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFEF4444)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.fiber_manual_record_rounded,
+                              color: Color(0xFFEF4444), size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Merekam Audio Referensi Guru / Speaker...',
+                                  style: TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFEF4444),
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                LinearProgressIndicator(
+                                  value: _talqinUserProgress,
+                                  minHeight: 4,
+                                  color: const Color(0xFFEF4444),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFEF4444),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                            ),
+                            onPressed: () =>
+                                unawaited(_finishTeacherReferenceCapture()),
+                            child: const Text('Selesai',
+                                style: TextStyle(
+                                    fontSize: 11, fontWeight: FontWeight.w800)),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  // 2. Mode Switcher (Perpustakaan | Talqin | Live Mirror | Sullam | Tuner & Drill | Riwayat)
                   _buildPracticeModeBar(c, isDark, isId),
                   const SizedBox(height: 10),
 
-                  // 3. Dedicated views for Maqam Library & Microtonal Tuner/Drill
+                  // 3. Dedicated views for Maqam Library, Microtonal Tuner/Drill & History
                   if (_practiceMode == NaghamStudioTab.library) ...[
                     _buildCalibrationStrip(c, isDark, isId, analyzer),
                     const SizedBox(height: 10),
@@ -817,6 +1462,8 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                     _buildCalibrationStrip(c, isDark, isId, analyzer),
                     const SizedBox(height: 10),
                     _buildTunerDrillView(c, isDark, isId, analyzer, latestSample),
+                  ] else if (_practiceMode == NaghamStudioTab.history) ...[
+                    _buildHistoryView(c, isDark, isId, analyzer),
                   ] else ...[
                     // Standard Pitch Ribbon Studio (Talqin | Live Mirror | Sullam)
                     _buildMaqamSelector(c, isDark),
@@ -846,7 +1493,8 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                       activeProgress,
                     ),
                     const SizedBox(height: 10),
-                    _buildActionControls(c, isDark, isId, result, preset),
+                    _buildActionControls(
+                        c, isDark, isId, result, preset, activeProgress),
                     const SizedBox(height: 10),
                     _buildEvaluationCard(c, isDark, result),
                   ],
@@ -928,6 +1576,36 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
             ],
           ),
         ),
+        // Streak badge when active
+        if (analyzer.streakDays > 0)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            margin: const EdgeInsets.only(right: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B)
+                  .withValues(alpha: isDark ? 0.25 : 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.6)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.local_fire_department_rounded,
+                    size: 13.5, color: Color(0xFFF59E0B)),
+                const SizedBox(width: 2),
+                Text(
+                  '${analyzer.streakDays}h',
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFF59E0B),
+                  ),
+                ),
+              ],
+            ),
+          ),
         // Headphone monitor toggle (disables speaker mute lock & softens RMS gate)
         Tooltip(
           message: analyzer.headphoneMode
@@ -1053,6 +1731,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
       (NaghamStudioTab.liveMirror, 'Live Mirror', Icons.waves_rounded),
       (NaghamStudioTab.sullam, 'Sullam', Icons.stairs_rounded),
       (NaghamStudioTab.tunerDrill, 'Tuner & Drill', Icons.speed_rounded),
+      (NaghamStudioTab.history, 'Riwayat', Icons.history_rounded),
     ];
     return Container(
       padding: const EdgeInsets.all(4),
@@ -1296,6 +1975,16 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                   ),
                 ),
                 const SizedBox(width: 6),
+                if ((_rangeWizardStep ?? 0) > 1)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Ulangi Tahap Sebelumnya',
+                    onPressed: () => setState(() {
+                      _rangeWizardStep = (_rangeWizardStep! - 1).clamp(1, 3);
+                    }),
+                    icon: const Icon(Icons.undo_rounded,
+                        size: 16, color: Color(0xFFF59E0B)),
+                  ),
                 TextButton(
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
@@ -1486,12 +2175,158 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                           onTap: () => setState(() {
                             _rangeWizardStep = 1;
                             _pendingRangeMinHz = null;
+                            _manualRangeOpen = false;
+                          }),
+                        ),
+                        _TonicPresetChip(
+                          label: 'Atur Manual (Dengan Telinga)',
+                          active: _manualRangeOpen,
+                          c: c,
+                          onTap: () => setState(() {
+                            _manualRangeOpen = !_manualRangeOpen;
+                            _rangeWizardStep = null;
                           }),
                         ),
                       ],
                     ),
+                    if (_manualRangeOpen) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                              color: c.border.withValues(alpha: 0.45)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildManualRangeStepperRow(
+                              label: 'Nada Terendah',
+                              hz: _manualMinHz,
+                              c: c,
+                              onStep: (dir) {
+                                final next = (_manualMinHz *
+                                        math.pow(2.0, dir / 12.0))
+                                    .clamp(68.0, 295.0);
+                                setState(() {
+                                  _manualMinHz = next;
+                                  if (_manualMaxHz < next * 1.15) {
+                                    _manualMaxHz =
+                                        (next * 1.5).clamp(110.0, 560.0);
+                                  }
+                                });
+                              },
+                              onPlay: () => unawaited(
+                                MaqamToneSynthesizer.instance.playSingleNote(
+                                  semitone: 0.0,
+                                  tonicHz: _manualMinHz,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            _buildManualRangeStepperRow(
+                              label: 'Nada Tertinggi',
+                              hz: _manualMaxHz,
+                              c: c,
+                              onStep: (dir) {
+                                final double next = (_manualMaxHz *
+                                        math.pow(2.0, dir / 12.0))
+                                    .clamp(math.max(110.0, _manualMinHz * 1.1),
+                                        560.0)
+                                    .toDouble();
+                                setState(() => _manualMaxHz = next);
+                              },
+                              onPlay: () => unawaited(
+                                MaqamToneSynthesizer.instance.playSingleNote(
+                                  semitone: 0.0,
+                                  tonicHz: _manualMaxHz,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF10B981),
+                                foregroundColor: Colors.white,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 6),
+                                minimumSize: Size.zero,
+                              ),
+                              onPressed: () async {
+                                await analyzer.setVocalRange(
+                                  minHz: _manualMinHz,
+                                  maxHz: _manualMaxHz,
+                                );
+                                if (!mounted) return;
+                                setState(() => _manualRangeOpen = false);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Rentang manual disimpan: ${_hzToNoteName(_manualMinHz)} (${_manualMinHz.round()} Hz) – ${_hzToNoteName(_manualMaxHz)} (${_manualMaxHz.round()} Hz)',
+                                      style:
+                                          const TextStyle(fontFamily: 'cairo'),
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: const Text(
+                                'Simpan Rentang Manual',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
+    );
+  }
+
+  Widget _buildManualRangeStepperRow({
+    required String label,
+    required double hz,
+    required ThemeColors c,
+    required ValueChanged<int> onStep,
+    required VoidCallback onPlay,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '$label: ${_hzToNoteName(hz)} (${hz.round()} Hz)',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
+          ),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          onPressed: () => onStep(-1),
+          icon: const Icon(Icons.chevron_left_rounded, size: 18),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          onPressed: () => onStep(1),
+          icon: const Icon(Icons.chevron_right_rounded, size: 18),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: 'Dengar Nada',
+          onPressed: onPlay,
+          icon: const Icon(Icons.play_arrow_rounded,
+              size: 18, color: Color(0xFF0EA5E9)),
+        ),
+      ],
     );
   }
 
@@ -1625,99 +2460,202 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     final scaleDegrees =
         PitchMaqamAnalyzer.maqamScaleDegrees[_selectedMaqam] ??
             const [0.0, 2.0, 3.0, 5.0, 7.0];
+    final notes = PitchMaqamAnalyzer.instance.notesForPreset(preset.id);
+    final double curTimeSec = (activeProgress ?? 0.5) * preset.durationSeconds;
 
-    return Container(
-      height: 220,
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-      decoration: BoxDecoration(
-        color: c.bg,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: _isAnyMicCapturing
-              ? const Color(0xFF10B981).withValues(alpha: 0.65)
-              : c.border.withValues(alpha: 0.55),
-          width: _isAnyMicCapturing ? 1.4 : 1.0,
-        ),
-      ),
-      child: Column(
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 220,
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: _isAnyMicCapturing
+                  ? const Color(0xFF10B981).withValues(alpha: 0.65)
+                  : c.border.withValues(alpha: 0.55),
+              width: _isAnyMicCapturing ? 1.4 : 1.0,
+            ),
+          ),
+          child: Column(
             children: [
-              _LegendDot(
-                color: const Color(0xFFF59E0B),
-                label: 'Koridor Target ${PitchMaqamAnalyzer.maqamName(_selectedMaqam)}',
-                c: c,
-              ),
-              const SizedBox(width: 10),
-              _LegendDot(
-                color: const Color(0xFF10B981),
-                label: 'Tepat (±½ st)',
-                c: c,
-              ),
-              const SizedBox(width: 10),
-              _LegendDot(
-                color: const Color(0xFFEF4444),
-                label: 'Meleset',
-                c: c,
-              ),
-              const Spacer(),
-              if (_isAnyMicCapturing)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(8),
+              Row(
+                children: [
+                  _LegendDot(
+                    color: const Color(0xFFF59E0B),
+                    label:
+                        'Koridor Target ${PitchMaqamAnalyzer.maqamName(_selectedMaqam)}',
+                    c: c,
                   ),
-                  child: Text(
-                    AppState.instance.isRecordingNotifier.value
-                        ? 'LIVE MIC UTAMA'
-                        : 'STUDIO MIC ON',
-                    style: const TextStyle(
-                      fontFamily: 'cairo',
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF10B981),
+                  const SizedBox(width: 10),
+                  _LegendDot(
+                    color: const Color(0xFF10B981),
+                    label: 'Tepat (±½ st)',
+                    c: c,
+                  ),
+                  const SizedBox(width: 10),
+                  _LegendDot(
+                    color: const Color(0xFFEF4444),
+                    label: 'Meleset',
+                    c: c,
+                  ),
+                  const Spacer(),
+                  if (_isAnyMicCapturing)
+                    Container(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        AppState.instance.isRecordingNotifier.value
+                            ? 'LIVE MIC UTAMA'
+                            : 'STUDIO MIC ON',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: CustomPaint(
+                    size: Size.infinite,
+                    painter: _LivePitchRibbonPainter(
+                      preset: preset,
+                      scaleDegrees: scaleDegrees,
+                      timelineSemitones: result.timelineSemitones,
+                      isLiveRollingMode:
+                          _practiceMode == NaghamStudioTab.liveMirror,
+                      playbackProgress: activeProgress,
+                      phraseSpeed: _synthSpeed,
+                      isDark: isDark,
+                      textColor: c.textSecondary,
+                      clipNotes: notes,
+                      comfortMinSemitone:
+                          PitchMaqamAnalyzer.instance.vocalMinHz != null
+                              ? (12.0 *
+                                  (math.log(PitchMaqamAnalyzer
+                                          .instance.vocalMinHz! /
+                                      PitchMaqamAnalyzer.instance
+                                          .effectiveGuideTonicHz(
+                                              _selectedMaqam)) /
+                                      math.ln2))
+                              : null,
+                      comfortMaxSemitone:
+                          PitchMaqamAnalyzer.instance.vocalMaxHz != null
+                              ? (12.0 *
+                                  (math.log(PitchMaqamAnalyzer
+                                          .instance.vocalMaxHz! /
+                                      PitchMaqamAnalyzer.instance
+                                          .effectiveGuideTonicHz(
+                                              _selectedMaqam)) /
+                                      math.ln2))
+                              : null,
                     ),
                   ),
                 ),
+              ),
             ],
           ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _LivePitchRibbonPainter(
-                  preset: preset,
-                  scaleDegrees: scaleDegrees,
-                  timelineSemitones: result.timelineSemitones,
-                  isLiveRollingMode:
-                      _practiceMode == NaghamStudioTab.liveMirror,
-                  playbackProgress: activeProgress,
-                  phraseSpeed: _synthSpeed,
-                  isDark: isDark,
-                  textColor: c.textSecondary,
-                  comfortMinSemitone: PitchMaqamAnalyzer.instance.vocalMinHz != null
-                      ? (12.0 *
-                          (math.log(PitchMaqamAnalyzer.instance.vocalMinHz! /
-                                  PitchMaqamAnalyzer.instance
-                                      .effectiveGuideTonicHz(_selectedMaqam)) /
-                              math.ln2))
-                      : null,
-                  comfortMaxSemitone: PitchMaqamAnalyzer.instance.vocalMaxHz != null
-                      ? (12.0 *
-                          (math.log(PitchMaqamAnalyzer.instance.vocalMaxHz! /
-                                  PitchMaqamAnalyzer.instance
-                                      .effectiveGuideTonicHz(_selectedMaqam)) /
-                              math.ln2))
-                      : null,
+        ),
+        const SizedBox(height: 6),
+        // Timestamped Notes on Clip strip ("+ Add note at playhead")
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              GestureDetector(
+                onTap: () =>
+                    unawaited(_openAddNoteDialog(preset, activeProgress)),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0EA5E9)
+                        .withValues(alpha: isDark ? 0.22 : 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: const Color(0xFF0EA5E9).withValues(alpha: 0.6)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.bookmark_add_rounded,
+                          size: 13, color: Color(0xFF0EA5E9)),
+                      const SizedBox(width: 4),
+                      Text(
+                        '+ Catat (${curTimeSec.toStringAsFixed(1)}d)',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0EA5E9),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
+              for (final note in notes) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: c.bg,
+                    borderRadius: BorderRadius.circular(8),
+                    border:
+                        Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          final st = preset.targetAtProgress(note.progress);
+                          unawaited(
+                            MaqamToneSynthesizer.instance.playSingleNote(
+                              semitone: st,
+                              tonicHz: PitchMaqamAnalyzer.instance
+                                  .effectiveGuideTonicHz(_selectedMaqam),
+                            ),
+                          );
+                        },
+                        child: Text(
+                          '${note.timeSec.toStringAsFixed(1)}d: ${note.text}',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: () => unawaited(
+                            PitchMaqamAnalyzer.instance.deleteClipNote(note.id)),
+                        child: Icon(Icons.close_rounded,
+                            size: 12.5, color: c.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -1727,13 +2665,19 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     bool isId,
     MaqamAnalysisResult result,
     MaqamPhrasePreset preset,
+    double? activeProgress,
   ) {
     final bool isSynthPlaying = MaqamToneSynthesizer.instance.isPlaying;
     final bool mainMicRunning = AppState.instance.isRecordingNotifier.value;
-    final int targetSurah =
-        widget.initialSurah ?? preset.linkedSurah ?? AppState.instance.lastSurah;
-    final int targetAyah =
-        widget.initialAyah ?? preset.linkedAyah ?? AppState.instance.lastAyah;
+    final int targetSurah = _customTargetSurah ??
+        widget.initialSurah ??
+        preset.linkedSurah ??
+        AppState.instance.lastSurah;
+    final int targetAyah = _customTargetAyah ??
+        widget.initialAyah ??
+        preset.linkedAyah ??
+        AppState.instance.lastAyah;
+    final bool hasOwnAudio = PitchMaqamAnalyzer.instance.hasRecordedTakeAudio;
 
     return Column(
       children: [
@@ -1843,13 +2787,13 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                   'Qari QS $targetSurah:$targetAyah',
                   style: const TextStyle(
                     fontFamily: 'cairo',
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Expanded(
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -1858,19 +2802,29 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                     borderRadius: BorderRadius.circular(11),
                   ),
                 ),
-                onPressed: result.userCurve.length >= 4 ? _replayUserMelody : null,
+                onPressed: hasOwnAudio
+                    ? () => unawaited(_replayOriginalVoiceTake())
+                    : (result.userCurve.length >= 4
+                        ? _replayUserMelody
+                        : null),
                 icon: const Icon(Icons.replay_circle_filled_rounded, size: 16),
-                label: const Text(
-                  'Dengar Tiruan',
-                  style: TextStyle(
+                label: Text(
+                  hasOwnAudio ? 'Suara Asli' : 'Dengar Tiruan',
+                  style: const TextStyle(
                     fontFamily: 'cairo',
-                    fontSize: 11,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
+            IconButton.outlined(
+              tooltip: 'Audio Sendiri / Pilih Qari Lain',
+              onPressed: () => unawaited(_openCustomAudioSourceDialog()),
+              icon: const Icon(Icons.library_add_rounded, size: 18),
+            ),
+            const SizedBox(width: 4),
             IconButton.outlined(
               tooltip: 'Reset Kurva',
               onPressed: () {
@@ -1882,55 +2836,96 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
             ),
           ],
         ),
-        if (result.userCurve.length >= 12) ...[
+        if (result.userCurve.length >= 6) ...[
           const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF8B5CF6),
-                    side: BorderSide(
-                      color: const Color(0xFF8B5CF6).withValues(alpha: 0.6),
-                    ),
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0EA5E9),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 7),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(11),
                     ),
                   ),
-                  onPressed: () {
-                    final custom = PitchMaqamAnalyzer.instance
-                        .buildCustomPresetFromSession(
-                      maqam: _selectedMaqam,
-                      level: _selectedLevel,
-                    );
-                    if (custom == null) return;
-                    PitchMaqamAnalyzer.instance.reset();
-                    setState(() {
-                      _activeRemotePreset = custom;
-                      _practiceMode = NaghamStudioTab.talqin;
-                    });
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Rekaman suara Anda aktif sebagai garis emas Panduan!',
-                          style: TextStyle(fontFamily: 'cairo'),
-                        ),
-                        duration: Duration(seconds: 2),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                  onPressed: () =>
+                      unawaited(_saveActiveTakeToHistory(silent: false)),
+                  icon: const Icon(Icons.save_rounded, size: 15),
                   label: const Text(
-                    'Jadikan Rekaman Ini Panduan (Contoh Ustadz)',
+                    'Simpan Take',
                     style: TextStyle(
                       fontFamily: 'cairo',
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
               ),
+              if (result.userCurve.length >= 12) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  flex: 2,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF8B5CF6),
+                      side: BorderSide(
+                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.6),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    onPressed: () {
+                      final pcm16 =
+                          PitchMaqamAnalyzer.instance.exportRecordedPcm16();
+                      String? wavKey;
+                      if (pcm16 != null) {
+                        wavKey = 'take_ref_${DateTime.now().millisecondsSinceEpoch}';
+                        PitchMaqamAnalyzer.instance.cacheReferenceWav(
+                          wavKey,
+                          MaqamToneSynthesizer.encodeWavMono16(
+                            pcm16,
+                            sampleRate: PitchMaqamAnalyzer.sampleRate,
+                          ),
+                        );
+                      }
+                      final custom = PitchMaqamAnalyzer.instance
+                          .buildCustomPresetFromSession(
+                        maqam: _selectedMaqam,
+                        level: _selectedLevel,
+                        customWavKey: wavKey,
+                      );
+                      if (custom == null) return;
+                      PitchMaqamAnalyzer.instance.reset();
+                      setState(() {
+                        _activeRemotePreset = custom;
+                        _practiceMode = NaghamStudioTab.talqin;
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Rekaman suara Anda aktif sebagai Referensi Panduan!',
+                            style: TextStyle(fontFamily: 'cairo'),
+                          ),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                    label: const Text(
+                      'Jadikan Panduan Ustadz',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               if (_activeRemotePreset != null) ...[
                 const SizedBox(width: 6),
                 IconButton.outlined(
@@ -1940,6 +2935,19 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                 ),
               ],
             ],
+          ),
+        ] else if (_activeRemotePreset != null) ...[
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _activeRemotePreset = null),
+              icon: const Icon(Icons.undo_rounded, size: 16),
+              label: const Text(
+                'Kembali ke Preset Bawaan',
+                style: TextStyle(fontFamily: 'cairo', fontSize: 11),
+              ),
+            ),
           ),
         ],
       ],
@@ -2364,31 +3372,73 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     PitchMaqamAnalyzer analyzer,
     PitchSample? latestSample,
   ) {
-    final degrees = PitchMaqamAnalyzer.maqamScaleDegrees[_selectedMaqam] ??
-        const [0.0, 2.0, 3.0, 5.0, 7.0];
-    final entry = PitchMaqamAnalyzer.libraryEntryFor(_selectedMaqam);
-    final MicrotonalTunerReading? reading =
-        (latestSample != null && latestSample.isVoiced)
-            ? analyzer.computeTunerReading(
-                hz: latestSample.hz,
-                maqam: _selectedMaqam,
-              )
-            : null;
+    final preset = _currentPreset;
+    final drillNotes = _activeDrillNotes;
+    final double guideTonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
+    final double activeRefTonic = _capturedTunerTargetHz ?? guideTonic;
+
+    MicrotonalTunerReading? reading;
+    if (latestSample != null && latestSample.isVoiced) {
+      if (_capturedTunerTargetHz != null) {
+        final double cents = (1200.0 *
+                (math.log(latestSample.hz / _capturedTunerTargetHz!) /
+                    math.ln2))
+            .clamp(-50.0, 50.0);
+        reading = MicrotonalTunerReading(
+          hz: latestSample.hz,
+          semitonesFromTonic:
+              12.0 * (math.log(latestSample.hz / guideTonic) / math.ln2),
+          nearestDegreeIndex: 0,
+          nearestDegreeSemitone: 0.0,
+          degreeLabel: 'Target ${_hzToNoteName(_capturedTunerTargetHz!)}',
+          centsDelta: cents,
+          isQuarterTone: false,
+          isInTune: cents.abs() <= 25.0,
+        );
+      } else {
+        reading = analyzer.computeTunerReading(
+          hz: latestSample.hz,
+          maqam: _selectedMaqam,
+          referenceTonicHz: activeRefTonic,
+        );
+      }
+    }
+
     final bool mainMicRunning = AppState.instance.isRecordingNotifier.value;
-    final int targetIdx = _drillStepIndex.clamp(0, degrees.length - 1);
-    final String targetLabel = targetIdx < entry.degreeLabels.length
-        ? entry.degreeLabels[targetIdx]
-        : '+${degrees[targetIdx].toStringAsFixed(1)}';
-    final double targetHz = analyzer.effectiveGuideTonicHz(_selectedMaqam) *
-        math.pow(2.0, degrees[targetIdx] / 12.0);
+    final int targetIdx = _drillStepIndex.clamp(0, math.max(0, drillNotes.length - 1));
+    final MaqamDrillNote? currentDrill =
+        drillNotes.isNotEmpty ? drillNotes[targetIdx] : null;
+    final String targetLabel = currentDrill?.label ?? 'Qarar';
+    final double targetSt = currentDrill?.semitone ?? 0.0;
+    final double targetHz = guideTonic * math.pow(2.0, targetSt / 12.0);
     final double normCentPos = reading == null
         ? 0.5
         : ((reading.centsDelta + 50.0) / 100.0).clamp(0.0, 1.0);
 
+    // Gold Ghost Marker while reference playback is active
+    final synth = MaqamToneSynthesizer.instance;
+    double? goldGhostNorm;
+    double? ghostSemitone;
+    if (synth.isPlaying) {
+      final p = synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
+      if (_tunerPlayingScale) {
+        final degrees = PitchMaqamAnalyzer.maqamScaleDegrees[_selectedMaqam] ??
+            const [0.0, 2.0, 3.0, 5.0, 7.0];
+        final seq = [...degrees, ...degrees.reversed.skip(1)];
+        final idx = (p * (seq.length - 1)).round().clamp(0, seq.length - 1);
+        ghostSemitone = seq[idx];
+      } else {
+        ghostSemitone = preset.targetAtProgress(p);
+      }
+      final double anchorSt = reading?.nearestDegreeSemitone ?? targetSt;
+      final double ghostCents = ((ghostSemitone - anchorSt) * 100.0).clamp(-50.0, 50.0);
+      goldGhostNorm = ((ghostCents + 50.0) / 100.0).clamp(0.0, 1.0);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Live Microtonal Cents Tuner Card
+        // 1. Live Microtonal Cents Tuner Card + Gold Ghost + Capture Target
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -2409,12 +3459,16 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Microtonal Tuner • ${PitchMaqamAnalyzer.maqamName(_selectedMaqam)}',
+                    _capturedTunerTargetHz != null
+                        ? 'Target Terkunci: ${_capturedTunerTargetHz!.round()} Hz (${_hzToNoteName(_capturedTunerTargetHz!)})'
+                        : 'Microtonal Tuner • ${PitchMaqamAnalyzer.maqamName(_selectedMaqam)}',
                     style: TextStyle(
                       fontFamily: 'cairo',
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
-                      color: c.textSecondary,
+                      color: _capturedTunerTargetHz != null
+                          ? const Color(0xFFF59E0B)
+                          : c.textSecondary,
                     ),
                   ),
                   if (reading != null)
@@ -2462,22 +3516,26 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
               ),
               const SizedBox(height: 2),
               Text(
-                reading == null
-                    ? 'Nyalakan Mic Tuner lalu bersenandung untuk membaca akurasi ¼ nada'
-                    : '${reading.centsDelta >= 0 ? "+" : ""}${reading.centsDelta.round()} cents (${reading.isInTune ? "Pas di jalur Maqam!" : (reading.centsDelta > 0 ? "Sedikit ketinggian" : "Sedikit kerendahan")})',
+                ghostSemitone != null
+                    ? 'Gold Ghost Referensi: ${(guideTonic * math.pow(2.0, ghostSemitone / 12.0)).round()} Hz (${_hzToNoteName(guideTonic * math.pow(2.0, ghostSemitone / 12.0))})'
+                    : (reading == null
+                        ? 'Nyalakan Mic Tuner atau Putar Referensi untuk melihat Gold Ghost'
+                        : '${reading.centsDelta >= 0 ? "+" : ""}${reading.centsDelta.round()} cents (${reading.isInTune ? "Pas di jalur target!" : (reading.centsDelta > 0 ? "Sedikit ketinggian" : "Sedikit kerendahan")})'),
                 style: TextStyle(
                   fontFamily: 'cairo',
                   fontSize: 11,
-                  color: c.textSecondary,
+                  color: ghostSemitone != null
+                      ? const Color(0xFFF59E0B)
+                      : c.textSecondary,
                 ),
               ),
               const SizedBox(height: 10),
-              // Needle Cent Gauge Bar (-50c .. 0 .. +50c)
+              // Needle Cent Gauge Bar (-50c .. 0 .. +50c) + Gold Ghost diamond
               LayoutBuilder(
                 builder: (context, constraints) {
                   final w = constraints.maxWidth;
                   return SizedBox(
-                    height: 22,
+                    height: 26,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -2503,7 +3561,26 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                           height: 18,
                           color: Colors.white.withValues(alpha: 0.9),
                         ),
-                        // Live moving needle thumb
+                        // Gold Ghost Reference tracker when playing guide
+                        if (goldGhostNorm != null)
+                          Positioned(
+                            left: (goldGhostNorm * (w - 14)).clamp(0.0, w - 14),
+                            child: Transform.rotate(
+                              angle: math.pi / 4,
+                              child: Container(
+                                width: 12,
+                                height: 12,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFBBF24),
+                                  border: Border.all(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    width: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        // Live moving user pitch needle thumb
                         Positioned(
                           left: (normCentPos * (w - 14)).clamp(0.0, w - 14),
                           child: Container(
@@ -2534,7 +3611,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                 children: [
                   Text('-50¢ Rendah',
                       style: TextStyle(fontSize: 9, color: c.textSecondary)),
-                  const Text('0¢ Tepat',
+                  const Text('0¢ Tepat • ◆ Gold Ghost',
                       style: TextStyle(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
@@ -2543,12 +3620,88 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                       style: TextStyle(fontSize: 9, color: c.textSecondary)),
                 ],
               ),
+              const SizedBox(height: 8),
+              // Tuner actions: Capture Target / Clear Target / Play Reference
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () {
+                        if (synth.isPlaying) {
+                          unawaited(synth.stop());
+                        } else {
+                          _tunerPlayingScale = false;
+                          unawaited(_playGuide(handOverToMic: false));
+                        }
+                      },
+                      icon: Icon(
+                        synth.isPlaying
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        synth.isPlaying ? 'Stop Ref' : 'Putar Referensi',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFF59E0B),
+                        side: BorderSide(
+                          color: const Color(0xFFF59E0B).withValues(alpha: 0.6),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: (latestSample != null && latestSample.isVoiced)
+                          ? () => setState(
+                                () => _capturedTunerTargetHz = latestSample.hz,
+                              )
+                          : null,
+                      icon: const Icon(Icons.lock_rounded, size: 15),
+                      label: const Text(
+                        'Kunci Nada Ini',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_capturedTunerTargetHz != null) ...[
+                    const SizedBox(width: 5),
+                    IconButton.outlined(
+                      tooltip: 'Lepas Target Terkunci',
+                      onPressed: () =>
+                          setState(() => _capturedTunerTargetHz = null),
+                      icon: const Icon(Icons.lock_open_rounded, size: 16),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
         ),
         const SizedBox(height: 10),
 
-        // 2. Step-by-Step "Bidik Nada Ini" Note Drill Card
+        // 2. Step-by-Step "Bidik Nada Ini" Note Drill Card (Tangga Nada OR Not Frasa Ayat)
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -2567,8 +3720,8 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                   Expanded(
                     child: Text(
                       _drillCompleted
-                          ? 'Alhamdulillah! Semua ${degrees.length} Derajat Lulus'
-                          : 'Bidik Nada ${targetIdx + 1}/${degrees.length}: $targetLabel (${targetHz.round()} Hz • ${_hzToNoteName(targetHz)})',
+                          ? 'Alhamdulillah! Semua ${drillNotes.length} Target Lulus'
+                          : 'Bidik ${targetIdx + 1}/${drillNotes.length}: $targetLabel (${targetHz.round()} Hz • ${_hzToNoteName(targetHz)})',
                       style: TextStyle(
                         fontFamily: 'cairo',
                         fontSize: 12,
@@ -2579,6 +3732,30 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                       ),
                     ),
                   ),
+                  if (!_drillCompleted && drillNotes.length > 1)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () => setState(() {
+                        _drillHoldProgress = 0.0;
+                        if (targetIdx + 1 < drillNotes.length) {
+                          _drillStepIndex = targetIdx + 1;
+                        } else {
+                          _drillCompleted = true;
+                        }
+                      }),
+                      child: const Text(
+                        'Lewati →',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: 'Reset Drill',
@@ -2592,19 +3769,48 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 4),
+              // Switch between 8 Scale Degrees vs Phrase-Broken Notes
+              Row(
+                children: [
+                  _TonicPresetChip(
+                    label: 'Tangga Nada (8)',
+                    active: !_drillPhraseMode,
+                    c: c,
+                    onTap: () => setState(() {
+                      _drillPhraseMode = false;
+                      _drillStepIndex = 0;
+                      _drillHoldProgress = 0.0;
+                      _drillPassedSteps.clear();
+                      _drillCompleted = false;
+                    }),
+                  ),
+                  const SizedBox(width: 6),
+                  _TonicPresetChip(
+                    label: 'Not Frasa (${preset.linkedSurah != null ? "QS ${preset.linkedSurah}:${preset.linkedAyah}" : "Melodi"})',
+                    active: _drillPhraseMode,
+                    c: c,
+                    onTap: () => setState(() {
+                      _drillPhraseMode = true;
+                      _drillStepIndex = 0;
+                      _drillHoldProgress = 0.0;
+                      _drillPassedSteps.clear();
+                      _drillCompleted = false;
+                    }),
+                  ),
+                ],
+              ),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 5,
                 runSpacing: 5,
                 children: [
-                  for (int i = 0; i < degrees.length; i++)
+                  for (int i = 0; i < drillNotes.length; i++)
                     Builder(
                       builder: (_) {
+                        final note = drillNotes[i];
                         final passed = _drillPassedSteps.contains(i);
                         final current = !_drillCompleted && i == targetIdx;
-                        final lbl = i < entry.degreeLabels.length
-                            ? entry.degreeLabels[i]
-                            : '+${degrees[i].round()}';
                         return GestureDetector(
                           onTap: () {
                             setState(() {
@@ -2612,7 +3818,12 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                               _drillHoldProgress = 0.0;
                               _drillCompleted = false;
                             });
-                            unawaited(_playDegreeTap(_selectedMaqam, i));
+                            unawaited(
+                              MaqamToneSynthesizer.instance.playSingleNote(
+                                semitone: note.semitone,
+                                tonicHz: guideTonic,
+                              ),
+                            );
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -2635,7 +3846,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                               ),
                             ),
                             child: Text(
-                              passed ? '✓ $lbl' : lbl,
+                              passed ? '✓ ${note.label}' : note.label,
                               style: TextStyle(
                                 fontFamily: 'cairo',
                                 fontSize: 10,
@@ -2674,8 +3885,12 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                           borderRadius: BorderRadius.circular(11),
                         ),
                       ),
-                      onPressed: () =>
-                          unawaited(_playDegreeTap(_selectedMaqam, targetIdx)),
+                      onPressed: () => unawaited(
+                        MaqamToneSynthesizer.instance.playSingleNote(
+                          semitone: targetSt,
+                          tonicHz: guideTonic,
+                        ),
+                      ),
                       icon: const Icon(Icons.volume_up_rounded, size: 17),
                       label: const Text(
                         'Dengar Target Nada',
@@ -2726,6 +3941,254 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildHistoryView(
+    ThemeColors c,
+    bool isDark,
+    bool isId,
+    PitchMaqamAnalyzer analyzer,
+  ) {
+    final takes = analyzer.practiceHistory;
+    final int avgScore = takes.isEmpty
+        ? 0
+        : (takes.map((t) => t.overallScorePct).reduce((a, b) => a + b) /
+                takes.length)
+            .round();
+    final recentTrend = takes.take(12).toList().reversed.toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Streak + Avg Score Summary Strip
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.border.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              _ScoreMetricTile(
+                label: 'Streak Latihan',
+                value: '${analyzer.streakDays} Hari',
+                color: const Color(0xFFF59E0B),
+                c: c,
+              ),
+              const SizedBox(width: 6),
+              _ScoreMetricTile(
+                label: 'Total Take',
+                value: '${takes.length}',
+                color: const Color(0xFF0EA5E9),
+                c: c,
+              ),
+              const SizedBox(width: 6),
+              _ScoreMetricTile(
+                label: 'Rata-rata Skor',
+                value: takes.isEmpty ? '--' : '$avgScore%',
+                color: const Color(0xFF10B981),
+                c: c,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // 2. Score Progress Trend Chart
+        if (recentTrend.length >= 2) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.border.withValues(alpha: 0.45)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Grafik Tren Skor (${recentTrend.length} Latihan Terakhir)',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 76,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final item in recentTrend) ...[
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${item.overallScorePct}',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Container(
+                                height:
+                                    ((item.overallScorePct / 100.0) * 48.0)
+                                        .clamp(4.0, 48.0),
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                decoration: BoxDecoration(
+                                  color: item.overallScorePct >= 80
+                                      ? const Color(0xFF10B981)
+                                      : (item.overallScorePct >= 60
+                                          ? const Color(0xFFF59E0B)
+                                          : const Color(0xFFEF4444)),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // 3. Saved Takes List with Audio Playback & Share
+        if (takes.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: c.bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.border.withValues(alpha: 0.4)),
+            ),
+            child: Column(
+              children: [
+                Icon(Icons.mic_none_rounded,
+                    size: 30, color: c.textSecondary.withValues(alpha: 0.6)),
+                const SizedBox(height: 6),
+                Text(
+                  'Belum ada riwayat rekaman latihan Maqam.',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Selesaikan latihan di tab Talqin atau ketuk "Simpan Take" untuk merekam skor dan audio suara asli Anda.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 10.5,
+                    color: c.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final take in takes) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 7),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: c.bg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.border.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: (take.overallScorePct >= 80
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFF59E0B))
+                          .withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${take.overallScorePct}%',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        color: take.overallScorePct >= 80
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFF59E0B),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${PitchMaqamAnalyzer.maqamName(take.maqam)} • ${take.presetTitle}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: c.text,
+                          ),
+                        ),
+                        Text(
+                          'Int ${take.intervalAccuracyPct}% • Lekuk ${take.similarityPct}% • Napas ${take.stabilityVibratoPct}% • ${take.durationSec.toStringAsFixed(1)}d',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Putar Rekaman Take',
+                    onPressed: () => unawaited(_playHistoryTake(take)),
+                    icon: const Icon(Icons.play_circle_fill_rounded,
+                        size: 22, color: Color(0xFF10B981)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Bagikan ke Ustadz / WhatsApp',
+                    onPressed: () => unawaited(_shareHistoryTake(take)),
+                    icon: const Icon(Icons.share_rounded,
+                        size: 18, color: Color(0xFF0EA5E9)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Hapus Take',
+                    onPressed: () => unawaited(analyzer.deleteTake(take.id)),
+                    icon: Icon(Icons.delete_outline_rounded,
+                        size: 18, color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
       ],
     );
   }
@@ -3051,6 +4514,7 @@ class _LivePitchRibbonPainter extends CustomPainter {
   final double phraseSpeed;
   final bool isDark;
   final Color textColor;
+  final List<NaghamClipNote> clipNotes;
   final double? comfortMinSemitone;
   final double? comfortMaxSemitone;
 
@@ -3063,6 +4527,7 @@ class _LivePitchRibbonPainter extends CustomPainter {
     required this.phraseSpeed,
     required this.isDark,
     required this.textColor,
+    this.clipNotes = const [],
     this.comfortMinSemitone,
     this.comfortMaxSemitone,
   });
@@ -3158,6 +4623,23 @@ class _LivePitchRibbonPainter extends CustomPainter {
           bp,
         );
       }
+    }
+
+    // Draw user timestamped note pins along the curve timeline
+    for (final note in clipNotes) {
+      final nx = _leftAxisPad + note.progress.clamp(0.02, 0.98) * plotWidth;
+      canvas.drawLine(
+        Offset(nx, size.height - 16),
+        Offset(nx, size.height - 2),
+        Paint()
+          ..color = const Color(0xFF0EA5E9).withValues(alpha: 0.7)
+          ..strokeWidth = 1.4,
+      );
+      canvas.drawCircle(
+        Offset(nx, size.height - 16),
+        3.5,
+        Paint()..color = const Color(0xFF0EA5E9),
+      );
     }
 
     // 2. Draw Golden Target Corridor (±0.55 st translucent ribbon + center spine)
