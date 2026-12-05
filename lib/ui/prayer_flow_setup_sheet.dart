@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_schedule_service.dart';
 
 /// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
 /// Rakaat Flow and Inter-Ayah Countdown settings.
@@ -44,6 +47,28 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
   void initState() {
     super.initState();
     _draft = AppState.instance.prayerFlowConfig.normalized();
+    unawaited(
+      PrayerScheduleService.instance.ensureLoaded().then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
+  }
+
+  void _applyPresetForSlot(
+    PrayerSlotKind slot,
+    List<PrayerFlowPreset> builtInPresets,
+  ) {
+    final targetId = PrayerScheduleService.presetIdForSlot(slot);
+    final match = builtInPresets.where((p) => p.id == targetId).firstOrNull;
+    if (match != null) {
+      setState(() {
+        _draft = match.config.copyWith(enabled: true).normalized();
+      });
+    } else {
+      setState(() {
+        _draft = _draft.copyWith(enabled: true, prayerSlot: slot);
+      });
+    }
   }
 
   bool get _id => AppState.instance.isIndonesian;
@@ -358,6 +383,20 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 0. Live 5-Waktu Schedule Strip + City Selector + Daily Tracker
+                    _buildFiveWaktuScheduleCard(
+                      builtInPresets: builtInPresets,
+                      cardBg: cardBg,
+                      surface: surface,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
+                      gold: gold,
+                    ),
+
+                    const SizedBox(height: 14),
+
                     // 1. Presets Row
                     Row(
                       children: [
@@ -977,6 +1016,74 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                             onChanged: (v) => setState(() => _draft =
                                 _draft.copyWith(showSajdahReminder: v)),
                           ),
+                          Divider(height: 14, color: border),
+                          _compactSwitchRow(
+                            icon: Icons.self_improvement_rounded,
+                            iconColor: gold,
+                            title: _id
+                                ? 'Jeda Otomatis Sujud Tilawah (${_draft.sajdahPauseSeconds}d)'
+                                : 'Auto-Pause on Sajdah (${_draft.sajdahPauseSeconds}s)',
+                            subtitle: _id
+                                ? 'Pause tenang otomatis setelah baca ayat sajdah (mis. As-Sajdah 32:15) sebelum lanjut'
+                                : 'Calmly pauses after a Sajdah verse (e.g. As-Sajdah 32:15) before continuing',
+                            value: _draft.autoPauseOnSajdah,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: accent,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(autoPauseOnSajdah: v)),
+                          ),
+                          Divider(height: 14, color: border),
+                          _compactSwitchRow(
+                            icon: Icons.speed_rounded,
+                            iconColor: const Color(0xFF38BDF8),
+                            title: _id
+                                ? 'Smart Sirr Auto-Pace (Dzuhur / Ashar / Rakaat Pelan)'
+                                : 'Smart Sirr Auto-Pace (Silent Rakaats)',
+                            subtitle: _id
+                                ? 'Gulir ayat lembut otomatis (${_draft.sirrWordsPerMinute} kata/mnt) saat membaca pelan (Sirriyah)'
+                                : 'Gently advances teleprompter (${_draft.sirrWordsPerMinute} WPM) on Sirr rakaats without stalling',
+                            value: _draft.autoPaceSirriyah,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: const Color(0xFF38BDF8),
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(autoPaceSirriyah: v)),
+                          ),
+                          Divider(height: 14, color: border),
+                          _compactSwitchRow(
+                            icon: Icons.pan_tool_alt_outlined,
+                            iconColor: accent,
+                            title: _id
+                                ? 'Doa Qunut Subuh (Rakaat 2)'
+                                : 'Fajr Qunut Prompt (Rakaat 2)',
+                            subtitle: _id
+                                ? 'Tampilkan ilustrasi & teks Doa Qunut + tambah jeda ${(_draft.qunutDelaySeconds)}d setelah I\'tidal Subuh'
+                                : 'Show Qunut posture & Dua text + add ${_draft.qunutDelaySeconds}s pause after Fajr Rakaat 2 I\'tidal',
+                            value: _draft.includeQunutSubuh,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: accent,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(includeQunutSubuh: v)),
+                          ),
+                          Divider(height: 14, color: border),
+                          _compactSwitchRow(
+                            icon: Icons.lock_outline_rounded,
+                            iconColor: gold,
+                            title: _id
+                                ? 'Kunci Sentuh Sajadah (Imam Touch-Lock)'
+                                : 'Sajadah Touch-Lock (Imam Shield)',
+                            subtitle: _id
+                                ? 'Mencegah keluar/geser tidak sengaja saat HP di depan sajadah (tahan 1,5d untuk buka)'
+                                : 'Prevents accidental taps near the prayer mat (hold 1.5s to unlock)',
+                            value: _draft.imamTouchLock,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: accent,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(imamTouchLock: v)),
+                          ),
                         ],
                       ),
                     ),
@@ -1108,6 +1215,8 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     final bool canShowBasmalahToggle =
         config.hasSurah && config.startAyah == 1 && config.surahNumber != 1 && config.surahNumber != 9;
     final bool hasNextRakaat = index + 1 < _draft.rakaats.length;
+    final bool isSirrRakaat = _draft.isSirriyahRakaat(index);
+    final bool isFardhuSlot = _draft.prayerSlot.isFiveDailyFardhu;
 
     return Container(
       width: double.infinity,
@@ -1142,6 +1251,30 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                   ),
                 ),
               ),
+              if (isFardhuSlot)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (isSirrRakaat ? const Color(0xFF38BDF8) : gold)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: (isSirrRakaat ? const Color(0xFF38BDF8) : gold)
+                          .withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    isSirrRakaat
+                        ? (_id ? 'Sirr (Pelan)' : 'Sirr (Silent)')
+                        : (_id ? 'Jahr (Keras)' : 'Jahr (Aloud)'),
+                    style: TextStyle(
+                      color: isSirrRakaat ? const Color(0xFF38BDF8) : gold,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               // Al-Fatihah chip
               FilterChip(
                 label: Text(
@@ -1375,6 +1508,225 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildFiveWaktuScheduleCard({
+    required List<PrayerFlowPreset> builtInPresets,
+    required Color cardBg,
+    required Color surface,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    final scheduleSvc = PrayerScheduleService.instance;
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        scheduleSvc.cityNotifier,
+        scheduleSvc.completedTodayNotifier,
+      ]),
+      builder: (context, _) {
+        final city = scheduleSvc.cityNotifier.value;
+        final completed = scheduleSvc.completedTodayNotifier.value;
+        final snap = scheduleSvc.computeSchedule(city: city);
+        final suggested = snap.suggestedPrayerSlot;
+
+        const fiveSlots = [
+          PrayerSlotKind.subuh,
+          PrayerSlotKind.dzuhur,
+          PrayerSlotKind.ashar,
+          PrayerSlotKind.maghrib,
+          PrayerSlotKind.isya,
+        ];
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: gold.withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.access_time_filled_rounded,
+                      size: 16, color: Color(0xFFD4AF37)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _id
+                          ? 'Jadwal Sholat 5 Waktu (${completed.length}/5)'
+                          : '5 Daily Prayers Schedule (${completed.length}/5)',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  PopupMenuButton<PrayerCityPreset>(
+                    tooltip: _id ? 'Pilih Kota' : 'Choose City',
+                    color: surface,
+                    onSelected: (picked) => scheduleSvc.setCity(picked),
+                    itemBuilder: (_) => [
+                      for (final c in PrayerCityPreset.presets)
+                        PopupMenuItem<PrayerCityPreset>(
+                          value: c,
+                          child: Row(
+                            children: [
+                              Icon(
+                                c.id == city.id
+                                    ? Icons.check_circle_rounded
+                                    : Icons.location_on_outlined,
+                                size: 16,
+                                color: c.id == city.id ? accent : mutedText,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${c.name} • ${c.countryLabel}',
+                                style: TextStyle(
+                                  color: primaryText,
+                                  fontSize: 12.5,
+                                  fontWeight: c.id == city.id
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.location_on_rounded,
+                              size: 13, color: accent),
+                          const SizedBox(width: 4),
+                          Text(
+                            city.name,
+                            style: TextStyle(
+                              color: primaryText,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Icon(Icons.arrow_drop_down_rounded,
+                              size: 16, color: mutedText),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _id
+                          ? 'Berikutnya: ${snap.nextSlot.label(isId: true)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • ${snap.formatCountdown(isId: true)}) • Tap waktu sholat di bawah untuk pakai presetnya'
+                          : 'Next: ${snap.nextSlot.label(isId: false)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • in ${snap.formatCountdown(isId: false)}) • Tap a prayer pill below to load preset',
+                      style: TextStyle(
+                        color: mutedText,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 9),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final slot in fiveSlots)
+                    Builder(
+                      builder: (context) {
+                        final bool isSelected = _draft.prayerSlot == slot;
+                        final bool isSuggested = suggested == slot;
+                        final bool isDone = completed.contains(slot);
+                        final String hm = PrayerScheduleSnapshot.formatHm(
+                          snap.timeForSlot(slot),
+                        );
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () =>
+                              _applyPresetForSlot(slot, builtInPresets),
+                          onLongPress: () =>
+                              scheduleSvc.toggleSlotCompleted(slot),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? accent.withValues(alpha: 0.16)
+                                  : (isSuggested
+                                      ? gold.withValues(alpha: 0.12)
+                                      : surface),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isSelected
+                                    ? accent
+                                    : (isSuggested
+                                        ? gold.withValues(alpha: 0.55)
+                                        : border),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                GestureDetector(
+                                  onTap: () =>
+                                      scheduleSvc.toggleSlotCompleted(slot),
+                                  child: Icon(
+                                    isDone
+                                        ? Icons.check_circle_rounded
+                                        : Icons.radio_button_unchecked_rounded,
+                                    size: 14,
+                                    color: isDone
+                                        ? accent
+                                        : (isSuggested ? gold : mutedText),
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  '${slot.label(isId: _id)} $hm',
+                                  style: TextStyle(
+                                    color: isSelected
+                                        ? accent
+                                        : (isDone ? accent : primaryText),
+                                    fontSize: 11.5,
+                                    fontWeight: isSelected || isSuggested
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

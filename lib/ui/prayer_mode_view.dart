@@ -11,14 +11,17 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_schedule_service.dart';
 import 'prayer_flow_setup_sheet.dart';
 import 'widgets/dialogs/dialog_base.dart';
+import 'widgets/prayer_posture_widget.dart';
 
 enum _PrayerPhase {
   fatihah,
   aminPause,
   surah,
   ayahPause,
+  sajdahPause,
   rakaatPause,
   finished,
 }
@@ -319,6 +322,18 @@ class _PrayerModeViewState extends State<PrayerModeView>
   bool _isAwaitingSurahLoad = false;
   int _transitionGuardEpoch = 0;
 
+  // Smart Sirr Auto-Pace, Sajdah Tilawah Pause & Imam Touch-Lock state
+  Timer? _sirrAutoPaceTimer;
+  int _sirrWordCursor = -1;
+  bool _sirrAutoPlayOverride = false;
+  bool _touchLocked = false;
+  _PrayerPhase _phaseBeforeSajdahPause = _PrayerPhase.surah;
+  int _pendingSajdahNextSurah = 1;
+  int _pendingSajdahNextAyah = 1;
+  bool _pendingSajdahCrossSurah = false;
+  bool _pendingSajdahCompletesRakaat = false;
+  String? _lastSajdahPausedKey;
+
   // Brief DND tip banner on entering Prayer Mode
   bool _showDndTip = true;
   Timer? _dndTipTimer;
@@ -393,6 +408,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
     widget.controller.addListener(_onControllerChanged);
     widget.controller.activeAyah.addListener(_onControllerChanged);
     unawaited(_loadFontScalePref());
+    unawaited(PrayerScheduleService.instance.ensureLoaded());
 
     _dndTipTimer = Timer(const Duration(seconds: 6), () {
       if (mounted && _showDndTip) {
@@ -438,7 +454,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
           autoWakeListening: _autoWakeListeningActive,
         );
       } else if (_phase == _PrayerPhase.aminPause ||
-          _phase == _PrayerPhase.ayahPause) {
+          _phase == _PrayerPhase.ayahPause ||
+          _phase == _PrayerPhase.sajdahPause) {
         AppState.instance.setPrayerAsrGate(paused: true);
       } else {
         // Actively reading (fatihah or surah): ensure ASR gate is open
@@ -455,11 +472,13 @@ class _PrayerModeViewState extends State<PrayerModeView>
             _lockedAyah = a.clamp(1, QuranMetadata.getAyahCount(_lockedSurah));
           }
         }
+        _syncSirrAutoPaceTimer();
       }
     } else if (!widget.isRecording && oldWidget.isRecording) {
       _waveController.stop();
       _recTimer?.cancel();
       _recTimer = null;
+      _syncSirrAutoPaceTimer();
       if (_subtleControls) {
         setState(() => _subtleControls = false);
       }
@@ -468,13 +487,23 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
   void _onFlowConfigChanged() {
     if (!mounted) return;
-    if (!_flowActive && _phase != _PrayerPhase.ayahPause) {
+    if (!_flowActive &&
+        _phase != _PrayerPhase.ayahPause &&
+        _phase != _PrayerPhase.sajdahPause) {
       _pauseTimer?.cancel();
       _pauseTimer = null;
+      _sirrAutoPaceTimer?.cancel();
+      _sirrAutoPaceTimer = null;
+      _sirrAutoPlayOverride = false;
+      _sirrWordCursor = -1;
+      _touchLocked = false;
       _autoWakeListeningActive = false;
       _phase = _PrayerPhase.surah;
       AppState.instance.setPrayerAsrGate(paused: false);
+    } else if (_flowActive && !_flow.imamTouchLock && _touchLocked) {
+      _touchLocked = false;
     }
+    _syncSirrAutoPaceTimer();
     setState(() {});
   }
 
@@ -490,6 +519,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
   // ── Rakaat Flow State Machine Actions ─────────────────────────────────────
 
   void _restartFlowFromBeginning() {
+    _lastSajdahPausedKey = null;
+    _sirrAutoPlayOverride = false;
+    _sirrWordCursor = -1;
+    _touchLocked = _flowActive && _flow.imamTouchLock;
     final r0 = _rakaatAt(0);
     final initialPhase =
         r0.includeFatihah ? _PrayerPhase.fatihah : _PrayerPhase.surah;
@@ -562,6 +595,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void _enterReadingPhase(int rakaatIndex, _PrayerPhase phase) {
     _pauseTimer?.cancel();
     _pauseTimer = null;
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
     _autoWakeListeningActive = false;
 
     final int clampedIdx = rakaatIndex.clamp(0, _flow.rakaatCount - 1);
@@ -581,7 +617,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
         targetSurah,
         targetAyah,
         clearSurah: true,
-      ),
+      ).then((_) {
+        if (mounted) _syncSirrAutoPaceTimer();
+      }),
     );
   }
 
@@ -605,6 +643,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
     }
 
     _pauseTimer?.cancel();
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
     _autoWakeListeningActive = false;
     _phaseBeforeAyahPause = returnPhase;
     _pendingFromSurah = _lockedSurah;
@@ -648,7 +689,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
         _pendingNextSurah,
         _pendingNextAyah,
         clearSurah: _pendingIsSurahTransition,
-      ),
+      ).then((_) {
+        if (mounted) _syncSirrAutoPaceTimer();
+      }),
     );
   }
 
@@ -660,6 +703,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
     }
 
     _pauseTimer?.cancel();
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
     _autoWakeListeningActive = false;
     _phase = _PrayerPhase.aminPause;
     _pauseTotalSeconds = delay;
@@ -698,6 +744,9 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
   void _startRakaatPause() {
     _pauseTimer?.cancel();
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
     _autoWakeListeningActive = false;
     _phase = _PrayerPhase.rakaatPause;
 
@@ -758,13 +807,220 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void _addPauseSeconds(int extra) {
     if (_phase != _PrayerPhase.rakaatPause &&
         _phase != _PrayerPhase.aminPause &&
-        _phase != _PrayerPhase.ayahPause) {
+        _phase != _PrayerPhase.ayahPause &&
+        _phase != _PrayerPhase.sajdahPause) {
       return;
     }
     setState(() {
       _pauseRemainingSeconds += extra;
       _pauseTotalSeconds += extra;
     });
+  }
+
+  bool get _isSirrPacingActive =>
+      _flowActive &&
+      _flow.autoPaceSirriyah &&
+      _flow.isSirriyahRakaat(_currentRakaatIndex) &&
+      (_phase == _PrayerPhase.fatihah || _phase == _PrayerPhase.surah) &&
+      !widget.controller.isAudioActive &&
+      (_sirrAutoPlayOverride ||
+          (widget.isRecording &&
+              AppState.instance.prayerAutoNext &&
+              !AppState.instance.isPrayerAsrPaused));
+
+  void _syncSirrAutoPaceTimer() {
+    if (!_isSirrPacingActive || _isTransitioningPhase) {
+      _sirrAutoPaceTimer?.cancel();
+      _sirrAutoPaceTimer = null;
+      return;
+    }
+    if (_sirrAutoPaceTimer != null && _sirrAutoPaceTimer!.isActive) return;
+
+    final int intervalMs =
+        (60000 / _flow.sirrWordsPerMinute.clamp(40, 140)).round();
+    _sirrAutoPaceTimer =
+        Timer.periodic(Duration(milliseconds: intervalMs), (_) {
+      if (!mounted || !_isSirrPacingActive || _isTransitioningPhase) {
+        _sirrAutoPaceTimer?.cancel();
+        _sirrAutoPaceTimer = null;
+        return;
+      }
+      final (int s, int a) = _currentTarget();
+      final verse = widget.controller.repository.getVerse(s, a);
+      final int wordCount = verse?.uthmaniWords.length ?? 0;
+      if (wordCount <= 0) return;
+
+      if (_sirrWordCursor < 0) {
+        _sirrWordCursor = _findActiveWordIndex(s, a, wordCount);
+      }
+
+      if (_sirrWordCursor + 1 < wordCount) {
+        setState(() => _sirrWordCursor++);
+      } else {
+        _sirrWordCursor = -1;
+        _handleSirrAyahCompleted(s, a);
+      }
+    });
+  }
+
+  void _handleSirrAyahCompleted(int surah, int ayah) {
+    if (!_flowActive) return;
+    final RakaatConfig r = _currentRakaat;
+    final int expectedSurah = _phase == _PrayerPhase.fatihah ? 1 : r.surahNumber;
+    final int endAyah = _phase == _PrayerPhase.fatihah ? 7 : r.endAyah;
+    if (surah != expectedSurah) return;
+
+    if (ayah < endAyah) {
+      final int nextAyah = ayah + 1;
+      if (_maybeTriggerSajdahPause(
+        finishedSurah: surah,
+        finishedAyah: ayah,
+        nextSurah: expectedSurah,
+        nextAyah: nextAyah,
+        crossSurah: false,
+        returnPhase: _phase,
+        completesRakaatAfter: false,
+      )) {
+        return;
+      }
+      if (_flow.interAyahDelaySeconds > 0) {
+        _startAyahPause(
+          nextSurah: expectedSurah,
+          nextAyah: nextAyah,
+          isSurahTransition: false,
+          delaySeconds: _flow.interAyahDelaySeconds,
+          returnPhase: _phase,
+        );
+      } else {
+        _switchToVerse(expectedSurah, nextAyah, clearSurah: false).then((_) {
+          if (mounted) _syncSirrAutoPaceTimer();
+        });
+      }
+      return;
+    }
+
+    if (_maybeTriggerSajdahPause(
+      finishedSurah: surah,
+      finishedAyah: ayah,
+      nextSurah: surah,
+      nextAyah: ayah,
+      crossSurah: false,
+      returnPhase: _phase,
+      completesRakaatAfter: true,
+    )) {
+      return;
+    }
+
+    if (_phase == _PrayerPhase.fatihah) {
+      if (r.hasSurah) {
+        _startAminPause();
+      } else {
+        _onRakaatReadingCompleted();
+      }
+    } else {
+      _onRakaatReadingCompleted();
+    }
+  }
+
+  bool _maybeTriggerSajdahPause({
+    required int finishedSurah,
+    required int finishedAyah,
+    required int nextSurah,
+    required int nextAyah,
+    required bool crossSurah,
+    required _PrayerPhase returnPhase,
+    required bool completesRakaatAfter,
+  }) {
+    if (!_flow.autoPauseOnSajdah ||
+        !PrayerFlowHelper.isSajdahAyah(finishedSurah, finishedAyah)) {
+      return false;
+    }
+    final String dedupeKey =
+        '$finishedSurah:$finishedAyah:$_currentRakaatIndex:${returnPhase.name}';
+    if (_lastSajdahPausedKey == dedupeKey) return false;
+    _lastSajdahPausedKey = dedupeKey;
+
+    _startSajdahPause(
+      nextSurah: nextSurah,
+      nextAyah: nextAyah,
+      crossSurah: crossSurah,
+      returnPhase: returnPhase,
+      completesRakaatAfter: completesRakaatAfter,
+    );
+    return true;
+  }
+
+  void _startSajdahPause({
+    required int nextSurah,
+    required int nextAyah,
+    required bool crossSurah,
+    required _PrayerPhase returnPhase,
+    required bool completesRakaatAfter,
+  }) {
+    _pauseTimer?.cancel();
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
+    _autoWakeListeningActive = false;
+
+    _phaseBeforeSajdahPause = returnPhase;
+    _pendingSajdahNextSurah = nextSurah;
+    _pendingSajdahNextAyah = nextAyah;
+    _pendingSajdahCrossSurah = crossSurah;
+    _pendingSajdahCompletesRakaat = completesRakaatAfter;
+    _phase = _PrayerPhase.sajdahPause;
+
+    final int sec = _flow.sajdahPauseSeconds;
+    _pauseTotalSeconds = sec;
+    _pauseRemainingSeconds = sec;
+    _pauseElapsedSeconds = 0;
+
+    AppState.instance.setPrayerAsrGate(paused: true, autoWakeListening: false);
+    AppState.instance.requestPrayerAsrReset();
+
+    _pauseTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _phase != _PrayerPhase.sajdahPause) {
+        t.cancel();
+        return;
+      }
+      _pauseElapsedSeconds++;
+      _pauseRemainingSeconds = (_pauseRemainingSeconds - 1).clamp(0, 999);
+      if (_pauseRemainingSeconds <= 0) {
+        t.cancel();
+        _completeSajdahPause();
+      } else {
+        setState(() {});
+      }
+    });
+
+    if (mounted) setState(() {});
+  }
+
+  void _completeSajdahPause() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _autoWakeListeningActive = false;
+
+    if (_pendingSajdahCompletesRakaat && _flowActive) {
+      if (_phaseBeforeSajdahPause == _PrayerPhase.fatihah &&
+          _currentRakaat.hasSurah) {
+        _startAminPause();
+      } else {
+        _onRakaatReadingCompleted();
+      }
+      return;
+    }
+
+    _phase = _flowActive ? _phaseBeforeSajdahPause : _PrayerPhase.surah;
+    unawaited(
+      _switchToVerse(
+        _pendingSajdahNextSurah,
+        _pendingSajdahNextAyah,
+        clearSurah: _pendingSajdahCrossSurah,
+      ).then((_) {
+        if (mounted) _syncSirrAutoPaceTimer();
+      }),
+    );
   }
 
   void _advanceToNextRakaat() {
@@ -782,10 +1038,20 @@ class _PrayerModeViewState extends State<PrayerModeView>
   void _enterFinishedPhase() {
     _pauseTimer?.cancel();
     _pauseTimer = null;
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrAutoPlayOverride = false;
+    _sirrWordCursor = -1;
+    _touchLocked = false;
     _autoWakeListeningActive = false;
     _phase = _PrayerPhase.finished;
     AppState.instance.setPrayerAsrGate(paused: true, autoWakeListening: false);
     AppState.instance.requestPrayerAsrReset();
+    if (_flowActive && _flow.prayerSlot.isFiveDailyFardhu) {
+      unawaited(
+        PrayerScheduleService.instance.markSlotCompleted(_flow.prayerSlot),
+      );
+    }
     if (mounted) setState(() {});
   }
 
@@ -812,6 +1078,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
       // Ignore controller ticks while paused or finished
       if (_phase == _PrayerPhase.aminPause ||
           _phase == _PrayerPhase.ayahPause ||
+          _phase == _PrayerPhase.sajdahPause ||
           _phase == _PrayerPhase.rakaatPause ||
           _phase == _PrayerPhase.finished) {
         return;
@@ -853,6 +1120,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     widget.controller.isSurahFinished(expectedSurah)));
 
         if (crossedEnd || finishedEnd) {
+          if (_maybeTriggerSajdahPause(
+            finishedSurah: expectedSurah,
+            finishedAyah: endAyah,
+            nextSurah: expectedSurah,
+            nextAyah: endAyah,
+            crossSurah: false,
+            returnPhase: _phase,
+            completesRakaatAfter: true,
+          )) {
+            return;
+          }
           if (_phase == _PrayerPhase.fatihah) {
             if (r.hasSurah) {
               _startAminPause();
@@ -871,10 +1149,22 @@ class _PrayerModeViewState extends State<PrayerModeView>
               _isAyahFinishedInController(expectedSurah, _lockedAyah) ||
                   (ctrlAyah != null && ctrlAyah > _lockedAyah);
           if (finishedCurrent) {
+            final int finishedAyah = _lockedAyah;
             final int nextAyah = (ctrlAyah != null && ctrlAyah > _lockedAyah
                     ? ctrlAyah
                     : _lockedAyah + 1)
                 .clamp(startAyah, endAyah);
+            if (_maybeTriggerSajdahPause(
+              finishedSurah: expectedSurah,
+              finishedAyah: finishedAyah,
+              nextSurah: expectedSurah,
+              nextAyah: nextAyah,
+              crossSurah: false,
+              returnPhase: _phase,
+              completesRakaatAfter: false,
+            )) {
+              return;
+            }
             if (_flow.interAyahDelaySeconds > 0) {
               _startAyahPause(
                 nextSurah: expectedSurah,
@@ -903,7 +1193,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
     }
 
     // ── Free Prayer Mode ────────────────────────────────────────────────────
-    if (_phase == _PrayerPhase.ayahPause) {
+    if (_phase == _PrayerPhase.ayahPause ||
+        _phase == _PrayerPhase.sajdahPause) {
       return;
     }
 
@@ -954,6 +1245,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
               (widget.controller.isSurahFinished(s) ||
                   _isAyahFinishedInController(s, maxAyah)));
       if (reachedSurahEnd && s < QuranMetadata.maxSurah) {
+        if (_maybeTriggerSajdahPause(
+          finishedSurah: s,
+          finishedAyah: maxAyah,
+          nextSurah: s + 1,
+          nextAyah: 1,
+          crossSurah: true,
+          returnPhase: _PrayerPhase.surah,
+          completesRakaatAfter: false,
+        )) {
+          return;
+        }
         _startAyahPause(
           nextSurah: s + 1,
           nextAyah: 1,
@@ -970,10 +1272,22 @@ class _PrayerModeViewState extends State<PrayerModeView>
             _isAyahFinishedInController(s, _lockedAyah) ||
                 (ctrlAyah != null && ctrlAyah > _lockedAyah);
         if (finishedCurrent) {
+          final int finishedAyah = _lockedAyah;
           final int nextAyah = (ctrlAyah != null && ctrlAyah > _lockedAyah
                   ? ctrlAyah
                   : _lockedAyah + 1)
               .clamp(1, maxAyah);
+          if (_maybeTriggerSajdahPause(
+            finishedSurah: s,
+            finishedAyah: finishedAyah,
+            nextSurah: s,
+            nextAyah: nextAyah,
+            crossSurah: false,
+            returnPhase: _PrayerPhase.surah,
+            completesRakaatAfter: false,
+          )) {
+            return;
+          }
           if (_flow.interAyahDelaySeconds > 0) {
             _startAyahPause(
               nextSurah: s,
@@ -1010,6 +1324,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
     widget.controller.removeListener(_onControllerChanged);
     widget.controller.activeAyah.removeListener(_onControllerChanged);
     _pauseTimer?.cancel();
+    _sirrAutoPaceTimer?.cancel();
     _dndTipTimer?.cancel();
     _recTimer?.cancel();
     _waveController.dispose();
@@ -1102,6 +1417,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
         _completeAyahPause();
         return;
       }
+      if (_phase == _PrayerPhase.sajdahPause) {
+        _completeSajdahPause();
+        return;
+      }
       if (_phase == _PrayerPhase.aminPause) {
         _enterReadingPhase(_currentRakaatIndex, _PrayerPhase.surah);
         return;
@@ -1142,6 +1461,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
       _pauseTimer?.cancel();
       _pauseTimer = null;
       _phase = _phaseBeforeAyahPause;
+      AppState.instance.setPrayerAsrGate(paused: false);
+      setState(() {});
+      return;
+    }
+    if (_phase == _PrayerPhase.sajdahPause) {
+      _pauseTimer?.cancel();
+      _pauseTimer = null;
+      _phase = _phaseBeforeSajdahPause;
       AppState.instance.setPrayerAsrGate(paused: false);
       setState(() {});
       return;
@@ -1242,12 +1569,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
     if (widget.controller.isAudioActive) {
       return widget.controller.audioWordIndex ?? 0;
     }
+    int asrIdx = wordCount > 0 ? wordCount - 1 : 0;
     for (int i = 0; i < wordCount; i++) {
       if (!widget.controller.isWordRead(ayah, i, surah: surah)) {
-        return i;
+        asrIdx = i;
+        break;
       }
     }
-    return wordCount > 0 ? wordCount - 1 : 0;
+    if (_isSirrPacingActive && _sirrWordCursor >= 0 && wordCount > 0) {
+      return math.max(asrIdx, _sirrWordCursor.clamp(0, wordCount - 1));
+    }
+    return asrIdx;
   }
 
   Future<void> _loadFontScalePref() async {
@@ -1318,14 +1650,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
     final bool isId = app.isIndonesian;
 
     final bool isAyahPause = _phase == _PrayerPhase.ayahPause;
+    final bool isSajdahPause = _phase == _PrayerPhase.sajdahPause;
     final bool isPauseOrFinished = isAyahPause ||
+        isSajdahPause ||
         (_flowActive &&
             (_phase == _PrayerPhase.aminPause ||
                 _phase == _PrayerPhase.rakaatPause ||
                 _phase == _PrayerPhase.finished));
-    final bool useUltraDimBg = _flowActive &&
-        (_phase == _PrayerPhase.rakaatPause ||
-            _phase == _PrayerPhase.finished) &&
+    final bool useUltraDimBg = (isSajdahPause ||
+            (_flowActive &&
+                (_phase == _PrayerPhase.rakaatPause ||
+                    _phase == _PrayerPhase.finished))) &&
         _flow.dimScreenDuringPause;
 
     final (surah, ayah) = _currentTarget();
@@ -1788,10 +2123,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
               ),
             );
 
-            return Padding(
-              padding: layout.overscanPadding,
-              child: Column(
+            return Stack(
               children: [
+                AbsorbPointer(
+                  absorbing: _touchLocked,
+                  child: Padding(
+                    padding: layout.overscanPadding,
+                    child: Column(
+                      children: [
                 // ── Top Bar (Phone Portrait/Landscape, Tablet & Smart TV) ────
                 AnimatedOpacity(
                   duration: const Duration(milliseconds: 250),
@@ -1956,10 +2295,155 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     ),
                   ),
 
+                // ── Live Rakaat HUD + Posture Illustration Banner ───────────
+                if (!isPauseOrFinished)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isPortrait ? 10 : 18,
+                      2,
+                      isPortrait ? 10 : 18,
+                      4,
+                    ),
+                    child: _flowActive
+                        ? Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              PrayerRakaatAndPostureHud(
+                                currentRakaatOneBased: _currentRakaatIndex + 1,
+                                totalRakaats: _flow.rakaatCount,
+                                posture: SholatPosture.qiyamRead,
+                                slotKind: _flow.prayerSlot,
+                                isSirriyah: _flow
+                                    .isSirriyahRakaat(_currentRakaatIndex),
+                                isId: isId,
+                                isDark: effectiveDark,
+                                compact: isPortrait,
+                                onTap: _openFlowSetup,
+                              ),
+                              if (_flow.isSirriyahRakaat(_currentRakaatIndex))
+                                _TopPill(
+                                  compact: isPortrait,
+                                  onTap: () {
+                                    setState(() {
+                                      _sirrAutoPlayOverride =
+                                          !_sirrAutoPlayOverride;
+                                    });
+                                    _syncSirrAutoPaceTimer();
+                                  },
+                                  bg: _isSirrPacingActive
+                                      ? const Color(0xFF38BDF8)
+                                          .withValues(alpha: 0.18)
+                                      : pillBg,
+                                  border: _isSirrPacingActive
+                                      ? const Color(0xFF38BDF8)
+                                          .withValues(alpha: 0.6)
+                                      : pillBorder,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        _sirrAutoPlayOverride
+                                            ? Icons.pause_circle_outline_rounded
+                                            : Icons.speed_rounded,
+                                        size: 14,
+                                        color: _isSirrPacingActive
+                                            ? const Color(0xFF38BDF8)
+                                            : mutedText,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _isSirrPacingActive
+                                            ? (isId ? 'Sirr Auto ON' : 'Sirr ON')
+                                            : (isId ? 'Sirr Auto' : 'Sirr Auto'),
+                                        style: TextStyle(
+                                          color: _isSirrPacingActive
+                                              ? const Color(0xFF7DD3FC)
+                                              : primaryText,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              _TopPill(
+                                compact: isPortrait,
+                                onTap: () {
+                                  setState(() => _touchLocked = true);
+                                },
+                                bg: pillBg,
+                                border: pillBorder,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.lock_outline_rounded,
+                                      size: 13.5,
+                                      color: const Color(0xFFD4AF37),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      isId ? 'Kunci Layar' : 'Lock',
+                                      style: TextStyle(
+                                        color: primaryText,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          )
+                        : GestureDetector(
+                            onTap: _openFlowSetup,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pillBg,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFF10B981)
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  PrayerPostureAvatar(
+                                    posture: SholatPosture.qiyamRead,
+                                    size: 26,
+                                    accentColor: const Color(0xFF10B981),
+                                    figureColor: primaryText,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    isId
+                                        ? 'Posisi: Berdiri (Qiyam) • Atur Sholat 5 Waktu'
+                                        : 'Posture: Qiyam • Setup 5-Prayer Flow',
+                                    style: TextStyle(
+                                      color: mutedText,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+
                 // ── Center Stage: Countdown / Pause / Finished OR Ayah ─────
                 Expanded(
                   child: Center(
                     child: (isAyahPause ||
+                            isSajdahPause ||
                             (_flowActive &&
                                 (_phase == _PrayerPhase.aminPause ||
                                     _phase == _PrayerPhase.rakaatPause ||
@@ -1976,27 +2460,35 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                     isPortrait: isPortrait,
                                     layout: layout,
                                   )
-                                : _phase == _PrayerPhase.aminPause
-                                    ? _buildAminPauseView(
+                                : isSajdahPause
+                                    ? _buildSajdahPauseView(
                                         isId: isId,
                                         primaryText: primaryText,
                                         mutedText: mutedText,
+                                        useUltraDim: useUltraDimBg,
                                         layout: layout,
                                       )
-                                    : _phase == _PrayerPhase.rakaatPause
-                                        ? _buildRakaatPauseView(
+                                    : _phase == _PrayerPhase.aminPause
+                                        ? _buildAminPauseView(
                                             isId: isId,
                                             primaryText: primaryText,
                                             mutedText: mutedText,
-                                            useUltraDim: useUltraDimBg,
                                             layout: layout,
                                           )
-                                        : _buildFinishedView(
-                                            isId: isId,
-                                            primaryText: primaryText,
-                                            mutedText: mutedText,
-                                            layout: layout,
-                                          ),
+                                        : _phase == _PrayerPhase.rakaatPause
+                                            ? _buildRakaatPauseView(
+                                                isId: isId,
+                                                primaryText: primaryText,
+                                                mutedText: mutedText,
+                                                useUltraDim: useUltraDimBg,
+                                                layout: layout,
+                                              )
+                                            : _buildFinishedView(
+                                                isId: isId,
+                                                primaryText: primaryText,
+                                                mutedText: mutedText,
+                                                layout: layout,
+                                              ),
                           )
                         : LayoutBuilder(
                             builder: (context, stageConstraints) {
@@ -2419,8 +2911,72 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     },
                   ),
                 ),
-              ],
+                ],
+              ),
             ),
+                ),
+                if (_touchLocked)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: isPortrait ? 16 : 20,
+                    child: Center(
+                      child: GestureDetector(
+                        onLongPress: () {
+                          CamcorderSoundHelper.instance
+                              .playToggleClick(isOn: false);
+                          setState(() => _touchLocked = false);
+                        },
+                        onDoubleTap: () {
+                          CamcorderSoundHelper.instance
+                              .playToggleClick(isOn: false);
+                          setState(() => _touchLocked = false);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.85),
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(
+                              color: const Color(0xFFD4AF37)
+                                  .withValues(alpha: 0.75),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                blurRadius: 16,
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.lock_rounded,
+                                size: 16,
+                                color: Color(0xFFD4AF37),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                isId
+                                    ? 'Layar Terkunci (Tahan / Ketuk 2x untuk Buka)'
+                                    : 'Screen Locked (Hold / Double-Tap to Unlock)',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             );
           },
         ),
@@ -2517,7 +3073,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                               padding: EdgeInsets.symmetric(
                                   horizontal: wordPadH, vertical: 2),
                               decoration: BoxDecoration(
-                                color: (widget.isRecording &&
+                                color: ((widget.isRecording ||
+                                            _isSirrPacingActive) &&
                                         i == activeWordIdx)
                                     ? activeBacklight
                                     : Colors.transparent,
@@ -2532,11 +3089,14 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                   color: widget.controller
                                           .isWordYellow(ayah, i, surah: surah)
                                       ? const Color(0xFFFBBF24)
-                                      : (widget.controller.isWordRead(
-                                              ayah, i,
-                                              surah: surah)
+                                      : ((widget.controller.isWordRead(
+                                                  ayah, i,
+                                                  surah: surah) ||
+                                              (_isSirrPacingActive &&
+                                                  i < _sirrWordCursor))
                                           ? readText
-                                          : (widget.isRecording &&
+                                          : ((widget.isRecording ||
+                                                      _isSirrPacingActive) &&
                                                   i == activeWordIdx
                                               ? activeWordColor
                                               : unreadText)),
@@ -2625,9 +3185,211 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       ),
                   ],
                 ),
+                _buildGhostPeekNextAyah(
+                  surah: surah,
+                  ayah: ayah,
+                  mutedText: mutedText,
+                  isId: isId,
+                  isTv: isTv,
+                ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGhostPeekNextAyah({
+    required int surah,
+    required int ayah,
+    required Color mutedText,
+    required bool isId,
+    required bool isTv,
+  }) {
+    int? nextS;
+    int? nextA;
+    if (_flowActive) {
+      final r = _currentRakaat;
+      if (_phase == _PrayerPhase.fatihah) {
+        if (ayah < 7) {
+          nextS = 1;
+          nextA = ayah + 1;
+        } else if (r.hasSurah) {
+          nextS = r.surahNumber;
+          nextA = r.startAyah;
+        }
+      } else if (_phase == _PrayerPhase.surah && ayah < r.endAyah) {
+        nextS = surah;
+        nextA = ayah + 1;
+      }
+    } else {
+      final maxA = QuranMetadata.getAyahCount(surah);
+      if (ayah < maxA) {
+        nextS = surah;
+        nextA = ayah + 1;
+      } else if (surah < QuranMetadata.maxSurah) {
+        nextS = surah + 1;
+        nextA = 1;
+      }
+    }
+    if (nextS == null || nextA == null) return const SizedBox.shrink();
+    final nextVerse = widget.controller.repository.getVerse(nextS, nextA);
+    if (nextVerse == null || nextVerse.uthmaniWords.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final String preview = nextVerse.uthmaniWords.take(4).join(' ');
+    final String labelPrefix = nextS != surah
+        ? '${_surahNameEn(nextS)} $nextA:'
+        : (isId ? 'Lanjutan ($nextA):' : 'Next ($nextA):');
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Opacity(
+        opacity: 0.68,
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 2,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              labelPrefix,
+              style: TextStyle(
+                color: mutedText,
+                fontSize: isTv ? 13 : 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              '$preview ...',
+              textDirection: TextDirection.rtl,
+              style: TextStyle(
+                fontFamily: QuranTypography.quranWordsFont,
+                fontSize: isTv ? 20 : 16,
+                color: mutedText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSajdahPauseView({
+    required bool isId,
+    required Color primaryText,
+    required Color mutedText,
+    required bool useUltraDim,
+    required DeviceLayoutMetrics layout,
+  }) {
+    final bool isTv = layout.isTv;
+    final bool isWide = layout.isWide;
+    const Color gold = Color(0xFFD4AF37);
+    final Color calmText =
+        useUltraDim ? Colors.white.withValues(alpha: 0.85) : primaryText;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_flowActive) ...[
+              PrayerRakaatAndPostureHud(
+                currentRakaatOneBased: _currentRakaatIndex + 1,
+                totalRakaats: _flow.rakaatCount,
+                posture: SholatPosture.sujudTilawah,
+                slotKind: _flow.prayerSlot,
+                isSirriyah: _flow.isSirriyahRakaat(_currentRakaatIndex),
+                isId: isId,
+                isDark: true,
+                compact: !isWide,
+              ),
+              const SizedBox(height: 12),
+            ],
+            PrayerPostureAvatar(
+              posture: SholatPosture.sujudTilawah,
+              size: isTv ? 104 : (isWide ? 90 : 78),
+              accentColor: gold,
+              figureColor: calmText,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'سجدة التلاوة',
+              textDirection: TextDirection.rtl,
+              style: TextStyle(
+                fontFamily: QuranTypography.quranWordsFont,
+                fontSize: isTv ? 36 : 28,
+                color: gold,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              isId ? 'Jeda Sujud Tilawah' : 'Sujud Tilawah Pause',
+              style: TextStyle(
+                color: calmText,
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _buildCountdownRing(
+              remaining: _pauseRemainingSeconds,
+              total: _pauseTotalSeconds,
+              accentColor: gold,
+              numberColor: calmText,
+              mutedText: mutedText,
+              isId: isId,
+              size: isTv ? 148 : (isWide ? 130 : 112),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              SholatPosture.sujudTilawah.arabicDhikr,
+              textDirection: TextDirection.rtl,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: QuranTypography.quranWordsFont,
+                fontSize: isTv ? 24 : 20,
+                color: calmText.withValues(alpha: 0.9),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: calmText,
+                    side: BorderSide(color: mutedText.withValues(alpha: 0.35)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () => _addPauseSeconds(5),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: Text(isId ? '+5 detik' : '+5 sec'),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: gold,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _completeSajdahPause,
+                  icon: const Icon(Icons.skip_next_rounded, size: 18),
+                  label: Text(
+                    isId ? 'Bangun & Lanjut Baca' : 'Resume Recitation',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -2906,6 +3668,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            PrayerRakaatAndPostureHud(
+              currentRakaatOneBased: _currentRakaatIndex + 1,
+              totalRakaats: _flow.rakaatCount,
+              posture: SholatPosture.qiyamRead,
+              slotKind: _flow.prayerSlot,
+              isSirriyah: _flow.isSirriyahRakaat(_currentRakaatIndex),
+              isId: isId,
+              isDark: _localDark,
+              compact: !isWide,
+            ),
+            const SizedBox(height: 10),
             Text(
               'آمِين',
               textDirection: TextDirection.rtl,
@@ -3006,6 +3779,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
     final bool isTv = layout.isTv;
     final bool isWide = layout.isWide;
     final bool isTasyahudAwal = _flow.isTasyahudAwalAfter(_currentRakaatIndex);
+    final bool includeQunut =
+        _flow.shouldQunutAfterRakaat(_currentRakaatIndex);
     final bool isManual = _flow.transitionMode == PrayerTransitionMode.manual;
     final bool isAutoWake =
         _flow.transitionMode == PrayerTransitionMode.autoWake;
@@ -3013,13 +3788,27 @@ class _PrayerModeViewState extends State<PrayerModeView>
         ? (_pauseRemainingSeconds / _pauseTotalSeconds).clamp(0.0, 1.0)
         : 1.0;
 
+    final SholatPauseTimelineSnapshot timeline = SholatSubPhaseTimeline.evaluate(
+      totalSeconds: _pauseTotalSeconds > 0
+          ? _pauseTotalSeconds
+          : _flow.delayAfterRakaat(_currentRakaatIndex),
+      elapsedSeconds: isManual ? 0 : _pauseElapsedSeconds,
+      isTasyahudAwal: isTasyahudAwal,
+      includeQunut: includeQunut,
+    );
+    final SholatPosture activePosture = timeline.activePosture;
+
     final String phaseTitle = isTasyahudAwal
         ? (isId
-            ? 'Ruku\', Sujud & Tasyahud Awal'
-            : 'Ruku\', Sujud & First Tashahhud')
-        : (isId
-            ? 'Jeda Ruku\' & Sujud (Rakaat ${_currentRakaatIndex + 1} Selesai)'
-            : 'Ruku\' & Sujud Pause (Rakaat ${_currentRakaatIndex + 1} Done)');
+            ? 'Ruku\', Sujud & Tasyahud Awal (Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount})'
+            : 'Ruku\', Sujud & First Tashahhud (Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount})')
+        : includeQunut
+            ? (isId
+                ? 'Ruku\', Qunut Subuh & Sujud (Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount})'
+                : 'Ruku\', Fajr Qunut & Sujud (Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount})')
+            : (isId
+                ? 'Ruku\' & Sujud (Selesai Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount})'
+                : 'Ruku\' & Sujud (Rakaat ${_currentRakaatIndex + 1} / ${_flow.rakaatCount} Done)');
 
     final Color calmText = useUltraDim
         ? Colors.white.withValues(alpha: 0.72)
@@ -3033,100 +3822,252 @@ class _PrayerModeViewState extends State<PrayerModeView>
       onTap: isManual ? _advanceToNextRakaat : null,
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              PrayerRakaatAndPostureHud(
+                currentRakaatOneBased: _currentRakaatIndex + 1,
+                totalRakaats: _flow.rakaatCount,
+                posture: activePosture,
+                slotKind: _flow.prayerSlot,
+                isSirriyah: _flow.isSirriyahRakaat(_currentRakaatIndex),
+                isId: isId,
+                isDark: true,
+                compact: !isWide,
+              ),
+              const SizedBox(height: 10),
               Text(
                 phaseTitle,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: calmMuted,
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3,
+                  letterSpacing: 0.2,
                 ),
               ),
               const SizedBox(height: 12),
 
-              // Center Countdown or Manual Tap indicator
-              if (!isManual)
-                SizedBox(
-                  width: isTv ? 150 : (isWide ? 132 : 110),
-                  height: isTv ? 150 : (isWide ? 132 : 110),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      SizedBox(
-                        width: isTv ? 144 : (isWide ? 126 : 106),
-                        height: isTv ? 144 : (isWide ? 126 : 106),
-                        child: CircularProgressIndicator(
-                          value: progress,
-                          strokeWidth: 4,
-                          backgroundColor: Colors.white12,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            _autoWakeListeningActive
-                                ? const Color(0xFF10B981)
-                                : const Color(0xFFD4AF37).withValues(alpha: 0.75),
+              // Live Posture Illustration + Center Countdown (or Manual Tap)
+              Wrap(
+                spacing: 16,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.38),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 280),
+                          child: PrayerPostureAvatar(
+                            key: ValueKey(activePosture),
+                            posture: activePosture,
+                            size: isTv ? 98 : (isWide ? 84 : 74),
+                            accentColor: activePosture == SholatPosture.qunut
+                                ? const Color(0xFFD4AF37)
+                                : const Color(0xFF10B981),
+                            figureColor: calmText,
                           ),
                         ),
-                      ),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
+                        const SizedBox(height: 4),
+                        Text(
+                          activePosture.label(isId: isId),
+                          style: TextStyle(
+                            color: calmText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!isManual)
+                    SizedBox(
+                      width: isTv ? 134 : (isWide ? 118 : 102),
+                      height: isTv ? 134 : (isWide ? 118 : 102),
+                      child: Stack(
+                        alignment: Alignment.center,
                         children: [
-                          Text(
-                            '$_pauseRemainingSeconds',
-                            style: TextStyle(
-                              color: calmText,
-                              fontSize: 34,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures()
-                              ],
+                          SizedBox(
+                            width: isTv ? 128 : (isWide ? 112 : 96),
+                            height: isTv ? 128 : (isWide ? 112 : 96),
+                            child: CircularProgressIndicator(
+                              value: progress,
+                              strokeWidth: 4,
+                              backgroundColor: Colors.white12,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                _autoWakeListeningActive
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFFD4AF37)
+                                        .withValues(alpha: 0.78),
+                              ),
                             ),
                           ),
-                          Text(
-                            isId ? 'detik' : 'sec',
-                            style: TextStyle(color: calmMuted, fontSize: 11),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '$_pauseRemainingSeconds',
+                                style: TextStyle(
+                                  color: calmText,
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures()
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                isId ? 'detik' : 'sec',
+                                style: TextStyle(color: calmMuted, fontSize: 11),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 22, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color:
+                              const Color(0xFF10B981).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.touch_app_rounded,
+                              color: Color(0xFF34D399), size: 22),
+                          const SizedBox(width: 10),
+                          Text(
+                            isId
+                                ? 'Ketuk Layar untuk Rakaat ${_currentRakaatIndex + 2}'
+                                : 'Tap Screen for Rakaat ${_currentRakaatIndex + 2}',
+                            style: TextStyle(
+                              color: calmText,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.touch_app_rounded,
-                          color: Color(0xFF34D399), size: 22),
-                      const SizedBox(width: 10),
-                      Flexible(
+                ],
+              ),
+
+              const SizedBox(height: 10),
+
+              // Active Posture Dhikr Cue + Extended Qunut Prompt if Qunut
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      activePosture.arabicDhikr,
+                      textDirection: TextDirection.rtl,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: QuranTypography.quranWordsFont,
+                        fontSize: isTv ? 24 : 19,
+                        color: const Color(0xFFD4AF37).withValues(alpha: 0.9),
+                      ),
+                    ),
+                    if (activePosture.latinCue != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
                         child: Text(
-                          isId
-                              ? 'Ketuk Layar untuk Masuk Rakaat ${_currentRakaatIndex + 2}'
-                              : 'Tap Screen for Rakaat ${_currentRakaatIndex + 2}',
+                          activePosture.latinCue!,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: calmText,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                            color: calmMuted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                  ],
                 ),
+              ),
+
+              const SizedBox(height: 10),
+
+              // Horizontal Ruku' -> I'tidal -> Sujud -> Tasyahud Sequence Stepper
+              Wrap(
+                spacing: 5,
+                runSpacing: 5,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (int i = 0; i < timeline.steps.length; i++)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: i == timeline.activeIndex
+                            ? const Color(0xFF10B981).withValues(alpha: 0.22)
+                            : i < timeline.activeIndex
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: i == timeline.activeIndex
+                              ? const Color(0xFF10B981)
+                              : Colors.white12,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PrayerPostureAvatar(
+                            posture: timeline.steps[i].posture,
+                            size: 16,
+                            showMat: false,
+                            accentColor: i == timeline.activeIndex
+                                ? const Color(0xFF34D399)
+                                : const Color(0xFFD4AF37),
+                            figureColor: calmText,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            timeline.steps[i].posture.shortLabel(isId: isId),
+                            style: TextStyle(
+                              color: i == timeline.activeIndex
+                                  ? const Color(0xFF6EE7B7)
+                                  : calmMuted,
+                              fontSize: 10.5,
+                              fontWeight: i == timeline.activeIndex
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
 
               const SizedBox(height: 12),
 
@@ -3265,17 +4206,35 @@ class _PrayerModeViewState extends State<PrayerModeView>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            PrayerRakaatAndPostureHud(
+              currentRakaatOneBased: _flow.rakaatCount,
+              totalRakaats: _flow.rakaatCount,
+              posture: SholatPosture.salam,
+              slotKind: _flow.prayerSlot,
+              isSirriyah: false,
+              isId: isId,
+              isDark: true,
+              compact: !isWide,
+            ),
+            const SizedBox(height: 10),
+            PrayerPostureAvatar(
+              posture: SholatPosture.salam,
+              size: isTv ? 92 : (isWide ? 80 : 68),
+              accentColor: const Color(0xFFD4AF37),
+              figureColor: primaryText,
+            ),
+            const SizedBox(height: 6),
             Text(
               'الْحَمْدُ لِلَّهِ',
               textDirection: TextDirection.rtl,
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: QuranTypography.quranWordsFont,
-                fontSize: isTv ? 60 : (isWide ? 50 : 42),
+                fontSize: isTv ? 54 : (isWide ? 44 : 38),
                 color: const Color(0xFFD4AF37).withValues(alpha: 0.9),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Text(
               isId
                   ? 'Tasyahud Akhir & Salam • ${_flow.rakaatCount} Rakaat Selesai'
@@ -3283,11 +4242,21 @@ class _PrayerModeViewState extends State<PrayerModeView>
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: primaryText.withValues(alpha: 0.85),
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
               ),
             ),
-          const SizedBox(height: 18),
+            const SizedBox(height: 14),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: PrayerBadaSholatDzikirPanel(
+                activeSlot: _flow.prayerSlot,
+                isId: isId,
+                primaryText: primaryText,
+                mutedText: mutedText,
+              ),
+            ),
+            const SizedBox(height: 16),
           Wrap(
             spacing: 10,
             runSpacing: 8,

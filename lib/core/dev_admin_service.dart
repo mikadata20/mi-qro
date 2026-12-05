@@ -9,6 +9,7 @@ import '../audio/pitch_maqam_analyzer.dart';
 import '../audio/quran_audio_service.dart';
 import 'app_state.dart';
 import 'mushaf_study_lens_service.dart';
+import 'prayer_schedule_service.dart';
 import 'quran_study_service.dart';
 import 'subscription_service.dart';
 
@@ -90,6 +91,7 @@ class AppHardResetService {
     } catch (_) {}
 
     await AppState.instance.resetToFactoryDefaults();
+    await PrayerScheduleService.instance.resetForFactoryHardReset();
     await QuranStudyService.instance.load(force: true);
     await MushafStudyLensService.instance.resetAll();
     await analyzer.loadPreferences();

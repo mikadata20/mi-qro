@@ -17,6 +17,44 @@ enum PrayerTransitionMode {
   manual,
 }
 
+/// Identifies which daily or sunnah prayer a Rakaat Flow belongs to.
+/// Used for Jahriyah/Sirriyah rules, Qunut Subuh, and 5-Waktu tracker checkoff.
+enum PrayerSlotKind {
+  custom,
+  subuh,
+  dzuhur,
+  ashar,
+  maghrib,
+  isya,
+  sunnah;
+
+  bool get isFiveDailyFardhu =>
+      this == subuh ||
+      this == dzuhur ||
+      this == ashar ||
+      this == maghrib ||
+      this == isya;
+
+  String label({required bool isId}) {
+    switch (this) {
+      case PrayerSlotKind.subuh:
+        return isId ? 'Subuh' : 'Fajr';
+      case PrayerSlotKind.dzuhur:
+        return isId ? 'Dzuhur' : 'Dhuhr';
+      case PrayerSlotKind.ashar:
+        return isId ? 'Ashar' : 'Asr';
+      case PrayerSlotKind.maghrib:
+        return 'Maghrib';
+      case PrayerSlotKind.isya:
+        return isId ? 'Isya' : 'Isha';
+      case PrayerSlotKind.sunnah:
+        return 'Sunnah / Tarawih';
+      case PrayerSlotKind.custom:
+        return isId ? 'Bebas / Custom' : 'Custom';
+    }
+  }
+}
+
 /// Configuration for a single rakaat in Prayer Mode Rakaat Flow.
 class RakaatConfig {
   final bool includeFatihah;
@@ -138,6 +176,31 @@ class PrayerFlowConfig {
   /// Show subtle Sajdah Tilawah badge when displaying a Sajdah ayah.
   final bool showSajdahReminder;
 
+  /// Identifies the daily/sunnah prayer slot for Jahriyah/Sirriyah & 5-waktu tracking.
+  final PrayerSlotKind prayerSlot;
+
+  /// Automatically pace words/ayahs on Sirriyah rakaats (Dzuhur, Ashar, Maghrib R3, Isya R3-4)
+  /// without stalling when recited silently/whispered.
+  final bool autoPaceSirriyah;
+
+  /// Reading pace (words per minute) used by Smart Sirr Auto-Pace.
+  final int sirrWordsPerMinute;
+
+  /// Enable Subuh Rakaat-2 Qunut prompt/pause after I'tidal before Sujud.
+  final bool includeQunutSubuh;
+
+  /// Duration in seconds for Qunut Subuh prompt/pause.
+  final int qunutDelaySeconds;
+
+  /// Automatically enter a calm Sajdah Tilawah pause after finishing one of the 15 Sajdah verses.
+  final bool autoPauseOnSajdah;
+
+  /// Duration in seconds for Sajdah Tilawah pause.
+  final int sajdahPauseSeconds;
+
+  /// Enable sajadah touch-lock protection during Prayer Mode Rakaat Flow.
+  final bool imamTouchLock;
+
   const PrayerFlowConfig({
     this.enabled = false,
     this.rakaatCount = 2,
@@ -152,6 +215,14 @@ class PrayerFlowConfig {
     this.autoContinueNextRakaat = false,
     this.dimScreenDuringPause = true,
     this.showSajdahReminder = true,
+    this.prayerSlot = PrayerSlotKind.custom,
+    this.autoPaceSirriyah = true,
+    this.sirrWordsPerMinute = 75,
+    this.includeQunutSubuh = false,
+    this.qunutDelaySeconds = 22,
+    this.autoPauseOnSajdah = true,
+    this.sajdahPauseSeconds = 12,
+    this.imamTouchLock = false,
   });
 
   factory PrayerFlowConfig.defaultConfig() {
@@ -186,6 +257,14 @@ class PrayerFlowConfig {
       autoContinueNextRakaat: false,
       dimScreenDuringPause: true,
       showSajdahReminder: true,
+      prayerSlot: PrayerSlotKind.custom,
+      autoPaceSirriyah: true,
+      sirrWordsPerMinute: 75,
+      includeQunutSubuh: false,
+      qunutDelaySeconds: 22,
+      autoPauseOnSajdah: true,
+      sajdahPauseSeconds: 12,
+      imamTouchLock: false,
     );
   }
 
@@ -216,6 +295,9 @@ class PrayerFlowConfig {
     final int rakaatDelay = rakaatDelaySeconds.clamp(5, 180);
     final int tasyahudDelay = tasyahudDelaySeconds.clamp(10, 240);
     final int guard = autoWakeGuardSeconds.clamp(5, 60);
+    final int sirrWpm = sirrWordsPerMinute.clamp(40, 140);
+    final int qunutSec = qunutDelaySeconds.clamp(10, 60);
+    final int sajdahSec = sajdahPauseSeconds.clamp(5, 30);
     return PrayerFlowConfig(
       enabled: enabled,
       rakaatCount: count,
@@ -230,7 +312,38 @@ class PrayerFlowConfig {
       autoContinueNextRakaat: autoContinueNextRakaat,
       dimScreenDuringPause: dimScreenDuringPause,
       showSajdahReminder: showSajdahReminder,
+      prayerSlot: prayerSlot,
+      autoPaceSirriyah: autoPaceSirriyah,
+      sirrWordsPerMinute: sirrWpm,
+      includeQunutSubuh: includeQunutSubuh,
+      qunutDelaySeconds: qunutSec,
+      autoPauseOnSajdah: autoPauseOnSajdah,
+      sajdahPauseSeconds: sajdahSec,
+      imamTouchLock: imamTouchLock,
     );
+  }
+
+  /// Returns true if [rakaatIndex] (0-based) is canonically recited silently (Sirriyah).
+  bool isSirriyahRakaat(int rakaatIndex) {
+    switch (prayerSlot) {
+      case PrayerSlotKind.dzuhur:
+      case PrayerSlotKind.ashar:
+        return true;
+      case PrayerSlotKind.maghrib:
+      case PrayerSlotKind.isya:
+        return rakaatIndex >= 2;
+      case PrayerSlotKind.subuh:
+      case PrayerSlotKind.sunnah:
+      case PrayerSlotKind.custom:
+        return false;
+    }
+  }
+
+  /// Whether Qunut Subuh pause/prompt should be included after Rakaat 2.
+  bool shouldQunutAfterRakaat(int rakaatIndex) {
+    return includeQunutSubuh &&
+        rakaatIndex == 1 &&
+        (prayerSlot == PrayerSlotKind.subuh || rakaatCount == 2);
   }
 
   /// Returns the delay in seconds after finishing [rakaatIndex] (0-based).
@@ -238,6 +351,9 @@ class PrayerFlowConfig {
   int delayAfterRakaat(int rakaatIndex) {
     if (rakaatIndex == 1 && rakaatCount >= 3) {
       return tasyahudDelaySeconds;
+    }
+    if (shouldQunutAfterRakaat(rakaatIndex)) {
+      return rakaatDelaySeconds + qunutDelaySeconds;
     }
     return rakaatDelaySeconds;
   }
@@ -260,6 +376,14 @@ class PrayerFlowConfig {
     bool? autoContinueNextRakaat,
     bool? dimScreenDuringPause,
     bool? showSajdahReminder,
+    PrayerSlotKind? prayerSlot,
+    bool? autoPaceSirriyah,
+    int? sirrWordsPerMinute,
+    bool? includeQunutSubuh,
+    int? qunutDelaySeconds,
+    bool? autoPauseOnSajdah,
+    int? sajdahPauseSeconds,
+    bool? imamTouchLock,
   }) {
     return PrayerFlowConfig(
       enabled: enabled ?? this.enabled,
@@ -278,6 +402,14 @@ class PrayerFlowConfig {
           autoContinueNextRakaat ?? this.autoContinueNextRakaat,
       dimScreenDuringPause: dimScreenDuringPause ?? this.dimScreenDuringPause,
       showSajdahReminder: showSajdahReminder ?? this.showSajdahReminder,
+      prayerSlot: prayerSlot ?? this.prayerSlot,
+      autoPaceSirriyah: autoPaceSirriyah ?? this.autoPaceSirriyah,
+      sirrWordsPerMinute: sirrWordsPerMinute ?? this.sirrWordsPerMinute,
+      includeQunutSubuh: includeQunutSubuh ?? this.includeQunutSubuh,
+      qunutDelaySeconds: qunutDelaySeconds ?? this.qunutDelaySeconds,
+      autoPauseOnSajdah: autoPauseOnSajdah ?? this.autoPauseOnSajdah,
+      sajdahPauseSeconds: sajdahPauseSeconds ?? this.sajdahPauseSeconds,
+      imamTouchLock: imamTouchLock ?? this.imamTouchLock,
     ).normalized();
   }
 
@@ -295,6 +427,14 @@ class PrayerFlowConfig {
         'autoContinueNextRakaat': autoContinueNextRakaat,
         'dimScreenDuringPause': dimScreenDuringPause,
         'showSajdahReminder': showSajdahReminder,
+        'prayerSlot': prayerSlot.name,
+        'autoPaceSirriyah': autoPaceSirriyah,
+        'sirrWordsPerMinute': sirrWordsPerMinute,
+        'includeQunutSubuh': includeQunutSubuh,
+        'qunutDelaySeconds': qunutDelaySeconds,
+        'autoPauseOnSajdah': autoPauseOnSajdah,
+        'sajdahPauseSeconds': sajdahPauseSeconds,
+        'imamTouchLock': imamTouchLock,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -318,6 +458,11 @@ class PrayerFlowConfig {
       (m) => m.name == modeStr,
       orElse: () => PrayerTransitionMode.timer,
     );
+    final String? slotStr = json['prayerSlot'] as String?;
+    final PrayerSlotKind slot = PrayerSlotKind.values.firstWhere(
+      (s) => s.name == slotStr,
+      orElse: () => PrayerSlotKind.custom,
+    );
 
     return PrayerFlowConfig(
       enabled: (json['enabled'] as bool?) ?? false,
@@ -340,6 +485,17 @@ class PrayerFlowConfig {
           (json['autoContinueNextRakaat'] as bool?) ?? false,
       dimScreenDuringPause: (json['dimScreenDuringPause'] as bool?) ?? true,
       showSajdahReminder: (json['showSajdahReminder'] as bool?) ?? true,
+      prayerSlot: slot,
+      autoPaceSirriyah: (json['autoPaceSirriyah'] as bool?) ?? true,
+      sirrWordsPerMinute:
+          (json['sirrWordsPerMinute'] as num?)?.toInt() ?? 75,
+      includeQunutSubuh: (json['includeQunutSubuh'] as bool?) ?? false,
+      qunutDelaySeconds:
+          (json['qunutDelaySeconds'] as num?)?.toInt() ?? 22,
+      autoPauseOnSajdah: (json['autoPauseOnSajdah'] as bool?) ?? true,
+      sajdahPauseSeconds:
+          (json['sajdahPauseSeconds'] as num?)?.toInt() ?? 12,
+      imamTouchLock: (json['imamTouchLock'] as bool?) ?? false,
     ).normalized();
   }
 
@@ -449,15 +605,16 @@ abstract final class PrayerFlowHelper {
     ).normalized();
   }
 
-  /// Built-in prayer presets for quick Imam selection.
+  /// Built-in prayer presets for quick Imam selection (all 5 Fardhu + Tarawih).
   static List<PrayerFlowPreset> builtInPresets({required bool isIndonesian}) {
     return [
       PrayerFlowPreset(
         id: 'builtin_subuh',
-        name: isIndonesian ? 'Subuh (2R)' : 'Fajr (2R)',
+        name: isIndonesian ? 'Subuh (2R • Jahr)' : 'Fajr (2R • Jahr)',
         isBuiltIn: true,
         config: const PrayerFlowConfig(
           enabled: true,
+          prayerSlot: PrayerSlotKind.subuh,
           rakaatCount: 2,
           rakaats: [
             RakaatConfig(
@@ -481,6 +638,7 @@ abstract final class PrayerFlowHelper {
         isBuiltIn: true,
         config: const PrayerFlowConfig(
           enabled: true,
+          prayerSlot: PrayerSlotKind.subuh,
           rakaatCount: 2,
           rakaats: [
             RakaatConfig(
@@ -497,6 +655,87 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 3,
           rakaatDelaySeconds: 45,
           showSajdahReminder: true,
+          autoPauseOnSajdah: true,
+        ),
+      ),
+      PrayerFlowPreset(
+        id: 'builtin_dzuhur',
+        name: isIndonesian ? 'Dzuhur (4R • Sirr)' : 'Dhuhr (4R • Sirr)',
+        isBuiltIn: true,
+        config: const PrayerFlowConfig(
+          enabled: true,
+          prayerSlot: PrayerSlotKind.dzuhur,
+          rakaatCount: 4,
+          rakaats: [
+            RakaatConfig(
+              surahNumber: 103, // Al-Asr
+              startAyah: 1,
+              endAyah: 3,
+            ),
+            RakaatConfig(
+              surahNumber: 108, // Al-Kautsar
+              startAyah: 1,
+              endAyah: 3,
+            ),
+            RakaatConfig(
+              includeFatihah: true,
+              hasSurah: false,
+              surahNumber: 112,
+              startAyah: 1,
+              endAyah: 4,
+            ),
+            RakaatConfig(
+              includeFatihah: true,
+              hasSurah: false,
+              surahNumber: 112,
+              startAyah: 1,
+              endAyah: 4,
+            ),
+          ],
+          aminDelaySeconds: 2,
+          rakaatDelaySeconds: 35,
+          tasyahudDelaySeconds: 50,
+          autoPaceSirriyah: true,
+        ),
+      ),
+      PrayerFlowPreset(
+        id: 'builtin_ashar',
+        name: isIndonesian ? 'Ashar (4R • Sirr)' : 'Asr (4R • Sirr)',
+        isBuiltIn: true,
+        config: const PrayerFlowConfig(
+          enabled: true,
+          prayerSlot: PrayerSlotKind.ashar,
+          rakaatCount: 4,
+          rakaats: [
+            RakaatConfig(
+              surahNumber: 109, // Al-Kafirun
+              startAyah: 1,
+              endAyah: 6,
+            ),
+            RakaatConfig(
+              surahNumber: 112, // Al-Ikhlas
+              startAyah: 1,
+              endAyah: 4,
+            ),
+            RakaatConfig(
+              includeFatihah: true,
+              hasSurah: false,
+              surahNumber: 112,
+              startAyah: 1,
+              endAyah: 4,
+            ),
+            RakaatConfig(
+              includeFatihah: true,
+              hasSurah: false,
+              surahNumber: 112,
+              startAyah: 1,
+              endAyah: 4,
+            ),
+          ],
+          aminDelaySeconds: 2,
+          rakaatDelaySeconds: 35,
+          tasyahudDelaySeconds: 50,
+          autoPaceSirriyah: true,
         ),
       ),
       PrayerFlowPreset(
@@ -505,6 +744,7 @@ abstract final class PrayerFlowHelper {
         isBuiltIn: true,
         config: const PrayerFlowConfig(
           enabled: true,
+          prayerSlot: PrayerSlotKind.maghrib,
           rakaatCount: 3,
           rakaats: [
             RakaatConfig(
@@ -528,6 +768,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 3,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
+          autoPaceSirriyah: true,
         ),
       ),
       PrayerFlowPreset(
@@ -536,6 +777,7 @@ abstract final class PrayerFlowHelper {
         isBuiltIn: true,
         config: const PrayerFlowConfig(
           enabled: true,
+          prayerSlot: PrayerSlotKind.isya,
           rakaatCount: 4,
           rakaats: [
             RakaatConfig(
@@ -566,6 +808,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 3,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
+          autoPaceSirriyah: true,
         ),
       ),
       PrayerFlowPreset(
@@ -574,6 +817,7 @@ abstract final class PrayerFlowHelper {
         isBuiltIn: true,
         config: const PrayerFlowConfig(
           enabled: true,
+          prayerSlot: PrayerSlotKind.sunnah,
           rakaatCount: 2,
           rakaats: [
             RakaatConfig(
