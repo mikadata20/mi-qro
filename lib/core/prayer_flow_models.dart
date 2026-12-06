@@ -216,7 +216,7 @@ class PrayerFlowConfig {
     this.dimScreenDuringPause = true,
     this.showSajdahReminder = true,
     this.prayerSlot = PrayerSlotKind.custom,
-    this.autoPaceSirriyah = true,
+    this.autoPaceSirriyah = false,
     this.sirrWordsPerMinute = 75,
     this.includeQunutSubuh = false,
     this.qunutDelaySeconds = 22,
@@ -258,7 +258,7 @@ class PrayerFlowConfig {
       dimScreenDuringPause: true,
       showSajdahReminder: true,
       prayerSlot: PrayerSlotKind.custom,
-      autoPaceSirriyah: true,
+      autoPaceSirriyah: false,
       sirrWordsPerMinute: 75,
       includeQunutSubuh: false,
       qunutDelaySeconds: 22,
@@ -486,7 +486,7 @@ class PrayerFlowConfig {
       dimScreenDuringPause: (json['dimScreenDuringPause'] as bool?) ?? true,
       showSajdahReminder: (json['showSajdahReminder'] as bool?) ?? true,
       prayerSlot: slot,
-      autoPaceSirriyah: (json['autoPaceSirriyah'] as bool?) ?? true,
+      autoPaceSirriyah: (json['autoPaceSirriyah'] as bool?) ?? false,
       sirrWordsPerMinute:
           (json['sirrWordsPerMinute'] as num?)?.toInt() ?? 75,
       includeQunutSubuh: (json['includeQunutSubuh'] as bool?) ?? false,
@@ -695,7 +695,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 2,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
-          autoPaceSirriyah: true,
+          autoPaceSirriyah: false,
         ),
       ),
       PrayerFlowPreset(
@@ -735,7 +735,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 2,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
-          autoPaceSirriyah: true,
+          autoPaceSirriyah: false,
         ),
       ),
       PrayerFlowPreset(
@@ -768,7 +768,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 3,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
-          autoPaceSirriyah: true,
+          autoPaceSirriyah: false,
         ),
       ),
       PrayerFlowPreset(
@@ -808,7 +808,7 @@ abstract final class PrayerFlowHelper {
           aminDelaySeconds: 3,
           rakaatDelaySeconds: 35,
           tasyahudDelaySeconds: 50,
-          autoPaceSirriyah: true,
+          autoPaceSirriyah: false,
         ),
       ),
       PrayerFlowPreset(

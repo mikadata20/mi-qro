@@ -822,13 +822,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
   bool get _isSirrPacingActive =>
       _flowActive &&
       _flow.autoPaceSirriyah &&
+      _sirrAutoPlayOverride &&
       _flow.isSirriyahRakaat(_currentRakaatIndex) &&
       (_phase == _PrayerPhase.fatihah || _phase == _PrayerPhase.surah) &&
-      !widget.controller.isAudioActive &&
-      (_sirrAutoPlayOverride ||
-          (widget.isRecording &&
-              AppState.instance.prayerAutoNext &&
-              !AppState.instance.isPrayerAsrPaused));
+      !widget.controller.isAudioActive;
 
   void _syncSirrAutoPaceTimer() {
     if (!_isSirrPacingActive || _isTransitioningPhase) {
@@ -1890,6 +1887,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
             );
 
             final Widget? sirrHeaderPill = (_flowActive &&
+                    _flow.autoPaceSirriyah &&
                     !isPauseOrFinished &&
                     _flow.isSirriyahRakaat(_currentRakaatIndex))
                 ? _TopPill(

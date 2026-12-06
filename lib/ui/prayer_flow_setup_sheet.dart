@@ -1104,11 +1104,11 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                             icon: Icons.speed_rounded,
                             iconColor: const Color(0xFF38BDF8),
                             title: _id
-                                ? 'Smart Sirr Auto-Pace (Dzuhur / Ashar / Rakaat Pelan)'
-                                : 'Smart Sirr Auto-Pace (Silent Rakaats)',
+                                ? 'Tombol Gulir Manual Sirr (Opsional)'
+                                : 'Manual Sirr Auto-Pace Pill (Optional)',
                             subtitle: _id
-                                ? 'Gulir ayat lembut otomatis (${_draft.sirrWordsPerMinute} kata/mnt) saat membaca pelan (Sirriyah)'
-                                : 'Gently advances teleprompter (${_draft.sirrWordsPerMinute} WPM) on Sirr rakaats without stalling',
+                                ? 'Default sesuai deteksi suara AI; aktifkan untuk memunculkan tombol timer Sirr manual (${_draft.sirrWordsPerMinute} kata/mnt)'
+                                : 'Follows AI voice detection by default; enable to show an optional manual Sirr timer pill (${_draft.sirrWordsPerMinute} WPM)',
                             value: _draft.autoPaceSirriyah,
                             primaryText: primaryText,
                             mutedText: mutedText,
