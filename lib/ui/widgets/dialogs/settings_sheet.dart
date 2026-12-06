@@ -211,7 +211,9 @@ class QuranDownloadTile extends StatelessWidget {
           title: isId ? 'Unduh Audio Tilawah' : 'Download Recitation Audio',
           c: c,
           onTap: () {
-            Navigator.of(context).pop();
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
             AudioDownloadDialog.show(context);
           },
           trailing: isDownloading
@@ -319,6 +321,7 @@ class SettingsSheet extends StatelessWidget {
       extraListenable: Listenable.merge([
         AppState.instance.mushafModeNotifier,
         AppState.instance.mushafPageLayoutNotifier,
+        AppState.instance.autoTalqinNotifier,
       ]),
       headerBuilder: (context, c, isAr, isDark) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
@@ -1131,123 +1134,145 @@ class SettingsSheet extends StatelessWidget {
 
                       // 5b. Auto-Talqin (Bantu Saat Lupa)
                       SettingDivider(c: c),
-                      SettingTile(
-                        icon: Icons.record_voice_over_rounded,
-                        title: isId
-                            ? 'Auto-Talqin (Bantu Saat Lupa)'
-                            : (isAr
-                                ? 'التلقين التلقائي عند التوقف'
-                                : 'Auto-Talqin (Prompt When Stuck)'),
-                        c: c,
-                        trailing: Switch.adaptive(
-                          value: app.autoTalqinEnabled,
-                          activeThumbColor: const Color(0xFF10B981),
-                          onChanged: (val) {
-                            if (val &&
-                                !SubscriptionService.instance.isPremium) {
-                              SubscriptionPaywallSheet.show(context);
-                              return;
-                            }
-                            app.setAutoTalqinEnabled(val);
-                          },
-                        ),
-                      ),
-                      if (app.autoTalqinEnabled) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 6),
-                          child: Row(
+                      ValueListenableBuilder<bool>(
+                        valueListenable: app.autoTalqinNotifier,
+                        builder: (context, autoTalqinEnabled, _) {
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                isId
-                                    ? 'Cakupan Talqin:'
-                                    : (isAr ? 'مدى التلقين:' : 'Talqin Scope:'),
-                                style: TextStyle(
-                                  fontFamily: 'cairo',
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.textSecondary,
+                              SettingTile(
+                                icon: Icons.record_voice_over_rounded,
+                                title: isId
+                                    ? 'Auto-Talqin (Bantu Saat Lupa)'
+                                    : (isAr
+                                        ? 'التلقين التلقائي عند التوقف'
+                                        : 'Auto-Talqin (Prompt When Stuck)'),
+                                c: c,
+                                trailing: Switch.adaptive(
+                                  value: autoTalqinEnabled,
+                                  activeThumbColor: const Color(0xFF10B981),
+                                  onChanged: (val) {
+                                    if (val &&
+                                        !SubscriptionService.instance.isPremium) {
+                                      SubscriptionPaywallSheet.show(context);
+                                      return;
+                                    }
+                                    app.setAutoTalqinEnabled(val);
+                                  },
                                 ),
                               ),
-                              const Spacer(),
-                              ValueListenableBuilder<String>(
-                                valueListenable: app.talqinLengthNotifier,
-                                builder: (context, currentMode, _) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: c.surface,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: const Color(0xFF10B981)
-                                            .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<String>(
-                                        value: currentMode,
-                                        isDense: true,
-                                        dropdownColor: c.surfaceHigh,
-                                        icon: const Icon(
-                                          Icons.arrow_drop_down_rounded,
-                                          color: Color(0xFF10B981),
-                                          size: 20,
-                                        ),
+                              if (autoTalqinEnabled)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 6),
+                                  child: Row(
+                                    children: [
+                                      Text(
+                                        isId
+                                            ? 'Cakupan Talqin:'
+                                            : (isAr
+                                                ? 'مدى التلقين:'
+                                                : 'Talqin Scope:'),
                                         style: TextStyle(
                                           fontFamily: 'cairo',
                                           fontSize: 12.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: isDark
-                                              ? Colors.white
-                                              : Colors.black87,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textSecondary,
                                         ),
-                                        items: [
-                                          DropdownMenuItem(
-                                            value: '1',
-                                            child: Text(isId
-                                                ? '1 Kata'
-                                                : (isAr ? 'كلمة واحدة' : '1 Word')),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: '2',
-                                            child: Text(isId
-                                                ? '2 Kata'
-                                                : (isAr ? 'كلمتان' : '2 Words')),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: '3',
-                                            child: Text(isId
-                                                ? '3 Kata'
-                                                : (isAr ? '٣ كلمات' : '3 Words')),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: 'waqaf',
-                                            child: Text(isId
-                                                ? 'Tanda Waqaf'
-                                                : (isAr ? 'علامة الوقف' : 'To Waqaf')),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: 'ayah',
-                                            child: Text(isId
-                                                ? '1 Ayat Penuh'
-                                                : (isAr ? 'آية كاملة' : 'Full Ayah')),
-                                          ),
-                                        ],
-                                        onChanged: (val) {
-                                          if (val != null) {
-                                            app.setTalqinLengthMode(val);
-                                          }
+                                      ),
+                                      const Spacer(),
+                                      ValueListenableBuilder<String>(
+                                        valueListenable: app.talqinLengthNotifier,
+                                        builder: (context, currentMode, _) {
+                                          return Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: c.surface,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                color: const Color(0xFF10B981)
+                                                    .withValues(alpha: 0.35),
+                                              ),
+                                            ),
+                                            child: DropdownButtonHideUnderline(
+                                              child: DropdownButton<String>(
+                                                value: currentMode,
+                                                isDense: true,
+                                                dropdownColor: c.surfaceHigh,
+                                                icon: const Icon(
+                                                  Icons.arrow_drop_down_rounded,
+                                                  color: Color(0xFF10B981),
+                                                  size: 20,
+                                                ),
+                                                style: TextStyle(
+                                                  fontFamily: 'cairo',
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isDark
+                                                      ? Colors.white
+                                                      : Colors.black87,
+                                                ),
+                                                items: [
+                                                  DropdownMenuItem(
+                                                    value: '1',
+                                                    child: Text(isId
+                                                        ? '1 Kata'
+                                                        : (isAr
+                                                            ? 'كلمة واحدة'
+                                                            : '1 Word')),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: '2',
+                                                    child: Text(isId
+                                                        ? '2 Kata'
+                                                        : (isAr
+                                                            ? 'كلمتان'
+                                                            : '2 Words')),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: '3',
+                                                    child: Text(isId
+                                                        ? '3 Kata'
+                                                        : (isAr
+                                                            ? '٣ كلمات'
+                                                            : '3 Words')),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'waqaf',
+                                                    child: Text(isId
+                                                        ? 'Tanda Waqaf'
+                                                        : (isAr
+                                                            ? 'علامة الوقف'
+                                                            : 'To Waqaf')),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'ayah',
+                                                    child: Text(isId
+                                                        ? '1 Ayat Penuh'
+                                                        : (isAr
+                                                            ? 'آية كاملة'
+                                                            : 'Full Ayah')),
+                                                  ),
+                                                ],
+                                                onChanged: (val) {
+                                                  if (val != null) {
+                                                    app.setTalqinLengthMode(val);
+                                                  }
+                                                },
+                                              ),
+                                            ),
+                                          );
                                         },
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                    ],
+                                  ),
+                                ),
                             ],
-                          ),
-                        ),
-                      ],
+                          );
+                        },
+                      ),
 
                       // 5c. Sambung Ayat (AI Lanjutkan Bacaan)
                       SettingDivider(c: c),
@@ -1695,7 +1720,9 @@ class SettingsSheet extends StatelessWidget {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(8),
                           onTap: () {
-                            Navigator.of(context).pop();
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            }
                             DialogService.showAppGuide(context);
                           },
                           child: Padding(
@@ -1757,7 +1784,9 @@ class SettingsSheet extends StatelessWidget {
                             if (context.mounted) {
                               await app.load();
                               if (context.mounted) {
-                                Navigator.of(context).pop();
+                                if (Navigator.of(context).canPop()) {
+                                  Navigator.of(context).pop();
+                                }
                                 app.showSettingsResetBanner();
                               }
                             }
@@ -1812,7 +1841,9 @@ class SettingsSheet extends StatelessWidget {
                             final didReset =
                                 await HardResetConfirmDialog.show(context);
                             if (didReset && context.mounted) {
-                              Navigator.of(context).pop();
+                              if (Navigator.of(context).canPop()) {
+                                Navigator.of(context).pop();
+                              }
                               app.showSettingsResetBanner();
                             }
                           },

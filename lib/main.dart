@@ -67,6 +67,86 @@ void main() async {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
+      if (kReleaseMode) {
+        ErrorWidget.builder = (FlutterErrorDetails details) {
+          DebugLogger.logSimple('RenderError', '${details.exception}');
+          final c = AppState.instance.colors;
+          final isId = AppState.instance.isIndonesian;
+          return Material(
+            color: c.bg,
+            child: SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: c.border),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          color: c.warning,
+                          size: 40,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          isId
+                              ? 'Tampilan mengalami kendala'
+                              : 'Display encountered an error',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: c.text,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '${details.exception}',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11.5,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () {
+                            AppState.instance.setHomeMode(true);
+                            QuranApp.navigatorKey.currentState
+                                ?.popUntil((route) => route.isFirst);
+                          },
+                          icon: const Icon(Icons.home_rounded, size: 18),
+                          label: Text(
+                            isId ? 'Kembali ke Beranda' : 'Back to Home',
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        };
+      }
       unawaited(CamcorderSoundHelper.instance.init());
 
       // Initialize Windows audio backend as in reference app (alquranalkareem / quran_library)

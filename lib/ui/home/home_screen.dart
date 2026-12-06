@@ -242,7 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Ayat disamarkan & terbuka otomatis saat Anda baca'
               : 'Verses blur and reveal as you recite accurately',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openBlurHafalan());
           },
         ),
@@ -255,7 +254,6 @@ class _HomeScreenState extends State<HomeScreen> {
               : 'Pause and let AI continue the next verse chunk',
           badge: isPro ? null : 'PRO',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openSambungAyat());
           },
         ),
@@ -268,7 +266,6 @@ class _HomeScreenState extends State<HomeScreen> {
               : 'Qari recites first so you can repeat smoothly',
           badge: isPro ? null : 'PRO',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openAutoTalqin());
           },
         ),
@@ -280,7 +277,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Dengar ayat → jeda baca mandiri → lanjut otomatis'
               : 'Hands-free listen → recite pause → auto-advance',
           onTap: () {
-            Navigator.of(context).pop();
             MurojaahAudioModeSheet.show(context);
           },
         ),
@@ -294,7 +290,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Daftar kata & ayat yang perlu diulang lintas sesi'
               : 'Words & verses flagged across solo AI and Majlis',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showEvaluationHistory(
               context,
               onSelectVerse: (s, a) => unawaited(_jumpToSurahAyah(s, a)),
@@ -437,7 +432,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Aktif: ${player.selectedQari.shortName} • ${player.playbackMode.shortLabel} • ${player.playbackSpeed}x'
               : 'Active: ${player.selectedQari.shortName} • ${player.playbackMode.shortLabel} • ${player.playbackSpeed}x',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showMurottalControl(
               context,
               currentSurah: app.lastSurah,
@@ -456,7 +450,6 @@ class _HomeScreenState extends State<HomeScreen> {
           subtitle:
               '${_getSurahName(app.lastSurah, app.isArabic)} • ${isId ? "Ayat" : "Ayah"} ${app.lastAyah} • ${player.playbackMode.shortLabel}',
           onTap: () async {
-            Navigator.of(context).pop();
             if (isPlaying) {
               await player.pause();
             } else {
@@ -476,7 +469,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Putar ayat → jeda baca → lanjut otomatis'
               : 'Listen → pause to recite → auto-advance',
           onTap: () {
-            Navigator.of(context).pop();
             MurojaahAudioModeSheet.show(context);
           },
         ),
@@ -488,7 +480,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Simpan audio surah agar bisa diputar tanpa internet'
               : 'Cache surah audio for offline playback',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showAudioDownload(context);
           },
         ),
@@ -517,7 +508,6 @@ class _HomeScreenState extends State<HomeScreen> {
               : 'Analyze harakat, madd, ghunnah & phonetic accuracy',
           badge: isPro ? null : 'PRO',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openTajweedMode());
           },
         ),
@@ -531,7 +521,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Kemenag RI, Tafsir Jalalayn, Ibn Kathir, dll.'
               : 'Switch active Quran translation or tafsir edition',
           onTap: () {
-            Navigator.of(context).pop();
             TranslationLanguageSheet.show(context);
           },
         ),
@@ -545,7 +534,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Temukan ayat tentang sabar, shalat, rezeki, dll.'
               : 'Find verses by meaning or topic across the Quran',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showTranslationSearch(
               context,
               onSelectVerse: (s, a) => unawaited(_jumpToSurahAyah(s, a)),
@@ -562,7 +550,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Baca ayat per baris beserta terjemahan & tafsir'
               : 'Read ayah-by-ayah with inline translation',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openQuranReading(mushafMode: false));
           },
         ),
@@ -591,7 +578,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Putar, kelola & bagikan hasil rekaman tilawah'
               : 'Preview, manage & share saved videos',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showScreenRecordings(context);
           },
         ),
@@ -603,7 +589,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Live ke YouTube Live atau Facebook Live'
               : 'Stream live directly to YouTube or Facebook',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showLiveStream(
               context,
               surah: surah,
@@ -636,7 +621,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Bacakan potongan ayat untuk menemukan surah & halamannya'
               : 'Recite any snippet to locate its surah & page',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_openVoiceSearch());
           },
         ),
@@ -650,7 +634,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Studio gelombang vokal, Rentang Vokal, Tuner ¼ nada & Talqin'
               : 'Live pitch ribbon, 3-step vocal range, microtonal tuner & Talqin',
           onTap: () {
-            Navigator.of(context).pop();
             PitchMaqamSheet.show(context);
           },
         ),
@@ -664,7 +647,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Notasi 8 Maqam interaktif, contoh Qari Loop A–B & Drill Bidik Nada'
               : 'Interactive 8 Maqamat cards, Qari A–B loops & ±cents drill',
           onTap: () {
-            Navigator.of(context).pop();
             PitchMaqamSheet.show(
               context,
               initialTab: NaghamStudioTab.library,
@@ -679,7 +661,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Simpan murottal Al-Husary untuk mode offline'
               : 'Cache Al-Husary audio for offline use',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showAudioDownload(context);
           },
         ),
@@ -691,7 +672,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Galeri rekaman tilawah & siaran langsung'
               : 'Recordings gallery & live broadcasting',
           onTap: () {
-            Navigator.of(context).pop();
             unawaited(_showRekamLiveQuickSheet(p));
           },
         ),
@@ -703,7 +683,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Tutorial lengkap semua fitur aplikasi'
               : 'Complete guide to all app features',
           onTap: () {
-            Navigator.of(context).pop();
             DialogService.showAppGuide(context);
           },
         ),
@@ -724,6 +703,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (ctx) {
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
         final asCentered = DialogTokens.isWideModal(ctx);
+        bool dismissed = false;
         return Align(
           alignment: asCentered ? Alignment.center : Alignment.bottomCenter,
           heightFactor: 1.0,
@@ -796,7 +776,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   itemBuilder: (_, i) {
                     final a = actions[i];
                     return HomeTapScale(
-                      onTap: a.onTap,
+                      onTap: () {
+                        if (dismissed) return;
+                        dismissed = true;
+                        if (Navigator.of(ctx).canPop()) {
+                          Navigator.of(ctx).pop();
+                        }
+                        a.onTap();
+                      },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 13,
@@ -897,77 +884,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _showEditProfileNameDialog(HomePalette p) async {
     final app = AppState.instance;
-    final isId = app.isIndonesian;
     final initialText = app.profileDisplayName.isNotEmpty
         ? app.profileDisplayName
         : app.maglisUserName;
-    final textCtrl = TextEditingController(text: initialText);
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: p.isDark ? const Color(0xFF06281C) : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: p.cardBorderStrong),
-        ),
-        title: Text(
-          isId ? 'Nama Profil' : 'Profile Name',
-          style: TextStyle(
-            color: p.textPrimary,
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: TextField(
-          controller: textCtrl,
-          maxLength: 24,
-          autofocus: true,
-          style: TextStyle(color: p.textPrimary),
-          decoration: InputDecoration(
-            hintText: isId ? 'Contoh: Zainal A.' : 'e.g. Zainal A.',
-            hintStyle: TextStyle(color: p.textMuted),
-            filled: true,
-            fillColor: p.tileBg,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: p.cardBorder),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: p.cardBorder),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: p.emeraldSoft, width: 1.5),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(
-              isId ? 'Batal' : 'Cancel',
-              style: TextStyle(color: p.textMuted),
-            ),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: p.emerald),
-            onPressed: () async {
-              await app.setProfileDisplayName(textCtrl.text.trim());
-              if (ctx.mounted) Navigator.of(ctx).pop();
-            },
-            child: Text(
-              isId ? 'Simpan' : 'Save',
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
+      builder: (_) => _EditProfileNameDialog(
+        p: p,
+        initialText: initialText,
       ),
     );
-    textCtrl.dispose();
   }
 
   @override
@@ -2722,6 +2648,111 @@ class _QuickSheetAction {
     this.badge,
     required this.onTap,
   });
+}
+
+class _EditProfileNameDialog extends StatefulWidget {
+  final HomePalette p;
+  final String initialText;
+
+  const _EditProfileNameDialog({
+    required this.p,
+    required this.initialText,
+  });
+
+  @override
+  State<_EditProfileNameDialog> createState() => _EditProfileNameDialogState();
+}
+
+class _EditProfileNameDialogState extends State<_EditProfileNameDialog> {
+  late final TextEditingController _textCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+
+    return AlertDialog(
+      backgroundColor: p.isDark ? const Color(0xFF06281C) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: p.cardBorderStrong),
+      ),
+      title: Text(
+        isId ? 'Nama Profil' : 'Profile Name',
+        style: TextStyle(
+          color: p.textPrimary,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      content: TextField(
+        controller: _textCtrl,
+        maxLength: 24,
+        autofocus: true,
+        style: TextStyle(color: p.textPrimary),
+        decoration: InputDecoration(
+          hintText: isId ? 'Contoh: Zainal A.' : 'e.g. Zainal A.',
+          hintStyle: TextStyle(color: p.textMuted),
+          filled: true,
+          fillColor: p.tileBg,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.cardBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.cardBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: p.emeraldSoft, width: 1.5),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          child: Text(
+            isId ? 'Batal' : 'Cancel',
+            style: TextStyle(color: p.textMuted),
+          ),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: p.emerald),
+          onPressed: () async {
+            await app.setProfileDisplayName(_textCtrl.text.trim());
+            if (mounted && Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          child: Text(
+            isId ? 'Simpan' : 'Save',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _HomeStudyChip extends StatelessWidget {

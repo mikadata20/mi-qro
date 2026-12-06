@@ -141,8 +141,11 @@ class AppHardResetService {
             await for (final entity in support.list(followLinks: false)) {
               final baseName =
                   entity.path.split(RegExp(r'[/\\]')).last;
-              // Explicitly preserve extracted Zipformer ASR model & tokens
-              if (baseName.startsWith('v2_zipformer_')) continue;
+              // Explicitly preserve extracted Zipformer ASR model & Mushaf vector pages
+              if (baseName.startsWith('v2_zipformer_') ||
+                  baseName == 'mushaf_pages') {
+                continue;
+              }
               if (entity is io.Directory) {
                 deletedFiles += await _deleteDirectoryTree(entity);
               } else if (entity is io.File) {

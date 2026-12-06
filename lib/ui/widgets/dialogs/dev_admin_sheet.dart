@@ -161,123 +161,10 @@ class DevAdminSheet extends StatefulWidget {
   static Future<void> showPromptAndOpen(BuildContext context) async {
     if (!kEnableDevAdmin) return;
 
-    final app = AppState.instance;
-    final c = app.colors;
-    final passCtrl = TextEditingController();
-    bool obscure = true;
-    String? errorMsg;
-
     final bool? authenticated = await showDialog<bool>(
       context: context,
-      builder: (dlgCtx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: c.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: Row(
-            children: [
-              const Icon(Icons.admin_panel_settings_rounded,
-                  color: Color(0xFFF59E0B), size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Admin & Developer Login',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                    color: c.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!DevAdminService.isPasswordConfigured)
-                const Text(
-                  'DEV_PASS_HASH belum dikonfigurasi saat kompilasi (--dart-define=DEV_PASS_HASH=<sha256>).',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 12,
-                    color: Color(0xFFEF4444),
-                    fontWeight: FontWeight.w700,
-                  ),
-                )
-              else ...[
-                Text(
-                  'Masukkan Master Password untuk membuka kontrol admin developer:',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 12,
-                    color: c.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: passCtrl,
-                  obscureText: obscure,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'Master Password',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    errorText: errorMsg,
-                    suffixIcon: IconButton(
-                      onPressed: () => setDlg(() => obscure = !obscure),
-                      icon: Icon(
-                        obscure
-                            ? Icons.visibility_rounded
-                            : Icons.visibility_off_rounded,
-                      ),
-                    ),
-                  ),
-                  onSubmitted: (val) {
-                    if (DevAdminService.verifyMasterPassword(val)) {
-                      Navigator.of(dlgCtx).pop(true);
-                    } else {
-                      setDlg(() => errorMsg = 'Master Password salah.');
-                    }
-                  },
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dlgCtx).pop(false),
-              child: const Text('Tutup'),
-            ),
-            if (DevAdminService.isPasswordConfigured)
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFF59E0B),
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () {
-                  if (DevAdminService.verifyMasterPassword(passCtrl.text)) {
-                    Navigator.of(dlgCtx).pop(true);
-                  } else {
-                    setDlg(() => errorMsg = 'Master Password salah.');
-                  }
-                },
-                child: const Text(
-                  'Masuk',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
+      builder: (_) => const DevAdminPasswordDialog(),
     );
-    passCtrl.dispose();
 
     if (authenticated != true || !context.mounted) return;
     await showAdaptiveModalSheet<void>(
@@ -289,6 +176,157 @@ class DevAdminSheet extends StatefulWidget {
 
   @override
   State<DevAdminSheet> createState() => _DevAdminSheetState();
+}
+
+/// Password prompt dialog that owns its [TextEditingController] lifecycle
+/// so route exit animations never access a prematurely disposed controller.
+@visibleForTesting
+class DevAdminPasswordDialog extends StatefulWidget {
+  final String? expectedHashOverride;
+
+  const DevAdminPasswordDialog({
+    super.key,
+    this.expectedHashOverride,
+  });
+
+  @override
+  State<DevAdminPasswordDialog> createState() => _DevAdminPasswordDialogState();
+}
+
+class _DevAdminPasswordDialogState extends State<DevAdminPasswordDialog> {
+  late final TextEditingController _passCtrl;
+  bool _obscure = true;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _passCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit(String val) {
+    if (DevAdminService.verifyMasterPassword(
+      val,
+      expectedHashOverride: widget.expectedHashOverride,
+    )) {
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      }
+    } else {
+      setState(() => _errorMsg = 'Master Password salah.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppState.instance.colors;
+    final bool configured = DevAdminService.isPasswordConfigured ||
+        (widget.expectedHashOverride?.trim().length == 64);
+
+    return AlertDialog(
+      backgroundColor: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
+      title: Row(
+        children: [
+          const Icon(Icons.admin_panel_settings_rounded,
+              color: Color(0xFFF59E0B), size: 22),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Admin & Developer Login',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+                color: c.text,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!configured)
+            const Text(
+              'DEV_PASS_HASH belum dikonfigurasi saat kompilasi (--dart-define=DEV_PASS_HASH=<sha256>).',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 12,
+                color: Color(0xFFEF4444),
+                fontWeight: FontWeight.w700,
+              ),
+            )
+          else ...[
+            Text(
+              'Masukkan Master Password untuk membuka kontrol admin developer:',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 12,
+                color: c.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _passCtrl,
+              obscureText: _obscure,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Master Password',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                errorText: _errorMsg,
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_rounded
+                        : Icons.visibility_off_rounded,
+                  ),
+                ),
+              ),
+              onSubmitted: _submit,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop(false);
+            }
+          },
+          child: const Text('Tutup'),
+        ),
+        if (configured)
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFF59E0B),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => _submit(_passCtrl.text),
+            child: const Text(
+              'Masuk',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _DevAdminSheetState extends State<DevAdminSheet> {
@@ -303,243 +341,265 @@ class _DevAdminSheetState extends State<DevAdminSheet> {
     final sub = SubscriptionService.instance;
     final analyzer = PitchMaqamAnalyzer.instance;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: DialogTokens.modalBorderRadius(context, 24),
-        border: Border.all(color: c.border.withValues(alpha: 0.5)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([
-            sub.isPremiumNotifier,
-            analyzer.historyNotifier,
-            app.lastPositionNotifier,
-          ]),
-          builder: (context, _) {
-            final bool isPro = sub.isPremium;
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: c.textSecondary.withValues(alpha: 0.3),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: DialogTokens.modalBorderRadius(context, 24),
+          border: Border.all(color: c.border.withValues(alpha: 0.5)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              sub.isPremiumNotifier,
+              analyzer.historyNotifier,
+              app.lastPositionNotifier,
+            ]),
+            builder: (context, _) {
+              final bool isPro = sub.isPremium;
+              final String planSource = sub.activePlanId ??
+                  (SubscriptionService.kTempUnlockProForQa
+                      ? 'QA Unlock'
+                      : 'admin');
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF59E0B)
-                              .withValues(alpha: isDark ? 0.25 : 0.14),
-                          borderRadius: BorderRadius.circular(12),
+                          color: c.textSecondary.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        child: const Icon(
-                          Icons.admin_panel_settings_rounded,
-                          color: Color(0xFFF59E0B),
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Developer & Admin Console',
-                              style: TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w800,
-                                color: c.text,
-                              ),
-                            ),
-                            Text(
-                              'Internal Build Only • ${kReleaseMode ? "Release" : "Debug/Profile"} • Store: ${sub.storeAvailable ? "Ready" : "Unavailable"}',
-                              style: TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 10.5,
-                                color: c.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 1. Pro Feature Unlock / Revoke Card
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: c.bg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isPro
-                            ? const Color(0xFF10B981)
-                            : c.border.withValues(alpha: 0.5),
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Icon(
-                              isPro
-                                  ? Icons.workspace_premium_rounded
-                                  : Icons.lock_outline_rounded,
-                              color: isPro
-                                  ? const Color(0xFF10B981)
-                                  : const Color(0xFFF59E0B),
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                isPro
-                                    ? 'Status Entitlement: UNLOCKED PRO (${sub.activePlanId ?? "admin"})'
-                                    : 'Status Entitlement: FREE TIER',
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B)
+                                .withValues(alpha: isDark ? 0.25 : 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.admin_panel_settings_rounded,
+                            color: Color(0xFFF59E0B),
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Developer & Admin Console',
                                 style: TextStyle(
                                   fontFamily: 'cairo',
-                                  fontSize: 12,
+                                  fontSize: 15.5,
                                   fontWeight: FontWeight.w800,
                                   color: c.text,
                                 ),
                               ),
-                            ),
-                          ],
+                              Text(
+                                'Internal Build Only • ${kReleaseMode ? "Release" : "Debug/Profile"} • Store: ${sub.storeAvailable ? "Ready" : "Unavailable"}',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10.5,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF10B981),
-                                  foregroundColor: Colors.white,
-                                ),
-                                onPressed: _busy || isPro
-                                    ? null
-                                    : () async {
-                                        setState(() => _busy = true);
-                                        await DevAdminService
-                                            .unlockAllProFeatures();
-                                        if (mounted) {
-                                          setState(() => _busy = false);
-                                        }
-                                      },
-                                icon: const Icon(Icons.lock_open_rounded,
-                                    size: 16),
-                                label: const Text(
-                                  'Unlock Semua Pro',
-                                  style: TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _busy || !isPro
-                                    ? null
-                                    : () async {
-                                        setState(() => _busy = true);
-                                        await DevAdminService
-                                            .revokeProToFreeTier();
-                                        if (mounted) {
-                                          setState(() => _busy = false);
-                                        }
-                                      },
-                                icon: const Icon(Icons.lock_rounded, size: 16),
-                                label: const Text(
-                                  'Kembali Free',
-                                  style: TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                        IconButton(
+                          tooltip: 'Tutup',
+                          onPressed: () {
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: c.textSecondary,
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 14),
 
-                  // 2. Runtime Diagnostics
-                  Container(
-                    padding: const EdgeInsets.all(11),
-                    decoration: BoxDecoration(
-                      color: c.bg,
-                      borderRadius: BorderRadius.circular(14),
-                      border:
-                          Border.all(color: c.border.withValues(alpha: 0.45)),
-                    ),
-                    child: Text(
-                      'Posisi: QS ${app.lastSurah}:${app.lastAyah} (Hal ${app.currentMushafPage.value}) • '
-                      'Nagham Takes: ${analyzer.practiceHistory.length} • '
-                      'Qarar: ${analyzer.userTonicHz.round()} Hz',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11,
-                        color: c.textSecondary,
+                    // 1. Pro Feature Unlock / Revoke Card
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: c.bg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isPro
+                              ? const Color(0xFF10B981)
+                              : c.border.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                isPro
+                                    ? Icons.workspace_premium_rounded
+                                    : Icons.lock_outline_rounded,
+                                color: isPro
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFFF59E0B),
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isPro
+                                      ? 'Status Entitlement: UNLOCKED PRO ($planSource)'
+                                      : 'Status Entitlement: FREE TIER',
+                                  style: TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.text,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF10B981),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: _busy || isPro
+                                      ? null
+                                      : () async {
+                                          setState(() => _busy = true);
+                                          await DevAdminService
+                                              .unlockAllProFeatures();
+                                          if (mounted) {
+                                            setState(() => _busy = false);
+                                          }
+                                        },
+                                  icon: const Icon(Icons.lock_open_rounded,
+                                      size: 16),
+                                  label: const Text(
+                                    'Unlock Semua Pro',
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _busy || !isPro
+                                      ? null
+                                      : () async {
+                                          setState(() => _busy = true);
+                                          await DevAdminService
+                                              .revokeProToFreeTier();
+                                          if (mounted) {
+                                            setState(() => _busy = false);
+                                          }
+                                        },
+                                  icon:
+                                      const Icon(Icons.lock_rounded, size: 16),
+                                  label: const Text(
+                                    'Kembali Free',
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 10),
 
-                  // 3. Hard Reset Data Aplikasi
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFEF4444),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(13),
+                    // 2. Runtime Diagnostics
+                    Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: c.bg,
+                        borderRadius: BorderRadius.circular(14),
+                        border:
+                            Border.all(color: c.border.withValues(alpha: 0.45)),
+                      ),
+                      child: Text(
+                        'Posisi: QS ${app.lastSurah}:${app.lastAyah} (Hal ${app.currentMushafPage.value}) • '
+                        'Nagham Takes: ${analyzer.practiceHistory.length} • '
+                        'Qarar: ${analyzer.userTonicHz.round()} Hz',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11,
+                          color: c.textSecondary,
+                        ),
                       ),
                     ),
-                    onPressed: _busy
-                        ? null
-                        : () async {
-                            final resetOk =
-                                await HardResetConfirmDialog.show(context);
-                            if (resetOk && context.mounted) {
-                              Navigator.of(context).pop();
-                              app.showSettingsResetBanner();
-                            }
-                          },
-                    icon: const Icon(Icons.delete_forever_rounded, size: 18),
-                    label: const Text(
-                      'Hard Reset Total Data Aplikasi',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
+                    const SizedBox(height: 10),
+
+                    // 3. Hard Reset Data Aplikasi
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFEF4444),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                      ),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final resetOk =
+                                  await HardResetConfirmDialog.show(context);
+                              if (resetOk && context.mounted) {
+                                if (Navigator.of(context).canPop()) {
+                                  Navigator.of(context).pop();
+                                }
+                                app.showSettingsResetBanner();
+                              }
+                            },
+                      icon: const Icon(Icons.delete_forever_rounded, size: 18),
+                      label: const Text(
+                        'Hard Reset Total Data Aplikasi',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            );
-          },
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

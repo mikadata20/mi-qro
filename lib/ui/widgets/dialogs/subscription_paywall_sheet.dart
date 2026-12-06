@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/app_state.dart';
 import '../../../core/subscription_service.dart';
+import '../../../iqro/iqro_picker_sheet.dart';
 import 'dialog_base.dart';
+import 'maglis_entry_dialog.dart';
+import 'screen_recordings_sheet.dart';
 
 /// Tarteel-inspired Premium Paywall compliant with Google Play Billing
 /// and Apple App Store (StoreKit) guidelines on mobile, plus verified
@@ -121,63 +124,17 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
 
   Future<void> _showWebRestoreDialog() async {
     final isId = AppState.instance.isIndonesian;
-    final inputCtrl = TextEditingController(
-      text: SubscriptionService.instance.webEmail.isNotEmpty
-          ? SubscriptionService.instance.webEmail
-          : SubscriptionService.instance.pendingExternalId,
-    );
+    final sub = SubscriptionService.instance;
+    final initialText = sub.webEmail.isNotEmpty
+        ? sub.webEmail
+        : sub.pendingExternalId;
 
     final String? query = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isId ? 'Pulihkan Pembayaran Web' : 'Restore Web Payment',
-          style: const TextStyle(fontFamily: 'cairo', fontWeight: FontWeight.w800),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isId
-                  ? 'Masukkan Email atau Kode Tagihan Xendit (`ngabar_...` / Invoice ID) yang dipakai saat pembayaran:'
-                  : 'Enter the Email or Xendit Invoice reference used during checkout:',
-              style: const TextStyle(fontFamily: 'cairo', fontSize: 12.5),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: inputCtrl,
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: isId
-                    ? 'email@contoh.com atau ngabar_yearly_...'
-                    : 'email@example.com or ngabar_yearly_...',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(isId ? 'Batal' : 'Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF10B981),
-            ),
-            onPressed: () => Navigator.pop(ctx, inputCtrl.text.trim()),
-            child: Text(isId ? 'Verifikasi' : 'Verify'),
-          ),
-        ],
-      ),
+      builder: (_) => _WebRestoreDialog(initialText: initialText),
     );
-    inputCtrl.dispose();
 
     if (query == null || query.isEmpty || !mounted) return;
-    final sub = SubscriptionService.instance;
     final XenditVerifyResult result;
     if (query.contains('@')) {
       result = await sub.verifyWebXenditStatus(email: query);
@@ -312,6 +269,16 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
         sub.isBusyNotifier,
       ]),
       builder: (context, _) {
+        if (sub.isPremium) {
+          return _buildActivePremiumHub(
+            context: context,
+            sub: sub,
+            app: app,
+            isDark: isDark,
+            isId: isId,
+            isAr: isAr,
+          );
+        }
         final yearlyProd = sub.productFor(SubscriptionService.yearlyProductId);
         final monthlyProd =
             sub.productFor(SubscriptionService.monthlyProductId);
@@ -342,20 +309,22 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
                 : 'Ngabar Premium helps you memorize, review the Quran, and master Iqro faster with real-time AI!');
 
         final modalRadius = DialogTokens.modalBorderRadius(context, 26);
-        return Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.92,
-          ),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0B1118) : const Color(0xFFF8FAFC),
-            borderRadius: modalRadius,
-          ),
-          child: ClipRRect(
-            borderRadius: modalRadius,
-            child: SingleChildScrollView(
-              child: Directionality(
-                textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
-                child: Column(
+        return Material(
+          color: Colors.transparent,
+          child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.92,
+            ),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF0B1118) : const Color(0xFFF8FAFC),
+              borderRadius: modalRadius,
+            ),
+            child: ClipRRect(
+              borderRadius: modalRadius,
+              child: SingleChildScrollView(
+                child: Directionality(
+                  textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     // Top Tarteel-style emerald/teal gradient hero banner
@@ -869,8 +838,351 @@ class _SubscriptionPaywallSheetState extends State<SubscriptionPaywallSheet> {
               ),
             ),
           ),
+        ),
         );
       },
+    );
+  }
+
+  Future<void> _launchProMode(
+    BuildContext context, {
+    required Future<void> Function(AppState app, BuildContext rootCtx) action,
+  }) async {
+    final app = AppState.instance;
+    final rootCtx = Navigator.of(context, rootNavigator: true).context;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    await action(app, rootCtx);
+  }
+
+  Widget _buildActivePremiumHub({
+    required BuildContext context,
+    required SubscriptionService sub,
+    required AppState app,
+    required bool isDark,
+    required bool isId,
+    required bool isAr,
+  }) {
+    final modalRadius = DialogTokens.modalBorderRadius(context, 26);
+    final bool isQaUnlock =
+        SubscriptionService.kTempUnlockProForQa && sub.activePlanId == null;
+    final String statusBadge = isQaUnlock
+        ? (isId ? 'QA Unlock Aktif' : 'QA Unlock Active')
+        : (sub.activePlanId == SubscriptionService.yearlyProductId
+            ? (isId ? 'Paket Tahunan' : 'Annual Plan')
+            : (sub.activePlanId == SubscriptionService.monthlyProductId
+                ? (isId ? 'Paket Bulanan' : 'Monthly Plan')
+                : (isId ? 'Akses Penuh Aktif' : 'Full Access Active')));
+
+    final String headerTitle = isAr
+        ? 'العضوية المميزة مفعّلة'
+        : (isId ? 'Mi-Qro Premium Aktif' : 'Mi-Qro Premium Active');
+    final String headerSub = isAr
+        ? 'جميع ميزات الذكاء الاصطناعي والاحتراف متاحة الآن'
+        : (isId
+            ? 'Semua fitur PRO & AI terbuka. Pilih fitur untuk langsung membuka:'
+            : 'All PRO & AI features are unlocked. Tap a feature to launch:');
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.90,
+        ),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF0B1118) : const Color(0xFFF8FAFC),
+          borderRadius: modalRadius,
+        ),
+        child: ClipRRect(
+          borderRadius: modalRadius,
+          child: SingleChildScrollView(
+            child: Directionality(
+              textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 14, 18),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF047857), Color(0xFF10B981)],
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(
+                                Icons.verified_rounded,
+                                color: Color(0xFFFACC15),
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    headerTitle,
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      statusBadge,
+                                      style: const TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: isId ? 'Tutup' : 'Close',
+                              onPressed: () {
+                                if (Navigator.of(context).canPop()) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          headerSub,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 12.5,
+                            color: Colors.white.withValues(alpha: 0.92),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _ProHubActionCard(
+                          icon: Icons.auto_awesome_rounded,
+                          accent: const Color(0xFF10B981),
+                          title: isId ? 'Mode Tajwid AI' : 'AI Tajweed Mode',
+                          subtitle: isId
+                              ? 'Analisis harakat, mad, ghunnah & makhraj real-time'
+                              : 'Real-time harakat, madd, ghunnah & makhraj check',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (a, _) async {
+                                a.setMode(AppMode.tajweed);
+                                if (a.isIqroMode) await a.setIqroMode(false);
+                                if (a.isPrayerMode) {
+                                  await a.setPrayerMode(false);
+                                }
+                                a.setHomeMode(false);
+                                a.showTajweedBanner();
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ProHubActionCard(
+                          icon: Icons.record_voice_over_rounded,
+                          accent: const Color(0xFF0EA5E9),
+                          title: 'Auto-Talqin',
+                          subtitle: isId
+                              ? 'Bantu bacakan ayat otomatis saat Anda berhenti'
+                              : 'Auto-prompt next words when pausing recitation',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (a, _) async {
+                                await a.setAutoTalqinEnabled(true);
+                                if (a.isIqroMode) await a.setIqroMode(false);
+                                if (a.isPrayerMode) {
+                                  await a.setPrayerMode(false);
+                                }
+                                a.setHomeMode(false);
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ProHubActionCard(
+                          icon: Icons.link_rounded,
+                          accent: const Color(0xFF6366F1),
+                          title: isId ? 'Sambung Ayat AI' : 'Continue Ayah AI',
+                          subtitle: isId
+                              ? 'Latihan sambung ayat interaktif bersama AI'
+                              : 'Interactive verse-relay practice with AI',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (a, _) async {
+                                await a.setSambungAyatEnabled(true);
+                                if (a.isIqroMode) await a.setIqroMode(false);
+                                if (a.isPrayerMode) {
+                                  await a.setPrayerMode(false);
+                                }
+                                a.setHomeMode(false);
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ProHubActionCard(
+                          icon: Icons.auto_stories_rounded,
+                          accent: const Color(0xFFF59E0B),
+                          title: isId
+                              ? "Iqro' Jilid 1–6 & Mode Ujian"
+                              : "Iqro' Vol. 1–6 & Exam Mode",
+                          subtitle: isId
+                              ? 'Akses penuh seluruh jilid & ujian huruf AI'
+                              : 'Full access to all Iqro volumes & AI exams',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (_, rootCtx) async {
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                  if (rootCtx.mounted) {
+                                    IqroPickerSheet.show(rootCtx);
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ProHubActionCard(
+                          icon: Icons.groups_rounded,
+                          accent: const Color(0xFF14B8A6),
+                          title:
+                              isId ? 'Buat Room Majlis' : 'Host Majlis Room',
+                          subtitle: isId
+                              ? 'Buat ruang ngaji bersama real-time hingga 4 peserta'
+                              : 'Host a live group recitation room up to 4 peers',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (_, rootCtx) async {
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                  if (rootCtx.mounted) {
+                                    MaglisEntryDialog.show(rootCtx);
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _ProHubActionCard(
+                          icon: Icons.videocam_rounded,
+                          accent: const Color(0xFFF43F5E),
+                          title: isId
+                              ? 'Rekam Layar & Live Streaming'
+                              : 'Screen Record & Live Stream',
+                          subtitle: isId
+                              ? 'Rekam video tilawah & siaran langsung RTMP'
+                              : 'Record recitation video & RTMP live broadcast',
+                          isDark: isDark,
+                          onTap: () => unawaited(
+                            _launchProMode(
+                              context,
+                              action: (_, rootCtx) async {
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                  if (rootCtx.mounted) {
+                                    ScreenRecordingsSheet.show(rootCtx);
+                                  }
+                                });
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            minimumSize: const Size.fromHeight(46),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: () {
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                          child: Text(
+                            isAr ? 'إغلاق' : (isId ? 'Tutup' : 'Close'),
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1202,6 +1514,178 @@ class _BenefitRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _WebRestoreDialog extends StatefulWidget {
+  final String initialText;
+
+  const _WebRestoreDialog({required this.initialText});
+
+  @override
+  State<_WebRestoreDialog> createState() => _WebRestoreDialogState();
+}
+
+class _WebRestoreDialogState extends State<_WebRestoreDialog> {
+  late final TextEditingController _inputCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _inputCtrl = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _inputCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isId = AppState.instance.isIndonesian;
+    return AlertDialog(
+      title: Text(
+        isId ? 'Pulihkan Pembayaran Web' : 'Restore Web Payment',
+        style:
+            const TextStyle(fontFamily: 'cairo', fontWeight: FontWeight.w800),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            isId
+                ? 'Masukkan Email atau Kode Tagihan Xendit (`ngabar_...` / Invoice ID) yang dipakai saat pembayaran:'
+                : 'Enter the Email or Xendit Invoice reference used during checkout:',
+            style: const TextStyle(fontFamily: 'cairo', fontSize: 12.5),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _inputCtrl,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: isId
+                  ? 'email@contoh.com atau ngabar_yearly_...'
+                  : 'email@example.com or ngabar_yearly_...',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
+          child: Text(isId ? 'Batal' : 'Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF10B981),
+          ),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop(_inputCtrl.text.trim());
+            }
+          },
+          child: Text(isId ? 'Verifikasi' : 'Verify'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ProHubActionCard extends StatelessWidget {
+  final IconData icon;
+  final Color accent;
+  final String title;
+  final String subtitle;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _ProHubActionCard({
+    required this.icon,
+    required this.accent,
+    required this.title,
+    required this.subtitle,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: isDark ? const Color(0xFF131C26) : Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.06),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.2 : 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, color: accent, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11.5,
+                        color: isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                color:
+                    isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

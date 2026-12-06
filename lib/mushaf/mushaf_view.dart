@@ -1432,7 +1432,16 @@ class _MushafViewState extends State<MushafView>
     if (_isLoading) {
       return ColoredBox(
         color: c.surface,
-        child: const SizedBox.expand(),
+        child: Center(
+          child: SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.2,
+              valueColor: AlwaysStoppedAnimation<Color>(c.primary),
+            ),
+          ),
+        ),
       );
     }
 
@@ -1891,6 +1900,7 @@ class _MushafPageItem extends StatefulWidget {
 class _MushafPageItemState extends State<_MushafPageItem> {
   QvpPage? _page;
   bool _isLoading = false;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -1908,25 +1918,56 @@ class _MushafPageItemState extends State<_MushafPageItem> {
     }
   }
 
-  void _resolvePage() {
-    final cached = MushafProvider.instance.getCachedPage(widget.pageNum);
-    if (cached != null && !cached.isDisposed) {
-      _page = cached;
-      _isLoading = false;
-      return;
+  void _resolvePage({bool forceReload = false, bool fromBuild = false}) {
+    if (!forceReload) {
+      final cached = MushafProvider.instance.getCachedPage(widget.pageNum);
+      if (cached != null && !cached.isDisposed) {
+        _page = cached;
+        _isLoading = false;
+        _loadFailed = false;
+        return;
+      }
     }
 
-    _isLoading = true;
-    _page = null;
-    MushafProvider.instance.getPage(widget.pageNum).then((p) {
-      if (!mounted) return;
-      if (p != null && !p.isDisposed) {
+    if (!fromBuild && mounted) {
+      setState(() {
+        _page = null;
+        _isLoading = true;
+        _loadFailed = false;
+      });
+    } else {
+      _page = null;
+      _isLoading = true;
+      _loadFailed = false;
+    }
+
+    unawaited(() async {
+      try {
+        if (forceReload) {
+          await MushafProvider.instance.loadData(force: true);
+        }
+        final p = await MushafProvider.instance.getPage(widget.pageNum);
+        if (!mounted) return;
+        if (p != null && !p.isDisposed) {
+          setState(() {
+            _page = p;
+            _isLoading = false;
+            _loadFailed = false;
+          });
+        } else {
+          setState(() {
+            _isLoading = false;
+            _loadFailed = true;
+          });
+        }
+      } catch (_) {
+        if (!mounted) return;
         setState(() {
-          _page = p;
           _isLoading = false;
+          _loadFailed = true;
         });
       }
-    });
+    }());
   }
 
   @override
@@ -1938,15 +1979,78 @@ class _MushafPageItemState extends State<_MushafPageItem> {
         page = cached;
         _page = cached;
         _isLoading = false;
+        _loadFailed = false;
       }
     }
 
     final c = AppState.instance.colors;
+    final isId = AppState.instance.isIndonesian;
     if (page == null || page.isDisposed) {
-      if (!_isLoading) {
-        _resolvePage();
+      if (!_isLoading && !_loadFailed) {
+        _resolvePage(fromBuild: true);
       }
-      return ColoredBox(color: c.surface);
+      if (_loadFailed) {
+        return ColoredBox(
+          color: c.surface,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.menu_book_rounded,
+                    size: 40,
+                    color: c.textSecondary,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    isId
+                        ? 'Halaman Mushaf belum termuat'
+                        : 'Mushaf page failed to load',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.text,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => _resolvePage(forceReload: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: Text(
+                      isId ? 'Muat Ulang' : 'Reload',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      return ColoredBox(
+        color: c.surface,
+        child: Center(
+          child: SizedBox(
+            width: 26,
+            height: 26,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              valueColor: AlwaysStoppedAnimation<Color>(c.primary),
+            ),
+          ),
+        ),
+      );
     }
 
     return Stack(
