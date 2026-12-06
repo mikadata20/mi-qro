@@ -11,6 +11,7 @@ import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/sholat_posture.dart';
+import 'sajadah_smart_view.dart';
 import 'widgets/animated_sholat_rig.dart';
 
 /// Full-screen "Sajadah Pintar" Live Sholat mode.
@@ -431,6 +432,37 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                     ),
                   ),
                 ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => unawaited(
+                    SajadahSmartScreen.show(context, initialTab: 0),
+                  ),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: gold.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: gold.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.explore_rounded, color: gold, size: 13),
+                        const SizedBox(width: 4),
+                        Text(
+                          isId ? 'Kiblat' : 'Qibla',
+                          style: TextStyle(
+                            color: gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 9, vertical: 4),

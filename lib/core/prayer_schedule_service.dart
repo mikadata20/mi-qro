@@ -132,6 +132,102 @@ class PrayerCityPreset {
       longitude: 39.5692,
       timezoneHours: 3.0,
     ),
+    PrayerCityPreset(
+      id: 'bogor',
+      name: 'Bogor',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -6.5971,
+      longitude: 106.8060,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'malang',
+      name: 'Malang',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -7.9666,
+      longitude: 112.6326,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'solo',
+      name: 'Solo (Surakarta)',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -7.5755,
+      longitude: 110.8243,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'palembang',
+      name: 'Palembang',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -2.9761,
+      longitude: 104.7754,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'padang',
+      name: 'Padang',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -0.9471,
+      longitude: 100.4172,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'pekanbaru',
+      name: 'Pekanbaru',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: 0.5071,
+      longitude: 101.4478,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'banda_aceh',
+      name: 'Banda Aceh',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: 5.5483,
+      longitude: 95.3238,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'denpasar',
+      name: 'Denpasar',
+      countryLabel: 'WITA (UTC+8)',
+      latitude: -8.6705,
+      longitude: 115.2126,
+      timezoneHours: 8.0,
+    ),
+    PrayerCityPreset(
+      id: 'banjarmasin',
+      name: 'Banjarmasin',
+      countryLabel: 'WITA (UTC+8)',
+      latitude: -3.3186,
+      longitude: 114.5944,
+      timezoneHours: 8.0,
+    ),
+    PrayerCityPreset(
+      id: 'pontianak',
+      name: 'Pontianak',
+      countryLabel: 'WIB (UTC+7)',
+      latitude: -0.0263,
+      longitude: 109.3425,
+      timezoneHours: 7.0,
+    ),
+    PrayerCityPreset(
+      id: 'manado',
+      name: 'Manado',
+      countryLabel: 'WITA (UTC+8)',
+      latitude: 1.4748,
+      longitude: 124.8421,
+      timezoneHours: 8.0,
+    ),
+    PrayerCityPreset(
+      id: 'ambon',
+      name: 'Ambon',
+      countryLabel: 'WIT (UTC+9)',
+      latitude: -3.6954,
+      longitude: 128.1814,
+      timezoneHours: 9.0,
+    ),
   ];
 
   static PrayerCityPreset byId(String? id) {
@@ -245,6 +341,7 @@ class PrayerScheduleService {
   static final PrayerScheduleService instance = PrayerScheduleService._();
 
   static const String _prefCityKey = 'prayer_schedule_city_id_v1';
+  static const String _prefCustomGpsKey = 'prayer_custom_gps_v1';
   static const String _prefTrackerDateKey = 'prayer_5waktu_tracker_date_v1';
   static const String _prefTrackerSlotsKey = 'prayer_5waktu_tracker_slots_v1';
 
@@ -271,7 +368,29 @@ class PrayerScheduleService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final cityId = prefs.getString(_prefCityKey);
-      cityNotifier.value = PrayerCityPreset.byId(cityId);
+      if (cityId == 'gps_custom') {
+        final rawGps = prefs.getString(_prefCustomGpsKey);
+        if (rawGps != null && rawGps.isNotEmpty) {
+          try {
+            final map = jsonDecode(rawGps) as Map<String, dynamic>;
+            cityNotifier.value = PrayerCityPreset(
+              id: 'gps_custom',
+              name: (map['name'] as String?) ?? 'Lokasi GPS',
+              countryLabel: (map['countryLabel'] as String?) ?? 'GPS',
+              latitude: (map['lat'] as num).toDouble(),
+              longitude: (map['lng'] as num).toDouble(),
+              timezoneHours: (map['tz'] as num?)?.toDouble() ??
+                  (DateTime.now().timeZoneOffset.inMinutes / 60.0),
+            );
+          } catch (_) {
+            cityNotifier.value = PrayerCityPreset.jakarta;
+          }
+        } else {
+          cityNotifier.value = PrayerCityPreset.jakarta;
+        }
+      } else {
+        cityNotifier.value = PrayerCityPreset.byId(cityId);
+      }
 
       final savedDate = prefs.getString(_prefTrackerDateKey);
       if (savedDate == currentKey) {
@@ -311,6 +430,39 @@ class PrayerScheduleService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_prefCityKey, city.id);
+    } catch (_) {}
+  }
+
+  Future<void> setCustomGpsLocation({
+    required double latitude,
+    required double longitude,
+    String? name,
+  }) async {
+    final double tz = DateTime.now().timeZoneOffset.inMinutes / 60.0;
+    final custom = PrayerCityPreset(
+      id: 'gps_custom',
+      name: (name != null && name.trim().isNotEmpty)
+          ? name.trim()
+          : 'Lokasi GPS (${latitude.toStringAsFixed(2)}, ${longitude.toStringAsFixed(2)})',
+      countryLabel: 'GPS',
+      latitude: latitude,
+      longitude: longitude,
+      timezoneHours: tz,
+    );
+    cityNotifier.value = custom;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefCityKey, 'gps_custom');
+      await prefs.setString(
+        _prefCustomGpsKey,
+        jsonEncode({
+          'name': custom.name,
+          'countryLabel': custom.countryLabel,
+          'lat': latitude,
+          'lng': longitude,
+          'tz': tz,
+        }),
+      );
     } catch (_) {}
   }
 
@@ -366,6 +518,7 @@ class PrayerScheduleService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefCityKey);
+      await prefs.remove(_prefCustomGpsKey);
       await prefs.remove(_prefTrackerDateKey);
       await prefs.remove(_prefTrackerSlotsKey);
     } catch (_) {}

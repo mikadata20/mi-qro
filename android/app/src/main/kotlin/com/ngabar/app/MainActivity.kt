@@ -62,11 +62,15 @@ class MainActivity : FlutterActivity() {
     private val PROXIMITY_EVENTS_CHANNEL = "com.ngabar.app/proximity_events"
     private val LIGHT_CHANNEL = "com.ngabar.app/light"
     private val LIGHT_EVENTS_CHANNEL = "com.ngabar.app/light_events"
+    private val COMPASS_CHANNEL = "com.ngabar.app/compass"
+    private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
     private var lightSensorManager: SensorManager? = null
     private var lightSensorListener: SensorEventListener? = null
+    private var compassSensorManager: SensorManager? = null
+    private var compassSensorListener: SensorEventListener? = null
 
     companion object {
         private const val REQ_SCREEN_RECORD = 9401
@@ -140,6 +144,11 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
         lightSensorListener = null
         lightSensorManager = null
+        try {
+            compassSensorListener?.let { compassSensorManager?.unregisterListener(it) }
+        } catch (_: Exception) {}
+        compassSensorListener = null
+        compassSensorManager = null
         ScreenRecordService.onStateChanged = null
         try {
             iqroTts?.stop()
@@ -303,6 +312,114 @@ class MainActivity : FlutterActivity() {
                         lightSensorListener?.let { lightSensorManager?.unregisterListener(it) }
                     } catch (_: Exception) {}
                     lightSensorListener = null
+                }
+            }
+        )
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, COMPASS_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAvailable" -> {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val hasRot = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
+                    val hasMag = sm?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD) != null
+                    val hasAcc = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+                    result.success(hasRot || (hasMag && hasAcc))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, COMPASS_EVENTS_CHANNEL).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    if (sm == null || events == null) {
+                        return
+                    }
+                    compassSensorListener?.let { sm.unregisterListener(it) }
+
+                    val rotSensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                    val accSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                    val magSensor = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+                    if (rotSensor == null && (accSensor == null || magSensor == null)) {
+                        return
+                    }
+
+                    val rotationMatrix = FloatArray(9)
+                    val orientation = FloatArray(3)
+                    val accelVals = FloatArray(3)
+                    val magVals = FloatArray(3)
+                    var hasAccel = false
+                    var hasMag = false
+                    var currentAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+                    var lastEmitMs = 0L
+
+                    val listener = object : SensorEventListener {
+                        override fun onSensorChanged(event: SensorEvent) {
+                            var ready = false
+                            if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+                                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                                ready = true
+                            } else if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                                System.arraycopy(event.values, 0, accelVals, 0, min(3, event.values.size))
+                                hasAccel = true
+                                if (hasMag) {
+                                    ready = SensorManager.getRotationMatrix(rotationMatrix, null, accelVals, magVals)
+                                }
+                            } else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+                                System.arraycopy(event.values, 0, magVals, 0, min(3, event.values.size))
+                                currentAccuracy = event.accuracy
+                                hasMag = true
+                                if (hasAccel) {
+                                    ready = SensorManager.getRotationMatrix(rotationMatrix, null, accelVals, magVals)
+                                }
+                            }
+
+                            if (!ready) return
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs < 33L) return
+                            lastEmitMs = now
+
+                            SensorManager.getOrientation(rotationMatrix, orientation)
+                            val azimuthDeg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0)
+                            val pitchDeg = Math.toDegrees(orientation[1].toDouble())
+                            val rollDeg = Math.toDegrees(orientation[2].toDouble())
+                            val payload = mapOf(
+                                "heading" to azimuthDeg,
+                                "pitch" to pitchDeg,
+                                "roll" to rollDeg,
+                                "accuracy" to currentAccuracy
+                            )
+                            runOnUiThread {
+                                try {
+                                    events.success(payload)
+                                } catch (_: Exception) {}
+                            }
+                        }
+
+                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+                            if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD ||
+                                sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+                                currentAccuracy = accuracy
+                            }
+                        }
+                    }
+
+                    compassSensorManager = sm
+                    compassSensorListener = listener
+                    if (rotSensor != null) {
+                        sm.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_UI)
+                    } else if (accSensor != null && magSensor != null) {
+                        sm.registerListener(listener, accSensor, SensorManager.SENSOR_DELAY_UI)
+                        sm.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_UI)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    try {
+                        compassSensorListener?.let { compassSensorManager?.unregisterListener(it) }
+                    } catch (_: Exception) {}
+                    compassSensorListener = null
                 }
             }
         )

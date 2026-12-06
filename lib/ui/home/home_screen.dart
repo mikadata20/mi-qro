@@ -10,6 +10,8 @@ import '../../audio/screen_recording_service.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/platform_utils.dart';
+import '../../core/prayer_schedule_service.dart';
+import '../../core/qibla_math.dart';
 import '../../core/quran_study_service.dart';
 import '../../core/subscription_service.dart';
 import '../../iqro/iqro_progress_service.dart';
@@ -17,6 +19,7 @@ import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../prayer_flow_setup_sheet.dart';
+import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
@@ -55,6 +58,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     unawaited(IqroProgressService.instance.ensureLoaded());
+    unawaited(PrayerScheduleService.instance.ensureLoaded());
   }
 
   String _getSurahName(int surahNum, bool isArabic) {
@@ -628,6 +632,22 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Quick access to every recitation & learning tool',
       actions: [
         _QuickSheetAction(
+          icon: Icons.explore_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFFD97706)],
+          title: isId ? 'Sajadah Smart & Kompas Kiblat' : 'Smart Sajadah & Qibla',
+          subtitle: isId
+              ? 'Kompas kiblat presisi, sensor sujud, jadwal 5 waktu & tasbih'
+              : 'Precision Qibla compass, sujud fusion, prayer schedule & tasbih',
+          onTap: () {
+            unawaited(
+              SajadahSmartScreen.show(
+                context,
+                onOpenImamMode: () => unawaited(_openImamSetup()),
+              ),
+            );
+          },
+        ),
+        _QuickSheetAction(
           icon: Icons.mic_rounded,
           gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
           title: isId ? 'Cari Ayat dengan Suara' : 'Voice Ayah Search',
@@ -934,6 +954,7 @@ class _HomeScreenState extends State<HomeScreen> {
         QuranAudioService.instance.isPlayingNotifier,
         ScreenRecordingService.instance.isRecordingNotifier,
         SubscriptionService.instance.isPremiumNotifier,
+        PrayerScheduleService.instance.cityNotifier,
       ]),
       builder: (context, _) {
         final p = HomePalette.of(app.isDarkMode);
@@ -1756,7 +1777,19 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
 
         const SizedBox(height: 11),
-        _buildSholatTutorHeroCard(p, isId),
+        if (wideLandscape)
+          Row(
+            children: [
+              Expanded(child: _buildSajadahSmartHeroCard(p, isId)),
+              const SizedBox(width: 12),
+              Expanded(child: _buildSholatTutorHeroCard(p, isId)),
+            ],
+          )
+        else ...[
+          _buildSajadahSmartHeroCard(p, isId),
+          const SizedBox(height: 11),
+          _buildSholatTutorHeroCard(p, isId),
+        ],
 
         const SizedBox(height: 16),
 
@@ -2127,6 +2160,122 @@ class _HomeScreenState extends State<HomeScreen> {
                     isId
                         ? "Belajar & hafalan Juz 30 (An-Naba' – An-Nas)"
                         : "Read & memorize Juz 30 (An-Naba' – An-Nas)",
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            HomeArrowCircle(p: p, size: 34),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSajadahSmartHeroCard(HomePalette p, bool isId) {
+    final scheduleSvc = PrayerScheduleService.instance;
+    final city = scheduleSvc.cityNotifier.value;
+    final snap = scheduleSvc.computeSchedule(city: city);
+    final double qiblaDeg = QiblaMath.bearingDeg(city.latitude, city.longitude);
+    final String cardinal = QiblaMath.cardinalShort(qiblaDeg, isId: isId);
+    final String nextLabel = snap.nextSlot.label(isId: isId);
+    final String nextHm = PrayerScheduleSnapshot.formatHm(snap.nextSlotTime);
+
+    return HomeTapScale(
+      key: const ValueKey('home_sajadah_smart_card'),
+      onTap: () => unawaited(
+        SajadahSmartScreen.show(
+          context,
+          onOpenImamMode: () => unawaited(_openImamSetup()),
+        ),
+      ),
+      child: HomeGlowCard(
+        p: p,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        radius: 22,
+        child: Row(
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF0F766E), Color(0xFF064E3B)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.55),
+                  width: 1.2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.28),
+                    blurRadius: 10,
+                  ),
+                ],
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.explore_rounded,
+                color: Color(0xFFFDE047),
+                size: 30,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          isId ? 'Sajadah Smart' : 'Smart Sajadah',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              const Color(0xFF10B981).withValues(alpha: 0.22),
+                              const Color(0xFFF59E0B).withValues(alpha: 0.22),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'KIBLAT + AI',
+                          style: TextStyle(
+                            color: Color(0xFF10B981),
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isId
+                        ? 'Kiblat ${qiblaDeg.round()}° $cardinal (${city.name}) • $nextLabel $nextHm • Kompas & Sujud'
+                        : 'Qibla ${qiblaDeg.round()}° $cardinal (${city.name}) • $nextLabel $nextHm • Compass & Sujud',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
