@@ -884,22 +884,95 @@ class BottomActionBar extends StatelessWidget {
                                               ),
                                             ],
                                             SizedBox(width: gap),
-                                            _buildActionButton(
-                                              child: Icon(
-                                                Icons.tune_rounded,
-                                                size: 19.5,
-                                                color: _btnFg(isDark),
+                                            Tooltip(
+                                              message: isAr
+                                                  ? 'الرئيسية (اضغط مطولاً للإعدادات)'
+                                                  : (app.isIndonesian
+                                                      ? 'Beranda (Tahan: Pengaturan)'
+                                                      : 'Home (Hold: Settings)'),
+                                              waitDuration: const Duration(
+                                                  milliseconds: 350),
+                                              child: Material(
+                                                color: Colors.transparent,
+                                                child: InkWell(
+                                                  key: const ValueKey(
+                                                      'footer_home_button'),
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  onTap: onHomeTap ??
+                                                      onSettingsTap,
+                                                  onLongPress: onSettingsTap,
+                                                  child: SizedBox(
+                                                    width: stdBtnWidth,
+                                                    height: dockHeight,
+                                                    child: Center(
+                                                      child: Container(
+                                                        width: stdBtnWidth,
+                                                        height: btnHeight,
+                                                        alignment:
+                                                            Alignment.center,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          gradient:
+                                                              LinearGradient(
+                                                            begin: Alignment
+                                                                .topLeft,
+                                                            end: Alignment
+                                                                .bottomRight,
+                                                            colors: [
+                                                              const Color(
+                                                                      0xFFFDE047)
+                                                                  .withValues(
+                                                                alpha: isDark
+                                                                    ? 0.22
+                                                                    : 0.26,
+                                                              ),
+                                                              const Color(
+                                                                      0xFFF59E0B)
+                                                                  .withValues(
+                                                                alpha: isDark
+                                                                    ? 0.14
+                                                                    : 0.16,
+                                                              ),
+                                                            ],
+                                                          ),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(12),
+                                                          border: Border.all(
+                                                            color: const Color(
+                                                                    0xFFF59E0B)
+                                                                .withValues(
+                                                              alpha: isDark
+                                                                  ? 0.55
+                                                                  : 0.45,
+                                                            ),
+                                                            width: 1.0,
+                                                          ),
+                                                        ),
+                                                        child: Icon(
+                                                          Icons.home_rounded,
+                                                          size: 22.0,
+                                                          color: isDark
+                                                              ? const Color(
+                                                                  0xFFFACC15)
+                                                              : const Color(
+                                                                  0xFFEAB308),
+                                                          shadows: const [
+                                                            Shadow(
+                                                              color: Color(
+                                                                  0x66B45309),
+                                                              blurRadius: 5,
+                                                              offset:
+                                                                  Offset(0, 1),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
-                                              tooltip: isAr
-                                                  ? 'الإعدادات'
-                                                  : 'Pengaturan',
-                                              isActive: false,
-                                              isDark: isDark,
-                                              borderlessWhenInactive: true,
-                                              width: stdBtnWidth,
-                                              height: btnHeight,
-                                              dockHeight: dockHeight,
-                                              onTap: onSettingsTap,
                                             ),
                                           ],
                                         ),
@@ -1689,6 +1762,25 @@ class BottomActionBar extends StatelessWidget {
                           ],
                         ),
                       ),
+                    ],
+                    if (onHomeTap != null) ...[
+                      _buildToolsTile(
+                        icon: Icons.home_rounded,
+                        title: isId
+                            ? 'Kembali ke Beranda'
+                            : (isAr ? 'العودة للرئيسية' : 'Back to Home'),
+                        subtitle: isId
+                            ? 'Tampilkan halaman utama Beranda aplikasi'
+                            : 'Open the Home dashboard',
+                        isDark: isDark,
+                        textCol: const Color(0xFFEAB308),
+                        subCol: subCol,
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          onHomeTap!();
+                        },
+                      ),
+                      const SizedBox(height: 8),
                     ],
                     if (MaglisController.instance.inSession) ...[
                       _buildToolsTile(
