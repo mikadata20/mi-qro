@@ -1020,3 +1020,238 @@ class HomeAmbientBackground extends StatelessWidget {
 
 /// Keeps helper math import active for potential future visual effects.
 double clampHomeProgress(double v) => math.max(0.0, math.min(1.0, v));
+
+/// Luminous shiny orange ("jingga berkilau") floating center Mic button
+/// anchored to the Home bottom navigation pill capsule.
+class HomeShinyOrangeMicButton extends StatefulWidget {
+  final bool isDark;
+  final bool isRecording;
+  final String tooltip;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  const HomeShinyOrangeMicButton({
+    super.key,
+    required this.isDark,
+    required this.isRecording,
+    required this.tooltip,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  @override
+  State<HomeShinyOrangeMicButton> createState() =>
+      _HomeShinyOrangeMicButtonState();
+}
+
+class _HomeShinyOrangeMicButtonState extends State<HomeShinyOrangeMicButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerCtrl;
+  bool _animationsDisabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    if (disabled != _animationsDisabled) {
+      _animationsDisabled = disabled;
+      if (disabled) {
+        _shimmerCtrl.stop();
+      } else if (!_shimmerCtrl.isAnimating) {
+        _shimmerCtrl.repeat();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _shimmerCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Color> orbGradient = widget.isRecording
+        ? const [
+            Color(0xFFFFE066),
+            Color(0xFFFF6D00),
+            Color(0xFFDC2626),
+          ]
+        : const [
+            Color(0xFFFFD166),
+            Color(0xFFFF922B),
+            Color(0xFFF97316),
+            Color(0xFFEA580C),
+          ];
+
+    return Semantics(
+      button: true,
+      label: widget.tooltip,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: HomeTapScale(
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          borderRadius: BorderRadius.circular(34),
+          child: Container(
+            width: 68,
+            height: 68,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: widget.isDark ? 0.24 : 0.94),
+              border: Border.all(
+                color: widget.isRecording
+                    ? const Color(0xFFFF8A65)
+                    : const Color(0xFFFFB74D),
+                width: 1.5,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFFFF7A00)
+                      .withValues(alpha: widget.isDark ? 0.45 : 0.36),
+                  blurRadius: 20,
+                  spreadRadius: 1,
+                ),
+                BoxShadow(
+                  color: const Color(0xFFFFB300)
+                      .withValues(alpha: widget.isDark ? 0.28 : 0.24),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: ClipOval(
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: orbGradient,
+                  ),
+                  border: Border.all(
+                    color: const Color(0xFFFFF3C4).withValues(alpha: 0.85),
+                    width: 1.5,
+                  ),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Animated diagonal glossy sheen ("jingga berkilau")
+                    if (!_animationsDisabled)
+                      AnimatedBuilder(
+                        animation: _shimmerCtrl,
+                        builder: (context, _) {
+                          final double slide =
+                              (_shimmerCtrl.value * 2.6) - 1.3;
+                          return Positioned.fill(
+                            child: IgnorePointer(
+                              child: Transform.translate(
+                                offset: Offset(slide * 42, slide * 12),
+                                child: Transform.rotate(
+                                  angle: -0.55,
+                                  child: Container(
+                                    width: 24,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                        colors: [
+                                          Colors.transparent,
+                                          Colors.white.withValues(alpha: 0.36),
+                                          Colors.transparent,
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+
+                    // Upper dome glass crescent highlight
+                    Positioned(
+                      top: 2,
+                      left: 6,
+                      right: 6,
+                      height: 26,
+                      child: IgnorePointer(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(28),
+                              bottom: Radius.circular(14),
+                            ),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.white.withValues(alpha: 0.56),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Sparkle glint dot near top-left rim
+                    Positioned(
+                      top: 9,
+                      left: 12,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withValues(alpha: 0.92),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                blurRadius: 5,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    Icon(
+                      widget.isRecording
+                          ? Icons.stop_rounded
+                          : Icons.mic_rounded,
+                      size: 29,
+                      color: Colors.white,
+                      shadows: const [
+                        Shadow(
+                          color: Color(0x559A3412),
+                          blurRadius: 6,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

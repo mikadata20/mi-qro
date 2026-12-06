@@ -182,6 +182,20 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _onHomeCenterMicTap() async {
+    final app = AppState.instance;
+    if (widget.isRecording) {
+      app.setHomeMode(false);
+      return;
+    }
+    await _openQuranReading(mushafMode: app.isMushafMode);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !widget.isRecording) {
+        widget.onToggleRecord();
+      }
+    });
+  }
+
   Future<void> _openTajweedMode() async {
     final app = AppState.instance;
     if (!SubscriptionService.instance.isPremium) {
@@ -993,7 +1007,7 @@ class _HomeScreenState extends State<HomeScreen> {
               left: 14,
               right: 14,
               bottom: MediaQuery.paddingOf(context).bottom +
-                  (useSideMenu ? 18 : 76),
+                  (useSideMenu ? 18 : 98),
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -1077,7 +1091,7 @@ class _HomeScreenState extends State<HomeScreen> {
         wideLandscape ? 24 : 16,
         wideLandscape ? 16 : 10,
         wideLandscape ? 24 : 16,
-        wideLandscape ? 42 : 134,
+        wideLandscape ? 42 : 146,
       ),
       physics: const BouncingScrollPhysics(),
       children: [
@@ -2397,32 +2411,95 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// Bottom Navigation Bar faithfully matching the reference screenshot:
-  /// 4 tabs with subtle vertical dividers and glowing lime-emerald active pill.
+  /// Floating rounded-pill Bottom Navigation Bar with protruding shiny orange
+  /// center Mic orb ("jingga berkilau"), flanked by Beranda/Belajar and Progress/Profil.
   Widget _buildBottomNav(HomePalette p, AppState app) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final items = _navTabItems(app);
-
     final layout = app.layoutMetrics(context);
-    return Container(
-      padding: EdgeInsets.fromLTRB(
-        layout.isTv ? 32 : 10,
-        7,
-        layout.isTv ? 32 : 10,
-        safeBottom > 0 ? safeBottom : 10,
-      ),
-      decoration: BoxDecoration(
-        color: p.navBg,
-        border: Border(
-          top: BorderSide(color: p.cardBorder, width: 1.0),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: p.isDark ? 0.45 : 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
+    final bool isId = app.isIndonesian;
+
+    Widget buildTabItem(int i) {
+      final bool isSelected = _tabIndex == i;
+      return Expanded(
+        child: AppFocusableAction(
+          borderRadius: 24,
+          onTap: () {
+            if (_tabIndex != i) {
+              HapticFeedback.selectionClick();
+              setState(() => _tabIndex = i);
+            }
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: isSelected
+                ? BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: p.isDark
+                          ? const [
+                              Color(0xFF34D399),
+                              Color(0xFF10B981),
+                              Color(0xFF047857),
+                            ]
+                          : const [
+                              Color(0xFF10B981),
+                              Color(0xFF059669),
+                            ],
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: p.isDark ? 0.36 : 0.24),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  )
+                : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  items[i].icon,
+                  size: 20,
+                  color: isSelected ? Colors.white : p.textMuted,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  items[i].label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isSelected ? Colors.white : p.textMuted,
+                    fontSize: 10,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
+        ),
+      );
+    }
+
+    final Color pillBg =
+        p.isDark ? const Color(0xF205271B) : const Color(0xFAFFFFFF);
+    final Color pillBorder = p.isDark
+        ? const Color(0xFF34D399).withValues(alpha: 0.28)
+        : const Color(0xFF059669).withValues(alpha: 0.14);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        layout.isTv ? 32 : 14,
+        0,
+        layout.isTv ? 32 : 14,
+        safeBottom > 0 ? safeBottom + 6 : 12,
       ),
       child: Center(
         child: ConstrainedBox(
@@ -2431,89 +2508,61 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? 680.0
                 : (layout.isTablet ? 580.0 : double.infinity),
           ),
-          child: Row(
-            children: [
-              for (int i = 0; i < items.length; i++) ...[
-                if (i > 0 && _tabIndex != i && _tabIndex != i - 1)
-                  Container(
-                    width: 1,
-                    height: 24,
-                    color: p.navDivider,
-                  ),
-                Expanded(
-                  child: AppFocusableAction(
-                    borderRadius: 20,
-                    onTap: () {
-                      if (_tabIndex != i) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _tabIndex = i);
-                      }
-                    },
-                    child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  padding: const EdgeInsets.symmetric(vertical: 7),
-                  decoration: _tabIndex == i
-                      ? BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: p.isDark
-                                ? const [
-                                    Color(0xFF4ADE80),
-                                    Color(0xFF10B981),
-                                    Color(0xFF047857),
-                                  ]
-                                : const [
-                                    Color(0xFF34D399),
-                                    Color(0xFF059669),
-                                  ],
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: const Color(0xFFD9F99D)
-                                .withValues(alpha: 0.85),
-                            width: 1.2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF22C55E)
-                                  .withValues(alpha: p.isDark ? 0.38 : 0.24),
-                              blurRadius: 12,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        )
-                      : null,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        items[i].icon,
-                        size: 21,
-                        color: _tabIndex == i ? Colors.white : p.textMuted,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        items[i].label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: _tabIndex == i ? Colors.white : p.textMuted,
-                          fontSize: 10.5,
-                          fontWeight: _tabIndex == i
-                              ? FontWeight.w800
-                              : FontWeight.w600,
+          child: SizedBox(
+            height: 82,
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.bottomCenter,
+              children: [
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    height: 62,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(31),
+                      border: Border.all(color: pillBorder, width: 1.0),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black
+                              .withValues(alpha: p.isDark ? 0.45 : 0.10),
+                          blurRadius: 22,
+                          offset: const Offset(0, 6),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        buildTabItem(0),
+                        buildTabItem(1),
+                        const SizedBox(width: 74),
+                        buildTabItem(2),
+                        buildTabItem(3),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+                Positioned(
+                  top: 0,
+                  child: HomeShinyOrangeMicButton(
+                    key: const ValueKey('home_center_mic_button'),
+                    isDark: p.isDark,
+                    isRecording: widget.isRecording,
+                    tooltip: isId
+                        ? 'Mulai Ngaji AI (Tahan: Cari Ayat)'
+                        : 'Start AI Recitation (Hold: Voice Search)',
+                    onTap: () => unawaited(_onHomeCenterMicTap()),
+                    onLongPress: () => unawaited(_openVoiceSearch()),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ],
           ),
         ),
       ),
