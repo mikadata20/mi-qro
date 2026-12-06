@@ -105,6 +105,12 @@ class SubscriptionService extends ChangeNotifier {
     monthlyProductId,
   };
 
+  /// Temporary QA switch: unlocks all Pro menus/features for bug testing.
+  /// Set back to `false` before public Store release to re-enable paywalls.
+  static const bool kTempUnlockProForQa = true;
+  bool _qaBypassSuppressedForTest = false;
+  bool get _qaBypassActive => kTempUnlockProForQa && !_qaBypassSuppressedForTest;
+
   static const String _prefKeyIsPremium = 'ngabar_is_premium';
   static const String _prefKeyActivePlan = 'ngabar_active_plan_id';
   static const String _prefKeyWebInvoiceId = 'ngabar_web_xendit_invoice_id';
@@ -114,12 +120,13 @@ class SubscriptionService extends ChangeNotifier {
   static const String _prefKeyWebPendingExt = 'ngabar_web_xendit_pending_ext';
   static const String _prefKeyWebPendingInv = 'ngabar_web_xendit_pending_inv';
 
-  final ValueNotifier<bool> isPremiumNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> isPremiumNotifier =
+      ValueNotifier<bool>(kTempUnlockProForQa);
   final ValueNotifier<bool> isBusyNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<XenditVerifyResult?> webRedirectEventNotifier =
       ValueNotifier<XenditVerifyResult?>(null);
 
-  bool get isPremium => isPremiumNotifier.value;
+  bool get isPremium => _qaBypassActive || isPremiumNotifier.value;
   String? _activePlanId;
   String? get activePlanId => _activePlanId;
 
@@ -203,7 +210,7 @@ class SubscriptionService extends ChangeNotifier {
         _activePlanId = null;
       }
 
-      isPremiumNotifier.value = savedPremium;
+      isPremiumNotifier.value = _qaBypassActive || savedPremium;
     } catch (_) {}
 
     if (kIsWeb) {
@@ -232,7 +239,7 @@ class SubscriptionService extends ChangeNotifier {
 
       // Silently verify active Play Store / App Store entitlement on startup
       // when previously cached as premium so expired/canceled subs sync accurately.
-      if (savedPremium) {
+      if (savedPremium && !_qaBypassActive) {
         unawaited(restorePurchases(silent: true));
       }
     } catch (e) {
@@ -434,6 +441,10 @@ class SubscriptionService extends ChangeNotifier {
   }
 
   Future<void> _revokePremium() async {
+    if (_qaBypassActive) {
+      isPremiumNotifier.value = true;
+      return;
+    }
     if (!isPremiumNotifier.value && _activePlanId == null) return;
     _activePlanId = null;
     isPremiumNotifier.value = false;
@@ -623,12 +634,20 @@ class SubscriptionService extends ChangeNotifier {
   }
 
   Future<void> clearForTesting() async {
+    _qaBypassSuppressedForTest = true;
     _webInvoiceId = '';
     _webExternalId = '';
     _webExpiresAtMs = 0;
     _pendingExternalId = '';
     _pendingInvoiceId = '';
     await _revokePremium();
+  }
+
+  @visibleForTesting
+  void restoreQaBypassForTesting() {
+    _qaBypassSuppressedForTest = false;
+    isPremiumNotifier.value = kTempUnlockProForQa;
+    notifyListeners();
   }
 
   @override
