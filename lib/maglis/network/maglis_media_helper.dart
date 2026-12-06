@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -62,6 +63,17 @@ class MaglisMediaHelper {
   }
 
   static Map<String, dynamic> buildAudioConstraints({String? inputDeviceId}) {
+    if (kIsWeb) {
+      return {
+        'audio': {
+          'echoCancellation': true,
+          'autoGainControl': true,
+          'noiseSuppression': false,
+          if (inputDeviceId != null) 'deviceId': inputDeviceId,
+        },
+        'video': false,
+      };
+    }
     return {
       'audio': {
         'echoCancellation': true,
@@ -95,6 +107,30 @@ class MaglisMediaHelper {
       },
       'video': false,
     };
+  }
+
+  /// Captures the local microphone stream with bounded per-attempt timeouts so
+  /// stalled browser permission prompts or broken OS audio devices never hang
+  /// Majlis room creation indefinitely.
+  static Future<MediaStream?> acquireLocalAudioStream({
+    String? inputDeviceId,
+    Duration primaryTimeout = const Duration(milliseconds: 3500),
+    Duration fallbackTimeout = const Duration(milliseconds: 2500),
+  }) async {
+    try {
+      return await navigator.mediaDevices
+          .getUserMedia(buildAudioConstraints(inputDeviceId: inputDeviceId))
+          .timeout(primaryTimeout);
+    } catch (_) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          'audio': true,
+          'video': false,
+        }).timeout(fallbackTimeout);
+      } catch (_) {
+        return null;
+      }
+    }
   }
 
   /// Munges Opus SDP to inject production Tajweed audio profile and RFC 4566 bandwidth limits.
@@ -158,7 +194,9 @@ class MaglisMediaHelper {
       return true;
     }
     try {
-      final devices = await navigator.mediaDevices.enumerateDevices();
+      final devices = await navigator.mediaDevices
+          .enumerateDevices()
+          .timeout(const Duration(seconds: 2));
       return devices.any((d) => d.kind == 'audioinput');
     } catch (_) {
       return true;

@@ -292,18 +292,7 @@ class MaglisPeerSession {
 
     // Ensure local stream is active before adding to peer
     if (localStream == null || localStream!.getAudioTracks().isEmpty) {
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia(
-          MaglisMediaHelper.buildAudioConstraints(),
-        );
-      } catch (_) {
-        try {
-          localStream = await navigator.mediaDevices.getUserMedia({
-            'audio': true,
-            'video': false,
-          });
-        } catch (_) {}
-      }
+      localStream = await MaglisMediaHelper.acquireLocalAudioStream();
     }
 
     // Add local mic audio track
@@ -1425,9 +1414,7 @@ class MaglisPeerSession {
     if (!muted &&
         (localStream == null || localStream!.getAudioTracks().isEmpty)) {
       try {
-        localStream = await navigator.mediaDevices.getUserMedia(
-          MaglisMediaHelper.buildAudioConstraints(),
-        );
+        localStream = await MaglisMediaHelper.acquireLocalAudioStream();
         for (final entry
             in List<MapEntry<String, RTCPeerConnection>>.from(peers.entries)) {
           if (localStream != null) {

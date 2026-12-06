@@ -53,7 +53,7 @@ class MaglisRelayFleet {
   final int engineStartTime = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   Timer? relayHeartbeatTimer;
-  static const int targetRelayCount = 4;
+  static const int targetRelayCount = 5;
 
   List<String> get roomRelays =>
       MaglisConfigManager.roomRelaysForCode(roomCode);
@@ -86,7 +86,7 @@ class MaglisRelayFleet {
   }
 
   Future<bool> connectRelayFleet({
-    Duration timeout = const Duration(seconds: 6),
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     if (disposed) return false;
     final targets = targetRelayUrls;
@@ -104,13 +104,13 @@ class MaglisRelayFleet {
         f.then((ok) {
           if (ok) {
             openCount++;
-            // Wait up to 1200ms after the 1st relay connects so 2+ relays are open
-            // before sending initial discovery/handshake signals.
+            // Wait up to 350ms after the 1st relay connects so 2+ relays are open
+            // before sending initial discovery/handshake signals without blocking UI.
             if (openCount >= 2 && !quorumReady.isCompleted) {
               graceAfterFirst?.cancel();
               quorumReady.complete();
             } else {
-              graceAfterFirst ??= Timer(const Duration(milliseconds: 1200), () {
+              graceAfterFirst ??= Timer(const Duration(milliseconds: 350), () {
                 if (!quorumReady.isCompleted) quorumReady.complete();
               });
             }
@@ -202,7 +202,7 @@ class MaglisRelayFleet {
         }
       }
 
-      ws.ready.timeout(const Duration(milliseconds: 5500)).then((_) {
+      ws.ready.timeout(const Duration(milliseconds: 4000)).then((_) {
         if (disposed || errored) {
           try {
             ws?.sink.close();

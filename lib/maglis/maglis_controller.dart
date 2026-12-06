@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,16 @@ enum MaglisConnectionHealth {
   waitingPeers,
   connected,
   reconnecting,
+}
+
+enum MaglisStartFailureReason {
+  none,
+  offline,
+  micPermissionDenied,
+  relayUnavailable,
+  timeout,
+  cancelled,
+  unknown,
 }
 
 class MaglisController extends ChangeNotifier {
@@ -46,6 +57,13 @@ class MaglisController extends ChangeNotifier {
   String _fallbackPeerId = MaglisCrypto.randomHex32().substring(0, 10);
   bool _isLeaving = false;
   Future<void>? _leavingFuture;
+  int _startAttemptToken = 0;
+  MaglisStartFailureReason lastStartFailure = MaglisStartFailureReason.none;
+
+  void cancelPendingStart() {
+    _startAttemptToken++;
+    lastStartFailure = MaglisStartFailureReason.cancelled;
+  }
 
   bool get isLeaving => _isLeaving;
 
@@ -827,18 +845,32 @@ class MaglisController extends ChangeNotifier {
     int surah = 1,
     int ayah = 1,
   }) async {
+    final int attempt = ++_startAttemptToken;
+    lastStartFailure = MaglisStartFailureReason.none;
     try {
       final granted = await MaglisPlatform.requestPermissions();
-      if (!granted) return false;
+      if (attempt != _startAttemptToken) {
+        lastStartFailure = MaglisStartFailureReason.cancelled;
+        return false;
+      }
+      if (!granted) {
+        lastStartFailure = MaglisStartFailureReason.micPermissionDenied;
+        return false;
+      }
 
       while (_leavingFuture != null) {
-        await _leavingFuture;
+        await _leavingFuture!.timeout(const Duration(seconds: 2), onTimeout: () {});
       }
       await leaveSession(
         resetHardwareAudio: false,
         restoreMode: false,
         explicitUserExit: false,
-      );
+      ).timeout(const Duration(seconds: 2), onTimeout: () {});
+
+      if (attempt != _startAttemptToken) {
+        lastStartFailure = MaglisStartFailureReason.cancelled;
+        return false;
+      }
 
       final sessionPeerId = MaglisCrypto.randomHex32().substring(0, 10);
       _fallbackPeerId = sessionPeerId;
@@ -924,7 +956,17 @@ class MaglisController extends ChangeNotifier {
       });
 
       // Connect and establish room presence across relays (throws if offline or unreachable)
-      await net.start();
+      await net.start().timeout(const Duration(seconds: 9));
+
+      if (attempt != _startAttemptToken) {
+        lastStartFailure = MaglisStartFailureReason.cancelled;
+        await leaveSession(
+          resetHardwareAudio: true,
+          restoreMode: false,
+          explicitUserExit: false,
+        ).timeout(const Duration(seconds: 2), onTimeout: () {});
+        return false;
+      }
 
       // Only enter session UI once room connection is verified!
       final mappedPage = MushafProvider.instance.getPageForAyah(
@@ -955,11 +997,22 @@ class MaglisController extends ChangeNotifier {
       return true;
     } catch (e, st) {
       debugPrint('Maglis startSession failed: $e\n$st');
+      if (attempt != _startAttemptToken) {
+        lastStartFailure = MaglisStartFailureReason.cancelled;
+      } else if (e is TimeoutException) {
+        lastStartFailure = MaglisStartFailureReason.timeout;
+      } else if (e is SocketException) {
+        lastStartFailure = e.message.toLowerCase().contains('internet')
+            ? MaglisStartFailureReason.offline
+            : MaglisStartFailureReason.relayUnavailable;
+      } else {
+        lastStartFailure = MaglisStartFailureReason.unknown;
+      }
       await leaveSession(
         resetHardwareAudio: true,
         restoreMode: false,
         explicitUserExit: false,
-      );
+      ).timeout(const Duration(seconds: 3), onTimeout: () {});
       return false;
     }
   }
@@ -1791,12 +1844,15 @@ class MaglisController extends ChangeNotifier {
       );
 
       try {
-        await oldSession.dispose();
+        await oldSession
+            .dispose()
+            .timeout(const Duration(seconds: 2), onTimeout: () {});
       } catch (_) {
       } finally {
         if (resetHardwareAudio) {
           try {
-            await MaglisPlatform.resetAudio();
+            await MaglisPlatform.resetAudio()
+                .timeout(const Duration(seconds: 2), onTimeout: () {});
           } catch (_) {}
         }
         _isLeaving = false;

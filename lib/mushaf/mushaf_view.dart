@@ -2315,33 +2315,53 @@ class _MushafStudyHeaderBar extends StatelessWidget {
         final Color gold = BookmarkCategory.khatam.color;
         final Color emerald = app.colors.primary;
 
+        Widget pillChip({
+          Key? key,
+          required Widget child,
+          EdgeInsetsGeometry padding =
+              const EdgeInsets.symmetric(horizontal: 9),
+          Color? customBg,
+          Color? customBorder,
+        }) {
+          return Container(
+            key: key,
+            height: 30,
+            padding: padding,
+            decoration: BoxDecoration(
+              color: customBg ?? bg,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: customBorder ?? border),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+                  blurRadius: 7,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: child,
+          );
+        }
+
+        const Color tandaiAccent = Color(0xFF6366F1);
+        const Color daftarPenandaTeal = Color(0xFF0D9488);
+        const Color kitabAmber = Color(0xFFD97706);
+
         return Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: border),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 1. Surah • Juz • Hal X/604 (opens Navigator sheet)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Chip 1: Surah • Juz • Hal X/604 (opens Navigator sheet)
+                pillChip(
+                  key: const ValueKey('mushaf_header_navigator_chip'),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
                     onTap: onOpenNavigatorTap,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -2349,14 +2369,14 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                             '$surahName  •  Juz $juz  •  ${isId ? "Hal." : "P."} $page/604',
                             style: TextStyle(
                               color: textCol,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                           if (onOpenNavigatorTap != null) ...[
                             const SizedBox(width: 2),
                             Icon(
-                              Icons.arrow_drop_down_rounded,
+                              Icons.keyboard_arrow_down_rounded,
                               size: 16,
                               color: mutedCol,
                             ),
@@ -2365,113 +2385,164 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Container(width: 1, height: 14, color: border),
-                  // 2. 1-Tap Batas Baca Primary Pin toggle
-                  Tooltip(
-                    message: isId
-                        ? (isPinnedHere
-                            ? 'Batas Baca aktif di halaman ini (ketuk untuk melepas)'
-                            : 'Tandai sebagai Batas Baca Utama')
-                        : (isPinnedHere
-                            ? 'Primary reading pin set on this page'
-                            : 'Mark as Primary Reading Pin'),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () async {
-                        HapticFeedback.selectionClick();
-                        if (isPinnedHere) {
-                          await study.clearPrimaryPin();
-                        } else {
-                          final int s = controller.activeAyah.value != null &&
-                                  MushafProvider.instance.isAyahOnPage(
-                                    pageNumber: page,
-                                    surah: controller.targetSurah,
-                                    ayah: controller.activeAyah.value!,
-                                  )
-                              ? controller.targetSurah
-                              : (first?.$1 ?? domSurah);
-                          final int a = controller.activeAyah.value != null &&
-                                  MushafProvider.instance.isAyahOnPage(
-                                    pageNumber: page,
-                                    surah: controller.targetSurah,
-                                    ayah: controller.activeAyah.value!,
-                                  )
-                              ? controller.activeAyah.value!
-                              : (first?.$2 ?? 1);
-                          await study.setPrimaryPin(
-                            surah: s,
-                            ayah: a,
-                            page: page,
-                          );
-                          app.showBanner(
-                            AppBannerInfo(
-                              id: 'mushaf_pin_saved',
-                              messageAr: 'تم تثبيت حد القراءة في الصفحة $page',
-                              messageEn: 'Reading Pin saved on Page $page',
-                              messageId:
-                                  'Batas baca ditandai: $surahName : $a (Hal. $page)',
-                              icon: Icons.bookmark_rounded,
-                              customDuration: const Duration(seconds: 2),
+                ),
+
+                const SizedBox(width: 5),
+
+                // Chip 2: Tandai | Selesai (Separated glass pill)
+                pillChip(
+                  key: const ValueKey('mushaf_header_action_chip'),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: isId
+                            ? (isPinnedHere
+                                ? 'Batas Baca aktif di halaman ini (ketuk untuk melepas)'
+                                : 'Tandai sebagai Batas Baca Utama')
+                            : (isPinnedHere
+                                ? 'Primary reading pin set on this page'
+                                : 'Mark as Primary Reading Pin'),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: () async {
+                            HapticFeedback.selectionClick();
+                            if (isPinnedHere) {
+                              await study.clearPrimaryPin();
+                            } else {
+                              final int s = controller.activeAyah.value != null &&
+                                      MushafProvider.instance.isAyahOnPage(
+                                        pageNumber: page,
+                                        surah: controller.targetSurah,
+                                        ayah: controller.activeAyah.value!,
+                                      )
+                                  ? controller.targetSurah
+                                  : (first?.$1 ?? domSurah);
+                              final int a = controller.activeAyah.value != null &&
+                                      MushafProvider.instance.isAyahOnPage(
+                                        pageNumber: page,
+                                        surah: controller.targetSurah,
+                                        ayah: controller.activeAyah.value!,
+                                      )
+                                  ? controller.activeAyah.value!
+                                  : (first?.$2 ?? 1);
+                              await study.setPrimaryPin(
+                                surah: s,
+                                ayah: a,
+                                page: page,
+                              );
+                              app.showBanner(
+                                AppBannerInfo(
+                                  id: 'mushaf_pin_saved',
+                                  messageAr:
+                                      'تم تثبيت حد القراءة في الصفحة $page',
+                                  messageEn:
+                                      'Reading Pin saved on Page $page',
+                                  messageId:
+                                      'Batas baca ditandai: $surahName : $a (Hal. $page)',
+                                  icon: Icons.bookmark_rounded,
+                                  customDuration: const Duration(seconds: 2),
+                                ),
+                              );
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 3),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.bookmark_rounded,
+                                  size: 14.5,
+                                  color: isPinnedHere ? gold : tandaiAccent,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  isId ? 'Tandai' : 'Pin',
+                                  style: TextStyle(
+                                    color: isPinnedHere ? gold : textCol,
+                                    fontSize: 10.8,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
                             ),
-                          );
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isPinnedHere
-                                  ? Icons.bookmark_rounded
-                                  : Icons.bookmark_add_outlined,
-                              size: 15,
-                              color: isPinnedHere ? gold : mutedCol,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              isId ? 'Tandai' : 'Pin',
-                              style: TextStyle(
-                                color: isPinnedHere ? gold : mutedCol,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                      Container(width: 1, height: 14, color: border),
+                      Tooltip(
+                        message: isId
+                            ? (isReadHere
+                                ? 'Halaman ini sudah ditandai selesai dibaca'
+                                : 'Tandai halaman ini selesai dibaca (Khatam)')
+                            : 'Mark page read for Khatam tracker',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: () => unawaited(study.togglePageRead(page)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 3),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isReadHere
+                                      ? Icons.check_circle_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  size: 14.5,
+                                  color: isReadHere
+                                      ? emerald
+                                      : emerald.withValues(alpha: 0.72),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  isId ? 'Selesai' : 'Read',
+                                  style: TextStyle(
+                                    color: isReadHere
+                                        ? emerald
+                                        : emerald.withValues(alpha: 0.85),
+                                    fontSize: 10.8,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  Container(width: 1, height: 14, color: border),
-                  // 3. 1-Tap Page Khatam Check
-                  Tooltip(
-                    message: isId
-                        ? (isReadHere
-                            ? 'Halaman ini sudah ditandai selesai dibaca'
-                            : 'Tandai halaman ini selesai dibaca (Khatam)')
-                        : 'Mark page read for Khatam tracker',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => unawaited(study.togglePageRead(page)),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+
+                if (onOpenBookmarksTap != null) ...[
+                  const SizedBox(width: 5),
+                  // Chip 3: Bookmarks list quick pill
+                  pillChip(
+                    key: const ValueKey('mushaf_header_bookmarks_chip'),
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    child: Tooltip(
+                      message: isId ? 'Lihat Semua Penanda' : 'View Bookmarks',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: onOpenBookmarksTap,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              isReadHere
-                                  ? Icons.check_circle_rounded
-                                  : Icons.check_circle_outline_rounded,
-                              size: 14.5,
-                              color: isReadHere ? emerald : mutedCol,
+                              Icons.bookmark_rounded,
+                              size: 15,
+                              color: bmCount > 0 ? gold : daftarPenandaTeal,
                             ),
-                            if (isReadHere) ...[
-                              const SizedBox(width: 2),
+                            if (bmCount > 0) ...[
+                              const SizedBox(width: 3),
                               Text(
-                                isId ? 'Selesai' : 'Read',
+                                '$bmCount',
                                 style: TextStyle(
-                                  color: emerald,
-                                  fontSize: 10,
+                                  color: gold,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -2481,85 +2552,59 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (onOpenBookmarksTap != null) ...[
-                    Container(width: 1, height: 14, color: border),
-                    Tooltip(
-                      message: isId ? 'Lihat Semua Penanda' : 'View Bookmarks',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: onOpenBookmarksTap,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.bookmarks_outlined,
-                                size: 13.5,
-                                color: bmCount > 0 ? gold : mutedCol,
-                              ),
-                              if (bmCount > 0) ...[
-                                const SizedBox(width: 3),
-                                Text(
-                                  '$bmCount',
-                                  style: TextStyle(
-                                    color: gold,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (onToggleKitabTap != null) ...[
-                    Container(width: 1, height: 14, color: border),
-                    Builder(
-                      builder: (context) {
-                        final bool anyStudyActive = lens.kitabPanelOpen ||
-                            lens.showColorBlocks ||
-                            lens.showTajwidColors ||
-                            lens.penModeEnabled;
-                        final Color activeCol = const Color(0xFF0EA5E9);
-                        return Tooltip(
+                ],
+
+                if (onToggleKitabTap != null) ...[
+                  const SizedBox(width: 5),
+                  // Chip 4: Kitab quick toggle pill
+                  Builder(
+                    builder: (context) {
+                      final bool anyStudyActive = lens.kitabPanelOpen ||
+                          lens.showColorBlocks ||
+                          lens.showTajwidColors ||
+                          lens.penModeEnabled;
+                      final Color activeCol = const Color(0xFF0EA5E9);
+                      final Color chipColor =
+                          anyStudyActive ? activeCol : kitabAmber;
+                      return pillChip(
+                        key: const ValueKey('mushaf_header_kitab_chip'),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        customBorder: anyStudyActive
+                            ? activeCol.withValues(alpha: 0.45)
+                            : border,
+                        child: Tooltip(
                           message: isId
                               ? 'Kitab Belajar Al-Qosbah (Blok Warna, Tajwid, Pen 3x, QR)'
                               : 'Study Kitab Panel (Blocks, Tajweed, Pen 3x, QR)',
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(10),
                             onTap: onToggleKitabTap,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 7),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.auto_stories_rounded,
-                                    size: 14,
-                                    color: anyStudyActive ? activeCol : mutedCol,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.menu_book_rounded,
+                                  size: 14.5,
+                                  color: chipColor,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  isId ? 'Kitab' : 'Study',
+                                  style: TextStyle(
+                                    color: chipColor,
+                                    fontSize: 10.8,
+                                    fontWeight: FontWeight.w800,
                                   ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    isId ? 'Kitab' : 'Study',
-                                    style: TextStyle(
-                                      color: anyStudyActive ? activeCol : mutedCol,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
-                        );
-                      },
-                    ),
-                  ],
+                        ),
+                      );
+                    },
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         );

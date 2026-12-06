@@ -71,6 +71,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
   bool _canJoin = false;
   bool _isJoining = false;
   bool _isCreating = false;
+  String? _inlineError;
+  String? _progressHint;
+  bool _showCancelButton = false;
+  Timer? _slowProgressTimer;
 
   // Schedule (Jadwal Mulai Majlis) state
   DateTime? _scheduledDateTime;
@@ -162,6 +166,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
 
   @override
   void dispose() {
+    _slowProgressTimer?.cancel();
     _codeCtrl.dispose();
     _focusNode.dispose();
     _nameCtrl.dispose();
@@ -172,8 +177,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
   void _onCodeChanged(String text) {
     final normalized = normalizeArabicDigits(text.trim());
     final isValid = normalized.length == 5;
-    if (_canJoin != isValid) {
-      setState(() => _canJoin = isValid);
+    if (_canJoin != isValid || _inlineError != null) {
+      setState(() {
+        _canJoin = isValid;
+        _inlineError = null;
+      });
     } else {
       setState(() {});
     }
@@ -281,11 +289,72 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
     );
   }
 
+  String _mapHostFailureMessage(MaglisStartFailureReason reason, bool isId) {
+    return switch (reason) {
+      MaglisStartFailureReason.offline => isId
+          ? 'Tidak ada koneksi internet. Periksa Wi-Fi atau data seluler Anda.'
+          : 'No internet connection. Check your Wi-Fi or cellular data.',
+      MaglisStartFailureReason.micPermissionDenied => isId
+          ? 'Izin mikrofon ditolak. Aktifkan izin mikrofon di pengaturan browser/HP lalu coba lagi.'
+          : 'Microphone permission denied. Enable mic access in settings and retry.',
+      MaglisStartFailureReason.relayUnavailable => isId
+          ? 'Server relay Majlis sedang padat atau diblokir jaringan Anda. Coba lagi sebentar.'
+          : 'Majlis signaling relay is unreachable on this network. Please retry.',
+      MaglisStartFailureReason.timeout => isId
+          ? 'Koneksi ke server Majlis terlalu lambat (timeout). Ketuk Mulai untuk coba lagi.'
+          : 'Connection to Majlis server timed out. Tap Start to try again.',
+      MaglisStartFailureReason.cancelled => isId
+          ? 'Pembukaan Majlis dibatalkan.'
+          : 'Opening Majlis was cancelled.',
+      MaglisStartFailureReason.none ||
+      MaglisStartFailureReason.unknown => isId
+          ? 'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon.'
+          : 'Could not connect to Majlis server. Check network and mic permission.',
+    };
+  }
+
+  void _startSlowProgressWatchdog(bool isId, {required bool isHost}) {
+    _slowProgressTimer?.cancel();
+    _showCancelButton = false;
+    _progressHint = isHost
+        ? (isId ? 'Menyiapkan ruang & relay Majlis...' : 'Preparing room & relay...')
+        : (isId ? 'Mencari ruang Majlis aktif...' : 'Searching active Majlis room...');
+    _slowProgressTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted) return;
+      if (_isCreating || _isJoining) {
+        setState(() {
+          _showCancelButton = true;
+          _progressHint = isId
+              ? 'Jaringan agak lambat, masih menghubungkan...'
+              : 'Network is slow, still connecting...';
+        });
+      }
+    });
+  }
+
+  void _stopProgressWatchdog() {
+    _slowProgressTimer?.cancel();
+    _slowProgressTimer = null;
+    _showCancelButton = false;
+    _progressHint = null;
+  }
+
+  void _cancelPendingConnection(bool isId) {
+    MaglisController.instance.cancelPendingStart();
+    _stopProgressWatchdog();
+    setState(() {
+      _isCreating = false;
+      _isJoining = false;
+      _inlineError = isId ? 'Koneksi dibatalkan.' : 'Connection cancelled.';
+    });
+  }
+
   Future<void> _submitSession(String code) async {
     final trimmed = normalizeArabicDigits(code.trim());
     if (trimmed.length != 5 || _isJoining || _isCreating) return;
 
     final app = AppState.instance;
+    final isId = app.isIndonesian;
     final codeEn = formatMaglisCode(trimmed, isArabic: false);
 
     final typedName = _nameCtrl.text.trim().toUpperCase();
@@ -299,6 +368,8 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
       final hasConnection = connectivity.isNotEmpty &&
           !connectivity.contains(ConnectivityResult.none);
       if (!hasConnection) {
+        final msg = _mapHostFailureMessage(MaglisStartFailureReason.offline, isId);
+        if (mounted) setState(() => _inlineError = msg);
         app.showBanner(AppBannerInfo(
           id: 'maglis_offline',
           messageAr: 'لا يوجد اتصال بالإنترنت. يرجى الاتصال للمتابعة',
@@ -320,7 +391,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
     if (_selectedTab == 0) {
       // ── JOINING EXISTING MAGLIS: Verify existence & capacity first! ──
       _focusNode.unfocus();
-      setState(() => _isJoining = true);
+      setState(() {
+        _isJoining = true;
+        _inlineError = null;
+        _startSlowProgressWatchdog(isId, isHost: false);
+      });
 
       try {
         final result = await MaglisController.instance.verifyAndJoinRoom(
@@ -330,10 +405,15 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           ayah: app.lastAyah,
         );
         if (!mounted) return;
-        setState(() => _isJoining = false);
+        setState(() {
+          _isJoining = false;
+          _stopProgressWatchdog();
+        });
 
         if (result == MaglisJoinResult.success) {
-          Navigator.of(context).pop();
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
           app.showBanner(AppBannerInfo(
             id: 'maglis_joined',
             messageAr: 'تم الانضمام إلى المجلس $codeEn • اضغط الميكروفون للتلاوة',
@@ -344,6 +424,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
             customDuration: const Duration(seconds: 3),
           ));
         } else if (result == MaglisJoinResult.full) {
+          final msg = isId
+              ? 'Maaf, Majlis $codeEn sudah penuh (maksimal 4 peserta).'
+              : 'Majlis $codeEn is full (maximum 4 participants).';
+          setState(() => _inlineError = msg);
           app.showBanner(AppBannerInfo(
             id: 'maglis_full',
             messageAr: 'عذراً، المجلس $codeEn ممتلئ (الحد الأقصى 4 مشاركين)',
@@ -355,18 +439,29 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
             customDuration: const Duration(seconds: 4),
           ));
         } else if (result == MaglisJoinResult.error) {
+          final msg = MaglisController.instance.lastStartFailure !=
+                  MaglisStartFailureReason.none
+              ? _mapHostFailureMessage(
+                  MaglisController.instance.lastStartFailure, isId)
+              : (isId
+                  ? 'Gagal menyambung ke server Majlis $codeEn. Periksa internet & coba lagi.'
+                  : 'Could not reach Majlis $codeEn relay. Check network & retry.');
+          setState(() => _inlineError = msg);
           app.showBanner(AppBannerInfo(
             id: 'maglis_error',
             messageAr: 'تعذر الاتصال بالمجلس $codeEn. تحقق من الشبكة وإذن الميكروفون',
             messageEn:
                 'Could not connect to Majlis $codeEn. Check network and mic permission',
-            messageId:
-                'Gagal menyambung ke Majlis $codeEn. Periksa internet & izin mikrofon',
+            messageId: msg,
             icon: Icons.error_outline_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
           ));
         } else {
+          final msg = isId
+              ? 'Kode Majlis $codeEn tidak ditemukan atau Host belum membuka ruangan.'
+              : 'Majlis $codeEn not found or Host has not opened the room yet.';
+          setState(() => _inlineError = msg);
           app.showBanner(AppBannerInfo(
             id: 'maglis_not_found',
             messageAr: 'لم يتم العثور على رمز المجلس $codeEn أو لم يبدأ بعد',
@@ -379,7 +474,14 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           ));
         }
       } catch (_) {
-        if (mounted) setState(() => _isJoining = false);
+        if (!mounted) return;
+        setState(() {
+          _isJoining = false;
+          _stopProgressWatchdog();
+          _inlineError = isId
+              ? 'Kode Majlis $codeEn tidak ditemukan atau terjadi gangguan jaringan.'
+              : 'Majlis $codeEn not found or network error occurred.';
+        });
         app.showBanner(AppBannerInfo(
           id: 'maglis_not_found',
           messageAr: 'تعذر الاتصال بالمجلس $codeEn أو حدث خلل بالشبكة',
@@ -400,7 +502,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
       }
       // ── MAKING A NEW MAGLIS AS HOST: Verified Relay Start ──
       _focusNode.unfocus();
-      setState(() => _isCreating = true);
+      setState(() {
+        _isCreating = true;
+        _inlineError = null;
+        _startSlowProgressWatchdog(isId, isHost: true);
+      });
 
       try {
         final success = await MaglisController.instance.startSession(
@@ -412,10 +518,15 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         );
 
         if (!mounted) return;
-        setState(() => _isCreating = false);
+        setState(() {
+          _isCreating = false;
+          _stopProgressWatchdog();
+        });
 
         if (success) {
-          Navigator.of(context).pop();
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
           app.showBanner(AppBannerInfo(
             id: 'maglis_created',
             messageAr: 'بدأ المجلس $codeEn • شارك الرمز مع الأصدقاء',
@@ -426,27 +537,35 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
             customDuration: const Duration(seconds: 3),
           ));
         } else {
+          final reason = MaglisController.instance.lastStartFailure;
+          final msg = _mapHostFailureMessage(reason, isId);
+          setState(() => _inlineError = msg);
           app.showBanner(AppBannerInfo(
             id: 'maglis_error',
             messageAr: 'فشل الاتصال بخادم المجلس. تحقق من الإنترنت وإذن الميكروفون',
-            messageEn:
-                'Could not connect to Majlis. Check network and mic permissions',
-            messageId:
-                'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
+            messageEn: msg,
+            messageId: msg,
             icon: Icons.error_outline_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
           ));
         }
       } catch (_) {
-        if (mounted) setState(() => _isCreating = false);
+        if (!mounted) return;
+        final msg = _mapHostFailureMessage(
+          MaglisController.instance.lastStartFailure,
+          isId,
+        );
+        setState(() {
+          _isCreating = false;
+          _stopProgressWatchdog();
+          _inlineError = msg;
+        });
         app.showBanner(AppBannerInfo(
           id: 'maglis_error',
           messageAr: 'فشل الاتصال بخادم المجلس. تحقق من الإنترنت وإذن الميكروفون',
-          messageEn:
-              'Could not connect to Majlis. Check network and mic permissions',
-          messageId:
-              'Gagal terhubung ke server Majlis. Periksa internet dan izin mikrofon',
+          messageEn: msg,
+          messageId: msg,
           icon: Icons.error_outline_rounded,
           isWarning: true,
           customDuration: const Duration(seconds: 4),
@@ -576,7 +695,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                                       c: c,
                                       onTap: () {
                                         if (_selectedTab != 1) {
-                                          setState(() => _selectedTab = 1);
+                                          setState(() {
+                                            _selectedTab = 1;
+                                            _inlineError = null;
+                                          });
                                         }
                                       },
                                     ),
@@ -590,7 +712,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                                       c: c,
                                       onTap: () {
                                         if (_selectedTab != 0) {
-                                          setState(() => _selectedTab = 0);
+                                          setState(() {
+                                            _selectedTab = 0;
+                                            _inlineError = null;
+                                          });
                                         }
                                       },
                                     ),
@@ -1386,6 +1511,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           ),
           const SizedBox(height: 12),
 
+          if (_inlineError != null) ...[
+            _buildInlineErrorBox(isDark, _inlineError!),
+            const SizedBox(height: 10),
+          ],
+
           // Submit Button (matching Open Maglis button)
           SizedBox(
             height: 46,
@@ -1425,8 +1555,89 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
               ),
             ),
           ),
+          if (_isJoining && _progressHint != null) ...[
+            const SizedBox(height: 8),
+            _buildProgressStatusRow(isDark, isId, c),
+          ],
         ],
       );
+  }
+
+  Widget _buildInlineErrorBox(bool isDark, String message) {
+    return Container(
+      key: const ValueKey('maglis_inline_error_box'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEF4444).withValues(alpha: isDark ? 0.16 : 0.09),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFEF4444).withValues(alpha: isDark ? 0.45 : 0.30),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.error_outline_rounded,
+              size: 16,
+              color: Color(0xFFEF4444),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+                color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressStatusRow(bool isDark, bool isId, dynamic c) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Text(
+            _progressHint ?? '',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: c.muted,
+            ),
+          ),
+        ),
+        if (_showCancelButton) ...[
+          const SizedBox(width: 8),
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: const Color(0xFFEF4444),
+            ),
+            onPressed: () => _cancelPendingConnection(isId),
+            child: Text(
+              isId ? 'Batalkan' : 'Cancel',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   /// Modern, intuitive Create UI with strictly LTR Maglis code slots, separate copy button, and human copy
@@ -1802,6 +2013,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
 
           const SizedBox(height: 12),
 
+          if (_inlineError != null) ...[
+            _buildInlineErrorBox(isDark, _inlineError!),
+            const SizedBox(height: 10),
+          ],
+
           // Start Maglis Button
           SizedBox(
             height: 46,
@@ -1833,6 +2049,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
               ),
             ),
           ),
+          if (_isCreating && _progressHint != null) ...[
+            const SizedBox(height: 8),
+            _buildProgressStatusRow(isDark, isId, c),
+          ],
         ],
       );
   }

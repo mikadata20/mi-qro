@@ -328,50 +328,40 @@ class MaglisNetworkEngine {
     }).length;
   }
 
-  Future<void> start({String? inputDeviceId}) async {
-    // 1. Rigorous pre-flight connectivity check (livekit / noscall pattern)
-    if (!kIsWeb) {
-      final connectivity = await Connectivity().checkConnectivity();
-      final hasConnection = connectivity.isNotEmpty &&
-          !connectivity.contains(ConnectivityResult.none);
-      if (!hasConnection) {
-        throw const SocketException('No active internet connection');
-      }
-    }
-
-    unawaited(MaglisConfigManager.syncRemoteConfig());
-    await MaglisPlatform.initAudio();
+  Future<void> _prepareLocalAudio(String? inputDeviceId) async {
+    await MaglisPlatform.initAudio()
+        .timeout(const Duration(seconds: 3), onTimeout: () {});
     unawaited(MaglisPlatform.startBackgroundCallService());
 
     final hasAudioInput =
         await MaglisMediaHelper.preflightDesktopMediaDevices();
-    if (hasAudioInput) {
-      try {
-        _peerSession.localStream = await navigator.mediaDevices.getUserMedia(
-          MaglisMediaHelper.buildAudioConstraints(inputDeviceId: inputDeviceId),
-        );
-      } catch (_) {
-        try {
-          _peerSession.localStream = await navigator.mediaDevices.getUserMedia({
-            'audio': true,
-            'video': false,
-          });
-        } catch (_) {}
-      }
+    if (hasAudioInput && !_disposed) {
+      _peerSession.localStream =
+          await MaglisMediaHelper.acquireLocalAudioStream(
+        inputDeviceId: inputDeviceId,
+      );
     }
 
-    // Unmute mic audio track so all room members hear each other continuously in conference call
-    _peerSession.localStream?.getAudioTracks().forEach((track) {
-      track.enabled = true;
-      if (!kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS)) {
-        try {
-          Helper.setMicrophoneMute(false, track);
-        } catch (_) {}
+    if (_disposed) return;
+
+    final tracks = _peerSession.localStream?.getAudioTracks() ?? const [];
+    if (tracks.isNotEmpty) {
+      for (final track in tracks) {
+        track.enabled = true;
+        if (!kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS)) {
+          try {
+            Helper.setMicrophoneMute(false, track);
+          } catch (_) {}
+        }
       }
-    });
-    _peerSession.isMicMuted = false;
+      _peerSession.isMicMuted = false;
+    } else {
+      // Allow listen-only room entry instead of stalling room creation
+      _peerSession.isMicMuted = true;
+    }
+
     MaglisPlatform.setSpeaker(true);
 
     MaglisPlatform.onAudioInterrupted = (interrupted) {
@@ -387,6 +377,20 @@ class MaglisNetworkEngine {
         MaglisPlatform.setSpeaker(true);
       }
     };
+  }
+
+  Future<void> start({String? inputDeviceId}) async {
+    // 1. Rigorous pre-flight connectivity check (livekit / noscall pattern)
+    if (!kIsWeb) {
+      final connectivity = await Connectivity().checkConnectivity();
+      final hasConnection = connectivity.isNotEmpty &&
+          !connectivity.contains(ConnectivityResult.none);
+      if (!hasConnection) {
+        throw const SocketException('No active internet connection');
+      }
+    }
+
+    unawaited(MaglisConfigManager.syncRemoteConfig());
 
     if (!kIsWeb) {
       _connectivitySub?.cancel();
@@ -404,16 +408,25 @@ class MaglisNetworkEngine {
       });
     }
 
-    // Connect to the multi-relay quorum and verify at least one relay is alive!
-    final ok = await _relayFleet.connectRelayFleet();
-    if (!ok || _relayFleet.sockets.isEmpty) {
+    // Run audio initialization + mic capture in parallel with multi-relay connection
+    // so slow OS audio or WebRTC permission prompts never block signaling readiness.
+    late final bool relayConnected;
+    await Future.wait([
+      _prepareLocalAudio(inputDeviceId),
+      _relayFleet.connectRelayFleet().then((ok) {
+        relayConnected = ok;
+      }),
+    ]);
+
+    if (_disposed) return;
+    if (!relayConnected || _relayFleet.sockets.isEmpty) {
       throw const SocketException(
           'Failed to connect to any Maglis signaling relay');
     }
     _relayFleet.startHeartbeat();
 
-    // Broadcast initial room discovery beacon
-    await _relayFleet.sendSignal('beacon', data: const {});
+    // Broadcast initial room discovery beacon without blocking room UI entry
+    unawaited(_relayFleet.sendSignal('beacon', data: const {}));
 
     // Re-announce beacon every 12s ONLY when waiting for initial peer; completely idle once connected
     _beaconTimer = Timer.periodic(const Duration(seconds: 12), (_) {

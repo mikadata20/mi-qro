@@ -1026,6 +1026,85 @@ class _HomeScreenState extends State<HomeScreen> {
                 bottom: 0,
                 child: _buildBottomNav(p, app),
               ),
+
+            // Floating Banner Overlay for banners emitted while on Home
+            if (isHomeVisible)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 10,
+                left: 16,
+                right: 16,
+                child: ValueListenableBuilder<AppBannerInfo?>(
+                  valueListenable: app.bannerNotifier,
+                  builder: (context, activeBanner, _) {
+                    if (activeBanner == null) return const SizedBox.shrink();
+                    final bool isWarn = activeBanner.isWarning;
+                    final Color accent = isWarn
+                        ? const Color(0xFFF59E0B)
+                        : const Color(0xFF10B981);
+                    final String msg = app.isArabic
+                        ? activeBanner.messageAr
+                        : (app.isIndonesian
+                            ? (activeBanner.messageId ?? activeBanner.messageEn)
+                            : activeBanner.messageEn);
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.isDark
+                                  ? const Color(0xF20D1A16)
+                                  : const Color(0xFCFFFFFF),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: accent.withValues(alpha: 0.45),
+                                width: 1.2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: p.isDark ? 0.38 : 0.12,
+                                  ),
+                                  blurRadius: 14,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  activeBanner.icon,
+                                  size: 18,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 9),
+                                Flexible(
+                                  child: Text(
+                                    msg,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
           ],
         );
 

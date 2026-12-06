@@ -57,12 +57,11 @@ class MaglisRoomDiscovery {
         content: cipher,
       );
 
-      // Synchronize relay/ICE configuration briefly before racing discovery probes
-      await MaglisConfigManager.syncRemoteConfig()
-          .timeout(const Duration(milliseconds: 900), onTimeout: () {});
+      // Synchronize relay/ICE configuration in background so probing starts at 0ms
+      unawaited(MaglisConfigManager.syncRemoteConfig());
 
       final roomRelays = MaglisConfigManager.roomRelaysForCode(trimmed);
-      if (roomRelays.isEmpty) return MaglisJoinResult.notFound;
+      if (roomRelays.isEmpty) return MaglisJoinResult.error;
 
       // Check if we previously found an active relay for this room code
       final cachedRelay = _discoveredRelayCache[trimmed];
@@ -70,13 +69,14 @@ class MaglisRoomDiscovery {
       if (cachedRelay != null && roomRelays.contains(cachedRelay)) {
         targetRelays.add(cachedRelay);
       }
-      for (final r in roomRelays.take(4)) {
+      for (final r in roomRelays.take(5)) {
         if (!targetRelays.contains(r)) {
           targetRelays.add(r);
         }
       }
 
       final completer = Completer<MaglisJoinResult>();
+      bool anyRelayConnected = false;
 
       // Concurrent hedged race: probe top relays in parallel
       final futures = targetRelays.map((url) async {
@@ -86,10 +86,13 @@ class MaglisRoomDiscovery {
           frame: frame,
           tags: tags,
           probePeerId: probePeerId,
-          timeoutMs: 6500,
+          timeoutMs: 6000,
           cancelSignal: cancelSignal.future,
           privHex: privHex,
           pubHex: pubHex,
+          onRelayConnected: () {
+            anyRelayConnected = true;
+          },
         );
         if (result != null && !completer.isCompleted) {
           if (_discoveredRelayCache.length > 64 &&
@@ -104,10 +107,12 @@ class MaglisRoomDiscovery {
         }
       }).toList();
 
-      // Overall race timeout: 7500ms
-      overallTimeoutTimer = Timer(const Duration(milliseconds: 7500), () {
+      // Overall race timeout: 6500ms
+      overallTimeoutTimer = Timer(const Duration(milliseconds: 6500), () {
         if (!completer.isCompleted) {
-          completer.complete(MaglisJoinResult.notFound);
+          completer.complete(
+            anyRelayConnected ? MaglisJoinResult.notFound : MaglisJoinResult.error,
+          );
         }
         if (!cancelSignal.isCompleted) {
           cancelSignal.complete();
@@ -116,7 +121,9 @@ class MaglisRoomDiscovery {
 
       unawaited(Future.wait(futures).then((_) {
         if (!completer.isCompleted) {
-          completer.complete(MaglisJoinResult.notFound);
+          completer.complete(
+            anyRelayConnected ? MaglisJoinResult.notFound : MaglisJoinResult.error,
+          );
         }
         if (!cancelSignal.isCompleted) {
           cancelSignal.complete();
@@ -126,7 +133,7 @@ class MaglisRoomDiscovery {
       return await completer.future;
     } catch (e) {
       debugPrint('[MaglisRoomDiscovery] verifyRoomJoinable error: $e');
-      return MaglisJoinResult.notFound;
+      return MaglisJoinResult.error;
     } finally {
       overallTimeoutTimer?.cancel();
       if (!cancelSignal.isCompleted) {
@@ -145,15 +152,18 @@ class MaglisRoomDiscovery {
     required Future<void> cancelSignal,
     String? privHex,
     String? pubHex,
+    void Function()? onRelayConnected,
   }) async {
     WebSocketChannel? ws;
     StreamSubscription? sub;
     Timer? retransmitTimer;
+    Timer? secondRetransmitTimer;
     Timer? passiveConfirmTimer;
     final completer = Completer<MaglisJoinResult?>();
 
     unawaited(cancelSignal.then((_) {
       retransmitTimer?.cancel();
+      secondRetransmitTimer?.cancel();
       passiveConfirmTimer?.cancel();
       if (!completer.isCompleted) {
         completer.complete(null);
@@ -163,7 +173,7 @@ class MaglisRoomDiscovery {
     try {
       final formattedUrl = MaglisRelayFleet.formatRelayUrl(url, trimmed);
       ws = WebSocketChannel.connect(Uri.parse(formattedUrl));
-      final readyMs = (timeoutMs - 500).clamp(1500, 5000);
+      final readyMs = (timeoutMs - 500).clamp(1500, 4500);
       final readyFuture = ws.ready
           .timeout(Duration(milliseconds: readyMs))
           .then<bool>((_) => true, onError: (_) => false);
@@ -172,6 +182,7 @@ class MaglisRoomDiscovery {
         cancelSignal.then((_) => false),
       ]);
       if (!readyResult || completer.isCompleted) return null;
+      onRelayConnected?.call();
 
       final probeStartSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -207,6 +218,7 @@ class MaglisRoomDiscovery {
             if (sig.type == 'join_reject' &&
                 (sig.targetId == null || sig.targetId == probePeerId)) {
               retransmitTimer?.cancel();
+              secondRetransmitTimer?.cancel();
               passiveConfirmTimer?.cancel();
               if (!completer.isCompleted) {
                 completer.complete(MaglisJoinResult.full);
@@ -215,6 +227,7 @@ class MaglisRoomDiscovery {
                 (sig.targetId == null || sig.targetId == probePeerId)) {
               final count = sig.data['count'] as int? ?? 1;
               retransmitTimer?.cancel();
+              secondRetransmitTimer?.cancel();
               passiveConfirmTimer?.cancel();
               if (!completer.isCompleted) {
                 completer.complete(count >= 4
@@ -230,6 +243,7 @@ class MaglisRoomDiscovery {
                   Timer(const Duration(milliseconds: 750), () {
                 if (!completer.isCompleted) {
                   retransmitTimer?.cancel();
+                  secondRetransmitTimer?.cancel();
                   completer.complete(MaglisJoinResult.success);
                 }
               });
@@ -238,11 +252,13 @@ class MaglisRoomDiscovery {
         },
         onError: (_) {
           retransmitTimer?.cancel();
+          secondRetransmitTimer?.cancel();
           passiveConfirmTimer?.cancel();
           if (!completer.isCompleted) completer.complete(null);
         },
         onDone: () {
           retransmitTimer?.cancel();
+          secondRetransmitTimer?.cancel();
           passiveConfirmTimer?.cancel();
           if (!completer.isCompleted) completer.complete(null);
         },
@@ -260,9 +276,9 @@ class MaglisRoomDiscovery {
       ]));
       ws.sink.add(frame);
 
-      // Hedged 750ms warm re-transmit if no ACK received yet (defeats cellular packet loss)
+      // Hedged 750ms & 2200ms warm re-transmits if no ACK received yet
       if (privHex != null && pubHex != null) {
-        retransmitTimer = Timer(const Duration(milliseconds: 750), () async {
+        Future<void> sendRetry({required int retryIndex}) async {
           final activeWs = ws;
           if (!completer.isCompleted && activeWs != null) {
             try {
@@ -277,7 +293,7 @@ class MaglisRoomDiscovery {
                     senderId: probePeerId,
                     data: {
                       'auth': MaglisCrypto.admissionToken(trimmed, probePeerId),
-                      'retry': true,
+                      'retry': retryIndex,
                     },
                   ).pack(),
                   trimmed,
@@ -288,20 +304,30 @@ class MaglisRoomDiscovery {
               }
             } catch (_) {}
           }
+        }
+
+        retransmitTimer = Timer(const Duration(milliseconds: 750), () {
+          unawaited(sendRetry(retryIndex: 1));
+        });
+        secondRetransmitTimer = Timer(const Duration(milliseconds: 2200), () {
+          unawaited(sendRetry(retryIndex: 2));
         });
       }
 
       final res = await completer.future
           .timeout(Duration(milliseconds: timeoutMs), onTimeout: () => null);
       retransmitTimer?.cancel();
+      secondRetransmitTimer?.cancel();
       passiveConfirmTimer?.cancel();
       return res;
     } catch (_) {
       retransmitTimer?.cancel();
+      secondRetransmitTimer?.cancel();
       passiveConfirmTimer?.cancel();
       return null;
     } finally {
       retransmitTimer?.cancel();
+      secondRetransmitTimer?.cancel();
       passiveConfirmTimer?.cancel();
       try {
         await sub?.cancel();

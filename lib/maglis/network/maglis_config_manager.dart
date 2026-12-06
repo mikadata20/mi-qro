@@ -15,11 +15,11 @@ import '../maglis_core.dart';
 /// - Tier 4: Built-in hardcoded defaults (_defaultRelays, _defaultRtcConfig)
 class MaglisConfigManager {
   static const List<String> defaultRelays = [
-    'wss://nos.lol',
     'wss://relay.primal.net',
-    'wss://nostr.oxtr.dev',
     'wss://offchain.pub',
-    'wss://quran-maglis.recitequrankarem.workers.dev',
+    'wss://relay.nostr.net',
+    'wss://relay.nos.social',
+    'wss://nos.lol',
   ];
 
   static const List<String> _deadDomains = [
@@ -28,12 +28,14 @@ class MaglisConfigManager {
     'relay.nostr.band',
     'relay.0xchat.com',
     'relay.snort.social',
+    'nostr.oxtr.dev',
+    'quran-maglis.recitequrankarem.workers.dev',
   ];
 
   static List<String> _relays = List.from(defaultRelays);
   static List<String> get relays => List.unmodifiable(_relays);
 
-  static int _currentVersion = 7;
+  static int _currentVersion = 8;
   static int get currentVersion => _currentVersion;
 
   static const Map<String, dynamic> defaultRtcConfig = {
@@ -116,9 +118,9 @@ class MaglisConfigManager {
       }
     }
     for (final anchor in const [
-      'wss://nos.lol',
+      'wss://relay.nostr.net',
+      'wss://offchain.pub',
       'wss://relay.primal.net',
-      'wss://nostr.oxtr.dev',
     ]) {
       if (!cleaned.contains(anchor)) {
         cleaned.insert(0, anchor);

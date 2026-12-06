@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/platform_utils.dart';
 import '../../core/app_state.dart';
+import '../../core/quran_study_service.dart';
 import '../../core/tv_voice_remote_service.dart';
 import '../../core/subscription_service.dart';
 import '../../core/maglis_link_service.dart';
@@ -58,6 +59,7 @@ class BottomActionBar extends StatelessWidget {
   final bool isSideRail;
   final VoidCallback? onHomeTap;
   final VoidCallback? onPrayerViewTap;
+  final VoidCallback? onQuickBookmarkTap;
 
   const BottomActionBar({
     super.key,
@@ -94,6 +96,7 @@ class BottomActionBar extends StatelessWidget {
     this.isSideRail = false,
     this.onHomeTap,
     this.onPrayerViewTap,
+    this.onQuickBookmarkTap,
   });
 
   MicBarMode get mode => isInMaglis
@@ -139,6 +142,16 @@ class BottomActionBar extends StatelessWidget {
             final bool isTv = layout.isTv;
             final bool isTablet = layout.isTablet;
             final bool isNarrow = !layout.isWide && maxW < 360.0;
+
+            if (mode == MicBarMode.recording) {
+              return _buildCenteredRecordingDock(
+                context,
+                maxW: maxW,
+                layout: layout,
+                isDark: isDark,
+                isAr: isAr,
+              );
+            }
 
             final double dockHeight = isTv
                 ? 58.0
@@ -985,7 +998,7 @@ class BottomActionBar extends StatelessWidget {
                         ),
                       ),
 
-                      // 2. Protruding Hero Record Key (Flush with right edge)
+                    // 2. Protruding Hero Record Key (Flush with right edge)
                       Positioned(
                         top: 0.0,
                         bottom: 0.0,
@@ -1002,6 +1015,376 @@ class BottomActionBar extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// Centered Solo Recording dock (Image 2 style):
+  /// Wide white/frosted stadium pill with protruding centered glowing red-orange
+  /// circular mic sphere and 6 colorful quick actions (3 left, 3 right).
+  Widget _buildCenteredRecordingDock(
+    BuildContext context, {
+    required double maxW,
+    required DeviceLayoutMetrics layout,
+    required bool isDark,
+    required bool isAr,
+  }) {
+    final app = AppState.instance;
+    final bool isId = app.isIndonesian;
+    final bool isTv = layout.isTv;
+    final bool isTablet = layout.isTablet;
+    final bool isNarrow = !layout.isWide && maxW < 360.0;
+
+    final double maxCap = isTv ? 620.0 : (isTablet ? 540.0 : 460.0);
+    final double targetWidth = math.min(maxW - 20.0, maxCap);
+    final double dockHeight = isTv ? 58.0 : (isTablet ? 54.0 : 52.0);
+    final double outerHeight = isTv ? 84.0 : 78.0;
+    final double orbSize = isTv ? 64.0 : (isNarrow ? 54.0 : 58.0);
+    final double gapToOrb = isTv ? 82.0 : (isNarrow ? 68.0 : 76.0);
+
+    final Color pillBg =
+        isDark ? const Color(0xF50F151D) : const Color(0xFCFFFFFF);
+    final Color pillBorder = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.07);
+
+    Widget buildRecIcon({
+      Key? key,
+      required IconData icon,
+      required Color color,
+      required String tooltip,
+      required bool isActive,
+      required VoidCallback? onTap,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 350),
+        child: Semantics(
+          button: true,
+          toggled: isActive,
+          label: tooltip,
+          child: _TapScale(
+            onTap: onTap ?? () {},
+            child: AnimatedContainer(
+              key: key,
+              duration: const Duration(milliseconds: 160),
+              width: isNarrow ? 34.0 : 38.0,
+              height: isNarrow ? 34.0 : 38.0,
+              decoration: BoxDecoration(
+                color: isActive
+                    ? color.withValues(alpha: isDark ? 0.24 : 0.13)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(12.0),
+                border: isActive
+                    ? Border.all(
+                        color: color.withValues(alpha: isDark ? 0.58 : 0.38),
+                        width: 1.1,
+                      )
+                    : null,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                icon,
+                size: isNarrow ? 20.0 : 22.0,
+                color: color,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget buildCenterMicOrb() {
+      return Tooltip(
+        message: isId ? 'Hentikan Rekaman Bacaan' : 'Stop Recitation Recording',
+        waitDuration: const Duration(milliseconds: 350),
+        child: Semantics(
+          button: true,
+          toggled: true,
+          label: isId
+              ? 'Hentikan rekaman bacaan'
+              : 'Stop recording recitation',
+          child: _TapScale(
+            key: const ValueKey('recording_center_mic_button'),
+            onTap: onMic,
+            child: ValueListenableBuilder<double>(
+              valueListenable: app.liveMicLevelNotifier,
+              builder: (context, level, _) {
+                final double clamped = level.clamp(0.0, 1.0);
+                final double pulse = 1.0 + (clamped * 0.08);
+                final bool isIqro = app.isIqroMode;
+                final List<Color> orbGrad = isIqro
+                    ? const [
+                        Color(0xFFFDE047),
+                        Color(0xFFF59E0B),
+                        Color(0xFFD97706),
+                      ]
+                    : const [
+                        Color(0xFFFF7854),
+                        Color(0xFFEF4444),
+                        Color(0xFFDC2626),
+                      ];
+                final Color glowColor = isIqro
+                    ? const Color(0xFFF59E0B)
+                    : const Color(0xFFEF4444);
+
+                return SizedBox(
+                  width: orbSize + 20.0,
+                  height: outerHeight,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Transform.scale(
+                        scale: pulse,
+                        child: Container(
+                          width: orbSize + 18.0,
+                          height: orbSize + 18.0,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: glowColor.withValues(
+                              alpha: isDark ? 0.20 : 0.14,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: orbSize + 9.0,
+                        height: orbSize + 9.0,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: glowColor.withValues(
+                            alpha: isDark ? 0.30 : 0.24,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: orbSize,
+                        height: orbSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: orbGrad,
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(
+                              alpha: isDark ? 0.55 : 0.85,
+                            ),
+                            width: 2.0,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: glowColor.withValues(alpha: 0.48),
+                              blurRadius: 16,
+                              spreadRadius: 1,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        alignment: Alignment.center,
+                        child: isLoadingEngine
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : _CenterOrbMicWave(level: clamped),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+    }
+
+    final study = QuranStudyService.instance;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10.0, 0.0, 10.0, 6.0),
+      child: Center(
+        child: SizedBox(
+          width: targetWidth,
+          height: outerHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              // Floating Stadium Capsule Chassis
+              Container(
+                width: targetWidth,
+                height: dockHeight,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isNarrow ? 6.0 : 12.0,
+                ),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(28.0),
+                  border: Border.all(color: pillBorder, width: 1.0),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.40 : 0.09,
+                      ),
+                      blurRadius: 18,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            buildRecIcon(
+                              key: const ValueKey('recording_screen_rec_btn'),
+                              icon: isScreenRecording
+                                  ? Icons.stop_circle_rounded
+                                  : Icons.videocam_rounded,
+                              color: isScreenRecording
+                                  ? const Color(0xFFE11D48)
+                                  : const Color(0xFF2563EB),
+                              tooltip: isId
+                                  ? (isScreenRecording
+                                      ? 'Hentikan Rekam Layar'
+                                      : 'Rekam Layar & Audio')
+                                  : (isScreenRecording
+                                      ? 'Stop Screen Record'
+                                      : 'Screen Record'),
+                              isActive: isScreenRecording,
+                              onTap: onScreenRecordTap,
+                            ),
+                            buildRecIcon(
+                              key: const ValueKey('recording_sambung_btn'),
+                              icon: Icons.menu_book_rounded,
+                              color: const Color(0xFF16A34A),
+                              tooltip: isId
+                                  ? 'Sambung Ayat (AI Lanjutkan Bacaan)'
+                                  : (isAr ? 'متابعة الآية' : 'Verse Relay'),
+                              isActive: isSambungAyat,
+                              onTap: onToggleSambungAyat,
+                            ),
+                            buildRecIcon(
+                              key: const ValueKey('recording_talqin_btn'),
+                              icon: Icons.hearing_rounded,
+                              color: const Color(0xFF7C3AED),
+                              tooltip: isId
+                                  ? 'Auto-Talqin (Bantu Saat Lupa)'
+                                  : (isAr
+                                      ? 'التلقين التلقائي'
+                                      : 'Auto-Talqin'),
+                              isActive: isAutoTalqin,
+                              onTap: onToggleAutoTalqin,
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: gapToOrb),
+                      Expanded(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            buildRecIcon(
+                              key: const ValueKey('recording_tajweed_btn'),
+                              icon: Icons.record_voice_over_rounded,
+                              color: const Color(0xFFF59E0B),
+                              tooltip: isAr
+                                  ? 'أحكام التجويد'
+                                  : 'Pemeriksa Tajwid',
+                              isActive: isTajweed,
+                              onTap: onToggleTajweed,
+                            ),
+                            buildRecIcon(
+                              key: const ValueKey('recording_blur_btn'),
+                              icon: isBlur
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
+                              color: const Color(0xFF059669),
+                              tooltip: isAr
+                                  ? 'إخفاء الآيات'
+                                  : 'Sembunyikan Ayat',
+                              isActive: isBlur,
+                              onTap: onToggleBlur,
+                            ),
+                            ListenableBuilder(
+                              listenable: Listenable.merge([
+                                study.bookmarksRevision,
+                                app.currentMushafPage,
+                              ]),
+                              builder: (context, _) {
+                                final int page = app.currentMushafPage.value > 0
+                                    ? app.currentMushafPage.value
+                                    : 1;
+                                final bool isPinned = study.isPagePinned(page);
+                                return buildRecIcon(
+                                  key: const ValueKey(
+                                      'recording_bookmark_button'),
+                                  icon: isPinned
+                                      ? Icons.bookmark_rounded
+                                      : Icons.bookmark_rounded,
+                                  color: const Color(0xFF7C3AED),
+                                  tooltip: isId
+                                      ? (isPinned
+                                          ? 'Lepas Batas Baca Halaman Ini'
+                                          : 'Tandai Batas Baca')
+                                      : 'Bookmark Reading Pin',
+                                  isActive: isPinned,
+                                  onTap: onQuickBookmarkTap ??
+                                      () async {
+                                        HapticFeedback.selectionClick();
+                                        if (isPinned) {
+                                          await study.clearPrimaryPin();
+                                        } else {
+                                          await study.setPrimaryPin(
+                                            surah: app.lastSurah,
+                                            ayah: app.lastAyah,
+                                            page: page,
+                                          );
+                                          app.showBanner(
+                                            AppBannerInfo(
+                                              id: 'mushaf_pin_saved',
+                                              messageAr:
+                                                  'تم تثبيت حد القراءة في الصفحة $page',
+                                              messageEn:
+                                                  'Reading Pin saved on Page $page',
+                                              messageId:
+                                                  'Batas baca ditandai (Hal. $page)',
+                                              icon: Icons.bookmark_rounded,
+                                              customDuration:
+                                                  const Duration(seconds: 2),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Centered Protruding Circular Red-Orange Mic Button
+              Positioned(
+                top: 0,
+                bottom: 0,
+                child: buildCenterMicOrb(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2689,6 +3072,47 @@ class _WaveformPainter extends CustomPainter {
       old.progress != progress;
 }
 
+class _CenterOrbMicWave extends StatelessWidget {
+  final double level;
+  const _CenterOrbMicWave({required this.level});
+
+  @override
+  Widget build(BuildContext context) {
+    final double boost = level.clamp(0.0, 1.0) * 4.5;
+    Widget miniBar(double baseH) {
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        width: 2.2,
+        height: (baseH + boost).clamp(4.0, 16.0),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        miniBar(5.0),
+        const SizedBox(width: 2),
+        miniBar(9.0),
+        const SizedBox(width: 2),
+        miniBar(6.0),
+        const SizedBox(width: 3),
+        const Icon(Icons.mic_rounded, color: Colors.white, size: 22.0),
+        const SizedBox(width: 3),
+        miniBar(6.0),
+        const SizedBox(width: 2),
+        miniBar(9.0),
+        const SizedBox(width: 2),
+        miniBar(5.0),
+      ],
+    );
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Robust Touch Handler with Tap Animation
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2697,6 +3121,7 @@ class _TapScale extends StatefulWidget {
   final VoidCallback onTap;
 
   const _TapScale({
+    super.key,
     required this.child,
     required this.onTap,
   });
