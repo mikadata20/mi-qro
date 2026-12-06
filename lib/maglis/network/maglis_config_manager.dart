@@ -20,6 +20,7 @@ class MaglisConfigManager {
     'wss://relay.nostr.net',
     'wss://relay.nos.social',
     'wss://nos.lol',
+    'wss://yabu.me',
   ];
 
   static const List<String> _deadDomains = [
@@ -35,7 +36,7 @@ class MaglisConfigManager {
   static List<String> _relays = List.from(defaultRelays);
   static List<String> get relays => List.unmodifiable(_relays);
 
-  static int _currentVersion = 8;
+  static int _currentVersion = 9;
   static int get currentVersion => _currentVersion;
 
   static const Map<String, dynamic> defaultRtcConfig = {

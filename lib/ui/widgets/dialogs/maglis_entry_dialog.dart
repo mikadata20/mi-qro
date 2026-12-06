@@ -71,6 +71,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
   bool _canJoin = false;
   bool _isJoining = false;
   bool _isCreating = false;
+  bool _canForceDirectJoin = false;
   String? _inlineError;
   String? _progressHint;
   bool _showCancelButton = false;
@@ -177,10 +178,11 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
   void _onCodeChanged(String text) {
     final normalized = normalizeArabicDigits(text.trim());
     final isValid = normalized.length == 5;
-    if (_canJoin != isValid || _inlineError != null) {
+    if (_canJoin != isValid || _inlineError != null || _canForceDirectJoin) {
       setState(() {
         _canJoin = isValid;
         _inlineError = null;
+        _canForceDirectJoin = false;
       });
     } else {
       setState(() {});
@@ -394,6 +396,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
       setState(() {
         _isJoining = true;
         _inlineError = null;
+        _canForceDirectJoin = false;
         _startSlowProgressWatchdog(isId, isHost: false);
       });
 
@@ -408,6 +411,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         setState(() {
           _isJoining = false;
           _stopProgressWatchdog();
+          if (result == MaglisJoinResult.error ||
+              result == MaglisJoinResult.notFound) {
+            _canForceDirectJoin = true;
+          }
         });
 
         if (result == MaglisJoinResult.success) {
@@ -446,7 +453,10 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
               : (isId
                   ? 'Gagal menyambung ke server Majlis $codeEn. Periksa internet & coba lagi.'
                   : 'Could not reach Majlis $codeEn relay. Check network & retry.');
-          setState(() => _inlineError = msg);
+          setState(() {
+            _inlineError = msg;
+            _canForceDirectJoin = true;
+          });
           app.showBanner(AppBannerInfo(
             id: 'maglis_error',
             messageAr: 'تعذر الاتصال بالمجلس $codeEn. تحقق من الشبكة وإذن الميكروفون',
@@ -459,15 +469,18 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           ));
         } else {
           final msg = isId
-              ? 'Kode Majlis $codeEn tidak ditemukan atau Host belum membuka ruangan.'
-              : 'Majlis $codeEn not found or Host has not opened the room yet.';
-          setState(() => _inlineError = msg);
+              ? 'Kode Majlis $codeEn belum merespons. Coba lagi atau ketuk Masuk Langsung Tanpa Cek.'
+              : 'Majlis $codeEn did not respond yet. Retry or tap Direct Join.';
+          setState(() {
+            _inlineError = msg;
+            _canForceDirectJoin = true;
+          });
           app.showBanner(AppBannerInfo(
             id: 'maglis_not_found',
             messageAr: 'لم يتم العثور على رمز المجلس $codeEn أو لم يبدأ بعد',
             messageEn: 'Majlis $codeEn does not exist or has not started',
             messageId:
-                'Kode Majlis $codeEn tidak ditemukan atau belum dimulai',
+                'Kode Majlis $codeEn belum merespons atau belum dimulai',
             icon: Icons.search_off_rounded,
             isWarning: true,
             customDuration: const Duration(seconds: 4),
@@ -478,6 +491,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
         setState(() {
           _isJoining = false;
           _stopProgressWatchdog();
+          _canForceDirectJoin = true;
           _inlineError = isId
               ? 'Kode Majlis $codeEn tidak ditemukan atau terjadi gangguan jaringan.'
               : 'Majlis $codeEn not found or network error occurred.';
@@ -571,6 +585,82 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
           customDuration: const Duration(seconds: 4),
         ));
       }
+    }
+  }
+
+  Future<void> _forceDirectJoin(String code) async {
+    final trimmed = normalizeArabicDigits(code.trim());
+    if (trimmed.length != 5 || _isJoining || _isCreating) return;
+
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final codeEn = formatMaglisCode(trimmed, isArabic: false);
+
+    final typedName = _nameCtrl.text.trim().toUpperCase();
+    if (typedName.isNotEmpty) {
+      await app.setMaglisUserName(typedName);
+    }
+
+    final int effectivePage =
+        MushafProvider.instance.getPageForAyah(app.lastSurah, app.lastAyah) ??
+            app.currentMushafPage.value;
+
+    _focusNode.unfocus();
+    setState(() {
+      _isJoining = true;
+      _inlineError = null;
+      _canForceDirectJoin = false;
+      _startSlowProgressWatchdog(isId, isHost: false);
+    });
+
+    try {
+      final success = await MaglisController.instance.startSession(
+        code: trimmed,
+        isHost: false,
+        page: effectivePage,
+        surah: app.lastSurah,
+        ayah: app.lastAyah,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isJoining = false;
+        _stopProgressWatchdog();
+      });
+
+      if (success) {
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+        app.showBanner(AppBannerInfo(
+          id: 'maglis_joined',
+          messageAr: 'تم الانضمام إلى المجلس $codeEn • اضغط الميكروفون للتلاوة',
+          messageEn: 'Joined Quran Majlis $codeEn • Tap mic to recite',
+          messageId: 'Tersambung ke Majlis $codeEn • Ketuk mic untuk membaca',
+          icon: Icons.groups_rounded,
+          customDuration: const Duration(seconds: 3),
+        ));
+      } else {
+        final msg = _mapHostFailureMessage(
+          MaglisController.instance.lastStartFailure,
+          isId,
+        );
+        setState(() {
+          _inlineError = msg;
+          _canForceDirectJoin = true;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      final msg = _mapHostFailureMessage(
+        MaglisController.instance.lastStartFailure,
+        isId,
+      );
+      setState(() {
+        _isJoining = false;
+        _stopProgressWatchdog();
+        _inlineError = msg;
+        _canForceDirectJoin = true;
+      });
     }
   }
 
@@ -698,6 +788,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                                           setState(() {
                                             _selectedTab = 1;
                                             _inlineError = null;
+                                            _canForceDirectJoin = false;
                                           });
                                         }
                                       },
@@ -715,6 +806,7 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                                           setState(() {
                                             _selectedTab = 0;
                                             _inlineError = null;
+                                            _canForceDirectJoin = false;
                                           });
                                         }
                                       },
@@ -1555,6 +1647,33 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
               ),
             ),
           ),
+          if (_canForceDirectJoin && !_isJoining && _canJoin) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 40,
+              child: OutlinedButton.icon(
+                key: const ValueKey('maglis_direct_join_btn'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF10B981),
+                  side: BorderSide(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.55),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => _forceDirectJoin(_codeCtrl.text),
+                icon: const Icon(Icons.bolt_rounded, size: 18),
+                label: Text(
+                  isId ? 'Masuk Langsung Tanpa Cek' : 'Direct Join Without Probe',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (_isJoining && _progressHint != null) ...[
             const SizedBox(height: 8),
             _buildProgressStatusRow(isDark, isId, c),

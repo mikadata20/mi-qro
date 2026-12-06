@@ -54,6 +54,7 @@ class MaglisController extends ChangeNotifier {
   })? onRemoteRecitationProgress;
 
   MaglisActiveSession? _session;
+  MaglisActiveSession? _pendingSession;
   String _fallbackPeerId = MaglisCrypto.randomHex32().substring(0, 10);
   bool _isLeaving = false;
   Future<void>? _leavingFuture;
@@ -63,6 +64,11 @@ class MaglisController extends ChangeNotifier {
   void cancelPendingStart() {
     _startAttemptToken++;
     lastStartFailure = MaglisStartFailureReason.cancelled;
+    final pending = _pendingSession;
+    _pendingSession = null;
+    if (pending != null) {
+      unawaited(pending.dispose().timeout(const Duration(seconds: 2), onTimeout: () {}));
+    }
   }
 
   bool get isLeaving => _isLeaving;
@@ -847,8 +853,10 @@ class MaglisController extends ChangeNotifier {
   }) async {
     final int attempt = ++_startAttemptToken;
     lastStartFailure = MaglisStartFailureReason.none;
+    MaglisActiveSession? pendingSession;
     try {
-      final granted = await MaglisPlatform.requestPermissions();
+      final granted = await MaglisPlatform.requestPermissions()
+          .timeout(const Duration(seconds: 4), onTimeout: () => true);
       if (attempt != _startAttemptToken) {
         lastStartFailure = MaglisStartFailureReason.cancelled;
         return false;
@@ -890,6 +898,7 @@ class MaglisController extends ChangeNotifier {
                   : MaglisCrypto.randomHex32()))
           : null;
 
+      late final MaglisActiveSession session;
       final net = MaglisNetworkEngine(
         roomCode: sessionRoomCode,
         localPeerId: sessionPeerId,
@@ -900,9 +909,15 @@ class MaglisController extends ChangeNotifier {
         onParticipantLeft: _onPeerLeft,
         onPeerChannelOpened: _sendChatSyncToPeer,
         onChatSyncReceived: _handleChatSyncPayload,
+        onRelayConnected: () {
+          if (_session == session) {
+            _refreshConnectionHealth();
+            _notifySessionChanged();
+          }
+        },
       );
 
-      final session = MaglisActiveSession(
+      session = MaglisActiveSession(
         roomCode: sessionRoomCode,
         localPeerId: sessionPeerId,
         isHost: isHost,
@@ -911,8 +926,8 @@ class MaglisController extends ChangeNotifier {
         remoteSurah: surah,
         remoteAyah: ayah,
       );
-      _session = session;
-      connectionHealthNotifier.value = MaglisConnectionHealth.connecting;
+      pendingSession = session;
+      _pendingSession = session;
       unawaited(_videoStateSub?.cancel());
       _videoStateSub = net.onVideoStateChanged.listen((_) {
         if (_session != session) return;
@@ -955,20 +970,24 @@ class MaglisController extends ChangeNotifier {
         _handleTadarusControl(ctrlPkt);
       });
 
-      // Connect and establish room presence across relays (throws if offline or unreachable)
-      await net.start().timeout(const Duration(seconds: 9));
+      // Connect and establish room presence across relays without flashing active session UI prematurely
+      await net.start().timeout(const Duration(seconds: 7));
 
       if (attempt != _startAttemptToken) {
         lastStartFailure = MaglisStartFailureReason.cancelled;
-        await leaveSession(
-          resetHardwareAudio: true,
-          restoreMode: false,
-          explicitUserExit: false,
-        ).timeout(const Duration(seconds: 2), onTimeout: () {});
+        if (_pendingSession == session) _pendingSession = null;
+        pendingSession = null;
+        await session.dispose().timeout(const Duration(seconds: 2), onTimeout: () {});
         return false;
       }
 
-      // Only enter session UI once room connection is verified!
+      if (_pendingSession == session) {
+        _pendingSession = null;
+      }
+      pendingSession = null;
+      _session = session;
+
+      // Only enter session UI once startup handshake completes!
       final mappedPage = MushafProvider.instance.getPageForAyah(
             AppState.instance.lastSurah,
             AppState.instance.lastAyah,
@@ -1007,6 +1026,13 @@ class MaglisController extends ChangeNotifier {
             : MaglisStartFailureReason.relayUnavailable;
       } else {
         lastStartFailure = MaglisStartFailureReason.unknown;
+      }
+      final stalePending = _pendingSession == pendingSession ? pendingSession : null;
+      if (stalePending != null) {
+        _pendingSession = null;
+        await stalePending
+            .dispose()
+            .timeout(const Duration(seconds: 2), onTimeout: () {});
       }
       await leaveSession(
         resetHardwareAudio: true,

@@ -290,9 +290,12 @@ class MaglisPeerSession {
     remoteDescSet[remoteId] = false;
     iceQueues.putIfAbsent(remoteId, () => []);
 
-    // Ensure local stream is active before adding to peer
+    // Ensure local stream is active before adding to peer (bounded so missing mic never stalls handshake)
     if (localStream == null || localStream!.getAudioTracks().isEmpty) {
-      localStream = await MaglisMediaHelper.acquireLocalAudioStream();
+      localStream = await MaglisMediaHelper.acquireLocalAudioStream(
+        primaryTimeout: const Duration(milliseconds: 1200),
+        fallbackTimeout: const Duration(milliseconds: 800),
+      );
     }
 
     // Add local mic audio track
@@ -1414,30 +1417,9 @@ class MaglisPeerSession {
     if (!muted &&
         (localStream == null || localStream!.getAudioTracks().isEmpty)) {
       try {
-        localStream = await MaglisMediaHelper.acquireLocalAudioStream();
-        for (final entry
-            in List<MapEntry<String, RTCPeerConnection>>.from(peers.entries)) {
-          if (localStream != null) {
-            for (final track in localStream!.getAudioTracks()) {
-              track.enabled = true;
-              try {
-                Helper.setMicrophoneMute(false, track);
-              } catch (_) {}
-              try {
-                final senders = await entry.value.getSenders();
-                if (!senders.any((s) => s.track?.kind == 'audio')) {
-                  await entry.value.addTrack(track, localStream!);
-                }
-              } catch (_) {}
-            }
-          }
-          final isInitiator = localPeerId.compareTo(entry.key) < 0;
-          if (isInitiator) {
-            triggerIceRestart(entry.key);
-          } else {
-            sendSignal('reconnect_request',
-                targetId: entry.key, data: {'iceRestart': true});
-          }
+        final stream = await MaglisMediaHelper.acquireLocalAudioStream();
+        if (stream != null) {
+          await attachLocalAudioStream(stream);
         }
       } catch (_) {}
     } else {
@@ -1447,6 +1429,71 @@ class MaglisPeerSession {
           Helper.setMicrophoneMute(muted, t);
         } catch (_) {}
       });
+    }
+  }
+
+  /// Attaches a background-acquired microphone [stream] to [localStream] and any
+  /// already-established peer connections, renegotiating media if tracks are added.
+  Future<void> attachLocalAudioStream(MediaStream stream) async {
+    if (disposed) {
+      for (final t in stream.getTracks()) {
+        try {
+          await t.stop();
+        } catch (_) {}
+      }
+      try {
+        await stream.dispose();
+      } catch (_) {}
+      return;
+    }
+
+    final previous = localStream;
+    if (previous != null && previous != stream) {
+      for (final t in previous.getTracks()) {
+        try {
+          await t.stop();
+        } catch (_) {}
+      }
+      try {
+        await previous.dispose();
+      } catch (_) {}
+    }
+    localStream = stream;
+
+    final audioTracks = stream.getAudioTracks();
+    for (final track in audioTracks) {
+      track.enabled = !isMicMuted;
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        try {
+          Helper.setMicrophoneMute(isMicMuted, track);
+        } catch (_) {}
+      }
+    }
+    if (audioTracks.isEmpty) return;
+
+    for (final entry
+        in List<MapEntry<String, RTCPeerConnection>>.from(peers.entries)) {
+      final peerId = entry.key;
+      final pc = entry.value;
+      if (departedPeers.contains(peerId)) continue;
+      unawaited(runPeerExclusive(peerId, () async {
+        if (disposed || peers[peerId] != pc || departedPeers.contains(peerId)) {
+          return;
+        }
+        bool added = false;
+        final senders = await pc.getSenders();
+        for (final track in audioTracks) {
+          if (!senders.any((s) => s.track?.kind == 'audio')) {
+            await pc.addTrack(track, stream);
+            added = true;
+          }
+        }
+        if (added && !disposed) {
+          unawaited(renegotiateMedia(peerId));
+        }
+      }).catchError((_) {}));
     }
   }
 

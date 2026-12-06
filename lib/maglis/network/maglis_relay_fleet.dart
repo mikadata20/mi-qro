@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../maglis_core.dart';
 import 'maglis_config_manager.dart';
@@ -21,6 +22,7 @@ class MaglisRelayFleet {
   final String? hostPubHex;
   final String? hostProofSig;
   final Function(MaglisSignal signal) onSignalReceived;
+  final VoidCallback? onRelayConnected;
 
   MaglisRelayFleet({
     required this.roomCode,
@@ -30,6 +32,7 @@ class MaglisRelayFleet {
     this.hostPubHex,
     this.hostProofSig,
     required this.onSignalReceived,
+    this.onRelayConnected,
   });
 
   late final String privHex = MaglisCrypto.randomHex32();
@@ -53,7 +56,7 @@ class MaglisRelayFleet {
   final int engineStartTime = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   Timer? relayHeartbeatTimer;
-  static const int targetRelayCount = 5;
+  static const int targetRelayCount = 6;
 
   List<String> get roomRelays =>
       MaglisConfigManager.roomRelaysForCode(roomCode);
@@ -87,14 +90,19 @@ class MaglisRelayFleet {
 
   Future<bool> connectRelayFleet({
     Duration timeout = const Duration(seconds: 5),
+    int minRelays = 1,
   }) async {
     if (disposed) return false;
+    final targetQuorum = minRelays.clamp(1, targetRelayCount);
     final targets = targetRelayUrls;
     final futures = <Future<bool>>[];
     for (final url in targets) {
       if (!sockets.containsKey(url) && !reconnectingRelays.contains(url)) {
         futures.add(connectRelay(url));
       }
+    }
+    if (sockets.length >= targetQuorum && isSocketSubscribed) {
+      return true;
     }
     if (futures.isNotEmpty) {
       int openCount = sockets.length;
@@ -104,12 +112,11 @@ class MaglisRelayFleet {
         f.then((ok) {
           if (ok) {
             openCount++;
-            // Wait up to 350ms after the 1st relay connects so 2+ relays are open
-            // before sending initial discovery/handshake signals without blocking UI.
-            if (openCount >= 2 && !quorumReady.isCompleted) {
+            if (openCount >= targetQuorum && !quorumReady.isCompleted) {
               graceAfterFirst?.cancel();
               quorumReady.complete();
-            } else {
+            } else if (targetQuorum > 1) {
+              // Wait briefly after the 1st relay connects when >1 quorum is requested.
               graceAfterFirst ??= Timer(const Duration(milliseconds: 350), () {
                 if (!quorumReady.isCompleted) quorumReady.complete();
               });
@@ -202,7 +209,7 @@ class MaglisRelayFleet {
         }
       }
 
-      ws.ready.timeout(const Duration(milliseconds: 4000)).then((_) {
+      ws.ready.timeout(const Duration(milliseconds: 6000)).then((_) {
         if (disposed || errored) {
           try {
             ws?.sink.close();
@@ -227,6 +234,7 @@ class MaglisRelayFleet {
               } catch (_) {}
             }
           }
+          onRelayConnected?.call();
           if (!completer.isCompleted) completer.complete(true);
         } catch (_) {
           handleFail();

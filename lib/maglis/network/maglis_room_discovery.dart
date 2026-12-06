@@ -69,7 +69,7 @@ class MaglisRoomDiscovery {
       if (cachedRelay != null && roomRelays.contains(cachedRelay)) {
         targetRelays.add(cachedRelay);
       }
-      for (final r in roomRelays.take(5)) {
+      for (final r in roomRelays.take(6)) {
         if (!targetRelays.contains(r)) {
           targetRelays.add(r);
         }
@@ -86,7 +86,7 @@ class MaglisRoomDiscovery {
           frame: frame,
           tags: tags,
           probePeerId: probePeerId,
-          timeoutMs: 6000,
+          timeoutMs: 4200,
           cancelSignal: cancelSignal.future,
           privHex: privHex,
           pubHex: pubHex,
@@ -107,8 +107,8 @@ class MaglisRoomDiscovery {
         }
       }).toList();
 
-      // Overall race timeout: 6500ms
-      overallTimeoutTimer = Timer(const Duration(milliseconds: 6500), () {
+      // Overall race timeout: 4500ms
+      overallTimeoutTimer = Timer(const Duration(milliseconds: 4500), () {
         if (!completer.isCompleted) {
           completer.complete(
             anyRelayConnected ? MaglisJoinResult.notFound : MaglisJoinResult.error,
@@ -276,7 +276,7 @@ class MaglisRoomDiscovery {
       ]));
       ws.sink.add(frame);
 
-      // Hedged 750ms & 2200ms warm re-transmits if no ACK received yet
+      // Hedged 600ms & 1800ms warm re-transmits if no ACK received yet
       if (privHex != null && pubHex != null) {
         Future<void> sendRetry({required int retryIndex}) async {
           final activeWs = ws;
@@ -306,10 +306,10 @@ class MaglisRoomDiscovery {
           }
         }
 
-        retransmitTimer = Timer(const Duration(milliseconds: 750), () {
+        retransmitTimer = Timer(const Duration(milliseconds: 600), () {
           unawaited(sendRetry(retryIndex: 1));
         });
-        secondRetransmitTimer = Timer(const Duration(milliseconds: 2200), () {
+        secondRetransmitTimer = Timer(const Duration(milliseconds: 1800), () {
           unawaited(sendRetry(retryIndex: 2));
         });
       }
