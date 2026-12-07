@@ -262,7 +262,7 @@ class MaglisPeerSession {
       final offer = await pc.createOffer(const {
         'mandatory': {
           'OfferToReceiveAudio': true,
-          'OfferToReceiveVideo': true
+          'OfferToReceiveVideo': false
         },
         'optional': []
       });
@@ -581,12 +581,12 @@ class MaglisPeerSession {
               ? const {
                   'iceRestart': true,
                   'offerToReceiveAudio': true,
-                  'offerToReceiveVideo': true,
+                  'offerToReceiveVideo': false,
                 }
               : const {
                   'mandatory': {
                     'OfferToReceiveAudio': true,
-                    'OfferToReceiveVideo': true,
+                    'OfferToReceiveVideo': false,
                   },
                   'optional': [
                     {'iceRestart': true},
@@ -682,7 +682,7 @@ class MaglisPeerSession {
         final offer = await pc.createOffer(const {
           'mandatory': {
             'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': true
+            'OfferToReceiveVideo': false
           },
           'optional': []
         });
@@ -1321,7 +1321,7 @@ class MaglisPeerSession {
         final answer = await pc.createAnswer(const {
           'mandatory': {
             'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': true
+            'OfferToReceiveVideo': false
           },
           'optional': []
         });
@@ -1939,7 +1939,7 @@ class MaglisPeerSession {
       final offer = await pc.createOffer(const {
         'mandatory': {
           'OfferToReceiveAudio': true,
-          'OfferToReceiveVideo': true,
+          'OfferToReceiveVideo': false,
         },
         'optional': [],
       });

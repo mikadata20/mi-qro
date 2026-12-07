@@ -1268,24 +1268,29 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
               : null,
         ),
         alignment: Alignment.center,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: isSelected ? const Color(0xFF10B981) : c.muted,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? c.text : c.muted,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: isSelected ? const Color(0xFF10B981) : c.muted,
               ),
-            ),
-          ],
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  color: isSelected ? c.text : c.muted,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1959,52 +1964,6 @@ class _MaglisEntryDialogState extends State<MaglisEntryDialog> {
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
                                   color: Color(0xFF10B981),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-
-                      // 2b. 1-Tap WhatsApp Video Invite Button
-                      InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () => unawaited(
-                          MaglisLinkService.launchWhatsAppInvite(
-                            _newCode,
-                            isArabic: false,
-                            isIndonesian: isId,
-                            scheduledTime: _scheduledDateTime,
-                          ),
-                        ),
-                        child: Container(
-                          height: 34,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF25D366)
-                                .withValues(alpha: isDark ? 0.18 : 0.12),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: const Color(0xFF25D366)
-                                  .withValues(alpha: isDark ? 0.45 : 0.35),
-                              width: 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.chat_rounded,
-                                  color: Color(0xFF25D366), size: 15),
-                              const SizedBox(width: 5),
-                              Text(
-                                isId ? 'WhatsApp' : 'WhatsApp',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: isDark
-                                      ? const Color(0xFF4ADE80)
-                                      : const Color(0xFF15803D),
                                 ),
                               ),
                             ],
