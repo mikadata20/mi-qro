@@ -662,11 +662,11 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.graphic_eq_rounded,
           gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
           title: isId
-              ? 'Tarannum & Nagham Studio (8 Maqamat)'
-              : 'Tarannum & Maqam Studio (8 Maqamat)',
+              ? 'Practice Studio (PitchLab Pro)'
+              : 'Practice Studio (PitchLab Pro)',
           subtitle: isId
-              ? 'Studio gelombang vokal, Rentang Vokal, Tuner ¼ nada & Talqin'
-              : 'Live pitch ribbon, 3-step vocal range, microtonal tuner & Talqin',
+              ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
+              : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
           onTap: () {
             PitchMaqamSheet.show(context);
           },

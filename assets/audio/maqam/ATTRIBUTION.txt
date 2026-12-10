@@ -1,0 +1,5 @@
+Maqam-478 Offline Recitation Clips (Curated 32-Clip Subset)
+Dataset: Shahriar, Sakib; Tariq, Usman (2021). "Maqam478: Qur'anic Recitations in 8 different Maqams."
+Repository: Figshare — https://doi.org/10.6084/m9.figshare.13489359
+Paper: S. Shahriar & U. Tariq, IEEE Access, vol. 9, pp. 106029-106041, 2021 (doi:10.1109/ACCESS.2021.3098415)
+License: Apache-2.0 / CC-BY open academic dataset.

@@ -20,8 +20,19 @@ class MaqamToneSynthesizer {
   final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<double> playbackProgressNotifier =
       ValueNotifier<double>(0.0);
+  final ValueNotifier<String?> activeAssetIdNotifier =
+      ValueNotifier<String?>(null);
+  final ValueNotifier<bool> activeAssetLoopingNotifier =
+      ValueNotifier<bool>(false);
+  final ValueNotifier<Duration> playbackPositionNotifier =
+      ValueNotifier<Duration>(Duration.zero);
+  final ValueNotifier<Duration> playbackDurationNotifier =
+      ValueNotifier<Duration>(Duration.zero);
 
   AudioPlayer? _player;
+  AudioPlayer? _clickPlayer;
+  String? _accClickPath;
+  String? _tickClickPath;
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<Duration>? _posSub;
   Timer? _progressTicker;
@@ -142,6 +153,25 @@ class MaqamToneSynthesizer {
       hz: hz,
       volume: volume,
     );
+    return encodeWavMono16(pcm, sampleRate: sampleRate);
+  }
+
+  /// Synthesizes a crisp 36ms studio woodblock metronome click WAV.
+  static Uint8List synthesizeMetronomeClickWav({bool accent = false}) {
+    const double durSec = 0.036;
+    final int totalSamples = (durSec * sampleRate).round();
+    final pcm = Int16List(totalSamples);
+    final double freqHz = accent ? 1320.0 : 880.0;
+    final double vol = accent ? 0.85 : 0.65;
+    double phase = 0.0;
+
+    for (int i = 0; i < totalSamples; i++) {
+      final double t = i / sampleRate;
+      phase += (2.0 * math.pi * freqHz) / sampleRate;
+      final double env = math.exp(-t * 95.0);
+      final double s = math.sin(phase) * 0.78 + math.sin(phase * 1.98) * 0.22;
+      pcm[i] = (s * env * vol * 32767.0).round().clamp(-32767, 32767);
+    }
     return encodeWavMono16(pcm, sampleRate: sampleRate);
   }
 
@@ -357,6 +387,118 @@ class MaqamToneSynthesizer {
     );
   }
 
+  /// Plays a bundled offline MP3/audio asset (e.g. Maqam-478 reference clip)
+  /// with live progress, speed adjustment, and optional single-clip loop.
+  Future<void> playAsset(
+    String assetPath, {
+    required String clipId,
+    double speed = 1.0,
+    double volume = 0.95,
+    bool loop = false,
+    VoidCallback? onCompleted,
+  }) async {
+    await stop();
+    final int mySession = ++_sessionId;
+    _onCompletedCallback = onCompleted;
+    activeAssetIdNotifier.value = clipId;
+    activeAssetLoopingNotifier.value = loop;
+
+    try {
+      final player = await _ensurePlayer();
+      if (mySession != _sessionId) return;
+
+      await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
+      final dur = await player.setAsset(assetPath);
+      if (mySession != _sessionId) return;
+
+      playbackDurationNotifier.value = dur ?? Duration.zero;
+      playbackPositionNotifier.value = Duration.zero;
+      playbackProgressNotifier.value = 0.0;
+      isPlayingNotifier.value = true;
+
+      await player.setSpeed(speed.clamp(0.45, 2.0));
+      await player.setVolume(volume);
+      _startProgressTicker(
+        mySession,
+        (dur?.inMilliseconds ?? 10000).toDouble(),
+      );
+      await player.play();
+    } catch (e) {
+      debugPrint('[MaqamToneSynthesizer] playAsset error: $e');
+      if (mySession == _sessionId) {
+        await stop();
+      }
+    }
+  }
+
+  /// Plays a crisp studio metronome click asynchronously without interrupting the main track.
+  Future<void> playMetronomeClick({bool accent = false}) async {
+    try {
+      final p = _clickPlayer ??= AudioPlayer(
+        handleInterruptions: false,
+        handleAudioSessionActivation: false,
+        androidApplyAudioAttributes: false,
+      );
+      if (kIsWeb) {
+        await p.setAudioSource(
+          _InMemoryWavSource(synthesizeMetronomeClickWav(accent: accent)),
+        );
+      } else {
+        String? path = accent ? _accClickPath : _tickClickPath;
+        if (path == null) {
+          final dir = await getTemporaryDirectory();
+          path = '${dir.path}/ngabar_click_${accent ? "acc" : "tick"}.wav';
+          await io.File(path).writeAsBytes(
+            synthesizeMetronomeClickWav(accent: accent),
+            flush: true,
+          );
+          if (accent) {
+            _accClickPath = path;
+          } else {
+            _tickClickPath = path;
+          }
+        }
+        await p.setFilePath(path);
+      }
+      await p.seek(Duration.zero);
+      await p.play();
+    } catch (_) {}
+  }
+
+  /// Updates playback speed dynamically while a clip is playing.
+  Future<void> setSpeed(double speed) async {
+    final p = _player;
+    if (p == null || !isPlayingNotifier.value) return;
+    try {
+      await p.setSpeed(speed.clamp(0.45, 2.0));
+    } catch (_) {}
+  }
+
+  /// Updates playback volume dynamically cleanly within `[0.0..1.0]`.
+  Future<void> setVolume(double volume) async {
+    final p = _player;
+    if (p == null) return;
+    try {
+      await p.setVolume(volume.clamp(0.0, 1.0));
+    } catch (_) {}
+  }
+
+  /// Seeks to [fraction] in [0.0..1.0] of the currently loaded audio asset.
+  Future<void> seekFraction(double fraction) async {
+    final p = _player;
+    if (p == null) return;
+    final durMs = p.duration?.inMilliseconds ??
+        playbackDurationNotifier.value.inMilliseconds;
+    if (durMs <= 0) return;
+    final clamped = fraction.clamp(0.0, 1.0);
+    final target = Duration(milliseconds: (durMs * clamped).round());
+    playbackProgressNotifier.value = clamped;
+    playbackPositionNotifier.value = target;
+    try {
+      await p.seek(target);
+    } catch (_) {}
+  }
+
   void _startProgressTicker(int session, double expectedDurMs) {
     _progressTicker?.cancel();
     final sw = Stopwatch()..start();
@@ -368,7 +510,7 @@ class MaqamToneSynthesizer {
       final posMs = _player?.position.inMilliseconds ?? sw.elapsedMilliseconds;
       final totalMs =
           (_player?.duration?.inMilliseconds ?? expectedDurMs.round())
-              .clamp(200, 30000);
+              .clamp(200, 180000);
       playbackProgressNotifier.value = (posMs / totalMs).clamp(0.0, 1.0);
     });
   }
@@ -390,13 +532,20 @@ class MaqamToneSynthesizer {
         _progressTicker?.cancel();
         playbackProgressNotifier.value = 1.0;
         isPlayingNotifier.value = false;
+        activeAssetIdNotifier.value = null;
+        activeAssetLoopingNotifier.value = false;
         cb?.call();
       }
     });
 
     _posSub = p.positionStream.listen((pos) {
       if (!isPlayingNotifier.value) return;
-      final durMs = p.duration?.inMilliseconds ?? 0;
+      playbackPositionNotifier.value = pos;
+      final playerDur = p.duration;
+      if (playerDur != null) {
+        playbackDurationNotifier.value = playerDur;
+      }
+      final durMs = playerDur?.inMilliseconds ?? 0;
       if (durMs > 0) {
         playbackProgressNotifier.value =
             (pos.inMilliseconds / durMs).clamp(0.0, 1.0);
@@ -412,6 +561,13 @@ class MaqamToneSynthesizer {
     _progressTicker = null;
     isPlayingNotifier.value = false;
     playbackProgressNotifier.value = 0.0;
+    activeAssetIdNotifier.value = null;
+    activeAssetLoopingNotifier.value = false;
+    playbackPositionNotifier.value = Duration.zero;
+    playbackDurationNotifier.value = Duration.zero;
+    try {
+      await _player?.setLoopMode(LoopMode.off);
+    } catch (_) {}
     try {
       await _player?.stop();
     } catch (_) {}
@@ -423,6 +579,10 @@ class MaqamToneSynthesizer {
     await _posSub?.cancel();
     await _player?.dispose();
     _player = null;
+    try {
+      await _clickPlayer?.dispose();
+    } catch (_) {}
+    _clickPlayer = null;
     if (!kIsWeb && _lastTempPath != null) {
       unawaited(
         io.File(_lastTempPath!)

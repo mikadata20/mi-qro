@@ -13,6 +13,7 @@ import 'mad_duration_meter.dart';
 import 'maqam_tone_synthesizer.dart';
 import 'nagham_audio_import.dart';
 import 'pitch_maqam_analyzer.dart';
+import 'practice_studio_screen.dart';
 import 'quran_audio_service.dart';
 
 enum NaghamStudioTab { library, talqin, liveMirror, sullam, tunerDrill, history }
@@ -44,14 +45,15 @@ class PitchMaqamSheet extends StatefulWidget {
     TilawahMaqam? initialMaqam,
     NaghamStudioTab? initialTab,
   }) {
-    return showAdaptiveModalSheet<void>(
-      context: context,
-      clipRadius: 26,
-      builder: (_) => PitchMaqamSheet(
-        initialSurah: initialSurah,
-        initialAyah: initialAyah,
-        initialMaqam: initialMaqam,
-        initialTab: initialTab,
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => PracticeStudioScreen(
+          initialSurah: initialSurah,
+          initialAyah: initialAyah,
+          initialMaqam: initialMaqam,
+          initialTab: initialTab,
+        ),
       ),
     );
   }
@@ -1224,6 +1226,37 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     }
   }
 
+  Future<void> _playOfflineMaqamClip(
+    MaqamReferenceClip clip, {
+    required bool loop,
+  }) async {
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _studioMicActive) {
+      await _stopStudioMic();
+    }
+    final synth = MaqamToneSynthesizer.instance;
+    if (synth.isPlaying &&
+        synth.activeAssetIdNotifier.value == clip.id &&
+        synth.activeAssetLoopingNotifier.value == loop) {
+      await synth.stop();
+      return;
+    }
+    await synth.playAsset(
+      clip.assetPath,
+      clipId: clip.id,
+      speed: _synthSpeed,
+      loop: loop,
+    );
+  }
+
+  String _formatMmSs(Duration d) {
+    final totalSec = d.inSeconds.clamp(0, 3599);
+    final m = totalSec ~/ 60;
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   void _cycleSpeed() {
     final idx = _speedOptions.indexWhere((s) => (s - _synthSpeed).abs() < 0.02);
     final next = _speedOptions[(idx + 1) % _speedOptions.length];
@@ -1338,6 +1371,10 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
             analyzer.streakDaysNotifier,
             synth.isPlayingNotifier,
             synth.playbackProgressNotifier,
+            synth.activeAssetIdNotifier,
+            synth.activeAssetLoopingNotifier,
+            synth.playbackPositionNotifier,
+            synth.playbackDurationNotifier,
             QuranAudioService.instance.isPlayingNotifier,
             QuranAudioService.instance.loopConfigNotifier,
             QuranAudioService.instance.selectedQariNotifier,
@@ -2963,6 +3000,9 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
     final audio = QuranAudioService.instance;
     final bool isQariPlaying = audio.isPlayingNotifier.value;
     final loop = audio.loopConfigNotifier.value;
+    final synth = MaqamToneSynthesizer.instance;
+    final bool isOfflineClipPlaying =
+        synth.isPlaying && synth.activeAssetIdNotifier.value != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2981,7 +3021,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
               const SizedBox(width: 6),
               const Expanded(
                 child: Text(
-                  'Ketuk not tangga nada untuk bunyi ¼ nada, atau putar Qari + Loop A–B',
+                  'Ketuk not ¼ nada, putar 32 klip offline Maqam-478, atau contoh Qari A–B',
                   style: TextStyle(
                     fontFamily: 'cairo',
                     fontSize: 10.5,
@@ -2989,7 +3029,7 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                   ),
                 ),
               ),
-              if (isQariPlaying)
+              if (isQariPlaying || isOfflineClipPlaying)
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     padding:
@@ -2999,10 +3039,15 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                         .withValues(alpha: isDark ? 0.25 : 0.12),
                     foregroundColor: const Color(0xFFEF4444),
                   ),
-                  onPressed: () => unawaited(audio.stop()),
+                  onPressed: () {
+                    unawaited(audio.stop());
+                    unawaited(synth.stop());
+                  },
                   icon: const Icon(Icons.stop_rounded, size: 15),
                   label: Text(
-                    loop.enabled ? 'Stop Loop' : 'Stop Qari',
+                    isOfflineClipPlaying
+                        ? 'Stop Klip'
+                        : (loop.enabled ? 'Stop Loop' : 'Stop Qari'),
                     style: const TextStyle(
                       fontFamily: 'cairo',
                       fontSize: 10.5,
@@ -3015,40 +3060,64 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
         ),
         const SizedBox(height: 8),
         // Speed strip for rapid scale/reciter auditioning
-        Row(
-          children: [
-            Text(
-              'Kecepatan:',
-              style: TextStyle(
-                fontFamily: 'cairo',
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: c.textSecondary,
-              ),
-            ),
-            const SizedBox(width: 6),
-            for (final spd in _speedOptions)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: _TonicPresetChip(
-                  label: _formatSpeed(spd),
-                  active: (_synthSpeed - spd).abs() < 0.02,
-                  c: c,
-                  onTap: () {
-                    setState(() => _synthSpeed = spd);
-                    if (QuranAudioService.instance.isPlaying) {
-                      unawaited(QuranAudioService.instance.setPlaybackSpeed(spd));
-                    }
-                  },
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              Text(
+                'Kecepatan:',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: c.textSecondary,
                 ),
               ),
-          ],
+              const SizedBox(width: 6),
+              for (final spd in _speedOptions)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _TonicPresetChip(
+                    label: _formatSpeed(spd),
+                    active: (_synthSpeed - spd).abs() < 0.02,
+                    c: c,
+                    onTap: () {
+                      setState(() => _synthSpeed = spd);
+                      if (QuranAudioService.instance.isPlaying) {
+                        unawaited(
+                            QuranAudioService.instance.setPlaybackSpeed(spd));
+                      }
+                      if (synth.isPlaying &&
+                          synth.activeAssetIdNotifier.value != null) {
+                        unawaited(synth.setSpeed(spd));
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         for (final m in TilawahMaqam.values) ...[
           _buildMaqamLibraryCard(c, isDark, m, analyzer),
           const SizedBox(height: 8),
         ],
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: c.bg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.border.withValues(alpha: 0.35)),
+          ),
+          child: Text(
+            'Audio contoh offline: Dataset terbuka Maqam-478 (Shahriar & Tariq, 2021 — Figshare, Apache-2.0 / CC-BY).',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 9.8,
+              color: c.textSecondary,
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -3115,23 +3184,54 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
                     color: c.text,
                   ),
                 ),
-                const Spacer(),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: c.surface,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: c.border.withValues(alpha: 0.4)),
-                  ),
-                  child: Text(
-                    entry.moodId.split('•').first.trim(),
-                    style: TextStyle(
-                      fontFamily: 'cairo',
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      color: c.textSecondary,
-                    ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      if (entry.offlineClips.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: isDark ? 0.2 : 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${entry.offlineClips.length} Klip',
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 9.2,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: c.border.withValues(alpha: 0.4)),
+                        ),
+                        child: Text(
+                          entry.moodId.split('•').first.trim(),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -3299,6 +3399,239 @@ class _PitchMaqamSheetState extends State<PitchMaqamSheet> {
               ],
             ),
             const SizedBox(height: 8),
+            // Offline Maqam-478 curated audio clips (100% works without internet)
+            if (entry.offlineClips.isNotEmpty) ...[
+              Builder(builder: (_) {
+                final synth = MaqamToneSynthesizer.instance;
+                final isId = AppState.instance.isIndonesian;
+                final activeId = synth.activeAssetIdNotifier.value;
+                final isLooping = synth.activeAssetLoopingNotifier.value;
+                final pos = synth.playbackPositionNotifier.value;
+                final dur = synth.playbackDurationNotifier.value;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.library_music_rounded,
+                            size: 13.5, color: accent),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            'Contoh Tilawah Offline (Maqam-478 • ${entry.offlineClips.length} Klip)',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 10.2,
+                              fontWeight: FontWeight.w800,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: isDark ? 0.22 : 0.12),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: const Text(
+                            'OFFLINE',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    for (final clip in entry.offlineClips) ...[
+                      Builder(builder: (_) {
+                        final bool isClipActive =
+                            synth.isPlaying && activeId == clip.id;
+                        final bool isClipLoop = isClipActive && isLooping;
+                        final double prog = synth.playbackProgressNotifier.value
+                            .clamp(0.0, 1.0);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+                          decoration: BoxDecoration(
+                            color: isClipActive
+                                ? accent.withValues(alpha: isDark ? 0.14 : 0.08)
+                                : c.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isClipActive
+                                  ? accent.withValues(alpha: 0.7)
+                                  : c.border.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    isClipActive
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.audiotrack_rounded,
+                                    size: 14,
+                                    color: accent,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          isId ? clip.labelId : clip.labelEn,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'cairo',
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: c.text,
+                                          ),
+                                        ),
+                                        Text(
+                                          isId
+                                              ? clip.styleTagId
+                                              : clip.styleTagEn,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'cairo',
+                                            fontSize: 9.5,
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 32),
+                                    padding: EdgeInsets.zero,
+                                    tooltip: isClipActive && !isClipLoop
+                                        ? 'Hentikan Klip'
+                                        : 'Putar Klip Offline',
+                                    onPressed: () => unawaited(
+                                      _playOfflineMaqamClip(clip, loop: false),
+                                    ),
+                                    icon: Icon(
+                                      isClipActive && !isClipLoop
+                                          ? Icons.stop_circle_rounded
+                                          : Icons.play_circle_fill_rounded,
+                                      size: 21,
+                                      color: accent,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 32),
+                                    padding: EdgeInsets.zero,
+                                    tooltip: 'Ulang Terus (Loop)',
+                                    onPressed: () => unawaited(
+                                      _playOfflineMaqamClip(clip, loop: true),
+                                    ),
+                                    icon: Icon(
+                                      Icons.repeat_one_rounded,
+                                      size: 18,
+                                      color: isClipLoop
+                                          ? accent
+                                          : const Color(0xFF0EA5E9),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 32, minHeight: 32),
+                                    padding: EdgeInsets.zero,
+                                    tooltip: 'Latih di Studio',
+                                    onPressed: () {
+                                      _cancelTalqinWorkflow();
+                                      PitchMaqamAnalyzer.instance.reset();
+                                      setState(() {
+                                        _selectedMaqam = m;
+                                        _activeRemotePreset = null;
+                                        _practiceMode = NaghamStudioTab.talqin;
+                                      });
+                                    },
+                                    icon: Icon(
+                                      Icons.mic_rounded,
+                                      size: 17,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (isClipActive) ...[
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 2.5,
+                                          thumbShape:
+                                              const RoundSliderThumbShape(
+                                            enabledThumbRadius: 5.5,
+                                          ),
+                                          overlayShape:
+                                              const RoundSliderOverlayShape(
+                                            overlayRadius: 11,
+                                          ),
+                                        ),
+                                        child: Slider(
+                                          value: prog,
+                                          activeColor: accent,
+                                          inactiveColor: accent.withValues(
+                                              alpha: 0.22),
+                                          onChanged: (v) =>
+                                              unawaited(synth.seekFraction(v)),
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${_formatMmSs(pos)} / ${_formatMmSs(dur)}',
+                                      style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 9.2,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      'Contoh Qari Online (EveryAyah)',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                );
+              }),
+            ],
             // Authentic EveryAyah Qari verse examples + Loop A-B
             for (final clip in entry.qariClips) ...[
               Container(

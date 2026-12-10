@@ -327,11 +327,11 @@ class HomeBelajarTab extends StatelessWidget {
               icon: Icons.graphic_eq_rounded,
               gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
               title: isId
-                  ? 'Tarannum & Nagham Studio'
-                  : 'Tarannum & Maqam Studio',
+                  ? 'Practice Studio (PitchLab Pro)'
+                  : 'Practice Studio (PitchLab Pro)',
               subtitle: isId
-                  ? 'Latihan gelombang live 8 Maqam (Bayyati–Kurd) + Rentang Vokal 3-Tahap'
-                  : 'Live pitch-ribbon trainer for 8 Maqamat + 3-step vocal range finder',
+                  ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
+                  : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
               onTap: () => PitchMaqamSheet.show(context),
             ),
             const SizedBox(height: 9),

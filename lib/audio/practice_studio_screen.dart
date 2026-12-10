@@ -1,0 +1,5298 @@
+import 'dart:async';
+import 'dart:io' as io;
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
+import '../core/app_state.dart';
+import '../maglis/maglis_controller.dart';
+import 'maqam_tone_synthesizer.dart';
+import 'nagham_audio_import.dart';
+import 'pitch_maqam_analyzer.dart';
+import 'pitch_maqam_sheet.dart';
+import 'practice_studio_painters.dart';
+import 'quran_audio_service.dart';
+
+enum PracticeStudioTab { studio, analyze, library, history }
+
+/// Full-screen Dark DAW Practice Studio ("Ngabar PitchLab PRO"):
+/// - Responsive Desktop/Web 2-column workstation (`>= 760px`) & Mobile DAW interface (`< 760px`)
+/// - Real-time 16 kHz YIN F0 piano-roll visualizer + synchronized waveform + live stereo LED VU meter
+/// - Offline 32-clip Maqam-478 library + EveryAyah Qari + custom audio import + Teacher voice capture
+/// - Post-take `/10` Score & 3D Pitch Comparison graph + timestamped notes
+/// - Microtonal ±50¢ Tuner, step-by-step Note Drill, 3-step Vocal Range Finder & Studio Metronome
+class PracticeStudioScreen extends StatefulWidget {
+  final int? initialSurah;
+  final int? initialAyah;
+  final TilawahMaqam? initialMaqam;
+  final NaghamStudioTab? initialTab;
+
+  const PracticeStudioScreen({
+    super.key,
+    this.initialSurah,
+    this.initialAyah,
+    this.initialMaqam,
+    this.initialTab,
+  });
+
+  @override
+  State<PracticeStudioScreen> createState() => _PracticeStudioScreenState();
+}
+
+class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
+  static const int _studioSampleRate = 16000;
+  static const int _studioSliceSamples = 512;
+  static const int _studioSliceBytes = _studioSliceSamples * 2;
+  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5];
+
+  late PracticeStudioTab _activeTab;
+  late TilawahMaqam _selectedMaqam;
+  late TilawahMaqam _expandedLibraryMaqam;
+  MaqamLevel _selectedLevel = MaqamLevel.nawa;
+
+  MaqamPhrasePreset? _activeRemotePreset;
+  MaqamReferenceClip? _selectedOfflineClip;
+  bool _hasActiveReference = true;
+  int? _customTargetSurah;
+  int? _customTargetAyah;
+
+  // DAW canvas & transport settings
+  bool _showSemitoneGrid = true;
+  bool _snapToMaqamScale = true;
+  double _verticalZoom = 1.0;
+  double _horizontalZoom = 1.0;
+  double _playbackSpeed = 1.0;
+  double _volume = 0.92;
+  bool _muted = false;
+  bool _loopClip = false;
+  bool _talqinAutoHandover = false;
+
+  // Live microphone & recording session
+  AudioRecorder? _studioRecorder;
+  StreamSubscription<Uint8List>? _micSub;
+  Uint8List _pcmCarry = Uint8List(0);
+  bool _micActive = false;
+  bool _micStarting = false;
+  String? _micError;
+  int _recSeconds = 0;
+  Timer? _recTimer;
+  double _peakHoldDb = -60.0;
+  DateTime? _peakUpdatedAt;
+  String? _sessionStatusText;
+
+  // Talqin handover & Teacher voice capture
+  bool _talqinAwaitingUserAfterAudio = false;
+  bool _capturingTeacherRef = false;
+  Timer? _talqinPostAudioDelay;
+  Timer? _talqinCaptureWindowTimer;
+  double _talqinProgress = 0.0;
+
+  // Vocal calibration & 3-Step Range Wizard
+  Timer? _calibrationTimer;
+  double _calibrationProgress = 0.0;
+  int? _rangeWizardStep;
+  double? _pendingRangeMinHz;
+  double _manualMinHz = 110.0;
+  double _manualMaxHz = 330.0;
+
+  // Studio Metronome
+  bool _metronomeOn = false;
+  int _metronomeBpm = 72;
+  int _metronomeBeat = 0;
+  Timer? _metronomeTimer;
+
+  // Tuner, Drill & Library interactive states
+  double? _capturedTunerTargetHz;
+  bool _drillPhraseMode = false;
+  int _drillStepIndex = 0;
+  double _drillHoldProgress = 0.0;
+  final Set<int> _drillPassedSteps = <int>{};
+  bool _drillCompleted = false;
+  DateTime? _lastDrillFrameAt;
+  TilawahMaqam? _tappedDegreeMaqam;
+  int? _tappedDegreeIndex;
+  NaghamTakeRecord? _inspectedTake;
+  double _liveLevelCacheDb = -60.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedMaqam = widget.initialMaqam ?? TilawahMaqam.nahawand;
+    _expandedLibraryMaqam = _selectedMaqam;
+    _activeTab = switch (widget.initialTab) {
+      NaghamStudioTab.library => PracticeStudioTab.library,
+      NaghamStudioTab.history => PracticeStudioTab.history,
+      _ => PracticeStudioTab.studio,
+    };
+
+    final analyzer = PitchMaqamAnalyzer.instance;
+    if (analyzer.incomingRemoteGuideNotifier.value != null &&
+        widget.initialTab == null) {
+      _activeRemotePreset = analyzer.incomingRemoteGuideNotifier.value;
+      _selectedMaqam = _activeRemotePreset!.maqam;
+      _expandedLibraryMaqam = _selectedMaqam;
+      _selectedLevel = _activeRemotePreset!.level;
+    }
+    _manualMinHz = analyzer.vocalMinHz ?? 110.0;
+    _manualMaxHz = analyzer.vocalMaxHz ?? 330.0;
+
+    analyzer.liveLevelDbNotifier.addListener(_onLevelTick);
+    analyzer.revision.addListener(_onAnalyzerTick);
+
+    unawaited(analyzer.loadPreferences().then((_) {
+      if (!mounted) return;
+      setState(() {
+        _manualMinHz = analyzer.vocalMinHz ?? _manualMinHz;
+        _manualMaxHz = analyzer.vocalMaxHz ?? _manualMaxHz;
+        if (_inspectedTake == null && analyzer.practiceHistory.isNotEmpty) {
+          _inspectedTake = analyzer.practiceHistory.first;
+        }
+      });
+    }));
+
+    if (widget.initialTab == NaghamStudioTab.tunerDrill) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_openToolsModal(initialToolTab: 0));
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    PitchMaqamAnalyzer.instance.liveLevelDbNotifier.removeListener(_onLevelTick);
+    PitchMaqamAnalyzer.instance.revision.removeListener(_onAnalyzerTick);
+    PitchMaqamAnalyzer.instance.isCalibratingNotifier.value = false;
+    _recTimer?.cancel();
+    _metronomeTimer?.cancel();
+    _calibrationTimer?.cancel();
+    _talqinPostAudioDelay?.cancel();
+    _talqinCaptureWindowTimer?.cancel();
+    unawaited(_stopStudioMic(saveTake: false));
+    unawaited(MaqamToneSynthesizer.instance.stop());
+    super.dispose();
+  }
+
+  bool get _isId => AppState.instance.isIndonesian;
+
+  bool get _isAnyMicCapturing =>
+      _micActive || AppState.instance.isRecordingNotifier.value;
+
+  MaqamPhrasePreset get _currentPreset {
+    if (_activeRemotePreset != null) return _activeRemotePreset!;
+    return PitchMaqamAnalyzer.defaultPresetFor(
+      _selectedMaqam,
+      level: _selectedLevel,
+    );
+  }
+
+  String get _activeReferenceTitle {
+    if (_selectedOfflineClip != null) {
+      return _isId
+          ? _selectedOfflineClip!.labelId
+          : _selectedOfflineClip!.labelEn;
+    }
+    if (_activeRemotePreset != null) {
+      return _activeRemotePreset!.title(_isId);
+    }
+    return _currentPreset.title(_isId);
+  }
+
+  void _onLevelTick() {
+    final db = PitchMaqamAnalyzer.instance.liveLevelDbNotifier.value;
+    _liveLevelCacheDb = db;
+    final now = DateTime.now();
+    if (db >= _peakHoldDb ||
+        _peakUpdatedAt == null ||
+        now.difference(_peakUpdatedAt!).inMilliseconds > 1400) {
+      _peakHoldDb = db;
+      _peakUpdatedAt = now;
+    }
+  }
+
+  void _onAnalyzerTick() {
+    if (!mounted) return;
+    final analyzer = PitchMaqamAnalyzer.instance;
+    if (analyzer.isCalibrating || _drillCompleted) return;
+    if (!analyzer.headphoneMode && MaqamToneSynthesizer.instance.isPlaying) {
+      return;
+    }
+    final sample = analyzer.latestSampleNotifier.value;
+    final now = DateTime.now();
+    final int dtMs = _lastDrillFrameAt == null
+        ? 32
+        : now.difference(_lastDrillFrameAt!).inMilliseconds.clamp(16, 250);
+    _lastDrillFrameAt = now;
+
+    if (sample == null || !sample.isVoiced) {
+      if (_drillHoldProgress > 0.0) {
+        _drillHoldProgress = math.max(0.0, _drillHoldProgress - dtMs / 2000.0);
+      }
+      return;
+    }
+
+    final notes = PitchMaqamAnalyzer.buildDrillNotesForPreset(
+      _currentPreset,
+      scaleMode: !_drillPhraseMode,
+    );
+    if (notes.isEmpty) return;
+    final int safeStep = _drillStepIndex.clamp(0, notes.length - 1);
+    final double targetSt = notes[safeStep].semitone;
+    final double tonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
+    final double singerSt = 12.0 * (math.log(sample.hz / tonic) / math.ln2);
+    double bestErr = double.infinity;
+    for (int oct = -1; oct <= 1; oct++) {
+      final err = (singerSt - (targetSt + oct * 12.0)).abs();
+      if (err < bestErr) bestErr = err;
+    }
+    if (bestErr <= 0.38) {
+      final next = (_drillHoldProgress + dtMs / 900.0).clamp(0.0, 1.0);
+      if (next >= 1.0) {
+        _drillPassedSteps.add(safeStep);
+        _drillHoldProgress = 0.0;
+        if (safeStep + 1 < notes.length) {
+          _drillStepIndex = safeStep + 1;
+        } else {
+          _drillCompleted = true;
+        }
+      } else {
+        _drillHoldProgress = next;
+      }
+    } else if (_drillHoldProgress > 0.0) {
+      _drillHoldProgress = math.max(0.0, _drillHoldProgress - dtMs / 1700.0);
+    }
+  }
+
+  void _cancelTalqinWorkflow() {
+    _talqinAwaitingUserAfterAudio = false;
+    _capturingTeacherRef = false;
+    _talqinPostAudioDelay?.cancel();
+    _talqinCaptureWindowTimer?.cancel();
+    _talqinProgress = 0.0;
+  }
+
+  Future<void> _startStudioMic({bool resetExisting = false}) async {
+    if (_micStarting) return;
+    if (AppState.instance.isRecordingNotifier.value) {
+      if (resetExisting) PitchMaqamAnalyzer.instance.reset();
+      return;
+    }
+    if (_micActive) {
+      if (resetExisting) PitchMaqamAnalyzer.instance.reset();
+      return;
+    }
+
+    _micStarting = true;
+    _micError = null;
+    if (resetExisting) {
+      PitchMaqamAnalyzer.instance.reset();
+    }
+    if (mounted) setState(() {});
+
+    try {
+      final rec = AudioRecorder();
+      final bool granted = await rec.hasPermission();
+      if (!granted) {
+        await rec.dispose();
+        if (mounted) {
+          setState(() {
+            _micError = _isId
+                ? 'Izin mikrofon belum diberikan'
+                : 'Microphone permission denied';
+            _micStarting = false;
+          });
+        }
+        return;
+      }
+
+      const configs = <RecordConfig>[
+        RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: _studioSampleRate,
+          numChannels: 1,
+          autoGain: false,
+          echoCancel: false,
+          noiseSuppress: false,
+          audioInterruption: AudioInterruptionMode.none,
+          androidConfig: AndroidRecordConfig(
+            audioSource: AndroidAudioSource.mic,
+            audioManagerMode: AudioManagerMode.modeNormal,
+            manageBluetooth: false,
+          ),
+        ),
+        RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: _studioSampleRate,
+          numChannels: 1,
+        ),
+      ];
+
+      Stream<Uint8List>? stream;
+      for (int i = 0; i < configs.length; i++) {
+        try {
+          stream = await rec.startStream(configs[i]);
+          break;
+        } catch (_) {
+          if (i == configs.length - 1) rethrow;
+        }
+      }
+
+      if (stream == null) {
+        await rec.dispose();
+        if (mounted) {
+          setState(() {
+            _micError = _isId
+                ? 'Stream mikrofon tidak tersedia'
+                : 'Microphone stream unavailable';
+            _micStarting = false;
+          });
+        }
+        return;
+      }
+
+      _studioRecorder = rec;
+      _pcmCarry = Uint8List(0);
+      _micActive = true;
+      _micStarting = false;
+      _recSeconds = 0;
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || !_micActive) return;
+        setState(() => _recSeconds++);
+      });
+
+      _micSub = stream.listen(
+        (Uint8List rawData) {
+          if (!_micActive || rawData.isEmpty) return;
+          if (!PitchMaqamAnalyzer.instance.headphoneMode &&
+              MaqamToneSynthesizer.instance.isPlaying) {
+            return;
+          }
+          _ingestStudioPcmBytes(rawData);
+        },
+        onError: (_) {
+          if (mounted) setState(() => _micActive = false);
+        },
+        onDone: () {
+          if (mounted) setState(() => _micActive = false);
+        },
+        cancelOnError: true,
+      );
+
+      if (mounted) setState(() {});
+    } catch (e) {
+      _micStarting = false;
+      _micActive = false;
+      _recTimer?.cancel();
+      if (mounted) {
+        setState(() => _micError = '${_isId ? "Gagal membuka mic" : "Mic error"}: $e');
+      }
+    }
+  }
+
+  void _ingestStudioPcmBytes(Uint8List incoming) {
+    final Uint8List raw = incoming.offsetInBytes % 2 != 0
+        ? Uint8List.fromList(incoming)
+        : incoming;
+    final Uint8List combined = _pcmCarry.isEmpty
+        ? raw
+        : (Uint8List(_pcmCarry.length + raw.length)
+          ..setAll(0, _pcmCarry)
+          ..setAll(_pcmCarry.length, raw));
+
+    int offset = 0;
+    while (combined.length - offset >= _studioSliceBytes) {
+      final slice = Uint8List.view(
+        combined.buffer,
+        combined.offsetInBytes + offset,
+        _studioSliceBytes,
+      );
+      offset += _studioSliceBytes;
+      final aligned =
+          slice.offsetInBytes % 2 != 0 ? Uint8List.fromList(slice) : slice;
+      final int16 = Int16List.view(
+        aligned.buffer,
+        aligned.offsetInBytes,
+        _studioSliceSamples,
+      );
+      final floats = Float32List(_studioSliceSamples);
+      for (int i = 0; i < _studioSliceSamples; i++) {
+        floats[i] = int16[i] / 32768.0;
+      }
+      PitchMaqamAnalyzer.instance.onAudioChunk(floats);
+    }
+
+    _pcmCarry = offset < combined.length
+        ? Uint8List.fromList(
+            Uint8List.view(combined.buffer, combined.offsetInBytes + offset),
+          )
+        : Uint8List(0);
+  }
+
+  Future<void> _stopStudioMic({bool saveTake = true}) async {
+    final wasActive = _micActive;
+    _micActive = false;
+    _micStarting = false;
+    _recTimer?.cancel();
+    _recTimer = null;
+
+    final sub = _micSub;
+    _micSub = null;
+    try {
+      await sub?.cancel();
+    } catch (_) {}
+
+    final rec = _studioRecorder;
+    _studioRecorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+      } catch (_) {}
+      try {
+        await rec.dispose();
+      } catch (_) {}
+    }
+    _pcmCarry = Uint8List(0);
+    PitchMaqamAnalyzer.instance.liveLevelDbNotifier.value = -60.0;
+
+    if (saveTake &&
+        wasActive &&
+        !_capturingTeacherRef &&
+        !PitchMaqamAnalyzer.instance.isCalibrating &&
+        PitchMaqamAnalyzer.instance.samples.length >= 10) {
+      final saved = await _saveActiveTakeToHistory(silent: true);
+      if (saved != null && mounted) {
+        final score10 = (saved.overallScorePct / 10.0).toStringAsFixed(1);
+        setState(() {
+          _inspectedTake = saved;
+          _sessionStatusText = _isId
+              ? 'Take tersimpan • Skor $score10 / 10 — Buka Analyze'
+              : 'Take saved • Score $score10 / 10 — Open Analyze';
+        });
+        return;
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleRecordTake() async {
+    _cancelTalqinWorkflow();
+    if (_micActive) {
+      await _stopStudioMic(saveTake: true);
+    } else {
+      if (!PitchMaqamAnalyzer.instance.headphoneMode) {
+        await MaqamToneSynthesizer.instance.stop();
+      }
+      await QuranAudioService.instance.stop();
+      await _startStudioMic(resetExisting: true);
+    }
+  }
+
+  Future<void> _toggleListenReference() async {
+    _cancelTalqinWorkflow();
+    final synth = MaqamToneSynthesizer.instance;
+    if (synth.isPlaying) {
+      await synth.stop();
+      if (mounted) setState(() {});
+      return;
+    }
+
+    await QuranAudioService.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final double vol = _muted ? 0.0 : _volume;
+
+    void onDone() {
+      if (!mounted) return;
+      if (_talqinAutoHandover) {
+        _talqinAwaitingUserAfterAudio = true;
+        final delayMs = analyzer.headphoneMode ? 60 : 220;
+        _talqinPostAudioDelay?.cancel();
+        _talqinPostAudioDelay = Timer(Duration(milliseconds: delayMs), () {
+          if (!mounted || !_talqinAwaitingUserAfterAudio) return;
+          unawaited(_startStudioMic(resetExisting: true));
+        });
+      }
+      setState(() {});
+    }
+
+    if (_selectedOfflineClip != null) {
+      await synth.playAsset(
+        _selectedOfflineClip!.assetPath,
+        clipId: _selectedOfflineClip!.id,
+        speed: _playbackSpeed,
+        volume: vol,
+        loop: _loopClip,
+        onCompleted: onDone,
+      );
+    } else {
+      final preset = _currentPreset;
+      final Uint8List? customWav = analyzer.referenceWavFor(preset.customWavKey);
+      if (customWav != null) {
+        await synth.playWavBytes(
+          customWav,
+          speed: _playbackSpeed,
+          volume: vol,
+          onCompleted: onDone,
+        );
+      } else {
+        await synth.playPreset(
+          preset,
+          tonicHz: analyzer.effectiveGuideTonicHz(_selectedMaqam),
+          speed: _playbackSpeed,
+          onCompleted: onDone,
+        );
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _playOfflineMaqamClip(
+    MaqamReferenceClip clip, {
+    required bool loop,
+  }) async {
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final synth = MaqamToneSynthesizer.instance;
+    if (synth.isPlaying &&
+        synth.activeAssetIdNotifier.value == clip.id &&
+        synth.activeAssetLoopingNotifier.value == loop) {
+      await synth.stop();
+      return;
+    }
+    setState(() {
+      _selectedOfflineClip = clip;
+      _selectedMaqam = clip.maqam;
+      _hasActiveReference = true;
+    });
+    await synth.playAsset(
+      clip.assetPath,
+      clipId: clip.id,
+      speed: _playbackSpeed,
+      volume: _muted ? 0.0 : _volume,
+      loop: loop,
+    );
+  }
+
+  Future<void> _playQariExample(
+    MaqamQariClip clip, {
+    required bool abLoop,
+  }) async {
+    _cancelTalqinWorkflow();
+    await MaqamToneSynthesizer.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final audio = QuranAudioService.instance;
+    await audio.setQari(QariCatalog.byId(clip.qariId));
+    await audio.setPlaybackSpeed(_playbackSpeed);
+    if (abLoop && clip.endAyah >= clip.startAyah) {
+      await audio.playLoopRange(
+        surah: clip.surah,
+        startAyah: clip.startAyah,
+        endAyah: clip.endAyah,
+        repeatTotal: 3,
+      );
+    } else {
+      audio.clearLoop();
+      await audio.play(
+        surah: clip.surah,
+        ayah: clip.startAyah,
+        continuous: true,
+      );
+    }
+  }
+
+  void _toggleMetronome() {
+    if (_metronomeOn) {
+      _metronomeTimer?.cancel();
+      _metronomeTimer = null;
+      setState(() {
+        _metronomeOn = false;
+        _metronomeBeat = 0;
+      });
+      return;
+    }
+    setState(() {
+      _metronomeOn = true;
+      _metronomeBeat = 0;
+    });
+    unawaited(MaqamToneSynthesizer.instance.playMetronomeClick(accent: true));
+    final intervalMs = (60000 / _metronomeBpm.clamp(40, 160)).round();
+    _metronomeTimer?.cancel();
+    _metronomeTimer = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
+      if (!mounted || !_metronomeOn) return;
+      final nextBeat = (_metronomeBeat + 1) % 4;
+      setState(() => _metronomeBeat = nextBeat);
+      unawaited(
+        MaqamToneSynthesizer.instance.playMetronomeClick(accent: nextBeat == 0),
+      );
+    });
+  }
+
+  void _updateMetronomeBpm(int nextBpm) {
+    final clamped = nextBpm.clamp(40, 160);
+    setState(() => _metronomeBpm = clamped);
+    if (_metronomeOn) {
+      _metronomeTimer?.cancel();
+      final intervalMs = (60000 / clamped).round();
+      _metronomeTimer = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
+        if (!mounted || !_metronomeOn) return;
+        final nextBeat = (_metronomeBeat + 1) % 4;
+        setState(() => _metronomeBeat = nextBeat);
+        unawaited(
+          MaqamToneSynthesizer.instance
+              .playMetronomeClick(accent: nextBeat == 0),
+        );
+      });
+    }
+  }
+
+  Future<NaghamTakeRecord?> _saveActiveTakeToHistory({bool silent = false}) async {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final preset = _currentPreset;
+    final result = analyzer.analyzeAgainst(_selectedMaqam, preset: preset);
+    if (result.userCurve.length < 4 && !analyzer.hasRecordedTakeAudio) {
+      if (!silent && mounted) {
+        _showToast(_isId
+            ? 'Belum ada suara terekam untuk disimpan.'
+            : 'No vocal recording captured yet.');
+      }
+      return null;
+    }
+    final pcm16 = analyzer.exportRecordedPcm16();
+    final Uint8List? wavBytes = pcm16 == null
+        ? null
+        : MaqamToneSynthesizer.encodeWavMono16(
+            pcm16,
+            sampleRate: PitchMaqamAnalyzer.sampleRate,
+          );
+    final saved = await analyzer.saveCurrentTake(
+      maqam: _selectedMaqam,
+      level: _selectedLevel,
+      preset: preset,
+      result: result,
+      wavBytes: wavBytes,
+    );
+    if (saved != null && mounted && !silent) {
+      _showToast(_isId
+          ? 'Take tersimpan (Skor ${(saved.overallScorePct / 10.0).toStringAsFixed(1)}/10)!'
+          : 'Take saved (Score ${(saved.overallScorePct / 10.0).toStringAsFixed(1)}/10)!');
+    }
+    return saved;
+  }
+
+  Future<void> _replayActiveOrTakeAudio({NaghamTakeRecord? take}) async {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final synth = MaqamToneSynthesizer.instance;
+    if (synth.isPlaying) {
+      await synth.stop();
+      return;
+    }
+    await QuranAudioService.instance.stop();
+
+    if (take != null) {
+      final wav = await analyzer.loadTakeWavBytes(take);
+      if (wav != null) {
+        await synth.playWavBytes(
+          wav,
+          speed: _playbackSpeed,
+          volume: _muted ? 0.0 : _volume,
+        );
+        return;
+      }
+      if (take.curveSemitones.length >= 3) {
+        await synth.playCurve(
+          curveSemitones: take.curveSemitones,
+          tonicHz: take.tonicHz,
+          durationSeconds: take.durationSec.clamp(1.8, 8.0),
+          speed: _playbackSpeed,
+        );
+        return;
+      }
+    }
+
+    final pcm16 = analyzer.exportRecordedPcm16();
+    if (pcm16 != null) {
+      final wav = MaqamToneSynthesizer.encodeWavMono16(
+        pcm16,
+        sampleRate: PitchMaqamAnalyzer.sampleRate,
+      );
+      await synth.playWavBytes(
+        wav,
+        speed: _playbackSpeed,
+        volume: _muted ? 0.0 : _volume,
+      );
+      return;
+    }
+
+    final result = analyzer.analyzeAgainst(_selectedMaqam, preset: _currentPreset);
+    if (result.userCurve.length >= 3) {
+      await synth.playCurve(
+        curveSemitones: result.userCurve,
+        tonicHz: analyzer.userTonicHz,
+        durationSeconds: (result.userCurve.length * 0.045).clamp(1.8, 6.5),
+        speed: _playbackSpeed,
+      );
+    }
+  }
+
+  Future<void> _shareHistoryTake(NaghamTakeRecord take) async {
+    final text =
+        'Ngabar PitchLab PRO • Maqam ${PitchMaqamAnalyzer.maqamName(take.maqam)} — ${take.presetTitle}\n'
+        'Skor: ${(take.overallScorePct / 10.0).toStringAsFixed(1)}/10 (${take.overallScorePct}%)';
+    try {
+      if (!kIsWeb &&
+          take.wavFilePath != null &&
+          await io.File(take.wavFilePath!).exists()) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(take.wavFilePath!, mimeType: 'audio/wav')],
+            text: text,
+          ),
+        );
+        return;
+      }
+      await SharePlus.instance.share(ShareParams(text: text));
+    } catch (_) {}
+  }
+
+  Future<void> _runVocalCalibration({int? wizardStep}) async {
+    _cancelTalqinWorkflow();
+    await MaqamToneSynthesizer.instance.stop();
+    await QuranAudioService.instance.stop();
+    final analyzer = PitchMaqamAnalyzer.instance;
+    if (analyzer.isCalibrating) return;
+
+    analyzer.startCalibration();
+    await _startStudioMic(resetExisting: false);
+    if (!mounted) return;
+    if (!_isAnyMicCapturing) {
+      analyzer.isCalibratingNotifier.value = false;
+      return;
+    }
+
+    setState(() => _calibrationProgress = 0.0);
+    const int totalMs = 1650;
+    final sw = Stopwatch()..start();
+    _calibrationTimer?.cancel();
+    _calibrationTimer = Timer.periodic(const Duration(milliseconds: 50), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final p = (sw.elapsedMilliseconds / totalMs).clamp(0.0, 1.0);
+      setState(() => _calibrationProgress = p);
+      if (p >= 1.0) {
+        t.cancel();
+        unawaited(_finishVocalCalibration(wizardStep: wizardStep));
+      }
+    });
+  }
+
+  Future<void> _finishVocalCalibration({int? wizardStep}) async {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    if (wizardStep == null || wizardStep == 1) {
+      final hz = await analyzer.finishCalibration();
+      if (!mounted) return;
+      setState(() => _calibrationProgress = 0.0);
+      if (hz != null && wizardStep == 1) {
+        setState(() => _rangeWizardStep = 2);
+        return;
+      }
+      _showToast(hz != null
+          ? 'Qarar tersimpan: ${hz.round()} Hz (${StudioPalette.hzToNoteLabel(hz)})'
+          : 'Suara belum terdeteksi — dekatkan ke mikrofon.');
+      return;
+    }
+    if (wizardStep == 2) {
+      final low = analyzer.finishCalibrationSample(quantile: 0.15);
+      if (!mounted) return;
+      setState(() => _calibrationProgress = 0.0);
+      if (low == null) {
+        _showToast('Nada rendah belum terdeteksi — ulangi Tahap 2.');
+        return;
+      }
+      setState(() {
+        _pendingRangeMinHz = low;
+        _rangeWizardStep = 3;
+      });
+      return;
+    }
+    if (wizardStep == 3) {
+      final high = analyzer.finishCalibrationSample(quantile: 0.85);
+      if (!mounted) return;
+      setState(() => _calibrationProgress = 0.0);
+      if (high == null) {
+        _showToast('Nada tinggi belum terdeteksi — ulangi Tahap 3.');
+        return;
+      }
+      final double rawMin = _pendingRangeMinHz ?? analyzer.userTonicHz;
+      final double low = math.min(rawMin, high);
+      final double top = math.max(rawMin, high);
+      await analyzer.setVocalRange(minHz: low, maxHz: top);
+      if (!mounted) return;
+      setState(() {
+        _rangeWizardStep = null;
+        _pendingRangeMinHz = null;
+        _manualMinHz = low;
+        _manualMaxHz = top;
+      });
+      _showToast(
+        'Rentang Vokal: ${low.round()} Hz (${StudioPalette.hzToNoteLabel(low)}) – ${top.round()} Hz (${StudioPalette.hzToNoteLabel(top)})',
+      );
+    }
+  }
+
+  Future<void> _startTeacherReferenceCapture() async {
+    _cancelTalqinWorkflow();
+    await MaqamToneSynthesizer.instance.stop();
+    await QuranAudioService.instance.stop();
+    final analyzer = PitchMaqamAnalyzer.instance;
+    analyzer.reset();
+    await _startStudioMic(resetExisting: true);
+    if (!mounted || !_isAnyMicCapturing) return;
+
+    setState(() {
+      _capturingTeacherRef = true;
+      _talqinProgress = 0.0;
+    });
+    const double totalMs = 8000.0;
+    final sw = Stopwatch()..start();
+    _talqinCaptureWindowTimer?.cancel();
+    _talqinCaptureWindowTimer =
+        Timer.periodic(const Duration(milliseconds: 40), (t) {
+      if (!mounted || !_capturingTeacherRef) {
+        t.cancel();
+        return;
+      }
+      final p = (sw.elapsedMilliseconds / totalMs).clamp(0.0, 1.0);
+      setState(() => _talqinProgress = p);
+      if (p >= 1.0) {
+        t.cancel();
+        unawaited(_finishTeacherReferenceCapture());
+      }
+    });
+  }
+
+  Future<void> _finishTeacherReferenceCapture() async {
+    _talqinCaptureWindowTimer?.cancel();
+    _capturingTeacherRef = false;
+    if (_micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final pcm16 = analyzer.exportRecordedPcm16();
+    Uint8List? wavBytes;
+    MaqamPhrasePreset? custom;
+    if (pcm16 != null) {
+      wavBytes = MaqamToneSynthesizer.encodeWavMono16(
+        pcm16,
+        sampleRate: PitchMaqamAnalyzer.sampleRate,
+      );
+      final floats = Float32List(pcm16.length);
+      for (int i = 0; i < pcm16.length; i++) {
+        floats[i] = pcm16[i] / 32768.0;
+      }
+      custom = analyzer.extractCustomPresetFrom16kHz(
+        samples16kHz: floats,
+        maqam: _selectedMaqam,
+        level: _selectedLevel,
+        title: 'Audio Guru (${PitchMaqamAnalyzer.maqamName(_selectedMaqam)})',
+        backingWavBytes: wavBytes,
+      );
+    }
+    custom ??= analyzer.buildCustomPresetFromSession(
+      maqam: _selectedMaqam,
+      level: _selectedLevel,
+    );
+    if (!mounted) return;
+    if (custom == null) {
+      setState(() => _talqinProgress = 0.0);
+      _showToast('Suara belum cukup panjang — rekam 2–8 detik.');
+      return;
+    }
+    analyzer.reset();
+    setState(() {
+      _talqinProgress = 0.0;
+      _activeRemotePreset = custom;
+      _selectedOfflineClip = null;
+      _hasActiveReference = true;
+      _activeTab = PracticeStudioTab.studio;
+    });
+    _showToast('Audio & kurva guru berhasil dimuat ke Studio!');
+  }
+
+  Future<void> _playDegreeTap(TilawahMaqam maqam, int degreeIdx) async {
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final degrees = PitchMaqamAnalyzer.maqamScaleDegrees[maqam] ??
+        const [0.0, 2.0, 3.0, 5.0, 7.0];
+    if (degreeIdx < 0 || degreeIdx >= degrees.length) return;
+    setState(() {
+      _tappedDegreeMaqam = maqam;
+      _tappedDegreeIndex = degreeIdx;
+    });
+    await MaqamToneSynthesizer.instance.playSingleNote(
+      semitone: degrees[degreeIdx],
+      tonicHz: PitchMaqamAnalyzer.instance.effectiveGuideTonicHz(maqam),
+      onCompleted: () {
+        if (!mounted) return;
+        if (_tappedDegreeMaqam == maqam && _tappedDegreeIndex == degreeIdx) {
+          setState(() {
+            _tappedDegreeMaqam = null;
+            _tappedDegreeIndex = null;
+          });
+        }
+      },
+    );
+  }
+
+  void _showToast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: StudioPalette.surfaceElevated,
+        content: Text(
+          msg,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  String _formatMmSs(Duration d) {
+    final total = d.inSeconds.clamp(0, 3599);
+    final m = total ~/ 60;
+    final s = (total % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  String _formatSpeed(double spd) =>
+      spd == spd.roundToDouble() ? '${spd.toStringAsFixed(0)}.0x' : '${spd}x';
+
+  @override
+  Widget build(BuildContext context) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final synth = MaqamToneSynthesizer.instance;
+
+    return Theme(
+      data: ThemeData.dark(useMaterial3: true).copyWith(
+        scaffoldBackgroundColor: StudioPalette.bgDeep,
+        colorScheme: const ColorScheme.dark(
+          primary: StudioPalette.cyan,
+          secondary: StudioPalette.sky,
+          surface: StudioPalette.surface,
+        ),
+      ),
+      child: Scaffold(
+        backgroundColor: StudioPalette.bgDeep,
+        body: SafeArea(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              analyzer.revision,
+              analyzer.userTonicHzNotifier,
+              analyzer.autoTonicEnabledNotifier,
+              analyzer.isCalibratingNotifier,
+              analyzer.vocalMinHzNotifier,
+              analyzer.vocalMaxHzNotifier,
+              analyzer.headphoneModeNotifier,
+              analyzer.useOriginalKeyNotifier,
+              analyzer.incomingRemoteGuideNotifier,
+              analyzer.historyNotifier,
+              analyzer.notesNotifier,
+              analyzer.streakDaysNotifier,
+              analyzer.liveLevelDbNotifier,
+              synth.isPlayingNotifier,
+              synth.playbackProgressNotifier,
+              synth.activeAssetIdNotifier,
+              synth.activeAssetLoopingNotifier,
+              synth.playbackPositionNotifier,
+              synth.playbackDurationNotifier,
+              QuranAudioService.instance.isPlayingNotifier,
+              QuranAudioService.instance.loopConfigNotifier,
+              AppState.instance.isRecordingNotifier,
+            ]),
+            builder: (context, _) {
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final bool isDesktop = constraints.maxWidth >= 760;
+                  if (isDesktop) {
+                    return _buildDesktopScaffold(constraints.maxWidth);
+                  }
+                  return _buildMobileScaffold(constraints.maxWidth);
+                },
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // DESKTOP / WEB DAW WORKSTATION LAYOUT (>= 760px)
+  // ===========================================================================
+
+  Widget _buildDesktopScaffold(double width) {
+    return Column(
+      children: [
+        _buildDesktopTopBar(),
+        _buildDesktopToolbar(width),
+        if (_capturingTeacherRef) _buildTeacherCaptureBanner(),
+        Expanded(
+          child: Row(
+            children: [
+              _buildDesktopSidebar(),
+              Expanded(
+                child: Container(
+                  color: StudioPalette.bgDeep,
+                  child: _buildActiveTabBody(isDesktop: true),
+                ),
+              ),
+            ],
+          ),
+        ),
+        _buildDesktopFooter(width),
+      ],
+    );
+  }
+
+  Widget _buildDesktopTopBar() {
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: const BoxDecoration(
+        color: StudioPalette.surface,
+        border: Border(bottom: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: _isId ? 'Kembali' : 'Back',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back_ios_new_rounded,
+                size: 17, color: StudioPalette.textSecondary),
+          ),
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: StudioPalette.cyan.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                  color: StudioPalette.cyan.withValues(alpha: 0.5)),
+            ),
+            child: const Icon(Icons.graphic_eq_rounded,
+                size: 17, color: StudioPalette.cyan),
+          ),
+          const SizedBox(width: 9),
+          const Text(
+            'NGABAR PITCHLAB',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.7,
+              color: StudioPalette.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: StudioPalette.proBlue,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: const Text(
+              'PRO',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 9.5,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                letterSpacing: 0.6,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _desktopNavTab(
+                      PracticeStudioTab.studio,
+                      Icons.tune_rounded,
+                      'Studio',
+                    ),
+                    _desktopNavTab(
+                      PracticeStudioTab.analyze,
+                      Icons.bar_chart_rounded,
+                      'Analyze',
+                    ),
+                    _desktopNavTab(
+                      PracticeStudioTab.library,
+                      Icons.library_music_rounded,
+                      'Library',
+                    ),
+                    _desktopNavTab(
+                      PracticeStudioTab.history,
+                      Icons.history_rounded,
+                      'History',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: StudioPalette.textSecondary,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            onPressed: () => unawaited(_openToolsModal(initialToolTab: 3)),
+            icon: const Icon(Icons.settings_rounded, size: 17),
+            label: const Text(
+              'Settings',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _desktopNavTab(PracticeStudioTab tab, IconData icon, String label) {
+    final active = _activeTab == tab;
+    return InkWell(
+      onTap: () => setState(() => _activeTab = tab),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: active ? StudioPalette.cyan : Colors.transparent,
+              width: 2.2,
+            ),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: active ? StudioPalette.cyan : StudioPalette.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active
+                    ? StudioPalette.textPrimary
+                    : StudioPalette.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopToolbar(double width) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final bool liveMic = _isAnyMicCapturing;
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: const BoxDecoration(
+        color: StudioPalette.bgDeep,
+        border: Border(bottom: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _dawPillButton(
+                    icon: Icons.mic_rounded,
+                    iconColor: liveMic ? StudioPalette.recordRed : StudioPalette.sky,
+                    label: liveMic
+                        ? 'Input: LIVE 16kHz'
+                        : 'Input: Mic 16kHz (${PitchMaqamAnalyzer.maqamName(_selectedMaqam)})',
+                    onTap: _toggleRecordTake,
+                  ),
+                  const SizedBox(width: 8),
+                  _dawPillButton(
+                    icon: Icons.music_note_rounded,
+                    iconColor: StudioPalette.sky,
+                    label: 'Choose Reference Audio',
+                    onTap: () => unawaited(_openChooseReferenceSheet()),
+                  ),
+                  const SizedBox(width: 8),
+                  _dawPillButton(
+                    icon: Icons.upload_rounded,
+                    iconColor: StudioPalette.textPrimary,
+                    label: 'Upload Custom Audio',
+                    onTap: () => unawaited(_openUploadCustomAudioDialog()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (width >= 920) ...[
+            _statusTag(
+              Icons.local_fire_department_rounded,
+              StudioPalette.gold,
+              '${analyzer.streakDays} Day Streak',
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () => unawaited(_openToolsModal(initialToolTab: 2)),
+              borderRadius: BorderRadius.circular(8),
+              child: _statusTag(
+                Icons.graphic_eq_rounded,
+                StudioPalette.cyan,
+                'Qarar ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()} Hz',
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          _dawPillButton(
+            icon: Icons.help_outline_rounded,
+            iconColor: StudioPalette.textSecondary,
+            label: 'Help',
+            onTap: () => unawaited(_openHelpDialog()),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopSidebar() {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final takes = analyzer.practiceHistory;
+    return Container(
+      width: 236,
+      decoration: const BoxDecoration(
+        color: Color(0xFF131822),
+        border: Border(right: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'SESSION TAKES',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.9,
+                        color: StudioPalette.textMuted,
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () {
+                        PitchMaqamAnalyzer.instance.reset();
+                        setState(() => _sessionStatusText = null);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.all(3),
+                        child: Icon(Icons.add_rounded,
+                            size: 16, color: StudioPalette.textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                _sidebarSessionTile(
+                  active: _inspectedTake == null,
+                  title: _micActive ? 'Recording Live Take…' : 'Session Take',
+                  subtitle: analyzer.samples.isEmpty
+                      ? 'Ready to capture'
+                      : '${analyzer.samples.length} pitch frames',
+                  trailing: _micActive
+                      ? _formatMmSs(Duration(seconds: _recSeconds))
+                      : null,
+                  onTap: () => setState(() {
+                    _inspectedTake = null;
+                    _activeTab = PracticeStudioTab.studio;
+                  }),
+                ),
+                for (final take in takes.take(4))
+                  _sidebarSessionTile(
+                    active: _inspectedTake?.id == take.id,
+                    title: PitchMaqamAnalyzer.maqamName(take.maqam),
+                    subtitle: '${take.durationSec.toStringAsFixed(1)}s',
+                    trailing: '${(take.overallScorePct / 10.0).toStringAsFixed(1)}',
+                    onTap: () => setState(() {
+                      _inspectedTake = take;
+                      _selectedMaqam = take.maqam;
+                      _activeTab = PracticeStudioTab.analyze;
+                    }),
+                  ),
+                const SizedBox(height: 14),
+                const Text(
+                  'REFERENCES',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
+                    color: StudioPalette.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _sidebarActionRow(
+                  icon: Icons.library_music_rounded,
+                  label: 'Reference library',
+                  onTap: () =>
+                      setState(() => _activeTab = PracticeStudioTab.library),
+                ),
+                _sidebarActionRow(
+                  icon: Icons.add_rounded,
+                  label: 'Add Custom Audio',
+                  onTap: () => unawaited(_openUploadCustomAudioDialog()),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'MAQAM SCALE',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
+                    color: StudioPalette.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (final m in TilawahMaqam.values)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => setState(() {
+                          _selectedMaqam = m;
+                          _expandedLibraryMaqam = m;
+                          _activeRemotePreset = null;
+                          _selectedOfflineClip = null;
+                          _hasActiveReference = true;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _selectedMaqam == m
+                                ? StudioPalette.cyan.withValues(alpha: 0.16)
+                                : StudioPalette.surface,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: _selectedMaqam == m
+                                  ? StudioPalette.cyan
+                                  : StudioPalette.border,
+                            ),
+                          ),
+                          child: Text(
+                            PitchMaqamAnalyzer.maqamName(m),
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _selectedMaqam == m
+                                  ? StudioPalette.cyan
+                                  : StudioPalette.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          // Pinned Metronome & Pitch Tuner card (bottom-left matching mockup)
+          Container(
+            margin: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: StudioPalette.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: StudioPalette.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.timer_outlined,
+                        size: 14, color: StudioPalette.sky),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text(
+                        'Metronome',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: StudioPalette.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '$_metronomeBpm BPM',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: StudioPalette.cyan,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Metronome & Pitch Tuner',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 10,
+                    color: StudioPalette.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    for (int b = 0; b < 4; b++)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.only(right: 5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _metronomeOn && _metronomeBeat == b
+                              ? (b == 0
+                                  ? StudioPalette.gold
+                                  : StudioPalette.cyan)
+                              : StudioPalette.border,
+                        ),
+                      ),
+                    const Spacer(),
+                    _miniStepBtn(
+                      '-',
+                      () => _updateMetronomeBpm(_metronomeBpm - 4),
+                    ),
+                    const SizedBox(width: 4),
+                    _miniStepBtn(
+                      '+',
+                      () => _updateMetronomeBpm(_metronomeBpm + 4),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _sidebarMiniIconBtn(
+                        icon: Icons.av_timer_rounded,
+                        active: _metronomeOn,
+                        tooltip: 'Toggle Metronome',
+                        onTap: _toggleMetronome,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _sidebarMiniIconBtn(
+                        icon: Icons.graphic_eq_rounded,
+                        active: false,
+                        tooltip: 'Open Pitch Tuner',
+                        onTap: () => unawaited(_openToolsModal(initialToolTab: 0)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopFooter(double width) {
+    final synth = MaqamToneSynthesizer.instance;
+    final bool isListening = synth.isPlaying;
+    final bool compactFooter = width < 960;
+
+    return Container(
+      height: 82,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: const BoxDecoration(
+        color: Color(0xFF12161F),
+        border: Border(top: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          // Left: TOOLS & FX 2x2 grid
+          SizedBox(
+            width: compactFooter ? 198 : 232,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'TOOLS & FX',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: StudioPalette.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _fxToggleChip(
+                        icon: Icons.auto_fix_high_rounded,
+                        label: 'Talqin Auto',
+                        active: _talqinAutoHandover,
+                        onTap: () => setState(
+                            () => _talqinAutoHandover = !_talqinAutoHandover),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: _fxToggleChip(
+                        icon: Icons.track_changes_rounded,
+                        label: 'Tuner',
+                        active: false,
+                        onTap: () =>
+                            unawaited(_openToolsModal(initialToolTab: 0)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _fxToggleChip(
+                        icon: Icons.av_timer_rounded,
+                        label: 'Metronome',
+                        active: _metronomeOn,
+                        onTap: _toggleMetronome,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: _fxToggleChip(
+                        icon: Icons.headphones_rounded,
+                        label: 'Monitoring',
+                        active: PitchMaqamAnalyzer.instance.headphoneMode,
+                        onTap: () => unawaited(
+                          PitchMaqamAnalyzer.instance.setHeadphoneMode(
+                            !PitchMaqamAnalyzer.instance.headphoneMode,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const Spacer(),
+
+          // Center: LISTEN / PLAY + crimson RECORD TAKE + TOOLS & FX
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _transportRoundButton(
+                icon: isListening
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+                label: 'LISTEN / PLAY',
+                active: isListening,
+                onTap: () => unawaited(_toggleListenReference()),
+              ),
+              const SizedBox(width: 18),
+              _recordHeroButton(isCompact: false),
+              const SizedBox(width: 18),
+              _transportRoundButton(
+                icon: Icons.graphic_eq_rounded,
+                label: 'TOOLS & FX',
+                iconColor: StudioPalette.sky,
+                active: false,
+                onTap: () => unawaited(_openToolsModal(initialToolTab: 1)),
+              ),
+            ],
+          ),
+
+          const Spacer(),
+
+          // Right: Live LED VU meter + Volume + Loop + Speed selector
+          SizedBox(
+            width: compactFooter ? 200 : 250,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                SizedBox(
+                  width: compactFooter ? 170 : 206,
+                  height: 26,
+                  child: CustomPaint(
+                    painter: DawVuMeterPainter(
+                      levelDb: _liveLevelCacheDb,
+                      peakHoldDb: _peakHoldDb,
+                      showScale: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        setState(() => _muted = !_muted);
+                        unawaited(
+                          synth.setVolume(_muted ? 0.0 : _volume),
+                        );
+                      },
+                      child: Icon(
+                        _muted
+                            ? Icons.volume_off_rounded
+                            : Icons.volume_up_rounded,
+                        size: 16,
+                        color: StudioPalette.textSecondary,
+                      ),
+                    ),
+                    SizedBox(
+                      width: compactFooter ? 68 : 94,
+                      height: 20,
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 2.5,
+                          thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5),
+                          overlayShape:
+                              const RoundSliderOverlayShape(overlayRadius: 10),
+                        ),
+                        child: Slider(
+                          value: _muted ? 0.0 : _volume,
+                          activeColor: StudioPalette.sky,
+                          inactiveColor: StudioPalette.border,
+                          onChanged: (v) {
+                            setState(() {
+                              _volume = v;
+                              _muted = v <= 0.01;
+                            });
+                            unawaited(synth.setVolume(v));
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: () => setState(() => _loopClip = !_loopClip),
+                      borderRadius: BorderRadius.circular(5),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: Icon(
+                          Icons.repeat_rounded,
+                          size: 15,
+                          color: _loopClip
+                              ? StudioPalette.cyan
+                              : StudioPalette.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    _speedMenuChip(),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // MOBILE DAW INTERFACE (< 760px)
+  // ===========================================================================
+
+  Widget _buildMobileScaffold(double width) {
+    return Column(
+      children: [
+        _buildMobileTopBar(),
+        _buildMobileTabBar(),
+        if (_capturingTeacherRef) _buildTeacherCaptureBanner(),
+        Expanded(
+          child: _buildActiveTabBody(isDesktop: false),
+        ),
+        if (_activeTab == PracticeStudioTab.studio) _buildMobileTransportDock(),
+      ],
+    );
+  }
+
+  Widget _buildMobileTopBar() {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: const BoxDecoration(
+        color: StudioPalette.surface,
+        border: Border(bottom: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            tooltip: _isId ? 'Kembali' : 'Back',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.arrow_back_ios_new_rounded,
+                size: 17, color: StudioPalette.textSecondary),
+          ),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.graphic_eq_rounded,
+                    size: 16, color: StudioPalette.cyan),
+                const SizedBox(width: 5),
+                const Flexible(
+                  child: Text(
+                    'Ngabar PitchLab',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: StudioPalette.proBlue,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'PRO',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            tooltip: _isId ? 'Panduan' : 'Help',
+            onPressed: () => unawaited(_openHelpDialog()),
+            icon: const Icon(Icons.help_outline_rounded,
+                size: 18, color: StudioPalette.textSecondary),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            tooltip: 'Settings',
+            onPressed: () => unawaited(_openToolsModal(initialToolTab: 3)),
+            icon: const Icon(Icons.settings_outlined,
+                size: 18, color: StudioPalette.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileTabBar() {
+    return Container(
+      height: 36,
+      decoration: const BoxDecoration(
+        color: Color(0xFF131822),
+        border: Border(bottom: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          _mobileNavTab(PracticeStudioTab.studio, 'Studio'),
+          _mobileNavTab(PracticeStudioTab.analyze, 'Analyze'),
+          _mobileNavTab(PracticeStudioTab.library, 'Library'),
+          _mobileNavTab(PracticeStudioTab.history, 'History'),
+        ],
+      ),
+    );
+  }
+
+  Widget _mobileNavTab(PracticeStudioTab tab, String label) {
+    final active = _activeTab == tab;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = tab),
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: active ? StudioPalette.cyan : Colors.transparent,
+                width: 2.0,
+              ),
+            ),
+          ),
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+              color:
+                  active ? StudioPalette.cyan : StudioPalette.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileTransportDock() {
+    final bool isListening = MaqamToneSynthesizer.instance.isPlaying;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: const BoxDecoration(
+        color: Color(0xFF12161F),
+        border: Border(top: BorderSide(color: StudioPalette.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _transportRoundButton(
+              icon:
+                  isListening ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              label: 'LISTEN',
+              active: isListening,
+              onTap: () => unawaited(_toggleListenReference()),
+            ),
+          ),
+          Expanded(
+            child: _recordHeroButton(isCompact: true),
+          ),
+          Expanded(
+            child: _transportRoundButton(
+              icon: Icons.tune_rounded,
+              label: 'TOOLS',
+              active: _metronomeOn,
+              iconColor: StudioPalette.sky,
+              onTap: () => unawaited(_openToolsModal(initialToolTab: 0)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // TAB ROUTER & SHARED STUDIO WORKSPACE
+  // ===========================================================================
+
+  Widget _buildActiveTabBody({required bool isDesktop}) {
+    return switch (_activeTab) {
+      PracticeStudioTab.studio => _buildStudioTab(isDesktop: isDesktop),
+      PracticeStudioTab.analyze => _buildAnalyzeTab(isDesktop: isDesktop),
+      PracticeStudioTab.library => _buildLibraryTab(isDesktop: isDesktop),
+      PracticeStudioTab.history => _buildHistoryTab(isDesktop: isDesktop),
+    };
+  }
+
+  Widget _buildStudioTab({required bool isDesktop}) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final synth = MaqamToneSynthesizer.instance;
+    final preset = _currentPreset;
+
+    final double? activeProgress = synth.isPlaying
+        ? synth.playbackProgressNotifier.value
+        : (_talqinAwaitingUserAfterAudio ? _talqinProgress : null);
+    final result = analyzer.analyzeAgainst(
+      _selectedMaqam,
+      preset: preset,
+      livePlaybackProgress: activeProgress,
+    );
+    final latestSample = analyzer.latestSampleNotifier.value;
+    final waveformBars = analyzer.computeWaveformBars(barCount: isDesktop ? 92 : 64);
+
+    final Duration curPos = synth.isPlaying
+        ? synth.playbackPositionNotifier.value
+        : (_micActive ? Duration(seconds: _recSeconds) : Duration.zero);
+    final Duration totalDur = synth.isPlaying &&
+            synth.playbackDurationNotifier.value.inMilliseconds > 0
+        ? synth.playbackDurationNotifier.value
+        : Duration(milliseconds: (preset.durationSeconds * 1000).round());
+
+    final bool showIdleOverlay = result.userCurve.isEmpty &&
+        !synth.isPlaying &&
+        !_micActive &&
+        _sessionStatusText == null;
+
+    return Padding(
+      padding: EdgeInsets.all(isDesktop ? 12 : 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!isDesktop) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _dawPillButton(
+                    icon: Icons.music_note_rounded,
+                    iconColor: StudioPalette.sky,
+                    label: 'Choose Reference',
+                    onTap: () => unawaited(_openChooseReferenceSheet()),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: _dawPillButton(
+                    icon: Icons.add_rounded,
+                    iconColor: StudioPalette.textPrimary,
+                    label: 'Use Your Audio',
+                    onTap: () => unawaited(_openUploadCustomAudioDialog()),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _dawPillButton(
+                    icon: Icons.mic_rounded,
+                    iconColor: _isAnyMicCapturing
+                        ? StudioPalette.recordRed
+                        : StudioPalette.sky,
+                    label:
+                        '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz',
+                    onTap: () => unawaited(_openChooseReferenceSheet()),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                _statusTag(
+                  Icons.local_fire_department_rounded,
+                  StudioPalette.gold,
+                  '${analyzer.streakDays} Days',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+
+          // Active Reference / Mic feedback status strip
+          if (_sessionStatusText != null || _micError != null || _selectedOfflineClip != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: (_micError != null
+                                ? StudioPalette.recordRed
+                                : StudioPalette.surface)
+                            .withValues(alpha: _micError != null ? 0.18 : 1.0),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _micError != null
+                              ? StudioPalette.recordRed
+                              : StudioPalette.border,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _micError != null
+                                ? Icons.error_outline_rounded
+                                : Icons.graphic_eq_rounded,
+                            size: 14,
+                            color: _micError != null
+                                ? StudioPalette.recordRed
+                                : StudioPalette.cyan,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _micError ??
+                                  _sessionStatusText ??
+                                  'Ref: $_activeReferenceTitle',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: StudioPalette.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (_sessionStatusText != null)
+                            InkWell(
+                              onTap: () => setState(
+                                  () => _activeTab = PracticeStudioTab.analyze),
+                              child: const Text(
+                                'Analyze →',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: StudioPalette.cyan,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          // Main Piano-Roll Pitch Canvas
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: StudioPalette.bgCanvas,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _isAnyMicCapturing
+                      ? StudioPalette.recordRed.withValues(alpha: 0.75)
+                      : StudioPalette.border,
+                  width: _isAnyMicCapturing ? 1.4 : 1.0,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(9),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: DawPitchCanvasPainter(
+                          preset: preset,
+                          maqam: _selectedMaqam,
+                          tonicHz: analyzer.effectiveGuideTonicHz(_selectedMaqam),
+                          timelineSemitones: result.timelineSemitones,
+                          playbackProgress: activeProgress,
+                          showSemitoneGrid: _showSemitoneGrid,
+                          snapToMaqamScale: _snapToMaqamScale,
+                          verticalZoom: _verticalZoom,
+                          horizontalZoom: _horizontalZoom,
+                          isCompact: !isDesktop,
+                          hasActiveReference: _hasActiveReference,
+                          comfortMinSemitone: analyzer.vocalMinHz != null
+                              ? 12.0 *
+                                  (math.log(analyzer.vocalMinHz! /
+                                          analyzer.effectiveGuideTonicHz(
+                                              _selectedMaqam)) /
+                                      math.ln2)
+                              : null,
+                          comfortMaxSemitone: analyzer.vocalMaxHz != null
+                              ? 12.0 *
+                                  (math.log(analyzer.vocalMaxHz! /
+                                          analyzer.effectiveGuideTonicHz(
+                                              _selectedMaqam)) /
+                                      math.ln2)
+                              : null,
+                          clipNotes: analyzer.notesForPreset(preset.id),
+                        ),
+                      ),
+                    ),
+
+                    // Top canvas toolbar (# Semitone Gridlines, -, +, zoom, # Snap)
+                    Positioned(
+                      top: 8,
+                      left: isDesktop ? 46 : 40,
+                      right: isDesktop ? 60 : 48,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _canvasOverlayChip(
+                              label: isDesktop
+                                  ? '# Semitone Gridlines'
+                                  : '# Grid',
+                              active: _showSemitoneGrid,
+                              onTap: () => setState(
+                                  () => _showSemitoneGrid = !_showSemitoneGrid),
+                            ),
+                            const SizedBox(width: 8),
+                            _canvasOverlayChip(
+                              label: '−',
+                              active: false,
+                              onTap: () => setState(() => _verticalZoom =
+                                  (_verticalZoom - 0.15).clamp(0.7, 1.8)),
+                            ),
+                            const SizedBox(width: 4),
+                            _canvasOverlayChip(
+                              label: '+',
+                              active: false,
+                              onTap: () => setState(() => _verticalZoom =
+                                  (_verticalZoom + 0.15).clamp(0.7, 1.8)),
+                            ),
+                            const SizedBox(width: 6),
+                            _canvasOverlayChip(
+                              icon: Icons.zoom_out_rounded,
+                              active: false,
+                              onTap: () => setState(() => _horizontalZoom =
+                                  (_horizontalZoom - 0.15).clamp(0.7, 2.0)),
+                            ),
+                            const SizedBox(width: 4),
+                            _canvasOverlayChip(
+                              icon: Icons.zoom_in_rounded,
+                              active: false,
+                              onTap: () => setState(() => _horizontalZoom =
+                                  (_horizontalZoom + 0.15).clamp(0.7, 2.0)),
+                            ),
+                            const SizedBox(width: 6),
+                            _canvasOverlayChip(
+                              label: '# Snap',
+                              active: _snapToMaqamScale,
+                              onTap: () => setState(
+                                  () => _snapToMaqamScale = !_snapToMaqamScale),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // Live pitch readout chip (top-right inside plot when singing)
+                    if (latestSample != null && _isAnyMicCapturing)
+                      Positioned(
+                        bottom: 10,
+                        right: isDesktop ? 64 : 50,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: StudioPalette.surface.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: result.pitchDirectionHint == 0
+                                  ? StudioPalette.emerald
+                                  : StudioPalette.gold,
+                            ),
+                          ),
+                          child: Text(
+                            '${latestSample.hz.round()} Hz (${StudioPalette.hzToNoteLabel(latestSample.hz)}) • ${result.pitchDirectionHint == 0 ? "Pas ✓" : (result.pitchDirectionHint > 0 ? "↑ Naikkan" : "↓ Turunkan")}',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: result.pitchDirectionHint == 0
+                                  ? StudioPalette.emerald
+                                  : StudioPalette.gold,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    // Center prompt pill when idle (matching mockup)
+                    if (showIdleOverlay)
+                      Center(
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 24),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color:
+                                StudioPalette.surfaceElevated.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: StudioPalette.border),
+                          ),
+                          child: Text(
+                            _isId
+                                ? 'Pilih referensi atau tekan Rekam untuk melihat pitch live'
+                                : 'Choose a reference track or record audio to visualize pitch',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: StudioPalette.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          // Waveform bar + scrub transport slider
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+            decoration: BoxDecoration(
+              color: StudioPalette.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: StudioPalette.border),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: isDesktop ? 46 : 38,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: DawWaveformStripPainter(
+                      bars: waveformBars,
+                      progress: activeProgress ?? 0.0,
+                      referenceCurve: preset.curveSemitones,
+                      hasActiveReference: _hasActiveReference,
+                      seedKey:
+                          _selectedOfflineClip?.id ?? '${preset.id}_${_selectedMaqam.name}',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    InkWell(
+                      onTap: () => unawaited(_toggleListenReference()),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          synth.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 18,
+                          color: StudioPalette.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 2.5,
+                          thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5.5),
+                          overlayShape:
+                              const RoundSliderOverlayShape(overlayRadius: 11),
+                        ),
+                        child: Slider(
+                          value: (activeProgress ?? 0.0).clamp(0.0, 1.0),
+                          activeColor: StudioPalette.textPrimary,
+                          inactiveColor: StudioPalette.border,
+                          onChanged: (v) {
+                            if (synth.isPlaying) {
+                              unawaited(synth.seekFraction(v));
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${_formatMmSs(curPos)} / ${_formatMmSs(totalDur)}',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: StudioPalette.textSecondary,
+                      ),
+                    ),
+                    if (!isDesktop) ...[
+                      const SizedBox(width: 6),
+                      _speedMenuChip(),
+                    ],
+                  ],
+                ),
+                if (!isDesktop) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      const Text(
+                        'VU',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: StudioPalette.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: SizedBox(
+                          height: 14,
+                          child: CustomPaint(
+                            painter: DawVuMeterPainter(
+                              levelDb: _liveLevelCacheDb,
+                              peakHoldDb: _peakHoldDb,
+                              showScale: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // ANALYZE TAB (SCORE /10, COMPARISON GRAPH, REPLAY & TIMESTAMPED NOTES)
+  // ===========================================================================
+
+  Widget _buildAnalyzeTab({required bool isDesktop}) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final synth = MaqamToneSynthesizer.instance;
+    final preset = _currentPreset;
+    final liveResult = analyzer.analyzeAgainst(_selectedMaqam, preset: preset);
+    final take = _inspectedTake;
+
+    final bool usingSavedTake = liveResult.userCurve.length < 4 && take != null;
+    final int overallPct =
+        usingSavedTake ? take.overallScorePct : liveResult.overallScorePct;
+    final int intervalPct =
+        usingSavedTake ? take.intervalAccuracyPct : liveResult.intervalAccuracyPct;
+    final int shapePct =
+        usingSavedTake ? take.similarityPct : liveResult.similarityPct;
+    final int breathPct =
+        usingSavedTake ? take.stabilityVibratoPct : liveResult.stabilityVibratoPct;
+    final List<double> userCurve =
+        usingSavedTake ? take.curveSemitones : liveResult.userCurve;
+    final String score10 = (overallPct / 10.0).toStringAsFixed(1);
+    final notes = analyzer.notesForPreset(preset.id);
+
+    return ListView(
+      padding: EdgeInsets.all(isDesktop ? 16 : 12),
+      children: [
+        // 1. Score / 10 Header Card
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.bgCanvas,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: StudioPalette.cyan.withValues(alpha: 0.45)),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          score10,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            color: StudioPalette.cyan,
+                            height: 1.0,
+                          ),
+                        ),
+                        const Text(
+                          '/ 10',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11,
+                            color: StudioPalette.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          usingSavedTake
+                              ? 'Take: ${take.presetTitle}'
+                              : 'Live Session: ${preset.title(_isId)}',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _metricBadge('Interval $intervalPct%', StudioPalette.sky),
+                            _metricBadge('Cengkok $shapePct%', StudioPalette.gold),
+                            _metricBadge('Napas $breathPct%', StudioPalette.emerald),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (liveResult.coachingHints.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: StudioPalette.gold.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: const Border(
+                      left: BorderSide(color: StudioPalette.gold, width: 3),
+                    ),
+                  ),
+                  child: Text(
+                    liveResult.coachingHints.first,
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11.5,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 2. Pitch Comparison Overlay Graph + Replay Transport
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  const Text(
+                    'Pitch Comparison',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _legendPill('Reference', StudioPalette.gold),
+                      const SizedBox(width: 8),
+                      _legendPill('Your Voice', StudioPalette.cyan),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: isDesktop ? 210 : 170,
+                child: CustomPaint(
+                  painter: DawComparePitchPainter(
+                    referenceCurve: preset.curveSemitones,
+                    userCurve: userCurve,
+                    playbackProgress: synth.isPlaying
+                        ? synth.playbackProgressNotifier.value
+                        : null,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: StudioPalette.proBlue,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      onPressed: (userCurve.length >= 3 ||
+                              analyzer.hasRecordedTakeAudio)
+                          ? () => unawaited(
+                                _replayActiveOrTakeAudio(
+                                    take: usingSavedTake ? take : null),
+                              )
+                          : null,
+                      icon: Icon(
+                        synth.isPlaying
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        synth.isPlaying ? 'Stop Replay' : 'Play My Voice',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: StudioPalette.textPrimary,
+                      side: const BorderSide(color: StudioPalette.border),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                    ),
+                    onPressed: () {
+                      PitchMaqamAnalyzer.instance.reset();
+                      setState(() {
+                        _inspectedTake = null;
+                        _sessionStatusText = null;
+                        _activeTab = PracticeStudioTab.studio;
+                      });
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text(
+                      'Try Again',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 3. Timestamped Notes on this clip
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.bookmark_outline_rounded,
+                      size: 16, color: StudioPalette.gold),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Notes on this clip',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: StudioPalette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => unawaited(
+                      _openAddNoteDialog(
+                        preset,
+                        synth.isPlaying
+                            ? synth.playbackProgressNotifier.value
+                            : 0.5,
+                      ),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text(
+                      '+ Add note',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (notes.isEmpty)
+                const Text(
+                  'Belum ada catatan. Tambahkan tanda napas atau cengkok pada momen sulit.',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    color: StudioPalette.textSecondary,
+                  ),
+                )
+              else
+                for (final n in notes)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.bgCanvas,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: StudioPalette.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${n.timeSec.toStringAsFixed(1)}s',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.gold,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            n.text,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 11.5,
+                              color: StudioPalette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => unawaited(analyzer.deleteClipNote(n.id)),
+                          icon: const Icon(Icons.close_rounded,
+                              size: 15, color: StudioPalette.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // LIBRARY TAB (8 MAQAMS + 32 OFFLINE MAQAM-478 CLIPS + QARI + PRACTICE BTN)
+  // ===========================================================================
+
+  Widget _buildLibraryTab({required bool isDesktop}) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final synth = MaqamToneSynthesizer.instance;
+    final audio = QuranAudioService.instance;
+    final bool isOfflinePlaying =
+        synth.isPlaying && synth.activeAssetIdNotifier.value != null;
+    final bool isQariPlaying = audio.isPlayingNotifier.value;
+
+    return ListView(
+      padding: EdgeInsets.all(isDesktop ? 16 : 12),
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.library_music_rounded,
+                  size: 16, color: StudioPalette.cyan),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Ketuk not ¼ nada, putar 32 klip offline Maqam-478, atau langsung Latih di Studio',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: StudioPalette.textPrimary,
+                  ),
+                ),
+              ),
+              if (isOfflinePlaying || isQariPlaying)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: StudioPalette.recordRed,
+                  ),
+                  onPressed: () {
+                    unawaited(synth.stop());
+                    unawaited(audio.stop());
+                  },
+                  icon: const Icon(Icons.stop_rounded, size: 16),
+                  label: const Text('Stop'),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final m in TilawahMaqam.values) ...[
+          _buildDarkMaqamCard(m, analyzer),
+          const SizedBox(height: 8),
+        ],
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: const Text(
+            'Audio contoh offline: Dataset terbuka Maqam-478 (Shahriar & Tariq, 2021 — Figshare, Apache-2.0 / CC-BY).',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10,
+              color: StudioPalette.textSecondary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDarkMaqamCard(TilawahMaqam m, PitchMaqamAnalyzer analyzer) {
+    final entry = PitchMaqamAnalyzer.libraryEntryFor(m);
+    final degrees =
+        PitchMaqamAnalyzer.maqamScaleDegrees[m] ?? const [0.0, 2.0, 3.0, 5.0];
+    final accent = Color(entry.accentColorHex);
+    final expanded = _expandedLibraryMaqam == m;
+    final synth = MaqamToneSynthesizer.instance;
+    final activeId = synth.activeAssetIdNotifier.value;
+    final isLooping = synth.activeAssetLoopingNotifier.value;
+    final pos = synth.playbackPositionNotifier.value;
+    final dur = synth.playbackDurationNotifier.value;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: expanded ? StudioPalette.surfaceElevated : StudioPalette.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: expanded ? accent.withValues(alpha: 0.75) : StudioPalette.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expandedLibraryMaqam = m),
+            child: Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    PitchMaqamAnalyzer.maqamName(m),
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  PitchMaqamAnalyzer.maqamArabicName(m),
+                  textDirection: TextDirection.rtl,
+                  style: const TextStyle(
+                    fontFamily: 'HafsSmart',
+                    fontSize: 15,
+                    color: StudioPalette.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      if (entry.offlineClips.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: StudioPalette.emerald.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            '${entry.offlineClips.length} Klip',
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 9.2,
+                              fontWeight: FontWeight.w800,
+                              color: StudioPalette.emerald,
+                            ),
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: StudioPalette.bgCanvas,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: StudioPalette.border),
+                        ),
+                        child: Text(
+                          entry.moodId.split('•').first.trim(),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: StudioPalette.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: StudioPalette.textSecondary,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${entry.moodId} — ${entry.quranicUsageId}',
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10.5,
+              color: StudioPalette.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (int i = 0; i < degrees.length; i++)
+                Builder(builder: (_) {
+                  final deg = degrees[i];
+                  final isQt = (deg * 2).round() % 2 != 0;
+                  final tapped =
+                      _tappedDegreeMaqam == m && _tappedDegreeIndex == i;
+                  final lbl = i < entry.degreeLabels.length
+                      ? entry.degreeLabels[i]
+                      : '+${deg.toStringAsFixed(1)}';
+                  return GestureDetector(
+                    onTap: () => unawaited(_playDegreeTap(m, i)),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: tapped
+                            ? accent
+                            : (isQt
+                                ? StudioPalette.sky.withValues(alpha: 0.16)
+                                : StudioPalette.bgCanvas),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: tapped
+                              ? accent
+                              : (isQt ? StudioPalette.sky : StudioPalette.border),
+                        ),
+                      ),
+                      child: Text(
+                        '$lbl (${deg == 0 ? "0" : (isQt ? "+${deg.toStringAsFixed(1)}¼" : "+${deg.round()}")})',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 9.8,
+                          fontWeight: FontWeight.w700,
+                          color: tapped
+                              ? Colors.white
+                              : (isQt
+                                  ? StudioPalette.sky
+                                  : StudioPalette.textPrimary),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+            ],
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: accent,
+                      side: BorderSide(color: accent.withValues(alpha: 0.65)),
+                    ),
+                    onPressed: () {
+                      setState(() => _selectedMaqam = m);
+                      unawaited(
+                        synth.playCurve(
+                          curveSemitones: const [],
+                          tonicHz: analyzer.effectiveGuideTonicHz(m),
+                          durationSeconds: 3.5,
+                          speed: _playbackSpeed,
+                          asScaleSteps: true,
+                          scaleMaqam: m,
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.volume_up_rounded, size: 15),
+                    label: Text(
+                      'Sullam (${_formatSpeed(_playbackSpeed)})',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      PitchMaqamAnalyzer.instance.reset();
+                      setState(() {
+                        _selectedMaqam = m;
+                        _activeRemotePreset = null;
+                        _selectedOfflineClip = null;
+                        _hasActiveReference = true;
+                        _activeTab = PracticeStudioTab.studio;
+                      });
+                    },
+                    icon: const Icon(Icons.graphic_eq_rounded, size: 15),
+                    label: const Text(
+                      'Latih di Studio',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (entry.offlineClips.isNotEmpty) ...[
+              Row(
+                children: [
+                  Icon(Icons.library_music_rounded, size: 13.5, color: accent),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      'Contoh Tilawah Offline (Maqam-478 • ${entry.offlineClips.length} Klip)',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: StudioPalette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.emerald.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Text(
+                      'OFFLINE',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w900,
+                        color: StudioPalette.emerald,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              for (final clip in entry.offlineClips)
+                Builder(builder: (_) {
+                  final active = synth.isPlaying && activeId == clip.id;
+                  final looping = active && isLooping;
+                  final prog =
+                      synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? accent.withValues(alpha: 0.12)
+                          : StudioPalette.bgCanvas,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: active ? accent : StudioPalette.border,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              active
+                                  ? Icons.graphic_eq_rounded
+                                  : Icons.audiotrack_rounded,
+                              size: 14,
+                              color: accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _isId ? clip.labelId : clip.labelEn,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 10.8,
+                                      fontWeight: FontWeight.w800,
+                                      color: StudioPalette.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    _isId ? clip.styleTagId : clip.styleTagEn,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 9.5,
+                                      color: StudioPalette.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
+                              onPressed: () => unawaited(
+                                _playOfflineMaqamClip(clip, loop: false),
+                              ),
+                              icon: Icon(
+                                active && !looping
+                                    ? Icons.stop_circle_rounded
+                                    : Icons.play_circle_fill_rounded,
+                                size: 21,
+                                color: accent,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
+                              onPressed: () => unawaited(
+                                _playOfflineMaqamClip(clip, loop: true),
+                              ),
+                              icon: Icon(
+                                Icons.repeat_one_rounded,
+                                size: 18,
+                                color:
+                                    looping ? accent : StudioPalette.sky,
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                  minWidth: 32, minHeight: 32),
+                              padding: EdgeInsets.zero,
+                              tooltip: 'Pakai di Studio',
+                              onPressed: () {
+                                PitchMaqamAnalyzer.instance.reset();
+                                setState(() {
+                                  _selectedMaqam = m;
+                                  _selectedOfflineClip = clip;
+                                  _activeRemotePreset = null;
+                                  _hasActiveReference = true;
+                                  _activeTab = PracticeStudioTab.studio;
+                                });
+                              },
+                              icon: const Icon(
+                                Icons.mic_rounded,
+                                size: 17,
+                                color: StudioPalette.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (active)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 2.5,
+                                    thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 5),
+                                    overlayShape:
+                                        const RoundSliderOverlayShape(
+                                            overlayRadius: 10),
+                                  ),
+                                  child: Slider(
+                                    value: prog,
+                                    activeColor: accent,
+                                    inactiveColor:
+                                        accent.withValues(alpha: 0.25),
+                                    onChanged: (v) =>
+                                        unawaited(synth.seekFraction(v)),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${_formatMmSs(pos)} / ${_formatMmSs(dur)}',
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 9.2,
+                                  color: StudioPalette.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+            const SizedBox(height: 4),
+            const Text(
+              'Contoh Qari Online (EveryAyah)',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: StudioPalette.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final clip in entry.qariClips)
+              Container(
+                margin: const EdgeInsets.only(bottom: 5),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: StudioPalette.bgCanvas,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: StudioPalette.border),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.record_voice_over_rounded,
+                        size: 14, color: accent),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${QariCatalog.byId(clip.qariId).shortName} • QS ${clip.surah}:${clip.startAyah}${clip.endAyah > clip.startAyah ? "-${clip.endAyah}" : ""}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: StudioPalette.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            clip.noteId,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 9.5,
+                              color: StudioPalette.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          unawaited(_playQariExample(clip, abLoop: false)),
+                      icon: Icon(Icons.play_circle_fill_rounded,
+                          size: 20, color: accent),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          unawaited(_playQariExample(clip, abLoop: true)),
+                      icon: const Icon(Icons.repeat_rounded,
+                          size: 18, color: StudioPalette.sky),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // HISTORY TAB (SAVED TAKES REPLAY, ANALYZE, SHARE & DELETE)
+  // ===========================================================================
+
+  Widget _buildHistoryTab({required bool isDesktop}) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final takes = analyzer.practiceHistory;
+
+    return ListView(
+      padding: EdgeInsets.all(isDesktop ? 16 : 12),
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.history_rounded,
+                size: 17, color: StudioPalette.cyan),
+            const SizedBox(width: 7),
+            Text(
+              'Practice History (${takes.length})',
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: StudioPalette.textPrimary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (takes.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: StudioPalette.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: StudioPalette.border),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.mic_none_rounded,
+                    size: 32, color: StudioPalette.textMuted),
+                const SizedBox(height: 8),
+                const Text(
+                  'Belum ada rekaman latihan tersimpan. Tekan RECORD TAKE di tab Studio untuk mulai.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 12,
+                    color: StudioPalette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: StudioPalette.proBlue,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () =>
+                      setState(() => _activeTab = PracticeStudioTab.studio),
+                  child: const Text('Buka Studio'),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final take in takes)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: StudioPalette.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: StudioPalette.border),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.bgCanvas,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${(take.overallScorePct / 10.0).toStringAsFixed(1)}/10',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                        color: StudioPalette.cyan,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${PitchMaqamAnalyzer.maqamName(take.maqam)} • ${take.presetTitle}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${take.durationSec.toStringAsFixed(1)}s • Qarar ${take.tonicHz.round()} Hz',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10,
+                            color: StudioPalette.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Putar Rekaman',
+                    onPressed: () =>
+                        unawaited(_replayActiveOrTakeAudio(take: take)),
+                    icon: const Icon(Icons.play_arrow_rounded,
+                        size: 20, color: StudioPalette.cyan),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Analyze',
+                    onPressed: () => setState(() {
+                      _inspectedTake = take;
+                      _selectedMaqam = take.maqam;
+                      _activeTab = PracticeStudioTab.analyze;
+                    }),
+                    icon: const Icon(Icons.bar_chart_rounded,
+                        size: 18, color: StudioPalette.sky),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Bagikan',
+                    onPressed: () => unawaited(_shareHistoryTake(take)),
+                    icon: const Icon(Icons.share_rounded,
+                        size: 17, color: StudioPalette.textSecondary),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Hapus',
+                    onPressed: () => unawaited(analyzer.deleteTake(take.id)),
+                    icon: const Icon(Icons.delete_outline_rounded,
+                        size: 17, color: StudioPalette.recordRed),
+                  ),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  // ===========================================================================
+  // MODALS & TOOLS SHEET (CHOOSE REFERENCE, UPLOAD AUDIO, TUNER/DRILL/RANGE, HELP)
+  // ===========================================================================
+
+  Future<void> _openChooseReferenceSheet() async {
+    int tabIdx = 0;
+    TilawahMaqam filterMaqam = _selectedMaqam;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final entry = PitchMaqamAnalyzer.libraryEntryFor(filterMaqam);
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.72,
+            child: Column(
+              children: [
+                const SizedBox(height: 8),
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: StudioPalette.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 10, 6),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Choose Reference Audio',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.textPrimary,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(dlgCtx).pop(),
+                        icon: const Icon(Icons.close_rounded,
+                            color: StudioPalette.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _modalTabChip(
+                          'Klip Offline Maqam-478',
+                          tabIdx == 0,
+                          () => setSheet(() => tabIdx = 0),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _modalTabChip(
+                          'Frasa 8 Maqam & Qari',
+                          tabIdx == 1,
+                          () => setSheet(() => tabIdx = 1),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      for (final m in TilawahMaqam.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(PitchMaqamAnalyzer.maqamName(m)),
+                            selected: filterMaqam == m,
+                            selectedColor:
+                                StudioPalette.cyan.withValues(alpha: 0.25),
+                            backgroundColor: StudioPalette.bgCanvas,
+                            labelStyle: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 11,
+                              color: filterMaqam == m
+                                  ? StudioPalette.cyan
+                                  : StudioPalette.textSecondary,
+                            ),
+                            onSelected: (_) =>
+                                setSheet(() => filterMaqam = m),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    children: [
+                      if (tabIdx == 0)
+                        for (final clip in entry.offlineClips)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 7),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: StudioPalette.bgCanvas,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: StudioPalette.border),
+                            ),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => unawaited(
+                                      _playOfflineMaqamClip(clip, loop: false)),
+                                  icon: const Icon(
+                                    Icons.play_circle_fill_rounded,
+                                    color: StudioPalette.cyan,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _isId ? clip.labelId : clip.labelEn,
+                                        style: const TextStyle(
+                                          fontFamily: 'cairo',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: StudioPalette.textPrimary,
+                                        ),
+                                      ),
+                                      Text(
+                                        _isId
+                                            ? clip.styleTagId
+                                            : clip.styleTagEn,
+                                        style: const TextStyle(
+                                          fontFamily: 'cairo',
+                                          fontSize: 10,
+                                          color: StudioPalette.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: StudioPalette.proBlue,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(dlgCtx).pop();
+                                    setState(() {
+                                      _selectedMaqam = clip.maqam;
+                                      _selectedOfflineClip = clip;
+                                      _activeRemotePreset = null;
+                                      _hasActiveReference = true;
+                                      _activeTab = PracticeStudioTab.studio;
+                                    });
+                                  },
+                                  child: const Text(
+                                    'Pakai',
+                                    style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                      else ...[
+                        for (final lvl in MaqamLevel.values)
+                          Builder(builder: (_) {
+                            final p = PitchMaqamAnalyzer.defaultPresetFor(
+                              filterMaqam,
+                              level: lvl,
+                            );
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 7),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: StudioPalette.bgCanvas,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: StudioPalette.border),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          p.title(_isId),
+                                          style: const TextStyle(
+                                            fontFamily: 'cairo',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: StudioPalette.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          p.arabicText,
+                                          textDirection: TextDirection.rtl,
+                                          style: const TextStyle(
+                                            fontFamily: 'HafsSmart',
+                                            fontSize: 15,
+                                            color: StudioPalette.gold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: StudioPalette.cyan,
+                                      foregroundColor: Colors.black,
+                                    ),
+                                    onPressed: () {
+                                      Navigator.of(dlgCtx).pop();
+                                      setState(() {
+                                        _selectedMaqam = filterMaqam;
+                                        _selectedLevel = lvl;
+                                        _selectedOfflineClip = null;
+                                        _activeRemotePreset = null;
+                                        _hasActiveReference = true;
+                                        _activeTab = PracticeStudioTab.studio;
+                                      });
+                                    },
+                                    child: const Text('Pilih'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        for (final qClip in entry.qariClips)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 7),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: StudioPalette.bgCanvas,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: StudioPalette.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${QariCatalog.byId(qClip.qariId).shortName} • QS ${qClip.surah}:${qClip.startAyah} (${qClip.noteId})',
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 11,
+                                      color: StudioPalette.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: () => unawaited(
+                                      _playQariExample(qClip, abLoop: false)),
+                                  icon: const Icon(
+                                    Icons.play_arrow_rounded,
+                                    color: StudioPalette.sky,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openUploadCustomAudioDialog() async {
+    final pathCtrl = TextEditingController();
+    int pickSurah = _customTargetSurah ?? widget.initialSurah ?? 1;
+    int pickAyah = _customTargetAyah ?? widget.initialAyah ?? 1;
+    QariReciter pickQari = QuranAudioService.instance.selectedQari;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: StudioPalette.surface,
+          title: const Text(
+            'Upload Custom Audio / Qari',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: StudioPalette.textPrimary,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (supportsBrowserAudioImport)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: StudioPalette.proBlue,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () async {
+                      final imported = await pickAndDecodeAudioFile16kHz();
+                      if (imported == null || !mounted) return;
+                      final len = imported.samples16kHz.length;
+                      final pcm16 = Int16List(len);
+                      for (int i = 0; i < len; i++) {
+                        pcm16[i] = (imported.samples16kHz[i] * 32767.0)
+                            .round()
+                            .clamp(-32767, 32767);
+                      }
+                      final wav = MaqamToneSynthesizer.encodeWavMono16(
+                        pcm16,
+                        sampleRate: PitchMaqamAnalyzer.sampleRate,
+                      );
+                      final preset = PitchMaqamAnalyzer.instance
+                          .extractCustomPresetFrom16kHz(
+                        samples16kHz: imported.samples16kHz,
+                        maqam: _selectedMaqam,
+                        level: _selectedLevel,
+                        title: 'Audio: ${imported.fileName}',
+                        backingWavBytes: wav,
+                      );
+                      if (!dlgCtx.mounted) return;
+                      Navigator.of(dlgCtx).pop();
+                      if (preset == null) {
+                        _showToast('Vokal tidak terdeteksi di file audio.');
+                        return;
+                      }
+                      PitchMaqamAnalyzer.instance.reset();
+                      setState(() {
+                        _activeRemotePreset = preset;
+                        _selectedOfflineClip = null;
+                        _hasActiveReference = true;
+                        _activeTab = PracticeStudioTab.studio;
+                      });
+                    },
+                    icon: const Icon(Icons.upload_file_rounded, size: 18),
+                    label: const Text('Impor Audio (MP3 / WAV / M4A)'),
+                  )
+                else ...[
+                  const Text(
+                    'Muat File .WAV Lokal:',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: pathCtrl,
+                          decoration: const InputDecoration(
+                            hintText: '/storage/.../contoh.wav',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final rawPath = pathCtrl.text.trim();
+                          if (rawPath.isEmpty) return;
+                          try {
+                            final f = io.File(rawPath);
+                            if (!await f.exists()) return;
+                            final rawBytes = await f.readAsBytes();
+                            final samples = PitchMaqamAnalyzer
+                                .decodeWavTo16kHzMono(rawBytes);
+                            if (samples == null) return;
+                            final preset = PitchMaqamAnalyzer.instance
+                                .extractCustomPresetFrom16kHz(
+                              samples16kHz: samples,
+                              maqam: _selectedMaqam,
+                              level: _selectedLevel,
+                              title:
+                                  'WAV: ${rawPath.split(RegExp(r"[/\\]")).last}',
+                              backingWavBytes: rawBytes,
+                            );
+                            if (preset != null && mounted && dlgCtx.mounted) {
+                              Navigator.of(dlgCtx).pop();
+                              PitchMaqamAnalyzer.instance.reset();
+                              setState(() {
+                                _activeRemotePreset = preset;
+                                _selectedOfflineClip = null;
+                                _hasActiveReference = true;
+                                _activeTab = PracticeStudioTab.studio;
+                              });
+                            }
+                          } catch (_) {}
+                        },
+                        child: const Text('Muat'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(dlgCtx).pop();
+                    unawaited(_startTeacherReferenceCapture());
+                  },
+                  icon: const Icon(Icons.mic_rounded, size: 17),
+                  label: const Text('Rekam Suara Guru / Speaker (8d)'),
+                ),
+                const Divider(height: 20, color: StudioPalette.border),
+                const Text(
+                  'Atau Pilih Ayat & Qari (EveryAyah):',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: StudioPalette.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: pickSurah,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Surah',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (int s = 1; s <= 114; s++)
+                            DropdownMenuItem(value: s, child: Text('QS $s')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => pickSurah = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: pickAyah.clamp(1, 286),
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Ayat',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          for (int a = 1; a <= 286; a++)
+                            DropdownMenuItem(value: a, child: Text('Ayat $a')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => pickAyah = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: pickQari.id,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Qari',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final q in QariCatalog.all)
+                      DropdownMenuItem(value: q.id, child: Text(q.shortName)),
+                  ],
+                  onChanged: (id) {
+                    if (id != null) {
+                      setDlg(() => pickQari = QariCatalog.byId(id));
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: StudioPalette.emerald,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    Navigator.of(dlgCtx).pop();
+                    setState(() {
+                      _customTargetSurah = pickSurah;
+                      _customTargetAyah = pickAyah;
+                    });
+                    unawaited(QuranAudioService.instance.setQari(pickQari));
+                    unawaited(
+                      QuranAudioService.instance.play(
+                        surah: pickSurah,
+                        ayah: pickAyah,
+                        continuous: false,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.record_voice_over_rounded, size: 17),
+                  label: Text('Putar QS $pickSurah:$pickAyah'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      ),
+    );
+    pathCtrl.dispose();
+  }
+
+  Future<void> _openToolsModal({int initialToolTab = 0}) async {
+    int toolTab = initialToolTab;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          return ListenableBuilder(
+            listenable: Listenable.merge([
+              PitchMaqamAnalyzer.instance.revision,
+              PitchMaqamAnalyzer.instance.headphoneModeNotifier,
+              PitchMaqamAnalyzer.instance.useOriginalKeyNotifier,
+              PitchMaqamAnalyzer.instance.autoTonicEnabledNotifier,
+              PitchMaqamAnalyzer.instance.isCalibratingNotifier,
+              MaqamToneSynthesizer.instance.isPlayingNotifier,
+            ]),
+            builder: (ctx, _) => SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.72,
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: StudioPalette.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 10, 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.tune_rounded,
+                            size: 18, color: StudioPalette.cyan),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Studio Tools & FX',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: StudioPalette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.of(dlgCtx).pop(),
+                          icon: const Icon(Icons.close_rounded,
+                              color: StudioPalette.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        _modalTabChip('Tuner ±50¢', toolTab == 0,
+                            () => setSheet(() => toolTab = 0)),
+                        const SizedBox(width: 6),
+                        _modalTabChip('Note Drill', toolTab == 1,
+                            () => setSheet(() => toolTab = 1)),
+                        const SizedBox(width: 6),
+                        _modalTabChip('Vocal Range', toolTab == 2,
+                            () => setSheet(() => toolTab = 2)),
+                        const SizedBox(width: 6),
+                        _modalTabChip('Metronome & Audio', toolTab == 3,
+                            () => setSheet(() => toolTab = 3)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(14),
+                      child: switch (toolTab) {
+                        0 => _buildToolsTunerPanel(setSheet),
+                        1 => _buildToolsDrillPanel(setSheet),
+                        2 => _buildToolsRangePanel(setSheet),
+                        _ => _buildToolsAudioPanel(setSheet),
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildToolsTunerPanel(StateSetter setSheet) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final sample = analyzer.latestSampleNotifier.value;
+    final double guideTonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
+    MicrotonalTunerReading? reading;
+    if (sample != null && sample.isVoiced) {
+      if (_capturedTunerTargetHz != null) {
+        final cents = (1200.0 *
+                (math.log(sample.hz / _capturedTunerTargetHz!) / math.ln2))
+            .clamp(-50.0, 50.0);
+        reading = MicrotonalTunerReading(
+          hz: sample.hz,
+          semitonesFromTonic:
+              12.0 * (math.log(sample.hz / guideTonic) / math.ln2),
+          nearestDegreeIndex: 0,
+          nearestDegreeSemitone: 0.0,
+          degreeLabel:
+              'Target ${StudioPalette.hzToNoteLabel(_capturedTunerTargetHz!)}',
+          centsDelta: cents,
+          isQuarterTone: false,
+          isInTune: cents.abs() <= 25.0,
+        );
+      } else {
+        reading = analyzer.computeTunerReading(
+          hz: sample.hz,
+          maqam: _selectedMaqam,
+          referenceTonicHz: guideTonic,
+        );
+      }
+    }
+    final double normPos =
+        reading == null ? 0.5 : ((reading.centsDelta + 50.0) / 100.0).clamp(0.0, 1.0);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: StudioPalette.bgCanvas,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        children: [
+          Text(
+            reading == null
+                ? '— Hz'
+                : '${reading.degreeLabel} (${reading.hz.round()} Hz • ${StudioPalette.hzToNoteLabel(reading.hz)})',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              color: reading == null
+                  ? StudioPalette.textSecondary
+                  : (reading.isInTune
+                      ? StudioPalette.emerald
+                      : StudioPalette.gold),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            reading == null
+                ? 'Nyalakan Mic atau Putar Referensi'
+                : '${reading.centsDelta >= 0 ? "+" : ""}${reading.centsDelta.round()} cents',
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11.5,
+              color: StudioPalette.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (_, c) => SizedBox(
+              height: 24,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    height: 8,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      gradient: const LinearGradient(
+                        colors: [
+                          StudioPalette.recordRed,
+                          StudioPalette.gold,
+                          StudioPalette.emerald,
+                          StudioPalette.gold,
+                          StudioPalette.recordRed,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: (normPos * (c.maxWidth - 14)).clamp(0.0, c.maxWidth - 14),
+                    child: Container(
+                      width: 14,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _micActive
+                        ? StudioPalette.recordRed
+                        : StudioPalette.proBlue,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    await _toggleRecordTake();
+                    setSheet(() {});
+                  },
+                  icon: Icon(_micActive ? Icons.stop_rounded : Icons.mic_rounded,
+                      size: 17),
+                  label: Text(_micActive ? 'Stop Tuner' : 'Start Tuner'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: (sample != null && sample.isVoiced)
+                    ? () {
+                        setState(() => _capturedTunerTargetHz = sample.hz);
+                        setSheet(() {});
+                      }
+                    : null,
+                child: const Text('Kunci Nada'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsDrillPanel(StateSetter setSheet) {
+    final drillNotes = PitchMaqamAnalyzer.buildDrillNotesForPreset(
+      _currentPreset,
+      scaleMode: !_drillPhraseMode,
+    );
+    final int idx =
+        _drillStepIndex.clamp(0, math.max<int>(0, drillNotes.length - 1));
+    final cur = drillNotes.isNotEmpty ? drillNotes[idx] : null;
+    final tonic =
+        PitchMaqamAnalyzer.instance.effectiveGuideTonicHz(_selectedMaqam);
+    final targetHz = tonic * math.pow(2.0, (cur?.semitone ?? 0.0) / 12.0);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: StudioPalette.bgCanvas,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _drillCompleted
+                ? 'Alhamdulillah! Semua ${drillNotes.length} target lulus!'
+                : 'Bidik ${idx + 1}/${drillNotes.length}: ${cur?.label ?? "Qarar"} (${targetHz.round()} Hz)',
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: StudioPalette.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: _drillCompleted ? 1.0 : _drillHoldProgress,
+            backgroundColor: StudioPalette.border,
+            color: StudioPalette.cyan,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _micActive
+                        ? StudioPalette.recordRed
+                        : StudioPalette.proBlue,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    await _toggleRecordTake();
+                    setSheet(() {});
+                  },
+                  icon: Icon(_micActive ? Icons.stop_rounded : Icons.mic_rounded,
+                      size: 17),
+                  label: Text(_micActive ? 'Stop Drill' : 'Start Drill'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: () {
+                  setState(() {
+                    _drillHoldProgress = 0.0;
+                    if (idx + 1 < drillNotes.length) {
+                      _drillStepIndex = idx + 1;
+                    } else {
+                      _drillCompleted = true;
+                    }
+                  });
+                  setSheet(() {});
+                },
+                child: const Text('Skip →'),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                onPressed: () {
+                  setState(() {
+                    _drillStepIndex = 0;
+                    _drillHoldProgress = 0.0;
+                    _drillPassedSteps.clear();
+                    _drillCompleted = false;
+                  });
+                  setSheet(() {});
+                },
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsRangePanel(StateSetter setSheet) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: StudioPalette.bgCanvas,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Qarar Aktif: ${analyzer.userTonicHz.round()} Hz (${StudioPalette.hzToNoteLabel(analyzer.userTonicHz)})',
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: StudioPalette.cyan,
+            ),
+          ),
+          if (analyzer.vocalMinHz != null && analyzer.vocalMaxHz != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Rentang Nyaman: ${analyzer.vocalMinHz!.round()} Hz (${StudioPalette.hzToNoteLabel(analyzer.vocalMinHz!)}) – ${analyzer.vocalMaxHz!.round()} Hz (${StudioPalette.hzToNoteLabel(analyzer.vocalMaxHz!)})',
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 11.5,
+                color: StudioPalette.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (analyzer.isCalibrating)
+            LinearProgressIndicator(
+              value: _calibrationProgress,
+              color: StudioPalette.cyan,
+              backgroundColor: StudioPalette.border,
+            ),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: StudioPalette.proBlue,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => unawaited(_runVocalCalibration()),
+                  icon: const Icon(Icons.tune_rounded, size: 17),
+                  label: const Text('Kalibrasi Qarar (1.6d)'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    setState(() => _rangeWizardStep = 1);
+                    unawaited(_runVocalCalibration(wizardStep: 1));
+                  },
+                  child: Text(_rangeWizardStep == null
+                      ? 'Ukur Rentang 3-Tahap'
+                      : 'Tahap $_rangeWizardStep/3'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Atur Manual Range Terendah / Tertinggi:',
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: StudioPalette.textSecondary,
+            ),
+          ),
+          Row(
+            children: [
+              Text(
+                'Low: ${_manualMinHz.round()} Hz',
+                style: const TextStyle(fontSize: 11),
+              ),
+              Expanded(
+                child: Slider(
+                  min: 75,
+                  max: 240,
+                  value: _manualMinHz.clamp(75.0, 240.0),
+                  onChanged: (v) => setSheet(() => _manualMinHz = v),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Text(
+                'High: ${_manualMaxHz.round()} Hz',
+                style: const TextStyle(fontSize: 11),
+              ),
+              Expanded(
+                child: Slider(
+                  min: 180,
+                  max: 520,
+                  value: _manualMaxHz.clamp(180.0, 520.0),
+                  onChanged: (v) => setSheet(() => _manualMaxHz = v),
+                ),
+              ),
+            ],
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              await analyzer.setVocalRange(
+                minHz: math.min(_manualMinHz, _manualMaxHz),
+                maxHz: math.max(_manualMinHz, _manualMaxHz),
+              );
+              setSheet(() {});
+              _showToast('Rentang vokal manual disimpan.');
+            },
+            child: const Text('Simpan Rentang Manual'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsAudioPanel(StateSetter setSheet) {
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final maglis = MaglisController.instance;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: StudioPalette.bgCanvas,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Metronome BPM',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: StudioPalette.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '$_metronomeBpm BPM',
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: StudioPalette.cyan,
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            min: 40,
+            max: 160,
+            value: _metronomeBpm.toDouble(),
+            activeColor: StudioPalette.cyan,
+            onChanged: (v) {
+              _updateMetronomeBpm(v.round());
+              setSheet(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Aktifkan Metronome',
+                style: TextStyle(fontFamily: 'cairo', fontSize: 12)),
+            value: _metronomeOn,
+            onChanged: (_) {
+              _toggleMetronome();
+              setSheet(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Mode Headphone / Monitoring',
+                style: TextStyle(fontFamily: 'cairo', fontSize: 12)),
+            value: analyzer.headphoneMode,
+            onChanged: (v) async {
+              await analyzer.setHeadphoneMode(v);
+              setSheet(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Kunci Asli Maqam (Non-Transposisi)',
+                style: TextStyle(fontFamily: 'cairo', fontSize: 12)),
+            value: analyzer.useOriginalKey,
+            onChanged: (v) async {
+              await analyzer.setUseOriginalKey(v);
+              setSheet(() {});
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Auto-Qarar Otomatis',
+                style: TextStyle(fontFamily: 'cairo', fontSize: 12)),
+            value: analyzer.autoTonicEnabled,
+            onChanged: (v) async {
+              await analyzer.setAutoTonicEnabled(v);
+              setSheet(() {});
+            },
+          ),
+          if (maglis.inSession) ...[
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: StudioPalette.cyan,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () {
+                maglis.broadcastNaghamGuide(
+                  _currentPreset,
+                  tonicHz: analyzer.userTonicHz,
+                );
+                _showToast('Pola Maqam terkirim ke seluruh peserta Majlis!');
+              },
+              icon: const Icon(Icons.cast_connected_rounded, size: 17),
+              label: const Text('Kirim Referensi ke Ruang Majlis'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openHelpDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: StudioPalette.surface,
+        title: const Text(
+          'Panduan Cepat PitchLab PRO',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '1. Pilih Referensi: Ketuk Choose Reference untuk memilih salah satu dari 32 klip offline Maqam-478 atau frasa 8 Maqam.',
+              style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  color: StudioPalette.textPrimary),
+            ),
+            SizedBox(height: 8),
+            Text(
+              '2. Rekam & Ikuti Garis Pitch: Tekan RECORD TAKE dan tirukan melodi. Garis hijau menandakan nada pas di koridor Maqam.',
+              style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  color: StudioPalette.textPrimary),
+            ),
+            SizedBox(height: 8),
+            Text(
+              '3. Analisis & Perbaiki: Buka tab Analyze untuk skor /10 & grafik perbandingan, atau gunakan Tuner ±50¢, Drill & Metronome di Tools.',
+              style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  color: StudioPalette.textPrimary),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Mengerti'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openAddNoteDialog(
+    MaqamPhrasePreset preset,
+    double activeProgress,
+  ) async {
+    final ctrl = TextEditingController();
+    final timeSec = activeProgress.clamp(0.0, 1.0) * preset.durationSeconds;
+    final res = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: StudioPalette.surface,
+        title: Text(
+          'Catatan Detik ${timeSec.toStringAsFixed(1)}s',
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 14,
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Mis. Ambil napas / cengkok ¼ nada',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (res != null && res.isNotEmpty) {
+      await PitchMaqamAnalyzer.instance.addClipNote(
+        presetId: preset.id,
+        progress: activeProgress,
+        timeSec: timeSec,
+        text: res,
+      );
+    }
+  }
+
+  // ===========================================================================
+  // SMALL REUSABLE DAW CHIPS & BUTTONS
+  // ===========================================================================
+
+  Widget _buildTeacherCaptureBanner() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: StudioPalette.recordRed.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: StudioPalette.recordRed),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.fiber_manual_record_rounded,
+              size: 16, color: StudioPalette.recordRed),
+          const SizedBox(width: 8),
+          Expanded(
+            child: LinearProgressIndicator(
+              value: _talqinProgress,
+              color: StudioPalette.recordRed,
+              backgroundColor: StudioPalette.border,
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: StudioPalette.recordRed,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => unawaited(_finishTeacherReferenceCapture()),
+            child: const Text('Selesai'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recordHeroButton({required bool isCompact}) {
+    final bool rec = _micActive;
+    final double outer = isCompact ? 58 : 60;
+    final double inner = isCompact ? 46 : 48;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: () => unawaited(_toggleRecordTake()),
+          child: Container(
+            width: outer,
+            height: outer,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: StudioPalette.recordRed.withValues(alpha: rec ? 0.3 : 0.18),
+              border: Border.all(
+                color: StudioPalette.recordRed.withValues(alpha: 0.75),
+                width: 2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: StudioPalette.recordRed.withValues(alpha: 0.32),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              width: inner,
+              height: inner,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFF87171), Color(0xFFDC2626)],
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                rec ? Icons.stop_rounded : Icons.graphic_eq_rounded,
+                color: Colors.white,
+                size: isCompact ? 22 : 24,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          rec
+              ? 'STOP (${_formatMmSs(Duration(seconds: _recSeconds))})'
+              : 'RECORD TAKE',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 9.2,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.5,
+            color: rec ? StudioPalette.recordRed : StudioPalette.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _transportRoundButton({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+    Color iconColor = StudioPalette.textPrimary,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: active
+                    ? StudioPalette.cyan.withValues(alpha: 0.2)
+                    : StudioPalette.surfaceElevated,
+                border: Border.all(
+                  color: active ? StudioPalette.cyan : StudioPalette.border,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 20,
+                color: active ? StudioPalette.cyan : iconColor,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 8.8,
+                fontWeight: FontWeight.w700,
+                color: StudioPalette.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dawPillButton({
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: StudioPalette.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: StudioPalette.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: iconColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: StudioPalette.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statusTag(IconData icon, Color color, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: StudioPalette.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: StudioPalette.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _canvasOverlayChip({
+    String? label,
+    IconData? icon,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active
+              ? StudioPalette.cyan.withValues(alpha: 0.18)
+              : StudioPalette.surface.withValues(alpha: 0.85),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: active ? StudioPalette.cyan : StudioPalette.border,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null)
+              Icon(
+                icon,
+                size: 13.5,
+                color: active
+                    ? StudioPalette.cyan
+                    : StudioPalette.textSecondary,
+              ),
+            if (label != null)
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 10.2,
+                  fontWeight: FontWeight.w700,
+                  color: active
+                      ? StudioPalette.cyan
+                      : StudioPalette.textPrimary,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _speedMenuChip() {
+    return PopupMenuButton<double>(
+      tooltip: 'Speed',
+      color: StudioPalette.surfaceElevated,
+      onSelected: (spd) {
+        setState(() => _playbackSpeed = spd);
+        unawaited(MaqamToneSynthesizer.instance.setSpeed(spd));
+        if (QuranAudioService.instance.isPlaying) {
+          unawaited(QuranAudioService.instance.setPlaybackSpeed(spd));
+        }
+      },
+      itemBuilder: (_) => [
+        for (final spd in _speedOptions)
+          PopupMenuItem(
+            value: spd,
+            child: Text(
+              _formatSpeed(spd),
+              style: const TextStyle(fontFamily: 'cairo', fontSize: 12),
+            ),
+          ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: StudioPalette.surfaceElevated,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: StudioPalette.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _formatSpeed(_playbackSpeed),
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: StudioPalette.textPrimary,
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down_rounded,
+                size: 14, color: StudioPalette.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fxToggleChip({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: active
+              ? StudioPalette.cyan.withValues(alpha: 0.16)
+              : StudioPalette.surface,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: active ? StudioPalette.cyan : StudioPalette.border,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 12,
+              color:
+                  active ? StudioPalette.cyan : StudioPalette.textSecondary,
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 9.8,
+                  fontWeight: FontWeight.w700,
+                  color: active
+                      ? StudioPalette.cyan
+                      : StudioPalette.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sidebarSessionTile({
+    required bool active,
+    required String title,
+    required String subtitle,
+    String? trailing,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? StudioPalette.surfaceElevated : Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: active
+                ? StudioPalette.sky.withValues(alpha: 0.45)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.play_arrow_rounded,
+              size: 15,
+              color: active ? StudioPalette.sky : StudioPalette.textMuted,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: active
+                          ? StudioPalette.textPrimary
+                          : StudioPalette.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 9.2,
+                      color: StudioPalette.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (trailing != null)
+              Text(
+                trailing,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: StudioPalette.cyan,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sidebarActionRow({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          children: [
+            Icon(icon, size: 15, color: StudioPalette.textSecondary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: StudioPalette.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniStepBtn(String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(5),
+      child: Container(
+        width: 22,
+        height: 20,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: StudioPalette.bgCanvas,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: StudioPalette.border),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sidebarMiniIconBtn({
+    required IconData icon,
+    required bool active,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          height: 30,
+          decoration: BoxDecoration(
+            color: active
+                ? StudioPalette.cyan.withValues(alpha: 0.2)
+                : StudioPalette.bgCanvas,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: active ? StudioPalette.cyan : StudioPalette.border,
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: active ? StudioPalette.cyan : StudioPalette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _modalTabChip(String label, bool active, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active
+              ? StudioPalette.cyan.withValues(alpha: 0.16)
+              : StudioPalette.bgCanvas,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: active ? StudioPalette.cyan : StudioPalette.border,
+          ),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: active ? StudioPalette.cyan : StudioPalette.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metricBadge(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: 'cairo',
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _legendPill(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 10,
+            color: StudioPalette.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}

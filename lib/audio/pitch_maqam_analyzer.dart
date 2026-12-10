@@ -219,6 +219,27 @@ class MaqamQariClip {
   });
 }
 
+/// Curated offline Quran recitation clip from the open Maqam-478 dataset.
+class MaqamReferenceClip {
+  final String id;
+  final TilawahMaqam maqam;
+  final String assetPath;
+  final String labelId;
+  final String labelEn;
+  final String styleTagId;
+  final String styleTagEn;
+
+  const MaqamReferenceClip({
+    required this.id,
+    required this.maqam,
+    required this.assetPath,
+    required this.labelId,
+    required this.labelEn,
+    required this.styleTagId,
+    required this.styleTagEn,
+  });
+}
+
 /// Curated didactic card data for the Perpustakaan Maqam (Maqam Library) view.
 class MaqamLibraryEntry {
   final TilawahMaqam maqam;
@@ -229,6 +250,7 @@ class MaqamLibraryEntry {
   final String quranicUsageEn;
   final List<String> degreeLabels;
   final List<MaqamQariClip> qariClips;
+  final List<MaqamReferenceClip> offlineClips;
 
   const MaqamLibraryEntry({
     required this.maqam,
@@ -239,6 +261,7 @@ class MaqamLibraryEntry {
     required this.quranicUsageEn,
     required this.degreeLabels,
     required this.qariClips,
+    this.offlineClips = const [],
   });
 }
 
@@ -438,6 +461,7 @@ class PitchMaqamAnalyzer {
   final ValueNotifier<bool> useOriginalKeyNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<PitchSample?> latestSampleNotifier =
       ValueNotifier<PitchSample?>(null);
+  final ValueNotifier<double> liveLevelDbNotifier = ValueNotifier<double>(-60.0);
   final ValueNotifier<MaqamPhrasePreset?> incomingRemoteGuideNotifier =
       ValueNotifier<MaqamPhrasePreset?>(null);
   final ValueNotifier<List<NaghamTakeRecord>> historyNotifier =
@@ -550,6 +574,44 @@ class PitchMaqamAnalyzer {
           noteEn: 'Classic Bayyati opening cadence in Al-Baqarah',
         ),
       ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_bayati_00',
+          maqam: TilawahMaqam.bayyati,
+          assetPath: 'assets/audio/maqam/maqam-478-bayati-00.mp3',
+          labelId: 'Bayyati • Klip Tilawah #1',
+          labelEn: 'Bayyati • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_bayati_01',
+          maqam: TilawahMaqam.bayyati,
+          assetPath: 'assets/audio/maqam/maqam-478-bayati-01.mp3',
+          labelId: 'Bayyati • Klip Tilawah #2',
+          labelEn: 'Bayyati • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_bayati_02',
+          maqam: TilawahMaqam.bayyati,
+          assetPath: 'assets/audio/maqam/maqam-478-bayati-02.mp3',
+          labelId: 'Bayyati • Klip Tilawah #3',
+          labelEn: 'Bayyati • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_bayati_05',
+          maqam: TilawahMaqam.bayyati,
+          assetPath: 'assets/audio/maqam/maqam-478-bayati-05.mp3',
+          labelId: 'Bayyati • Klip Tilawah #4',
+          labelEn: 'Bayyati • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
+        ),
+      ],
     ),
     TilawahMaqam.hijaz: MaqamLibraryEntry(
       maqam: TilawahMaqam.hijaz,
@@ -586,6 +648,44 @@ class PitchMaqamAnalyzer {
           endAyah: 69,
           noteId: 'Penekanan tegas Hijaz ayat kebesaran Ilahi',
           noteEn: 'Powerful Hijaz phrasing in Az-Zumar',
+        ),
+      ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_hijaz_00',
+          maqam: TilawahMaqam.hijaz,
+          assetPath: 'assets/audio/maqam/maqam-478-hijaz-00.mp3',
+          labelId: 'Hijaz • Klip Tilawah #1',
+          labelEn: 'Hijaz • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_hijaz_01',
+          maqam: TilawahMaqam.hijaz,
+          assetPath: 'assets/audio/maqam/maqam-478-hijaz-01.mp3',
+          labelId: 'Hijaz • Klip Tilawah #2',
+          labelEn: 'Hijaz • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_hijaz_02',
+          maqam: TilawahMaqam.hijaz,
+          assetPath: 'assets/audio/maqam/maqam-478-hijaz-02.mp3',
+          labelId: 'Hijaz • Klip Tilawah #3',
+          labelEn: 'Hijaz • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_hijaz_05',
+          maqam: TilawahMaqam.hijaz,
+          assetPath: 'assets/audio/maqam/maqam-478-hijaz-05.mp3',
+          labelId: 'Hijaz • Klip Tilawah #4',
+          labelEn: 'Hijaz • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
         ),
       ],
     ),
@@ -626,6 +726,44 @@ class PitchMaqamAnalyzer {
           noteEn: 'Warm Nahawand narration opening Surah Maryam',
         ),
       ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_nahawand_00',
+          maqam: TilawahMaqam.nahawand,
+          assetPath: 'assets/audio/maqam/maqam-478-nahawand-00.mp3',
+          labelId: 'Nahawand • Klip Tilawah #1',
+          labelEn: 'Nahawand • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_nahawand_01',
+          maqam: TilawahMaqam.nahawand,
+          assetPath: 'assets/audio/maqam/maqam-478-nahawand-01.mp3',
+          labelId: 'Nahawand • Klip Tilawah #2',
+          labelEn: 'Nahawand • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_nahawand_02',
+          maqam: TilawahMaqam.nahawand,
+          assetPath: 'assets/audio/maqam/maqam-478-nahawand-02.mp3',
+          labelId: 'Nahawand • Klip Tilawah #3',
+          labelEn: 'Nahawand • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_nahawand_05',
+          maqam: TilawahMaqam.nahawand,
+          assetPath: 'assets/audio/maqam/maqam-478-nahawand-05.mp3',
+          labelId: 'Nahawand • Klip Tilawah #4',
+          labelEn: 'Nahawand • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
+        ),
+      ],
     ),
     TilawahMaqam.rast: MaqamLibraryEntry(
       maqam: TilawahMaqam.rast,
@@ -662,6 +800,44 @@ class PitchMaqamAnalyzer {
           endAyah: 20,
           noteId: 'Tegas dan jernih pada ayat kesaksian tauhid',
           noteEn: 'Strong Haramain Rast declaration in Ali Imran',
+        ),
+      ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_rast_00',
+          maqam: TilawahMaqam.rast,
+          assetPath: 'assets/audio/maqam/maqam-478-rast-00.mp3',
+          labelId: 'Rast • Klip Tilawah #1',
+          labelEn: 'Rast • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_rast_01',
+          maqam: TilawahMaqam.rast,
+          assetPath: 'assets/audio/maqam/maqam-478-rast-01.mp3',
+          labelId: 'Rast • Klip Tilawah #2',
+          labelEn: 'Rast • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_rast_02',
+          maqam: TilawahMaqam.rast,
+          assetPath: 'assets/audio/maqam/maqam-478-rast-02.mp3',
+          labelId: 'Rast • Klip Tilawah #3',
+          labelEn: 'Rast • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_rast_05',
+          maqam: TilawahMaqam.rast,
+          assetPath: 'assets/audio/maqam/maqam-478-rast-05.mp3',
+          labelId: 'Rast • Klip Tilawah #4',
+          labelEn: 'Rast • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
         ),
       ],
     ),
@@ -702,6 +878,44 @@ class PitchMaqamAnalyzer {
           noteEn: 'Deeply moving Saba mercy call in Az-Zumar',
         ),
       ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_saba_00',
+          maqam: TilawahMaqam.saba,
+          assetPath: 'assets/audio/maqam/maqam-478-saba-00.mp3',
+          labelId: 'Saba • Klip Tilawah #1',
+          labelEn: 'Saba • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_saba_01',
+          maqam: TilawahMaqam.saba,
+          assetPath: 'assets/audio/maqam/maqam-478-saba-01.mp3',
+          labelId: 'Saba • Klip Tilawah #2',
+          labelEn: 'Saba • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_saba_02',
+          maqam: TilawahMaqam.saba,
+          assetPath: 'assets/audio/maqam/maqam-478-saba-02.mp3',
+          labelId: 'Saba • Klip Tilawah #3',
+          labelEn: 'Saba • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_saba_05',
+          maqam: TilawahMaqam.saba,
+          assetPath: 'assets/audio/maqam/maqam-478-saba-05.mp3',
+          labelId: 'Saba • Klip Tilawah #4',
+          labelEn: 'Saba • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
+        ),
+      ],
     ),
     TilawahMaqam.sika: MaqamLibraryEntry(
       maqam: TilawahMaqam.sika,
@@ -738,6 +952,44 @@ class PitchMaqamAnalyzer {
           endAyah: 112,
           noteId: 'Nuansa sejuk wa basysyiril mu‘minin',
           noteEn: 'Lifting Sika cadences in At-Tawbah',
+        ),
+      ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_sikah_00',
+          maqam: TilawahMaqam.sika,
+          assetPath: 'assets/audio/maqam/maqam-478-sikah-00.mp3',
+          labelId: 'Sika • Klip Tilawah #1',
+          labelEn: 'Sikah • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_sikah_01',
+          maqam: TilawahMaqam.sika,
+          assetPath: 'assets/audio/maqam/maqam-478-sikah-01.mp3',
+          labelId: 'Sika • Klip Tilawah #2',
+          labelEn: 'Sikah • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_sikah_02',
+          maqam: TilawahMaqam.sika,
+          assetPath: 'assets/audio/maqam/maqam-478-sikah-02.mp3',
+          labelId: 'Sika • Klip Tilawah #3',
+          labelEn: 'Sikah • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_sikah_05',
+          maqam: TilawahMaqam.sika,
+          assetPath: 'assets/audio/maqam/maqam-478-sikah-05.mp3',
+          labelId: 'Sika • Klip Tilawah #4',
+          labelEn: 'Sikah • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
         ),
       ],
     ),
@@ -778,6 +1030,44 @@ class PitchMaqamAnalyzer {
           noteEn: 'Joyful Ajam triumph in Surah An-Nasr',
         ),
       ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_ajam_00',
+          maqam: TilawahMaqam.ajam,
+          assetPath: 'assets/audio/maqam/maqam-478-ajam-00.mp3',
+          labelId: 'Ajam • Klip Tilawah #1',
+          labelEn: 'Ajam • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_ajam_01',
+          maqam: TilawahMaqam.ajam,
+          assetPath: 'assets/audio/maqam/maqam-478-ajam-01.mp3',
+          labelId: 'Ajam • Klip Tilawah #2',
+          labelEn: 'Ajam • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_ajam_02',
+          maqam: TilawahMaqam.ajam,
+          assetPath: 'assets/audio/maqam/maqam-478-ajam-02.mp3',
+          labelId: 'Ajam • Klip Tilawah #3',
+          labelEn: 'Ajam • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_ajam_05',
+          maqam: TilawahMaqam.ajam,
+          assetPath: 'assets/audio/maqam/maqam-478-ajam-05.mp3',
+          labelId: 'Ajam • Klip Tilawah #4',
+          labelEn: 'Ajam • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
+        ),
+      ],
     ),
     TilawahMaqam.kurd: MaqamLibraryEntry(
       maqam: TilawahMaqam.kurd,
@@ -814,6 +1104,44 @@ class PitchMaqamAnalyzer {
           endAyah: 58,
           noteId: 'Ketenangan lembut salamun qawlan min rabbin rahim',
           noteEn: 'Gentle lyrical Kurd passage in Surah Ya-Sin',
+        ),
+      ],
+      offlineClips: [
+        MaqamReferenceClip(
+          id: 'm478_kurd_00',
+          maqam: TilawahMaqam.kurd,
+          assetPath: 'assets/audio/maqam/maqam-478-kurd-00.mp3',
+          labelId: 'Kurd • Klip Tilawah #1',
+          labelEn: 'Kurd • Recitation Clip #1',
+          styleTagId: 'Alur Dasar • Maqam-478',
+          styleTagEn: 'Foundational Cadence • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_kurd_01',
+          maqam: TilawahMaqam.kurd,
+          assetPath: 'assets/audio/maqam/maqam-478-kurd-01.mp3',
+          labelId: 'Kurd • Klip Tilawah #2',
+          labelEn: 'Kurd • Recitation Clip #2',
+          styleTagId: 'Variasi Cengkok • Maqam-478',
+          styleTagEn: 'Melodic Ornament • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_kurd_02',
+          maqam: TilawahMaqam.kurd,
+          assetPath: 'assets/audio/maqam/maqam-478-kurd-02.mp3',
+          labelId: 'Kurd • Klip Tilawah #3',
+          labelEn: 'Kurd • Recitation Clip #3',
+          styleTagId: 'Frasa Menengah • Maqam-478',
+          styleTagEn: 'Mid-Register Phrase • Maqam-478',
+        ),
+        MaqamReferenceClip(
+          id: 'm478_kurd_05',
+          maqam: TilawahMaqam.kurd,
+          assetPath: 'assets/audio/maqam/maqam-478-kurd-05.mp3',
+          labelId: 'Kurd • Klip Tilawah #4',
+          labelEn: 'Kurd • Recitation Clip #4',
+          styleTagId: 'Gaya Qafalah • Maqam-478',
+          styleTagEn: 'Closing Cadence • Maqam-478',
         ),
       ],
     ),
@@ -1914,6 +2242,27 @@ class PitchMaqamAnalyzer {
     );
   }
 
+  /// Computes normalized [barCount] amplitude peaks in `[0.06..1.0]` from the recorded PCM16 take.
+  List<double> computeWaveformBars({int barCount = 72}) {
+    if (barCount <= 0 || _recordedPcm16.length < barCount) {
+      return const [];
+    }
+    final int step = _recordedPcm16.length ~/ barCount;
+    final out = <double>[];
+    for (int b = 0; b < barCount; b++) {
+      final int start = b * step;
+      final int end =
+          b == barCount - 1 ? _recordedPcm16.length : math.min(_recordedPcm16.length, start + step);
+      int peak = 0;
+      for (int i = start; i < end; i++) {
+        final v = _recordedPcm16[i].abs();
+        if (v > peak) peak = v;
+      }
+      out.add((peak / 32768.0).clamp(0.06, 1.0));
+    }
+    return out;
+  }
+
   /// Exports captured raw 16 kHz mono PCM16 audio for the active take (or null if < 0.2s).
   Int16List? exportRecordedPcm16() {
     if (_recordedPcm16.length < 3200) return null;
@@ -2117,6 +2466,7 @@ class PitchMaqamAnalyzer {
     _consecutiveSilenceTicks = 0;
     _syntheticTimeMs = 0;
     latestSampleNotifier.value = null;
+    liveLevelDbNotifier.value = -60.0;
     revision.value++;
   }
 
@@ -2130,6 +2480,16 @@ class PitchMaqamAnalyzer {
   /// exact timeline synchronization with Arabic target phrases.
   void onAudioChunk(Float32List chunk) {
     if (chunk.length < 512) return;
+
+    double sumSq = 0.0;
+    for (int i = 0; i < chunk.length; i++) {
+      final v = chunk[i];
+      sumSq += v * v;
+    }
+    final double chunkRms = math.sqrt(sumSq / chunk.length);
+    liveLevelDbNotifier.value = chunkRms <= 1e-4
+        ? -60.0
+        : (20.0 * math.log(chunkRms) / math.ln10).clamp(-60.0, 0.0);
 
     final int hop = chunk.length >= _windowSamples ? _hopSamples : chunk.length;
     final int winLen = math.min(_windowSamples, chunk.length);

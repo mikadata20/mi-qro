@@ -71,6 +71,7 @@ flutter:
     - assets/iqro/iqro_quran_snippets.json
     - assets/iqro/audio/
     - assets/audio/
+    - assets/audio/maqam/
 
 
   fonts:

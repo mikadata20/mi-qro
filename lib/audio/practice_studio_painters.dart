@@ -1,0 +1,730 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'pitch_maqam_analyzer.dart';
+
+/// Shared Dark DAW color palette inspired by pro audio pitch-lab workstations.
+class StudioPalette {
+  StudioPalette._();
+
+  static const Color bgDeep = Color(0xFF0E1117);
+  static const Color bgCanvas = Color(0xFF10151E);
+  static const Color surface = Color(0xFF171C26);
+  static const Color surfaceElevated = Color(0xFF1E2532);
+  static const Color border = Color(0xFF2B3445);
+  static const Color cyan = Color(0xFF2DD4BF);
+  static const Color sky = Color(0xFF38BDF8);
+  static const Color proBlue = Color(0xFF0EA5E9);
+  static const Color recordRed = Color(0xFFEF4444);
+  static const Color gold = Color(0xFFF59E0B);
+  static const Color emerald = Color(0xFF22C55E);
+  static const Color textPrimary = Color(0xFFF1F5F9);
+  static const Color textSecondary = Color(0xFF94A3B8);
+  static const Color textMuted = Color(0xFF64748B);
+
+  static const List<String> _noteNames = [
+    'C',
+    'C#',
+    'D',
+    'D#',
+    'E',
+    'F',
+    'F#',
+    'G',
+    'G#',
+    'A',
+    'A#',
+    'B',
+  ];
+
+  /// Converts a frequency [hz] into standard MIDI note + octave string (e.g. `D3`, `C4`).
+  static String hzToNoteLabel(double hz) {
+    if (hz <= 0) return '—';
+    final midi = (69.0 + 12.0 * (math.log(hz / 440.0) / math.ln2)).round();
+    final name = _noteNames[((midi % 12) + 12) % 12];
+    final octave = (midi ~/ 12) - 1;
+    return '$name$octave';
+  }
+}
+
+/// Dark piano-roll live pitch visualizer with chromatic note gutter, right cent axis,
+/// optional Maqam scale snap corridors, gold reference ribbon, and live/recorded pitch curve.
+class DawPitchCanvasPainter extends CustomPainter {
+  final MaqamPhrasePreset preset;
+  final TilawahMaqam maqam;
+  final double tonicHz;
+  final List<double?> timelineSemitones;
+  final double? playbackProgress;
+  final bool showSemitoneGrid;
+  final bool snapToMaqamScale;
+  final double verticalZoom;
+  final double horizontalZoom;
+  final bool isCompact;
+  final bool hasActiveReference;
+  final double? comfortMinSemitone;
+  final double? comfortMaxSemitone;
+  final List<NaghamClipNote> clipNotes;
+
+  const DawPitchCanvasPainter({
+    required this.preset,
+    required this.maqam,
+    required this.tonicHz,
+    required this.timelineSemitones,
+    this.playbackProgress,
+    this.showSemitoneGrid = true,
+    this.snapToMaqamScale = true,
+    this.verticalZoom = 1.0,
+    this.horizontalZoom = 1.0,
+    this.isCompact = false,
+    this.hasActiveReference = true,
+    this.comfortMinSemitone,
+    this.comfortMaxSemitone,
+    this.clipNotes = const [],
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bgRect = Offset.zero & size;
+    canvas.drawRect(bgRect, Paint()..color = StudioPalette.bgCanvas);
+
+    final double leftGutter = isCompact ? 34.0 : 40.0;
+    final double rightGutter = isCompact ? 42.0 : 54.0;
+    final double plotW = math.max(20.0, size.width - leftGutter - rightGutter);
+    final double plotH = math.max(20.0, size.height - 16.0);
+    const double topPad = 8.0;
+
+    // Subtle gutter shading
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, leftGutter, size.height),
+      Paint()..color = const Color(0xFF0D1118),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(size.width - rightGutter, 0, rightGutter, size.height),
+      Paint()..color = const Color(0xFF0D1118),
+    );
+
+    final double zV = verticalZoom.clamp(0.7, 1.8);
+    const double centerSt = 3.5;
+    final double halfSpan = 8.5 / zV;
+    final double minSt = centerSt - halfSpan;
+    final double maxSt = centerSt + halfSpan;
+
+    double stToY(double st) {
+      final frac = ((st - minSt) / (maxSt - minSt)).clamp(0.0, 1.0);
+      return topPad + plotH * (1.0 - frac);
+    }
+
+    // 1. Optional vocal comfort band
+    if (comfortMinSemitone != null && comfortMaxSemitone != null) {
+      final yTop = stToY(comfortMaxSemitone!);
+      final yBot = stToY(comfortMinSemitone!);
+      if (yBot > yTop) {
+        canvas.drawRect(
+          Rect.fromLTRB(leftGutter, yTop, leftGutter + plotW, yBot),
+          Paint()..color = StudioPalette.cyan.withValues(alpha: 0.05),
+        );
+      }
+    }
+
+    // 2. Vertical beat / time gridlines
+    final int vLines = ((isCompact ? 6 : 12) * horizontalZoom.clamp(0.7, 2.0)).round();
+    final vGridPaint = Paint()
+      ..color = const Color(0xFF18202D)
+      ..strokeWidth = 1.0;
+    for (int i = 0; i <= vLines; i++) {
+      final x = leftGutter + (i / math.max(1, vLines)) * plotW;
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), vGridPaint);
+    }
+
+    // 3. Horizontal chromatic semitone gridlines & left note labels
+    final hGridPaint = Paint()
+      ..color = const Color(0xFF1D2636)
+      ..strokeWidth = 1.0;
+    final zeroLinePaint = Paint()
+      ..color = StudioPalette.textMuted.withValues(alpha: 0.5)
+      ..strokeWidth = 1.25;
+
+    final int startSt = minSt.ceil();
+    final int endSt = maxSt.floor();
+    for (int st = startSt; st <= endSt; st++) {
+      final y = stToY(st.toDouble());
+      final isZero = st == 0;
+      if (isZero) {
+        canvas.drawRect(
+          Rect.fromLTRB(
+            leftGutter,
+            math.max(0.0, y - 9),
+            leftGutter + plotW,
+            math.min(size.height, y + 9),
+          ),
+          Paint()..color = StudioPalette.sky.withValues(alpha: 0.05),
+        );
+      }
+      canvas.drawLine(
+        Offset(leftGutter, y),
+        Offset(leftGutter + plotW, y),
+        isZero ? zeroLinePaint : hGridPaint,
+      );
+
+      // Show every semitone or alternating labels on extreme zoom-out to avoid crowding
+      if (zV >= 0.85 || st % 2 == 0) {
+        final double hz = tonicHz * math.pow(2.0, st / 12.0);
+        final String label = showSemitoneGrid
+            ? StudioPalette.hzToNoteLabel(hz)
+            : (st == 0 ? 'Qar' : (st > 0 ? '+$st' : '$st'));
+        final tp = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: isCompact ? 9.5 : 10.5,
+              fontWeight: isZero ? FontWeight.w800 : FontWeight.w600,
+              color: isZero
+                  ? StudioPalette.textPrimary
+                  : StudioPalette.textSecondary,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(6, y - tp.height / 2));
+      }
+    }
+
+    // 4. Microtonal Maqam scale snap corridors (# Snap)
+    final degrees = PitchMaqamAnalyzer.maqamScaleDegrees[maqam] ??
+        const [0.0, 2.0, 3.0, 5.0, 7.0];
+    if (snapToMaqamScale) {
+      final snapPaint = Paint()
+        ..color = StudioPalette.cyan.withValues(alpha: 0.22)
+        ..strokeWidth = 1.1;
+      for (final d in degrees) {
+        if (d < minSt || d > maxSt) continue;
+        final y = stToY(d);
+        canvas.drawLine(
+          Offset(leftGutter, y),
+          Offset(leftGutter + plotW, y),
+          snapPaint,
+        );
+        final bool isQuarter = ((d * 2).round() % 2 != 0);
+        if (isQuarter) {
+          canvas.drawCircle(
+            Offset(leftGutter + 5, y),
+            2.2,
+            Paint()..color = StudioPalette.cyan.withValues(alpha: 0.85),
+          );
+        }
+      }
+    }
+
+    // 5. Right-side cents scale gutter (+50¢ / 0 cents / -50¢)
+    _drawCentLabel(canvas, '+50¢', size.width - rightGutter + 6, topPad + 8);
+    _drawCentLabel(
+      canvas,
+      '0 cents',
+      size.width - rightGutter + 6,
+      stToY(0.0).clamp(24.0, size.height - 24.0),
+      highlight: true,
+    );
+    _drawCentLabel(
+      canvas,
+      '-50¢',
+      size.width - rightGutter + 6,
+      size.height - 14.0,
+    );
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(leftGutter, 0, plotW, size.height));
+
+    // 6. Golden reference melody corridor + stroke
+    final curve = preset.curveSemitones;
+    if (hasActiveReference && curve.length >= 2) {
+      final double spanW = plotW * horizontalZoom.clamp(0.7, 2.0);
+      final refPath = Path();
+      final bandTop = Path();
+      final bandBot = <Offset>[];
+
+      for (int i = 0; i < curve.length; i++) {
+        final t = i / (curve.length - 1);
+        final x = leftGutter + t * spanW;
+        final y = stToY(curve[i]);
+        final yUpper = stToY(curve[i] + 0.55);
+        final yLower = stToY(curve[i] - 0.55);
+        if (i == 0) {
+          refPath.moveTo(x, y);
+          bandTop.moveTo(x, yUpper);
+        } else {
+          refPath.lineTo(x, y);
+          bandTop.lineTo(x, yUpper);
+        }
+        bandBot.add(Offset(x, yLower));
+      }
+      for (int i = bandBot.length - 1; i >= 0; i--) {
+        bandTop.lineTo(bandBot[i].dx, bandBot[i].dy);
+      }
+      bandTop.close();
+
+      canvas.drawPath(
+        bandTop,
+        Paint()..color = StudioPalette.gold.withValues(alpha: 0.13),
+      );
+      canvas.drawPath(
+        refPath,
+        Paint()
+          ..color = StudioPalette.gold.withValues(alpha: 0.36)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6.0
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawPath(
+        refPath,
+        Paint()
+          ..color = StudioPalette.gold
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    // 7. User pitch trace curve (time-aligned, emerald on-pitch / coral off-pitch)
+    if (timelineSemitones.isNotEmpty) {
+      final int denom = math.max(1, math.max(timelineSemitones.length - 1, 90));
+      Offset? prevPt;
+      double? lastVoicedY;
+      Offset? lastHeadPt;
+      Color lastHeadColor = StudioPalette.sky;
+
+      for (int i = 0; i < timelineSemitones.length; i++) {
+        final double? st = timelineSemitones[i];
+        if (st == null) {
+          prevPt = null;
+          continue;
+        }
+        final double t = (i / denom).clamp(0.0, 1.0);
+        final double x = leftGutter + t * plotW;
+        final double y = stToY(st);
+        final pt = Offset(x, y);
+
+        Color segColor = StudioPalette.sky;
+        if (hasActiveReference && curve.isNotEmpty) {
+          final targetSt = preset.targetAtProgress(t);
+          final err = (st - targetSt).abs();
+          segColor =
+              err <= 0.72 ? StudioPalette.emerald : StudioPalette.recordRed;
+        }
+
+        if (prevPt != null) {
+          canvas.drawLine(
+            prevPt,
+            pt,
+            Paint()
+              ..color = segColor.withValues(alpha: 0.35)
+              ..strokeWidth = 5.5
+              ..strokeCap = StrokeCap.round,
+          );
+          canvas.drawLine(
+            prevPt,
+            pt,
+            Paint()
+              ..color = segColor
+              ..strokeWidth = 2.5
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+        prevPt = pt;
+        lastVoicedY = y;
+        lastHeadPt = pt;
+        lastHeadColor = segColor;
+      }
+
+      if (lastHeadPt != null && lastVoicedY != null) {
+        canvas.drawCircle(
+          lastHeadPt,
+          6.5,
+          Paint()..color = lastHeadColor.withValues(alpha: 0.32),
+        );
+        canvas.drawCircle(
+          lastHeadPt,
+          3.5,
+          Paint()..color = Colors.white,
+        );
+      }
+    }
+
+    // 8. Pinned timestamped note flags
+    for (final note in clipNotes) {
+      final nx = leftGutter + note.progress.clamp(0.0, 1.0) * plotW;
+      canvas.drawLine(
+        Offset(nx, 0),
+        Offset(nx, size.height),
+        Paint()
+          ..color = StudioPalette.gold.withValues(alpha: 0.45)
+          ..strokeWidth = 1.0,
+      );
+      canvas.drawCircle(
+        Offset(nx, 10),
+        3.5,
+        Paint()..color = StudioPalette.gold,
+      );
+    }
+
+    // 9. Playhead needle + top dot
+    final double playFrac = (playbackProgress ?? 0.0).clamp(0.0, 1.0);
+    final double playX = leftGutter + playFrac * plotW;
+    canvas.drawLine(
+      Offset(playX, 0),
+      Offset(playX, size.height),
+      Paint()
+        ..color = Colors.white.withValues(alpha: playbackProgress == null ? 0.45 : 0.9)
+        ..strokeWidth = 1.4,
+    );
+    canvas.drawCircle(
+      Offset(playX, 5),
+      4.0,
+      Paint()..color = Colors.white,
+    );
+
+    canvas.restore();
+  }
+
+  void _drawCentLabel(
+    Canvas canvas,
+    String text,
+    double x,
+    double y, {
+    bool highlight = false,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontFamily: 'cairo',
+          fontSize: isCompact ? 8.5 : 9.5,
+          fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
+          color: highlight ? StudioPalette.textPrimary : StudioPalette.textMuted,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(x, y - tp.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(covariant DawPitchCanvasPainter oldDelegate) {
+    return oldDelegate.timelineSemitones != timelineSemitones ||
+        oldDelegate.playbackProgress != playbackProgress ||
+        oldDelegate.preset.id != preset.id ||
+        oldDelegate.maqam != maqam ||
+        oldDelegate.tonicHz != tonicHz ||
+        oldDelegate.showSemitoneGrid != showSemitoneGrid ||
+        oldDelegate.snapToMaqamScale != snapToMaqamScale ||
+        oldDelegate.verticalZoom != verticalZoom ||
+        oldDelegate.horizontalZoom != horizontalZoom ||
+        oldDelegate.hasActiveReference != hasActiveReference ||
+        oldDelegate.clipNotes.length != clipNotes.length;
+  }
+}
+
+/// Synchronized bottom studio waveform bar strip with played cyan gradient & playhead handle.
+class DawWaveformStripPainter extends CustomPainter {
+  final List<double> bars;
+  final double progress;
+  final List<double> referenceCurve;
+  final bool hasActiveReference;
+  final String seedKey;
+
+  const DawWaveformStripPainter({
+    required this.bars,
+    required this.progress,
+    this.referenceCurve = const [],
+    this.hasActiveReference = true,
+    this.seedKey = '',
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
+      Paint()..color = const Color(0xFF0C1017),
+    );
+
+    final int count = math.max(48, (size.width / 4.2).floor().clamp(48, 120));
+    final List<double> effectiveBars;
+    if (bars.isNotEmpty) {
+      effectiveBars = bars;
+    } else if (hasActiveReference) {
+      effectiveBars = _buildReferenceSilhouette(count);
+    } else {
+      effectiveBars = List<double>.filled(count, 0.08);
+    }
+
+    final double midY = size.height / 2.0;
+    final double maxHalfH = (size.height - 8.0) / 2.0;
+    final double barSlot = size.width / effectiveBars.length;
+    final double barW = math.max(1.5, barSlot * 0.56);
+    final double pFrac = progress.clamp(0.0, 1.0);
+    final double playX = pFrac * size.width;
+
+    // Baseline hairline
+    canvas.drawLine(
+      Offset(0, midY),
+      Offset(size.width, midY),
+      Paint()..color = const Color(0xFF1F2837),
+    );
+
+    for (int i = 0; i < effectiveBars.length; i++) {
+      final double x = i * barSlot + (barSlot - barW) / 2.0;
+      final double amp = effectiveBars[i].clamp(0.06, 1.0);
+      final double h = math.max(2.0, amp * maxHalfH);
+      final bool isPlayed = x <= playX && (bars.isNotEmpty || pFrac > 0.0);
+      final paint = Paint()
+        ..color = isPlayed
+            ? StudioPalette.sky
+            : (bars.isNotEmpty || hasActiveReference
+                ? const Color(0xFF526075)
+                : const Color(0xFF283244));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, midY - h, barW, h * 2.0),
+          const Radius.circular(1.2),
+        ),
+        paint,
+      );
+    }
+
+    // Vertical white playhead marker
+    canvas.drawLine(
+      Offset(playX, 0),
+      Offset(playX, size.height),
+      Paint()
+        ..color = Colors.white
+        ..strokeWidth = 1.6,
+    );
+    canvas.drawCircle(
+      Offset(playX.clamp(4.0, size.width - 4.0), 4.5),
+      4.0,
+      Paint()..color = Colors.white,
+    );
+  }
+
+  List<double> _buildReferenceSilhouette(int count) {
+    final hash = seedKey.codeUnits.fold<int>(17, (a, b) => a * 31 + b);
+    final out = <double>[];
+    for (int i = 0; i < count; i++) {
+      final t = i / math.max(1, count - 1);
+      final double env = math.sin(t * math.pi).clamp(0.15, 1.0);
+      final double wave = 0.45 +
+          0.32 * math.sin(t * 24.0 + (hash % 13)) +
+          0.20 * math.cos(t * 53.0 + (hash % 7));
+      final double contourBoost = referenceCurve.isEmpty
+          ? 0.0
+          : (referenceCurve[(t * (referenceCurve.length - 1))
+                      .round()
+                      .clamp(0, referenceCurve.length - 1)]
+                  .abs() /
+              28.0);
+      out.add(((wave * env) + contourBoost).clamp(0.10, 0.96));
+    }
+    return out;
+  }
+
+  @override
+  bool shouldRepaint(covariant DawWaveformStripPainter oldDelegate) {
+    return oldDelegate.bars != bars ||
+        oldDelegate.progress != progress ||
+        oldDelegate.hasActiveReference != hasActiveReference ||
+        oldDelegate.seedKey != seedKey;
+  }
+}
+
+/// Dual segmented LED studio VU level meter (-50dB .. 0dB) with peak hold.
+class DawVuMeterPainter extends CustomPainter {
+  final double levelDb;
+  final double peakHoldDb;
+  final bool showScale;
+
+  const DawVuMeterPainter({
+    required this.levelDb,
+    required this.peakHoldDb,
+    this.showScale = true,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const int segments = 24;
+    const double gap = 2.0;
+    final double segW =
+        math.max(2.0, (size.width - (segments - 1) * gap) / segments);
+    final double barH = showScale ? 5.0 : math.min(6.0, (size.height - 4) / 2);
+
+    final double normLevel = ((levelDb + 54.0) / 54.0).clamp(0.0, 1.0);
+    final double normPeak = ((peakHoldDb + 54.0) / 54.0).clamp(0.0, 1.0);
+    final int activeSegs = (normLevel * segments).round();
+    final int peakSeg = (normPeak * (segments - 1)).round().clamp(0, segments - 1);
+
+    for (int ch = 0; ch < 2; ch++) {
+      final double y = ch * (barH + 3.0);
+      // Slight subtle stereo offset purely for authentic twin-bar feel
+      final int chActive = ch == 0
+          ? activeSegs
+          : math.max(0, activeSegs - (activeSegs > 2 ? 1 : 0));
+
+      for (int s = 0; s < segments; s++) {
+        final double x = s * (segW + gap);
+        final double frac = s / segments;
+        final Color baseColor = frac >= 0.84
+            ? StudioPalette.recordRed
+            : (frac >= 0.62 ? StudioPalette.gold : StudioPalette.emerald);
+        final bool isLit = s < chActive || (normPeak > 0.05 && s == peakSeg);
+
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, y, segW, barH),
+            const Radius.circular(1.2),
+          ),
+          Paint()
+            ..color = isLit ? baseColor : const Color(0xFF1F2735),
+        );
+      }
+    }
+
+    if (showScale) {
+      const labels = ['-50', '-36', '-18', '-9', '-3', '0'];
+      final double labelY = barH * 2 + 5.0;
+      for (int i = 0; i < labels.length; i++) {
+        final frac = i / (labels.length - 1);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: labels[i],
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 8.5,
+              color: StudioPalette.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final x = (frac * (size.width - tp.width)).clamp(0.0, size.width - tp.width);
+        tp.paint(canvas, Offset(x, labelY));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DawVuMeterPainter oldDelegate) {
+    return (oldDelegate.levelDb - levelDb).abs() > 0.4 ||
+        (oldDelegate.peakHoldDb - peakHoldDb).abs() > 0.4 ||
+        oldDelegate.showScale != showScale;
+  }
+}
+
+/// Dark comparison overlay graph used in the Analyze tab (Gold reference vs User take).
+class DawComparePitchPainter extends CustomPainter {
+  final List<double> referenceCurve;
+  final List<double> userCurve;
+  final double? playbackProgress;
+
+  const DawComparePitchPainter({
+    required this.referenceCurve,
+    required this.userCurve,
+    this.playbackProgress,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
+      Paint()..color = StudioPalette.bgCanvas,
+    );
+
+    const double padX = 12.0;
+    const double padY = 12.0;
+    final double w = math.max(10.0, size.width - padX * 2);
+    final double h = math.max(10.0, size.height - padY * 2);
+
+    // Subtle grid
+    final gridPaint = Paint()..color = const Color(0xFF1D2636);
+    for (int i = 0; i <= 4; i++) {
+      final y = padY + (i / 4) * h;
+      canvas.drawLine(Offset(padX, y), Offset(padX + w, y), gridPaint);
+    }
+
+    const double minSt = -4.0;
+    const double maxSt = 12.5;
+    double stToY(double st) {
+      final frac = ((st - minSt) / (maxSt - minSt)).clamp(0.0, 1.0);
+      return padY + h * (1.0 - frac);
+    }
+
+    if (referenceCurve.length >= 2) {
+      final p = Path();
+      for (int i = 0; i < referenceCurve.length; i++) {
+        final x = padX + (i / (referenceCurve.length - 1)) * w;
+        final y = stToY(referenceCurve[i]);
+        if (i == 0) {
+          p.moveTo(x, y);
+        } else {
+          p.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        p,
+        Paint()
+          ..color = StudioPalette.gold
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    if (userCurve.length >= 2) {
+      final p = Path();
+      for (int i = 0; i < userCurve.length; i++) {
+        final x = padX + (i / (userCurve.length - 1)) * w;
+        final y = stToY(userCurve[i]);
+        if (i == 0) {
+          p.moveTo(x, y);
+        } else {
+          p.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(
+        p,
+        Paint()
+          ..color = StudioPalette.cyan.withValues(alpha: 0.35)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 5.0
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawPath(
+        p,
+        Paint()
+          ..color = StudioPalette.cyan
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    if (playbackProgress != null) {
+      final px = padX + playbackProgress!.clamp(0.0, 1.0) * w;
+      canvas.drawLine(
+        Offset(px, padY - 4),
+        Offset(px, size.height - padY + 4),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.85)
+          ..strokeWidth = 1.4,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DawComparePitchPainter oldDelegate) {
+    return oldDelegate.referenceCurve != referenceCurve ||
+        oldDelegate.userCurve != userCurve ||
+        oldDelegate.playbackProgress != playbackProgress;
+  }
+}
