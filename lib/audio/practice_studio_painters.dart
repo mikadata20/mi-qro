@@ -16,10 +16,24 @@ class StudioPalette {
   static const Color proBlue = Color(0xFF0EA5E9);
   static const Color recordRed = Color(0xFFEF4444);
   static const Color gold = Color(0xFFF59E0B);
+  static const Color goldGlow = Color(0xFFF6DDA0);
+  static const Color stageBgTop = Color(0xFF15120D);
+  static const Color stageBgBot = Color(0xFF1D1811);
+  static const Color accEmerald = Color(0xFF34C79A);
+  static const Color accAmber = Color(0xFFE0A94A);
+  static const Color accCoral = Color(0xFFE86A5C);
   static const Color emerald = Color(0xFF22C55E);
   static const Color textPrimary = Color(0xFFF1F5F9);
   static const Color textSecondary = Color(0xFF94A3B8);
   static const Color textMuted = Color(0xFF64748B);
+
+  /// 3-zone cent accuracy color matching Practice Studio reference:
+  /// <= 50c (0.50 st): emerald, <= 100c (1.00 st): amber, > 100c: coral red.
+  static Color accuracyColorForSemitones(double absErrSemitones) {
+    if (absErrSemitones <= 0.50) return accEmerald;
+    if (absErrSemitones <= 1.00) return accAmber;
+    return accCoral;
+  }
 
   static const List<String> _noteNames = [
     'C',
@@ -88,7 +102,15 @@ class DawPitchCanvasPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final bgRect = Offset.zero & size;
-    canvas.drawRect(bgRect, Paint()..color = StudioPalette.bgCanvas);
+    canvas.drawRect(
+      bgRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [StudioPalette.stageBgTop, StudioPalette.stageBgBot],
+        ).createShader(bgRect),
+    );
 
     final double leftGutter = isCompact ? 34.0 : 40.0;
     final double rightGutter = isCompact ? 42.0 : 54.0;
@@ -99,11 +121,11 @@ class DawPitchCanvasPainter extends CustomPainter {
     // Subtle gutter shading
     canvas.drawRect(
       Rect.fromLTWH(0, 0, leftGutter, size.height),
-      Paint()..color = const Color(0xFF0D1118),
+      Paint()..color = const Color(0xFF110E0A),
     );
     canvas.drawRect(
       Rect.fromLTWH(size.width - rightGutter, 0, rightGutter, size.height),
-      Paint()..color = const Color(0xFF0D1118),
+      Paint()..color = const Color(0xFF110E0A),
     );
 
     final double zV = verticalZoom.clamp(0.7, 1.8);
@@ -268,29 +290,29 @@ class DawPitchCanvasPainter extends CustomPainter {
 
       canvas.drawPath(
         bandTop,
-        Paint()..color = StudioPalette.gold.withValues(alpha: 0.13),
+        Paint()..color = StudioPalette.goldGlow.withValues(alpha: 0.11),
       );
       canvas.drawPath(
         refPath,
         Paint()
-          ..color = StudioPalette.gold.withValues(alpha: 0.36)
+          ..color = StudioPalette.goldGlow.withValues(alpha: 0.26)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 6.0
+          ..strokeWidth = 7.0
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
       canvas.drawPath(
         refPath,
         Paint()
-          ..color = StudioPalette.gold
+          ..color = StudioPalette.goldGlow
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.2
+          ..strokeWidth = 2.4
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
     }
 
-    // 7. User pitch trace curve (time-aligned, emerald on-pitch / coral off-pitch)
+    // 7. User pitch trace curve (time-aligned, 3-zone cent accuracy: <=50c emerald, <=100c amber, >100c coral)
     if (timelineSemitones.isNotEmpty) {
       final int denom = math.max(1, math.max(timelineSemitones.length - 1, 90));
       Offset? prevPt;
@@ -313,8 +335,7 @@ class DawPitchCanvasPainter extends CustomPainter {
         if (hasActiveReference && curve.isNotEmpty) {
           final targetSt = preset.targetAtProgress(t);
           final err = (st - targetSt).abs();
-          segColor =
-              err <= 0.72 ? StudioPalette.emerald : StudioPalette.recordRed;
+          segColor = StudioPalette.accuracyColorForSemitones(err);
         }
 
         if (prevPt != null) {
@@ -398,20 +419,36 @@ class DawPitchCanvasPainter extends CustomPainter {
       );
     }
 
-    // 10. Playhead needle + top dot
+    // 10. Golden vertical playhead beam + glowing dot on reference curve
     final double playFrac = (playbackProgress ?? 0.0).clamp(0.0, 1.0);
     final double playX = leftGutter + playFrac * plotW;
+    final bool hasPlayPos = playbackProgress != null;
     canvas.drawLine(
       Offset(playX, 0),
       Offset(playX, size.height),
       Paint()
-        ..color = Colors.white.withValues(alpha: playbackProgress == null ? 0.45 : 0.9)
-        ..strokeWidth = 1.4,
+        ..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.24 : 0.10)
+        ..strokeWidth = 7.0,
+    );
+    canvas.drawLine(
+      Offset(playX, 0),
+      Offset(playX, size.height),
+      Paint()
+        ..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.92 : 0.42)
+        ..strokeWidth = 1.5,
+    );
+    final double dotY = (hasActiveReference && curve.length >= 2)
+        ? stToY(preset.targetAtProgress(playFrac))
+        : 8.0;
+    canvas.drawCircle(
+      Offset(playX, dotY),
+      7.5,
+      Paint()..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.34 : 0.16),
     );
     canvas.drawCircle(
-      Offset(playX, 5),
-      4.0,
-      Paint()..color = Colors.white,
+      Offset(playX, dotY),
+      3.8,
+      Paint()..color = hasPlayPos ? const Color(0xFFFFF8E1) : StudioPalette.goldGlow,
     );
 
     canvas.restore();
@@ -744,33 +781,42 @@ class DawComparePitchPainter extends CustomPainter {
     }
 
     if (userCurve.length >= 2) {
-      final p = Path();
+      Offset? prevPt;
       for (int i = 0; i < userCurve.length; i++) {
-        final x = padX + (i / (userCurve.length - 1)) * w;
+        final frac = i / (userCurve.length - 1);
+        final x = padX + frac * w;
         final y = stToY(userCurve[i]);
-        if (i == 0) {
-          p.moveTo(x, y);
-        } else {
-          p.lineTo(x, y);
+        final pt = Offset(x, y);
+        Color segColor = StudioPalette.cyan;
+        if (referenceCurve.length >= 2) {
+          final refPos = frac * (referenceCurve.length - 1);
+          final lo = refPos.floor().clamp(0, referenceCurve.length - 1);
+          final hi = (lo + 1).clamp(0, referenceCurve.length - 1);
+          final refSt = referenceCurve[lo] +
+              (referenceCurve[hi] - referenceCurve[lo]) * (refPos - lo);
+          segColor = StudioPalette.accuracyColorForSemitones(
+              (userCurve[i] - refSt).abs());
         }
+        if (prevPt != null) {
+          canvas.drawLine(
+            prevPt,
+            pt,
+            Paint()
+              ..color = segColor.withValues(alpha: 0.30)
+              ..strokeWidth = 5.0
+              ..strokeCap = StrokeCap.round,
+          );
+          canvas.drawLine(
+            prevPt,
+            pt,
+            Paint()
+              ..color = segColor
+              ..strokeWidth = 2.4
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+        prevPt = pt;
       }
-      canvas.drawPath(
-        p,
-        Paint()
-          ..color = StudioPalette.cyan.withValues(alpha: 0.35)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 5.0
-          ..strokeCap = StrokeCap.round,
-      );
-      canvas.drawPath(
-        p,
-        Paint()
-          ..color = StudioPalette.cyan
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
     }
 
     if (playbackProgress != null) {
@@ -779,8 +825,8 @@ class DawComparePitchPainter extends CustomPainter {
         Offset(px, padY - 4),
         Offset(px, size.height - padY + 4),
         Paint()
-          ..color = Colors.white.withValues(alpha: 0.85)
-          ..strokeWidth = 1.4,
+          ..color = StudioPalette.goldGlow.withValues(alpha: 0.9)
+          ..strokeWidth = 1.5,
       );
     }
   }
@@ -790,5 +836,63 @@ class DawComparePitchPainter extends CustomPainter {
     return oldDelegate.referenceCurve != referenceCurve ||
         oldDelegate.userCurve != userCurve ||
         oldDelegate.playbackProgress != playbackProgress;
+  }
+}
+
+/// Compact sparkline of recent `/10` scores on the active clip.
+class DawScoreTrendPainter extends CustomPainter {
+  final List<double> scoresOutOf10;
+
+  const DawScoreTrendPainter({required this.scoresOutOf10});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (scoresOutOf10.isEmpty) return;
+    const double pad = 4.0;
+    final double w = math.max(8.0, size.width - pad * 2);
+    final double h = math.max(8.0, size.height - pad * 2);
+
+    final path = Path();
+    final pts = <Offset>[];
+    final denom = math.max(1, scoresOutOf10.length - 1);
+    for (int i = 0; i < scoresOutOf10.length; i++) {
+      final x = scoresOutOf10.length == 1
+          ? pad + w * 0.5
+          : pad + (i / denom) * w;
+      final norm = (scoresOutOf10[i] / 10.0).clamp(0.0, 1.0);
+      final y = pad + h * (1.0 - norm);
+      final pt = Offset(x, y);
+      pts.add(pt);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    if (pts.length >= 2) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = StudioPalette.goldGlow
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+    for (int i = 0; i < pts.length; i++) {
+      final isLast = i == pts.length - 1;
+      canvas.drawCircle(
+        pts[i],
+        isLast ? 3.5 : 2.3,
+        Paint()
+          ..color = isLast ? StudioPalette.accEmerald : StudioPalette.goldGlow,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DawScoreTrendPainter oldDelegate) {
+    return oldDelegate.scoresOutOf10 != scoresOutOf10;
   }
 }

@@ -117,6 +117,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   int? _tappedDegreeIndex;
   NaghamTakeRecord? _inspectedTake;
   double _liveLevelCacheDb = -60.0;
+  bool _practiceRunMode = false;
+  double? _scrubPreviewFrac;
 
   @override
   void initState() {
@@ -470,31 +472,63 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
     _pcmCarry = Uint8List(0);
     PitchMaqamAnalyzer.instance.liveLevelDbNotifier.value = -60.0;
 
-    if (saveTake &&
-        wasActive &&
+    if (wasActive &&
         !_capturingTeacherRef &&
         !PitchMaqamAnalyzer.instance.isCalibrating &&
         PitchMaqamAnalyzer.instance.samples.length >= 10) {
-      final saved = await _saveActiveTakeToHistory(silent: true);
-      if (saved != null && mounted) {
-        final score10 = (saved.overallScorePct / 10.0).toStringAsFixed(1);
-        setState(() {
-          _inspectedTake = saved;
-          _sessionStatusText = _isId
-              ? 'Take tersimpan • Skor $score10 / 10 — Buka Analyze'
-              : 'Take saved • Score $score10 / 10 — Open Analyze';
-        });
-        return;
+      if (_practiceRunMode || !saveTake) {
+        final wasPracticeRun = _practiceRunMode;
+        _practiceRunMode = false;
+        if (wasPracticeRun && mounted) {
+          final liveRes = PitchMaqamAnalyzer.instance
+              .analyzeAgainst(_selectedMaqam, preset: _currentPreset);
+          final score10 = (liveRes.overallScorePct / 10.0).toStringAsFixed(1);
+          setState(() {
+            _sessionStatusText = _isId
+                ? 'Practice run • Skor $score10 / 10 (tidak disimpan)'
+                : 'Practice run • Score $score10 / 10 (not saved)';
+          });
+          return;
+        }
+      } else {
+        final saved = await _saveActiveTakeToHistory(silent: true);
+        if (saved != null && mounted) {
+          final score10 = (saved.overallScorePct / 10.0).toStringAsFixed(1);
+          setState(() {
+            _inspectedTake = saved;
+            _sessionStatusText = _isId
+                ? 'Take tersimpan • Skor $score10 / 10'
+                : 'Take saved • Score $score10 / 10';
+          });
+          unawaited(_openTakeResultSheet(saved));
+          return;
+        }
       }
     }
+    _practiceRunMode = false;
     if (mounted) setState(() {});
+  }
+
+  Future<void> _togglePracticeRun() async {
+    _cancelTalqinWorkflow();
+    if (_micActive) {
+      await _stopStudioMic(saveTake: false);
+      return;
+    }
+    _practiceRunMode = true;
+    if (!PitchMaqamAnalyzer.instance.headphoneMode) {
+      await MaqamToneSynthesizer.instance.stop();
+    }
+    await QuranAudioService.instance.stop();
+    await _startStudioMic(resetExisting: true);
   }
 
   Future<void> _toggleRecordTake() async {
     _cancelTalqinWorkflow();
     if (_micActive) {
-      await _stopStudioMic(saveTake: true);
+      await _stopStudioMic(saveTake: !_practiceRunMode);
     } else {
+      _practiceRunMode = false;
       if (!PitchMaqamAnalyzer.instance.headphoneMode) {
         await MaqamToneSynthesizer.instance.stop();
       }
@@ -1716,7 +1750,38 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
               ),
               const SizedBox(width: 18),
               _recordHeroButton(isCompact: false),
-              const SizedBox(width: 18),
+              const SizedBox(width: 12),
+              InkWell(
+                onTap: () => unawaited(_togglePracticeRun()),
+                borderRadius: BorderRadius.circular(18),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: _practiceRunMode && _micActive
+                        ? StudioPalette.gold.withValues(alpha: 0.2)
+                        : StudioPalette.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: _practiceRunMode && _micActive
+                          ? StudioPalette.gold
+                          : StudioPalette.border,
+                    ),
+                  ),
+                  child: Text(
+                    'Practice run',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 10.2,
+                      fontWeight: FontWeight.w800,
+                      color: _practiceRunMode && _micActive
+                          ? StudioPalette.goldGlow
+                          : StudioPalette.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
               _transportRoundButton(
                 icon: Icons.graphic_eq_rounded,
                 label: 'TOOLS & FX',
@@ -1970,32 +2035,59 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   Widget _buildMobileTransportDock() {
     final bool isListening = MaqamToneSynthesizer.instance.isPlaying;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
       decoration: const BoxDecoration(
         color: Color(0xFF12161F),
         border: Border(top: BorderSide(color: StudioPalette.border)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: _transportRoundButton(
-              icon:
-                  isListening ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              label: 'LISTEN',
-              active: isListening,
-              onTap: () => unawaited(_toggleListenReference()),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: _transportRoundButton(
+                  icon: isListening
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  label: 'LISTEN',
+                  active: isListening,
+                  onTap: () => unawaited(_toggleListenReference()),
+                ),
+              ),
+              Expanded(
+                child: _recordHeroButton(isCompact: true),
+              ),
+              Expanded(
+                child: _transportRoundButton(
+                  icon: Icons.tune_rounded,
+                  label: 'TOOLS',
+                  active: _metronomeOn,
+                  iconColor: StudioPalette.sky,
+                  onTap: () => unawaited(_openToolsModal(initialToolTab: 0)),
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: _recordHeroButton(isCompact: true),
-          ),
-          Expanded(
-            child: _transportRoundButton(
-              icon: Icons.tune_rounded,
-              label: 'TOOLS',
-              active: _metronomeOn,
-              iconColor: StudioPalette.sky,
-              onTap: () => unawaited(_openToolsModal(initialToolTab: 0)),
+          const SizedBox(height: 4),
+          InkWell(
+            onTap: () => unawaited(_togglePracticeRun()),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              child: Text(
+                _practiceRunMode && _micActive
+                    ? '● Practice run aktif (tidak disimpan)'
+                    : 'Practice run • Feedback live tanpa simpan',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 10.2,
+                  fontWeight: FontWeight.w700,
+                  color: _practiceRunMode && _micActive
+                      ? StudioPalette.goldGlow
+                      : StudioPalette.textSecondary,
+                ),
+              ),
             ),
           ),
         ],
@@ -2023,7 +2115,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
     final double? activeProgress = synth.isPlaying
         ? synth.playbackProgressNotifier.value
-        : (_talqinAwaitingUserAfterAudio ? _talqinProgress : null);
+        : (_talqinAwaitingUserAfterAudio ? _talqinProgress : _scrubPreviewFrac);
     final result = analyzer.analyzeAgainst(
       _selectedMaqam,
       preset: preset,
@@ -2402,9 +2494,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                         ),
                         child: Slider(
                           value: (activeProgress ?? 0.0).clamp(0.0, 1.0),
-                          activeColor: StudioPalette.textPrimary,
+                          activeColor: StudioPalette.goldGlow,
                           inactiveColor: StudioPalette.border,
                           onChanged: (v) {
+                            setState(() => _scrubPreviewFrac = v);
                             if (synth.isPlaying) {
                               unawaited(synth.seekFraction(v));
                             }
@@ -3618,6 +3711,446 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   // ===========================================================================
   // MODALS & TOOLS SHEET (CHOOSE REFERENCE, UPLOAD AUDIO, TUNER/DRILL/RANGE, HELP)
   // ===========================================================================
+
+  Future<void> _openTakeResultSheet(
+    NaghamTakeRecord take, {
+    int initialTab = 0,
+  }) async {
+    if (!mounted) return;
+    final analyzer = PitchMaqamAnalyzer.instance;
+    final preset = _currentPreset;
+    final liveResult = analyzer.analyzeAgainst(_selectedMaqam, preset: preset);
+    int activeSubTab = initialTab;
+
+    final double score10Num = take.overallScorePct / 10.0;
+    final String score10 = score10Num.toStringAsFixed(1);
+    final Color scoreColor = score10Num >= 8.0
+        ? StudioPalette.accEmerald
+        : (score10Num >= 6.0 ? StudioPalette.accAmber : StudioPalette.accCoral);
+
+    final List<double> trendScores = analyzer.historyNotifier.value
+        .where((t) => t.presetId == take.presetId)
+        .take(10)
+        .map((t) => t.overallScorePct / 10.0)
+        .toList()
+        .reversed
+        .toList();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final notes = analyzer.notesForPreset(preset.id);
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: StudioPalette.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(Icons.emoji_events_rounded,
+                          size: 18, color: StudioPalette.goldGlow),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          take.presetTitle,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.textPrimary,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.of(dlgCtx).pop(),
+                        icon: const Icon(Icons.close_rounded,
+                            color: StudioPalette.textSecondary),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // 3 sub-tabs matching practice-studio.html: Score / Compare / Notes
+                  Row(
+                    children: [
+                      for (final item in const [
+                        (0, 'Score', Icons.workspace_premium_rounded),
+                        (1, 'Compare', Icons.show_chart_rounded),
+                        (2, 'Notes', Icons.note_alt_outlined),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              onTap: () => setSheet(() => activeSubTab = item.$1),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: activeSubTab == item.$1
+                                      ? StudioPalette.surfaceElevated
+                                      : StudioPalette.bgCanvas,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: activeSubTab == item.$1
+                                        ? StudioPalette.goldGlow
+                                        : StudioPalette.border,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      item.$3,
+                                      size: 14,
+                                      color: activeSubTab == item.$1
+                                          ? StudioPalette.goldGlow
+                                          : StudioPalette.textSecondary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      item.$2,
+                                      style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: activeSubTab == item.$1
+                                            ? StudioPalette.goldGlow
+                                            : StudioPalette.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  if (activeSubTab == 0) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: StudioPalette.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _isId ? 'Skor Anda' : 'Your Score',
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 11,
+                                      color: StudioPalette.textSecondary,
+                                    ),
+                                  ),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.baseline,
+                                    textBaseline: TextBaseline.alphabetic,
+                                    children: [
+                                      Text(
+                                        score10,
+                                        style: TextStyle(
+                                          fontFamily: 'cairo',
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.w900,
+                                          color: scoreColor,
+                                          height: 1.0,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      const Text(
+                                        '/ 10',
+                                        style: TextStyle(
+                                          fontFamily: 'cairo',
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: StudioPalette.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const Spacer(),
+                              if (trendScores.isNotEmpty)
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      _isId
+                                          ? 'Tren Skor (${trendScores.length} take)'
+                                          : 'Recent attempts (${trendScores.length})',
+                                      style: const TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 10,
+                                        color: StudioPalette.textMuted,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    SizedBox(
+                                      width: 116,
+                                      height: 34,
+                                      child: CustomPaint(
+                                        painter: DawScoreTrendPainter(
+                                          scoresOutOf10: trendScores,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              _metricBadge(
+                                'Interval ${take.intervalAccuracyPct}%',
+                                StudioPalette.accEmerald,
+                              ),
+                              _metricBadge(
+                                'Cengkok ${take.similarityPct}%',
+                                StudioPalette.goldGlow,
+                              ),
+                              _metricBadge(
+                                'Napas ${take.stabilityVibratoPct}%',
+                                StudioPalette.sky,
+                              ),
+                            ],
+                          ),
+                          if (liveResult.coachingHints.isNotEmpty) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              liveResult.coachingHints.first,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11.2,
+                                color: StudioPalette.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ] else if (activeSubTab == 1) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: StudioPalette.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: 155,
+                            child: CustomPaint(
+                              painter: DawComparePitchPainter(
+                                referenceCurve: preset.curveSemitones,
+                                userCurve: take.curveSemitones,
+                                playbackProgress: _scrubPreviewFrac,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
+                            children: const [
+                              _LegendDot(
+                                  color: StudioPalette.gold, label: 'Referensi'),
+                              _LegendDot(
+                                  color: StudioPalette.accEmerald,
+                                  label: '≤ 50¢ Pas'),
+                              _LegendDot(
+                                  color: StudioPalette.accAmber,
+                                  label: '≤ 100¢ Dekat'),
+                              _LegendDot(
+                                  color: StudioPalette.accCoral,
+                                  label: '> 100¢ Meleset'),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: StudioPalette.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _isId
+                                      ? 'Catatan Klip (${notes.length})'
+                                      : 'Notes on this clip (${notes.length})',
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: StudioPalette.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () async {
+                                  await _openAddNoteDialog(
+                                    preset,
+                                    _scrubPreviewFrac ??
+                                        MaqamToneSynthesizer
+                                            .instance.playbackProgressNotifier.value,
+                                  );
+                                  setSheet(() {});
+                                },
+                                icon: const Icon(Icons.add_rounded, size: 15),
+                                label: const Text(
+                                  '+ Catatan di playhead',
+                                  style: TextStyle(
+                                      fontFamily: 'cairo', fontSize: 11),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (notes.isEmpty)
+                            const Text(
+                              'Belum ada catatan. Tambahkan catatan pada bagian napas atau nada tinggi.',
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11,
+                                color: StudioPalette.textMuted,
+                              ),
+                            )
+                          else
+                            for (final n in notes.take(4))
+                              ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Text(
+                                  _formatMmSs(
+                                      Duration(seconds: n.timeSec.round())),
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: StudioPalette.goldGlow,
+                                  ),
+                                ),
+                                title: Text(
+                                  n.text,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11.5,
+                                    color: StudioPalette.textPrimary,
+                                  ),
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 16, color: StudioPalette.textMuted),
+                                  onPressed: () async {
+                                    await analyzer.deleteClipNote(n.id);
+                                    setSheet(() {});
+                                  },
+                                ),
+                              ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: StudioPalette.textPrimary,
+                            side: const BorderSide(color: StudioPalette.border),
+                          ),
+                          onPressed: () {
+                            Navigator.of(dlgCtx).pop();
+                            setState(
+                                () => _activeTab = PracticeStudioTab.analyze);
+                          },
+                          child: const Text(
+                            'Buka Analyze',
+                            style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: StudioPalette.goldGlow,
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: () {
+                            Navigator.of(dlgCtx).pop();
+                            unawaited(_toggleRecordTake());
+                          },
+                          icon: const Icon(Icons.replay_rounded, size: 16),
+                          label: const Text(
+                            'Try Again',
+                            style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   Future<void> _openExtraPackSheet() async {
     final pack = MaqamExtraPackService.instance;
@@ -5814,6 +6347,36 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   }
 
   Widget _legendPill(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 10,
+            color: StudioPalette.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _LegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
