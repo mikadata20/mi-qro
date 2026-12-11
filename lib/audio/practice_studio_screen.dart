@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/app_state.dart';
@@ -42,7 +43,8 @@ class PracticeStudioScreen extends StatefulWidget {
   State<PracticeStudioScreen> createState() => _PracticeStudioScreenState();
 }
 
-class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
+class _PracticeStudioScreenState extends State<PracticeStudioScreen>
+    with TickerProviderStateMixin {
   static const int _studioSampleRate = 16000;
   static const int _studioSliceSamples = 512;
   static const int _studioSliceBytes = _studioSliceSamples * 2;
@@ -120,6 +122,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   bool _practiceRunMode = false;
   double? _scrubPreviewFrac;
 
+  // 60fps scrolling playhead clock (Listen interpolation + Record Stopwatch)
+  Ticker? _playheadTicker;
+  final ValueNotifier<int> _playheadFrameNotifier = ValueNotifier<int>(0);
+  final Stopwatch _recStopwatch = Stopwatch();
+  double _lastAudioPosSec = 0.0;
+  DateTime _lastAudioPosAt = DateTime.now();
+
   @override
   void initState() {
     super.initState();
@@ -144,6 +153,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
     analyzer.liveLevelDbNotifier.addListener(_onLevelTick);
     analyzer.revision.addListener(_onAnalyzerTick);
+    MaqamToneSynthesizer.instance.playbackPositionNotifier
+        .addListener(_onSynthPositionTick);
+    _playheadTicker = createTicker((_) {
+      if (!mounted) return;
+      if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
+        _playheadFrameNotifier.value++;
+      } else {
+        _playheadTicker?.stop();
+      }
+    });
     unawaited(MaqamExtraPackService.instance.init());
 
     unawaited(analyzer.loadPreferences().then((_) {
@@ -168,6 +187,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
   @override
   void dispose() {
+    _playheadTicker?.dispose();
+    _playheadFrameNotifier.dispose();
+    _recStopwatch.stop();
+    MaqamToneSynthesizer.instance.playbackPositionNotifier
+        .removeListener(_onSynthPositionTick);
     PitchMaqamAnalyzer.instance.liveLevelDbNotifier.removeListener(_onLevelTick);
     PitchMaqamAnalyzer.instance.revision.removeListener(_onAnalyzerTick);
     PitchMaqamAnalyzer.instance.isCalibratingNotifier.value = false;
@@ -213,6 +237,42 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
       return _activeRemotePreset!.title(_isId);
     }
     return _currentPreset.title(_isId);
+  }
+
+  void _onSynthPositionTick() {
+    final synth = MaqamToneSynthesizer.instance;
+    _lastAudioPosSec = synth.playbackPositionNotifier.value.inMilliseconds / 1000.0;
+    _lastAudioPosAt = DateTime.now();
+    if (synth.isPlaying) {
+      _ensurePlayheadTicker();
+    }
+  }
+
+  void _ensurePlayheadTicker() {
+    final ticker = _playheadTicker;
+    if (ticker == null) return;
+    if (!ticker.isActive &&
+        (MaqamToneSynthesizer.instance.isPlaying || _micActive)) {
+      ticker.start();
+    }
+  }
+
+  double? _smoothActiveProgress(double totalDurSec) {
+    final synth = MaqamToneSynthesizer.instance;
+    final dur = math.max(1.0, totalDurSec);
+    if (synth.isPlaying) {
+      final elapsedSinceTick =
+          DateTime.now().difference(_lastAudioPosAt).inMilliseconds / 1000.0;
+      final interpSec =
+          _lastAudioPosSec + elapsedSinceTick.clamp(0.0, 0.35) * _playbackSpeed;
+      return (interpSec / dur).clamp(0.0, 1.0);
+    }
+    if (_micActive) {
+      final recSec = _recStopwatch.elapsedMilliseconds / 1000.0;
+      return (recSec / math.max(dur, recSec)).clamp(0.0, 1.0);
+    }
+    if (_talqinAwaitingUserAfterAudio) return _talqinProgress;
+    return _scrubPreviewFrac;
   }
 
   void _onLevelTick() {
@@ -372,6 +432,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
       _micActive = true;
       _micStarting = false;
       _recSeconds = 0;
+      _recStopwatch
+        ..reset()
+        ..start();
+      _ensurePlayheadTicker();
       _recTimer?.cancel();
       _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || !_micActive) return;
@@ -450,6 +514,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
     final wasActive = _micActive;
     _micActive = false;
     _micStarting = false;
+    _recStopwatch.stop();
     _recTimer?.cancel();
     _recTimer = null;
 
@@ -2150,52 +2215,48 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
           if (!isDesktop) ...[
             Row(
               children: [
-                Expanded(
-                  child: _dawPillButton(
-                    icon: Icons.music_note_rounded,
-                    iconColor: StudioPalette.sky,
-                    label: 'Choose Reference',
-                    onTap: () => unawaited(_openChooseReferenceSheet()),
-                  ),
+                _compactIconChip(
+                  icon: Icons.music_note_rounded,
+                  iconColor: StudioPalette.sky,
+                  tooltip: 'Choose Reference',
+                  onTap: () => unawaited(_openChooseReferenceSheet()),
                 ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: _dawPillButton(
-                    icon: Icons.add_rounded,
-                    iconColor: StudioPalette.textPrimary,
-                    label: 'Use Your Audio',
-                    onTap: () => unawaited(_openUploadCustomAudioDialog()),
-                  ),
+                const SizedBox(width: 6),
+                _compactIconChip(
+                  icon: Icons.add_rounded,
+                  iconColor: StudioPalette.textPrimary,
+                  tooltip: 'Use Your Audio',
+                  onTap: () => unawaited(_openUploadCustomAudioDialog()),
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
+                const SizedBox(width: 6),
                 Expanded(
                   child: _dawPillButton(
                     icon: Icons.mic_rounded,
                     iconColor: _isAnyMicCapturing
                         ? StudioPalette.recordRed
-                        : StudioPalette.sky,
-                    label:
-                        '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz',
+                        : StudioPalette.cyan,
+                    label: _selectedOfflineClip != null
+                        ? '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz • $_activeReferenceTitle'
+                        : '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz',
                     onTap: () => unawaited(_openChooseReferenceSheet()),
                   ),
                 ),
-                const SizedBox(width: 7),
-                _statusTag(
-                  Icons.local_fire_department_rounded,
-                  StudioPalette.gold,
-                  '${analyzer.streakDays} Days',
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: '${analyzer.streakDays} Days',
+                  child: _statusTag(
+                    Icons.local_fire_department_rounded,
+                    StudioPalette.gold,
+                    '${analyzer.streakDays}',
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
           ],
 
-          // Active Reference / Mic feedback status strip
-          if (_sessionStatusText != null || _micError != null || _selectedOfflineClip != null)
+          // Mic / Session feedback status strip (only when active error or status)
+          if (_sessionStatusText != null || _micError != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
@@ -2282,37 +2343,51 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                 child: Stack(
                   children: [
                     Positioned.fill(
-                      child: CustomPaint(
-                        painter: DawPitchCanvasPainter(
-                          preset: preset,
-                          maqam: _selectedMaqam,
-                          tonicHz: analyzer.effectiveGuideTonicHz(_selectedMaqam),
-                          timelineSemitones: result.timelineSemitones,
-                          playbackProgress: activeProgress,
-                          showSemitoneGrid: _showSemitoneGrid,
-                          snapToMaqamScale: _snapToMaqamScale,
-                          verticalZoom: _verticalZoom,
-                          horizontalZoom: _horizontalZoom,
-                          isCompact: !isDesktop,
-                          hasActiveReference: _hasActiveReference,
-                          comfortMinSemitone: analyzer.vocalMinHz != null
-                              ? 12.0 *
-                                  (math.log(analyzer.vocalMinHz! /
-                                          analyzer.effectiveGuideTonicHz(
-                                              _selectedMaqam)) /
-                                      math.ln2)
-                              : null,
-                          comfortMaxSemitone: analyzer.vocalMaxHz != null
-                              ? 12.0 *
-                                  (math.log(analyzer.vocalMaxHz! /
-                                          analyzer.effectiveGuideTonicHz(
-                                              _selectedMaqam)) /
-                                      math.ln2)
-                              : null,
-                          clipNotes: analyzer.notesForPreset(preset.id),
-                          abLoopStart: synth.loopStartFracNotifier.value,
-                          abLoopEnd: synth.loopEndFracNotifier.value,
-                        ),
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _playheadFrameNotifier,
+                        builder: (_, __, ___) {
+                          final double durSec = totalDur.inMilliseconds > 0
+                              ? totalDur.inMilliseconds / 1000.0
+                              : preset.durationSeconds;
+                          final bool scrolling = synth.isPlaying || _micActive;
+                          final double? smoothProgress =
+                              _smoothActiveProgress(durSec) ?? activeProgress;
+                          return CustomPaint(
+                            painter: DawPitchCanvasPainter(
+                              preset: preset,
+                              maqam: _selectedMaqam,
+                              tonicHz: analyzer
+                                  .effectiveGuideTonicHz(_selectedMaqam),
+                              timelineSemitones: result.timelineSemitones,
+                              playbackProgress: smoothProgress,
+                              showSemitoneGrid: _showSemitoneGrid,
+                              snapToMaqamScale: _snapToMaqamScale,
+                              verticalZoom: _verticalZoom,
+                              horizontalZoom: _horizontalZoom,
+                              isCompact: !isDesktop,
+                              hasActiveReference: _hasActiveReference,
+                              comfortMinSemitone: analyzer.vocalMinHz != null
+                                  ? 12.0 *
+                                      (math.log(analyzer.vocalMinHz! /
+                                              analyzer.effectiveGuideTonicHz(
+                                                  _selectedMaqam)) /
+                                          math.ln2)
+                                  : null,
+                              comfortMaxSemitone: analyzer.vocalMaxHz != null
+                                  ? 12.0 *
+                                      (math.log(analyzer.vocalMaxHz! /
+                                              analyzer.effectiveGuideTonicHz(
+                                                  _selectedMaqam)) /
+                                          math.ln2)
+                                  : null,
+                              clipNotes: analyzer.notesForPreset(preset.id),
+                              abLoopStart: synth.loopStartFracNotifier.value,
+                              abLoopEnd: synth.loopEndFracNotifier.value,
+                              totalDurationSec: durSec,
+                              isScrollingActive: scrolling,
+                            ),
+                          );
+                        },
                       ),
                     ),
 
@@ -5843,6 +5918,30 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _compactIconChip({
+    required IconData icon,
+    required Color iconColor,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: StudioPalette.border),
+          ),
+          child: Icon(icon, size: 15, color: iconColor),
         ),
       ),
     );

@@ -79,6 +79,8 @@ class DawPitchCanvasPainter extends CustomPainter {
   final List<NaghamClipNote> clipNotes;
   final double? abLoopStart;
   final double? abLoopEnd;
+  final double totalDurationSec;
+  final bool isScrollingActive;
 
   const DawPitchCanvasPainter({
     required this.preset,
@@ -97,6 +99,8 @@ class DawPitchCanvasPainter extends CustomPainter {
     this.clipNotes = const [],
     this.abLoopStart,
     this.abLoopEnd,
+    this.totalDurationSec = 8.0,
+    this.isScrollingActive = false,
   });
 
   @override
@@ -129,10 +133,49 @@ class DawPitchCanvasPainter extends CustomPainter {
     );
 
     final double zV = verticalZoom.clamp(0.7, 1.8);
-    const double centerSt = 3.5;
-    final double halfSpan = 8.5 / zV;
+    double? dMin;
+    double? dMax;
+    if (hasActiveReference) {
+      for (final v in preset.curveSemitones) {
+        dMin = dMin == null ? v : math.min(dMin, v);
+        dMax = dMax == null ? v : math.max(dMax, v);
+      }
+    }
+    for (final v in timelineSemitones) {
+      if (v == null) continue;
+      dMin = dMin == null ? v : math.min(dMin, v);
+      dMax = dMax == null ? v : math.max(dMax, v);
+    }
+    final double centerSt =
+        (dMin != null && dMax != null) ? (dMin + dMax) * 0.5 : 3.5;
+    final double rawSpan =
+        (dMin != null && dMax != null) ? (dMax - dMin + 5.0) : 16.0;
+    final double halfSpan = (math.max(11.0, rawSpan) * 0.5) / zV;
     final double minSt = centerSt - halfSpan;
     final double maxSt = centerSt + halfSpan;
+
+    // 60fps scrolling time-window (playhead rests at ~68% while scrolling)
+    final double recordedSec = timelineSemitones.length * 0.032;
+    final double clipSec = math.max(
+      1.0,
+      math.max(totalDurationSec, recordedSec),
+    );
+    final double zH = horizontalZoom.clamp(0.7, 2.0);
+    final bool useScrollWindow = isScrollingActive && playbackProgress != null;
+    final double windowSec = useScrollWindow
+        ? math.min(clipSec, (9.5 / zH).clamp(4.0, 20.0))
+        : clipSec;
+    final double curSec =
+        (playbackProgress ?? 0.0).clamp(0.0, 1.0) * clipSec;
+    final double viewStartSec = useScrollWindow
+        ? (curSec - 0.68 * windowSec).clamp(0.0, math.max(0.0, clipSec - windowSec))
+        : 0.0;
+    double secToX(double sec) {
+      if (useScrollWindow) {
+        return leftGutter + ((sec - viewStartSec) / windowSec) * plotW;
+      }
+      return leftGutter + (sec / clipSec) * plotW * zH;
+    }
 
     double stToY(double st) {
       final frac = ((st - minSt) / (maxSt - minSt)).clamp(0.0, 1.0);
@@ -263,14 +306,13 @@ class DawPitchCanvasPainter extends CustomPainter {
     // 6. Golden reference melody corridor + stroke
     final curve = preset.curveSemitones;
     if (hasActiveReference && curve.length >= 2) {
-      final double spanW = plotW * horizontalZoom.clamp(0.7, 2.0);
       final refPath = Path();
       final bandTop = Path();
       final bandBot = <Offset>[];
 
       for (int i = 0; i < curve.length; i++) {
         final t = i / (curve.length - 1);
-        final x = leftGutter + t * spanW;
+        final x = secToX(t * totalDurationSec);
         final y = stToY(curve[i]);
         final yUpper = stToY(curve[i] + 0.55);
         final yLower = stToY(curve[i] - 0.55);
@@ -312,9 +354,8 @@ class DawPitchCanvasPainter extends CustomPainter {
       );
     }
 
-    // 7. User pitch trace curve (time-aligned, 3-zone cent accuracy: <=50c emerald, <=100c amber, >100c coral)
+    // 7. User pitch trace curve (time-aligned at ~31.25 Hz, 3-zone cent accuracy)
     if (timelineSemitones.isNotEmpty) {
-      final int denom = math.max(1, math.max(timelineSemitones.length - 1, 90));
       Offset? prevPt;
       double? lastVoicedY;
       Offset? lastHeadPt;
@@ -326,8 +367,9 @@ class DawPitchCanvasPainter extends CustomPainter {
           prevPt = null;
           continue;
         }
-        final double t = (i / denom).clamp(0.0, 1.0);
-        final double x = leftGutter + t * plotW;
+        final double sampleSec = i * 0.032;
+        final double t = (sampleSec / math.max(1.0, totalDurationSec)).clamp(0.0, 1.0);
+        final double x = secToX(sampleSec);
         final double y = stToY(st);
         final pt = Offset(x, y);
 
@@ -378,7 +420,7 @@ class DawPitchCanvasPainter extends CustomPainter {
 
     // 8. Pinned timestamped note flags
     for (final note in clipNotes) {
-      final nx = leftGutter + note.progress.clamp(0.0, 1.0) * plotW;
+      final nx = secToX(note.progress.clamp(0.0, 1.0) * totalDurationSec);
       canvas.drawLine(
         Offset(nx, 0),
         Offset(nx, size.height),
@@ -395,9 +437,9 @@ class DawPitchCanvasPainter extends CustomPainter {
 
     // 9. A-B sub-phrase loop region & markers
     if (abLoopStart != null) {
-      final xA = leftGutter + abLoopStart!.clamp(0.0, 1.0) * plotW;
+      final xA = secToX(abLoopStart!.clamp(0.0, 1.0) * totalDurationSec);
       if (abLoopEnd != null && abLoopEnd! > abLoopStart!) {
-        final xB = leftGutter + abLoopEnd!.clamp(0.0, 1.0) * plotW;
+        final xB = secToX(abLoopEnd!.clamp(0.0, 1.0) * totalDurationSec);
         canvas.drawRect(
           Rect.fromLTRB(xA, 0, xB, size.height),
           Paint()..color = StudioPalette.cyan.withValues(alpha: 0.08),
@@ -420,8 +462,7 @@ class DawPitchCanvasPainter extends CustomPainter {
     }
 
     // 10. Golden vertical playhead beam + glowing dot on reference curve
-    final double playFrac = (playbackProgress ?? 0.0).clamp(0.0, 1.0);
-    final double playX = leftGutter + playFrac * plotW;
+    final double playX = secToX(curSec);
     final bool hasPlayPos = playbackProgress != null;
     canvas.drawLine(
       Offset(playX, 0),
@@ -438,7 +479,8 @@ class DawPitchCanvasPainter extends CustomPainter {
         ..strokeWidth = 1.5,
     );
     final double dotY = (hasActiveReference && curve.length >= 2)
-        ? stToY(preset.targetAtProgress(playFrac))
+        ? stToY(preset.targetAtProgress(
+            (curSec / math.max(1.0, totalDurationSec)).clamp(0.0, 1.0)))
         : 8.0;
     canvas.drawCircle(
       Offset(playX, dotY),
@@ -490,7 +532,9 @@ class DawPitchCanvasPainter extends CustomPainter {
         oldDelegate.hasActiveReference != hasActiveReference ||
         oldDelegate.clipNotes.length != clipNotes.length ||
         oldDelegate.abLoopStart != abLoopStart ||
-        oldDelegate.abLoopEnd != abLoopEnd;
+        oldDelegate.abLoopEnd != abLoopEnd ||
+        (oldDelegate.totalDurationSec - totalDurationSec).abs() > 0.05 ||
+        oldDelegate.isScrollingActive != isScrollingActive;
   }
 }
 
