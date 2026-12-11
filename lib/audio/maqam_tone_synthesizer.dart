@@ -28,6 +28,11 @@ class MaqamToneSynthesizer {
       ValueNotifier<Duration>(Duration.zero);
   final ValueNotifier<Duration> playbackDurationNotifier =
       ValueNotifier<Duration>(Duration.zero);
+  final ValueNotifier<double?> loopStartFracNotifier =
+      ValueNotifier<double?>(null);
+  final ValueNotifier<double?> loopEndFracNotifier =
+      ValueNotifier<double?>(null);
+  DateTime? _lastAbSeekAt;
 
   AudioPlayer? _player;
   AudioPlayer? _clickPlayer;
@@ -397,6 +402,10 @@ class MaqamToneSynthesizer {
     bool loop = false,
     VoidCallback? onCompleted,
   }) async {
+    final prevClip = activeAssetIdNotifier.value;
+    if (prevClip != null && prevClip != clipId) {
+      clearAbLoop();
+    }
     await stop();
     final int mySession = ++_sessionId;
     _onCompletedCallback = onCompleted;
@@ -425,6 +434,57 @@ class MaqamToneSynthesizer {
       await player.play();
     } catch (e) {
       debugPrint('[MaqamToneSynthesizer] playAsset error: $e');
+      if (mySession == _sessionId) {
+        await stop();
+      }
+    }
+  }
+
+  /// Plays an external audio file path or streaming CDN URL (e.g. Paket Ekstra 478 clips)
+  /// with live progress, speed (0.45x-2.0x), volume, and A-B loop support.
+  Future<void> playFileOrUrl(
+    String source, {
+    required String clipId,
+    required bool isLocalFile,
+    double speed = 1.0,
+    double volume = 0.95,
+    bool loop = false,
+    VoidCallback? onCompleted,
+  }) async {
+    final prevClip = activeAssetIdNotifier.value;
+    if (prevClip != null && prevClip != clipId) {
+      clearAbLoop();
+    }
+    await stop();
+    final int mySession = ++_sessionId;
+    _onCompletedCallback = onCompleted;
+    activeAssetIdNotifier.value = clipId;
+    activeAssetLoopingNotifier.value = loop;
+
+    try {
+      final player = await _ensurePlayer();
+      if (mySession != _sessionId) return;
+
+      await player.setLoopMode(loop ? LoopMode.one : LoopMode.off);
+      final dur = isLocalFile
+          ? await player.setFilePath(source)
+          : await player.setUrl(source);
+      if (mySession != _sessionId) return;
+
+      playbackDurationNotifier.value = dur ?? Duration.zero;
+      playbackPositionNotifier.value = Duration.zero;
+      playbackProgressNotifier.value = 0.0;
+      isPlayingNotifier.value = true;
+
+      await player.setSpeed(speed.clamp(0.45, 2.0));
+      await player.setVolume(volume);
+      _startProgressTicker(
+        mySession,
+        (dur?.inMilliseconds ?? 15000).toDouble(),
+      );
+      await player.play();
+    } catch (e) {
+      debugPrint('[MaqamToneSynthesizer] playFileOrUrl error: $e');
       if (mySession == _sessionId) {
         await stop();
       }
@@ -483,6 +543,39 @@ class MaqamToneSynthesizer {
     } catch (_) {}
   }
 
+  bool get hasActiveAbLoop {
+    final a = loopStartFracNotifier.value;
+    final b = loopEndFracNotifier.value;
+    return a != null && b != null && b > a + 0.02;
+  }
+
+  /// Sets A–B sub-phrase loop boundaries in normalized `[0.0..1.0]` fractions.
+  void setAbLoopRange({double? startFrac, double? endFrac}) {
+    loopStartFracNotifier.value = startFrac?.clamp(0.0, 0.98);
+    loopEndFracNotifier.value = endFrac?.clamp(0.02, 1.0);
+  }
+
+  /// Clears any active A–B sub-phrase loop markers.
+  void clearAbLoop() {
+    loopStartFracNotifier.value = null;
+    loopEndFracNotifier.value = null;
+  }
+
+  void _maybeLoopAbRange(int posMs, int totalMs) {
+    final a = loopStartFracNotifier.value;
+    final b = loopEndFracNotifier.value;
+    if (a == null || b == null || b <= a + 0.02 || totalMs <= 0) return;
+    if (posMs / totalMs >= b) {
+      final now = DateTime.now();
+      if (_lastAbSeekAt != null &&
+          now.difference(_lastAbSeekAt!).inMilliseconds < 180) {
+        return;
+      }
+      _lastAbSeekAt = now;
+      unawaited(seekFraction(a));
+    }
+  }
+
   /// Seeks to [fraction] in [0.0..1.0] of the currently loaded audio asset.
   Future<void> seekFraction(double fraction) async {
     final p = _player;
@@ -512,6 +605,7 @@ class MaqamToneSynthesizer {
           (_player?.duration?.inMilliseconds ?? expectedDurMs.round())
               .clamp(200, 180000);
       playbackProgressNotifier.value = (posMs / totalMs).clamp(0.0, 1.0);
+      _maybeLoopAbRange(posMs, totalMs);
     });
   }
 
@@ -549,6 +643,7 @@ class MaqamToneSynthesizer {
       if (durMs > 0) {
         playbackProgressNotifier.value =
             (pos.inMilliseconds / durMs).clamp(0.0, 1.0);
+        _maybeLoopAbRange(pos.inMilliseconds, durMs);
       }
     });
     return p;

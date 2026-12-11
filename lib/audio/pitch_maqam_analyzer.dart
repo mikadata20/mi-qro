@@ -4,6 +4,7 @@ import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -237,6 +238,23 @@ class MaqamReferenceClip {
     required this.labelEn,
     required this.styleTagId,
     required this.styleTagEn,
+  });
+}
+
+/// Pre-extracted F0 pitch contour & waveform profile for a bundled Maqam-478 clip.
+class MaqamClipPitchProfile {
+  final String clipId;
+  final double durationSec;
+  final double tonicHz;
+  final List<double> curveSemitones;
+  final List<double> waveformBars;
+
+  const MaqamClipPitchProfile({
+    required this.clipId,
+    required this.durationSec,
+    required this.tonicHz,
+    required this.curveSemitones,
+    required this.waveformBars,
   });
 }
 
@@ -474,6 +492,8 @@ class PitchMaqamAnalyzer {
   final List<int> _recordedPcm16 = [];
   final Map<String, Uint8List> _takeWavMemoryCache = {};
   final Map<String, Uint8List> _referenceWavCache = {};
+  final Map<String, MaqamClipPitchProfile> _offlineClipProfiles = {};
+  bool _offlineProfilesLoaded = false;
   final List<double> _calibrationHz = [];
   final List<double> _medianWindow = [];
   double? _emaHz;
@@ -1749,8 +1769,77 @@ class PitchMaqamAnalyzer {
           'Puitis, lembut & ekspresif modern (+1 semitone khas Kurd) — populer di bacaan Haramain',
       };
 
+  MaqamClipPitchProfile? pitchProfileForClip(String clipId) =>
+      _offlineClipProfiles[clipId];
+
+  /// Builds a [MaqamPhrasePreset] backed by the real pre-extracted F0 contour of [clip].
+  MaqamPhrasePreset presetForOfflineClip(
+    MaqamReferenceClip clip, {
+    bool isIndonesian = true,
+  }) {
+    final profile = _offlineClipProfiles[clip.id];
+    if (profile == null || profile.curveSemitones.length < 4) {
+      return defaultPresetFor(clip.maqam, level: MaqamLevel.nawa);
+    }
+    return MaqamPhrasePreset(
+      id: clip.id,
+      maqam: clip.maqam,
+      level: MaqamLevel.nawa,
+      titleId: clip.labelId,
+      titleEn: clip.labelEn,
+      arabicText: '',
+      referenceDesc: isIndonesian
+          ? '${clip.styleTagId} • ${profile.durationSec.toStringAsFixed(1)}d • Qarar ${profile.tonicHz.round()} Hz'
+          : '${clip.styleTagEn} • ${profile.durationSec.toStringAsFixed(1)}s • Tonic ${profile.tonicHz.round()} Hz',
+      durationSeconds: profile.durationSec,
+      curveSemitones: profile.curveSemitones,
+      remoteTonicHz: profile.tonicHz,
+    );
+  }
+
+  /// Loads pre-extracted pitch curves & waveforms for the 32 offline Maqam-478 clips.
+  Future<void> loadOfflineClipPitchData() async {
+    if (_offlineProfilesLoaded && _offlineClipProfiles.isNotEmpty) return;
+    try {
+      final raw = await rootBundle
+          .loadString('assets/audio/maqam/maqam_478_pitch_data.json');
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['clips'] is Map) {
+        final clipsMap = Map<String, dynamic>.from(decoded['clips'] as Map);
+        for (final entry in clipsMap.entries) {
+          if (entry.value is! Map) continue;
+          final m = Map<String, dynamic>.from(entry.value as Map);
+          final curve = (m['curve'] as List?)
+                  ?.whereType<num>()
+                  .map((v) => v.toDouble())
+                  .toList(growable: false) ??
+              const <double>[];
+          final bars = (m['waveform'] as List?)
+                  ?.whereType<num>()
+                  .map((v) => v.toDouble())
+                  .toList(growable: false) ??
+              const <double>[];
+          if (curve.length >= 4) {
+            _offlineClipProfiles[entry.key] = MaqamClipPitchProfile(
+              clipId: entry.key,
+              durationSec:
+                  ((m['durationSec'] as num?)?.toDouble() ?? 30.0).clamp(1.0, 120.0),
+              tonicHz:
+                  ((m['tonicHz'] as num?)?.toDouble() ?? 146.83).clamp(70.0, 440.0),
+              curveSemitones: curve,
+              waveformBars: bars,
+            );
+          }
+        }
+        _offlineProfilesLoaded = true;
+        revision.value++;
+      }
+    } catch (_) {}
+  }
+
   /// Loads persisted vocal tonic calibration, vocal range & studio toggles from SharedPreferences.
   Future<void> loadPreferences() async {
+    unawaited(loadOfflineClipPitchData());
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedAuto = prefs.getBool(_prefAutoTonicKey);

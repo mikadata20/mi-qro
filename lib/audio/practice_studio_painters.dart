@@ -63,6 +63,8 @@ class DawPitchCanvasPainter extends CustomPainter {
   final double? comfortMinSemitone;
   final double? comfortMaxSemitone;
   final List<NaghamClipNote> clipNotes;
+  final double? abLoopStart;
+  final double? abLoopEnd;
 
   const DawPitchCanvasPainter({
     required this.preset,
@@ -79,6 +81,8 @@ class DawPitchCanvasPainter extends CustomPainter {
     this.comfortMinSemitone,
     this.comfortMaxSemitone,
     this.clipNotes = const [],
+    this.abLoopStart,
+    this.abLoopEnd,
   });
 
   @override
@@ -368,7 +372,33 @@ class DawPitchCanvasPainter extends CustomPainter {
       );
     }
 
-    // 9. Playhead needle + top dot
+    // 9. A-B sub-phrase loop region & markers
+    if (abLoopStart != null) {
+      final xA = leftGutter + abLoopStart!.clamp(0.0, 1.0) * plotW;
+      if (abLoopEnd != null && abLoopEnd! > abLoopStart!) {
+        final xB = leftGutter + abLoopEnd!.clamp(0.0, 1.0) * plotW;
+        canvas.drawRect(
+          Rect.fromLTRB(xA, 0, xB, size.height),
+          Paint()..color = StudioPalette.cyan.withValues(alpha: 0.08),
+        );
+        canvas.drawLine(
+          Offset(xB, 0),
+          Offset(xB, size.height),
+          Paint()
+            ..color = StudioPalette.cyan.withValues(alpha: 0.75)
+            ..strokeWidth = 1.4,
+        );
+      }
+      canvas.drawLine(
+        Offset(xA, 0),
+        Offset(xA, size.height),
+        Paint()
+          ..color = StudioPalette.cyan.withValues(alpha: 0.75)
+          ..strokeWidth = 1.4,
+      );
+    }
+
+    // 10. Playhead needle + top dot
     final double playFrac = (playbackProgress ?? 0.0).clamp(0.0, 1.0);
     final double playX = leftGutter + playFrac * plotW;
     canvas.drawLine(
@@ -421,7 +451,9 @@ class DawPitchCanvasPainter extends CustomPainter {
         oldDelegate.verticalZoom != verticalZoom ||
         oldDelegate.horizontalZoom != horizontalZoom ||
         oldDelegate.hasActiveReference != hasActiveReference ||
-        oldDelegate.clipNotes.length != clipNotes.length;
+        oldDelegate.clipNotes.length != clipNotes.length ||
+        oldDelegate.abLoopStart != abLoopStart ||
+        oldDelegate.abLoopEnd != abLoopEnd;
   }
 }
 
@@ -432,6 +464,8 @@ class DawWaveformStripPainter extends CustomPainter {
   final List<double> referenceCurve;
   final bool hasActiveReference;
   final String seedKey;
+  final double? abLoopStart;
+  final double? abLoopEnd;
 
   const DawWaveformStripPainter({
     required this.bars,
@@ -439,6 +473,8 @@ class DawWaveformStripPainter extends CustomPainter {
     this.referenceCurve = const [],
     this.hasActiveReference = true,
     this.seedKey = '',
+    this.abLoopStart,
+    this.abLoopEnd,
   });
 
   @override
@@ -492,6 +528,32 @@ class DawWaveformStripPainter extends CustomPainter {
       );
     }
 
+    // A-B sub-phrase loop highlight & markers
+    if (abLoopStart != null) {
+      final xA = abLoopStart!.clamp(0.0, 1.0) * size.width;
+      if (abLoopEnd != null && abLoopEnd! > abLoopStart!) {
+        final xB = abLoopEnd!.clamp(0.0, 1.0) * size.width;
+        canvas.drawRect(
+          Rect.fromLTRB(xA, 0, xB, size.height),
+          Paint()..color = StudioPalette.cyan.withValues(alpha: 0.14),
+        );
+        canvas.drawLine(
+          Offset(xB, 0),
+          Offset(xB, size.height),
+          Paint()
+            ..color = StudioPalette.cyan
+            ..strokeWidth = 1.5,
+        );
+      }
+      canvas.drawLine(
+        Offset(xA, 0),
+        Offset(xA, size.height),
+        Paint()
+          ..color = StudioPalette.cyan
+          ..strokeWidth = 1.5,
+      );
+    }
+
     // Vertical white playhead marker
     canvas.drawLine(
       Offset(playX, 0),
@@ -533,7 +595,9 @@ class DawWaveformStripPainter extends CustomPainter {
     return oldDelegate.bars != bars ||
         oldDelegate.progress != progress ||
         oldDelegate.hasActiveReference != hasActiveReference ||
-        oldDelegate.seedKey != seedKey;
+        oldDelegate.seedKey != seedKey ||
+        oldDelegate.abLoopStart != abLoopStart ||
+        oldDelegate.abLoopEnd != abLoopEnd;
   }
 }
 

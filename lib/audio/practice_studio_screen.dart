@@ -8,6 +8,7 @@ import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/app_state.dart';
 import '../maglis/maglis_controller.dart';
+import 'maqam_extra_pack_service.dart';
 import 'maqam_tone_synthesizer.dart';
 import 'nagham_audio_import.dart';
 import 'pitch_maqam_analyzer.dart';
@@ -45,7 +46,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   static const int _studioSampleRate = 16000;
   static const int _studioSliceSamples = 512;
   static const int _studioSliceBytes = _studioSliceSamples * 2;
-  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5];
+  static const List<double> _speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
   late PracticeStudioTab _activeTab;
   late TilawahMaqam _selectedMaqam;
@@ -54,6 +55,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
   MaqamPhrasePreset? _activeRemotePreset;
   MaqamReferenceClip? _selectedOfflineClip;
+  MaqamCatalogItem? _selectedExtraClip;
   bool _hasActiveReference = true;
   int? _customTargetSurah;
   int? _customTargetAyah;
@@ -140,6 +142,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
     analyzer.liveLevelDbNotifier.addListener(_onLevelTick);
     analyzer.revision.addListener(_onAnalyzerTick);
+    unawaited(MaqamExtraPackService.instance.init());
 
     unawaited(analyzer.loadPreferences().then((_) {
       if (!mounted) return;
@@ -183,6 +186,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
   MaqamPhrasePreset get _currentPreset {
     if (_activeRemotePreset != null) return _activeRemotePreset!;
+    if (_selectedOfflineClip != null) {
+      return PitchMaqamAnalyzer.instance.presetForOfflineClip(
+        _selectedOfflineClip!,
+        isIndonesian: _isId,
+      );
+    }
     return PitchMaqamAnalyzer.defaultPresetFor(
       _selectedMaqam,
       level: _selectedLevel,
@@ -190,6 +199,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   }
 
   String get _activeReferenceTitle {
+    if (_selectedExtraClip != null) {
+      return '${PitchMaqamAnalyzer.maqamName(_selectedExtraClip!.maqam)} #${_selectedExtraClip!.indexNum.toString().padLeft(2, "0")} (Ekstra)';
+    }
     if (_selectedOfflineClip != null) {
       return _isId
           ? _selectedOfflineClip!.labelId
@@ -522,7 +534,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
       setState(() {});
     }
 
-    if (_selectedOfflineClip != null) {
+    if (_selectedExtraClip != null) {
+      await _playExtraMaqamClip(_selectedExtraClip!, loop: _loopClip);
+    } else if (_selectedOfflineClip != null) {
       await synth.playAsset(
         _selectedOfflineClip!.assetPath,
         clipId: _selectedOfflineClip!.id,
@@ -571,12 +585,53 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
     }
     setState(() {
       _selectedOfflineClip = clip;
+      _selectedExtraClip = null;
       _selectedMaqam = clip.maqam;
       _hasActiveReference = true;
     });
     await synth.playAsset(
       clip.assetPath,
       clipId: clip.id,
+      speed: _playbackSpeed,
+      volume: _muted ? 0.0 : _volume,
+      loop: loop,
+    );
+  }
+
+  Future<void> _playExtraMaqamClip(
+    MaqamCatalogItem item, {
+    required bool loop,
+  }) async {
+    _cancelTalqinWorkflow();
+    await QuranAudioService.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final synth = MaqamToneSynthesizer.instance;
+    if (synth.isPlaying &&
+        synth.activeAssetIdNotifier.value == item.id &&
+        synth.activeAssetLoopingNotifier.value == loop) {
+      await synth.stop();
+      return;
+    }
+    final pack = MaqamExtraPackService.instance;
+    final localPath = await pack.localFilePathFor(item);
+    final url = pack.streamUrlFor(item);
+    if (localPath == null && url == null) {
+      _showToast('Atur URL CDN Anda di Paket Ekstra 478 Klip terlebih dahulu.');
+      return;
+    }
+    setState(() {
+      _selectedExtraClip = item;
+      _selectedOfflineClip = null;
+      _activeRemotePreset = null;
+      _selectedMaqam = item.maqam;
+      _hasActiveReference = true;
+    });
+    await synth.playFileOrUrl(
+      localPath ?? url!,
+      clipId: item.id,
+      isLocalFile: localPath != null,
       speed: _playbackSpeed,
       volume: _muted ? 0.0 : _volume,
       loop: loop,
@@ -1025,6 +1080,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
               synth.activeAssetLoopingNotifier,
               synth.playbackPositionNotifier,
               synth.playbackDurationNotifier,
+              synth.loopStartFracNotifier,
+              synth.loopEndFracNotifier,
               QuranAudioService.instance.isPlayingNotifier,
               QuranAudioService.instance.loopConfigNotifier,
               AppState.instance.isRecordingNotifier,
@@ -1973,7 +2030,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
       livePlaybackProgress: activeProgress,
     );
     final latestSample = analyzer.latestSampleNotifier.value;
-    final waveformBars = analyzer.computeWaveformBars(barCount: isDesktop ? 92 : 64);
+    final recordedBars = analyzer.computeWaveformBars(barCount: isDesktop ? 92 : 64);
+    final offlineBars = _selectedOfflineClip == null
+        ? const <double>[]
+        : (analyzer.pitchProfileForClip(_selectedOfflineClip!.id)?.waveformBars ??
+            const <double>[]);
+    final waveformBars = recordedBars.isNotEmpty ? recordedBars : offlineBars;
 
     final Duration curPos = synth.isPlaying
         ? synth.playbackPositionNotifier.value
@@ -2156,6 +2218,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                                       math.ln2)
                               : null,
                           clipNotes: analyzer.notesForPreset(preset.id),
+                          abLoopStart: synth.loopStartFracNotifier.value,
+                          abLoopEnd: synth.loopEndFracNotifier.value,
                         ),
                       ),
                     ),
@@ -2305,6 +2369,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                       hasActiveReference: _hasActiveReference,
                       seedKey:
                           _selectedOfflineClip?.id ?? '${preset.id}_${_selectedMaqam.name}',
+                      abLoopStart: synth.loopStartFracNotifier.value,
+                      abLoopEnd: synth.loopEndFracNotifier.value,
                     ),
                   ),
                 ),
@@ -2350,13 +2416,15 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                       '${_formatMmSs(curPos)} / ${_formatMmSs(totalDur)}',
                       style: const TextStyle(
                         fontFamily: 'cairo',
-                        fontSize: 10.5,
+                        fontSize: 10.2,
                         fontWeight: FontWeight.w700,
                         color: StudioPalette.textSecondary,
                       ),
                     ),
+                    const SizedBox(width: 5),
+                    _abLoopChip(),
                     if (!isDesktop) ...[
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       _speedMenuChip(),
                     ],
                   ],
@@ -2799,6 +2867,69 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                   icon: const Icon(Icons.stop_rounded, size: 16),
                   label: const Text('Stop'),
                 ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // Optional Extra Pack (478 clips via user's own CDN — zero AAB bloat)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: StudioPalette.surfaceElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: StudioPalette.cyan.withValues(alpha: 0.45)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.cloud_download_outlined,
+                  size: 17, color: StudioPalette.cyan),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Paket Ekstra 478 Klip (Opsional • CDN Sendiri)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w800,
+                        color: StudioPalette.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '32 klip aktif offline di AAB • 478 katalog penuh via CDN Anda',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 9.8,
+                        color: StudioPalette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: StudioPalette.cyan,
+                  foregroundColor: Colors.black,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                ),
+                onPressed: () => unawaited(_openExtraPackSheet()),
+                child: const Text(
+                  'Buka',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -3487,6 +3618,341 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
   // ===========================================================================
   // MODALS & TOOLS SHEET (CHOOSE REFERENCE, UPLOAD AUDIO, TUNER/DRILL/RANGE, HELP)
   // ===========================================================================
+
+  Future<void> _openExtraPackSheet() async {
+    final pack = MaqamExtraPackService.instance;
+    unawaited(pack.init());
+    if (!mounted) return;
+    TilawahMaqam filterMaqam = _selectedMaqam;
+    final urlCtrl = TextEditingController(text: pack.cdnBaseUrl);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          return ListenableBuilder(
+            listenable: Listenable.merge([
+              pack.cdnBaseUrlNotifier,
+              pack.catalogNotifier,
+              pack.downloadedFilesNotifier,
+              pack.isDownloadingNotifier,
+              pack.downloadProgressNotifier,
+              MaqamToneSynthesizer.instance.isPlayingNotifier,
+              MaqamToneSynthesizer.instance.activeAssetIdNotifier,
+            ]),
+            builder: (ctx, _) {
+              final items = pack.itemsForMaqam(filterMaqam);
+              final downloadedCount =
+                  items.where(pack.isClipDownloaded).length;
+              final synth = MaqamToneSynthesizer.instance;
+              final activeId = synth.activeAssetIdNotifier.value;
+
+              return SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.78,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: StudioPalette.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 10, 6),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_download_outlined,
+                              size: 18, color: StudioPalette.cyan),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Paket Ekstra 478 Klip Maqam-478',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w800,
+                                color: StudioPalette.textPrimary,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(dlgCtx).pop(),
+                            icon: const Icon(Icons.close_rounded,
+                                color: StudioPalette.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: StudioPalette.bgCanvas,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: StudioPalette.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'URL CDN / Storage Sendiri (opsional):',
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: StudioPalette.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: urlCtrl,
+                                    style: const TextStyle(fontSize: 11.5),
+                                    decoration: const InputDecoration(
+                                      hintText:
+                                          'https://cdn.domainanda.com/maqam-clips',
+                                      isDense: true,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: StudioPalette.proBlue,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 10),
+                                  ),
+                                  onPressed: () async {
+                                    await pack.setCdnBaseUrl(urlCtrl.text);
+                                    setSheet(() {});
+                                    _showToast(pack.hasCdnUrl
+                                        ? 'URL CDN disimpan!'
+                                        : 'URL CDN dikosongkan.');
+                                  },
+                                  child: const Text('Simpan',
+                                      style: TextStyle(fontSize: 11)),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          for (final m in TilawahMaqam.values)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(
+                                  '${PitchMaqamAnalyzer.maqamName(m)} (${pack.itemsForMaqam(m).length})',
+                                ),
+                                selected: filterMaqam == m,
+                                selectedColor:
+                                    StudioPalette.cyan.withValues(alpha: 0.25),
+                                backgroundColor: StudioPalette.bgCanvas,
+                                labelStyle: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10.5,
+                                  color: filterMaqam == m
+                                      ? StudioPalette.cyan
+                                      : StudioPalette.textSecondary,
+                                ),
+                                onSelected: (_) =>
+                                    setSheet(() => filterMaqam = m),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (!kIsWeb && pack.hasCdnUrl) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: StudioPalette.emerald,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: pack.isDownloadingNotifier.value
+                                    ? pack.cancelBatchDownload
+                                    : () => unawaited(
+                                        pack.downloadMaqamPack(filterMaqam)),
+                                icon: Icon(
+                                  pack.isDownloadingNotifier.value
+                                      ? Icons.close_rounded
+                                      : Icons.download_for_offline_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  pack.isDownloadingNotifier.value
+                                      ? 'Batal (${(pack.downloadProgressNotifier.value * 100).round()}%)'
+                                      : 'Unduh ${items.length} Klip ${PitchMaqamAnalyzer.maqamName(filterMaqam)} ($downloadedCount offline)',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                              ),
+                            ),
+                            if (downloadedCount > 0) ...[
+                              const SizedBox(width: 6),
+                              IconButton(
+                                tooltip: 'Hapus Cache Offline',
+                                onPressed: () =>
+                                    unawaited(pack.deleteMaqamPack(filterMaqam)),
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    color: StudioPalette.recordRed),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        itemCount: items.length,
+                        itemBuilder: (_, idx) {
+                          final item = items[idx];
+                          final isOffline = pack.isClipDownloaded(item);
+                          final isActive =
+                              synth.isPlaying && activeId == item.id;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 5),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: StudioPalette.bgCanvas,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isActive
+                                    ? StudioPalette.cyan
+                                    : StudioPalette.border,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isActive
+                                      ? Icons.graphic_eq_rounded
+                                      : Icons.audiotrack_rounded,
+                                  size: 15,
+                                  color: StudioPalette.cyan,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${PitchMaqamAnalyzer.maqamName(item.maqam)} #${item.indexNum.toString().padLeft(2, "0")}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: StudioPalette.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: (isOffline
+                                            ? StudioPalette.emerald
+                                            : StudioPalette.sky)
+                                        .withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    isOffline ? 'OFFLINE' : 'CDN',
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isOffline
+                                          ? StudioPalette.emerald
+                                          : StudioPalette.sky,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                      minWidth: 32, minHeight: 32),
+                                  padding: EdgeInsets.zero,
+                                  onPressed: (isOffline || pack.hasCdnUrl)
+                                      ? () => unawaited(_playExtraMaqamClip(
+                                          item,
+                                          loop: false))
+                                      : null,
+                                  icon: Icon(
+                                    isActive
+                                        ? Icons.stop_circle_rounded
+                                        : Icons.play_circle_fill_rounded,
+                                    size: 20,
+                                    color: (isOffline || pack.hasCdnUrl)
+                                        ? StudioPalette.cyan
+                                        : StudioPalette.textMuted,
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  constraints: const BoxConstraints(
+                                      minWidth: 32, minHeight: 32),
+                                  padding: EdgeInsets.zero,
+                                  tooltip: 'Pakai di Studio',
+                                  onPressed: () {
+                                    Navigator.of(dlgCtx).pop();
+                                    setState(() {
+                                      _selectedExtraClip = item;
+                                      _selectedOfflineClip = null;
+                                      _activeRemotePreset = null;
+                                      _selectedMaqam = item.maqam;
+                                      _hasActiveReference = true;
+                                      _activeTab = PracticeStudioTab.studio;
+                                    });
+                                  },
+                                  icon: const Icon(
+                                    Icons.mic_rounded,
+                                    size: 17,
+                                    color: StudioPalette.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+    urlCtrl.dispose();
+  }
 
   Future<void> _openChooseReferenceSheet() async {
     int tabIdx = 0;
@@ -4959,6 +5425,79 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _cycleAbLoopPoint() {
+    final synth = MaqamToneSynthesizer.instance;
+    final double curFrac = synth.isPlaying
+        ? synth.playbackProgressNotifier.value.clamp(0.0, 0.96)
+        : 0.15;
+    final a = synth.loopStartFracNotifier.value;
+    final b = synth.loopEndFracNotifier.value;
+
+    if (a == null) {
+      synth.setAbLoopRange(startFrac: curFrac, endFrac: null);
+    } else if (b == null) {
+      final double targetB = curFrac > a + 0.04
+          ? curFrac.clamp(0.06, 1.0)
+          : (a + 0.25).clamp(0.08, 1.0);
+      synth.setAbLoopRange(startFrac: a, endFrac: targetB);
+      if (synth.isPlaying) {
+        unawaited(synth.seekFraction(a));
+      }
+    } else {
+      synth.clearAbLoop();
+    }
+  }
+
+  Widget _abLoopChip() {
+    final synth = MaqamToneSynthesizer.instance;
+    final a = synth.loopStartFracNotifier.value;
+    final b = synth.loopEndFracNotifier.value;
+    final String label = a == null
+        ? 'Loop A'
+        : (b == null ? 'Loop B' : 'A–B ×');
+    final bool active = a != null;
+    final bool ready = a != null && b != null;
+
+    return Tooltip(
+      message: a == null
+          ? 'Tandai titik A untuk ulang cengkok'
+          : (b == null ? 'Tandai titik B untuk mulai loop' : 'Hapus Loop A–B'),
+      child: InkWell(
+        onTap: _cycleAbLoopPoint,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+            color: ready
+                ? StudioPalette.cyan.withValues(alpha: 0.2)
+                : (active
+                    ? StudioPalette.gold.withValues(alpha: 0.2)
+                    : StudioPalette.surfaceElevated),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: ready
+                  ? StudioPalette.cyan
+                  : (active ? StudioPalette.gold : StudioPalette.border),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 9.5,
+              fontWeight: FontWeight.w800,
+              color: ready
+                  ? StudioPalette.cyan
+                  : (active
+                      ? StudioPalette.gold
+                      : StudioPalette.textSecondary),
+            ),
+          ),
         ),
       ),
     );
