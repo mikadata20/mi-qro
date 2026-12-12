@@ -545,9 +545,54 @@ class _OrchestratorState extends State<_Orchestrator>
       repository: _repo,
     );
     AppState.instance.onPracticeStudioAsrReset = () {
+      _voiceSearchCtrl.clear();
       if (_engine.isInitialized) {
         _engine.resetBuffer();
       }
+    };
+    AppState.instance.onPracticeStudioEnsureAiReady = () async {
+      final ok = await _ensureEngineReady();
+      if (ok) {
+        unawaited(_voiceSearchCtrl.preloadIndex());
+      }
+      return ok;
+    };
+    AppState.instance.onPracticeStudioDetectAyah =
+        (String asrText, {bool isFinal = false}) async {
+      final trimmed = asrText.trim();
+      if (trimmed.isEmpty) return null;
+      _voiceSearchCtrl.repository ??= _repo;
+      await _voiceSearchCtrl.preloadIndex();
+      var anchor = await _voiceSearchCtrl.processRealtime(
+        trimmed,
+        minLength: 5,
+      );
+      if (anchor == null && isFinal) {
+        anchor = await _voiceSearchCtrl.stopSearch(
+          trimmed,
+          requireUnique: false,
+        );
+      }
+      final res = _voiceSearchCtrl.currentResult.value;
+      if (anchor != null) {
+        return (
+          surah: anchor.surah,
+          ayah: anchor.ayah,
+          isUnique: res?.isUnique ?? true,
+          candidateCount: res?.candidates.length ?? 1,
+        );
+      }
+      final top = res?.topMatch;
+      if (top != null &&
+          (res!.candidates.length <= 3 || trimmed.length >= 16)) {
+        return (
+          surah: top.surah,
+          ayah: top.ayah,
+          isUnique: res.isUnique,
+          candidateCount: res.candidates.length,
+        );
+      }
+      return null;
     };
     AppState.instance.onPracticeStudioAsrFeedChunk =
         (chunk, {bool isFinal = false}) {
@@ -1075,6 +1120,8 @@ class _OrchestratorState extends State<_Orchestrator>
     _transcriptionSub?.cancel();
     AppState.instance.onPracticeStudioAsrFeedChunk = null;
     AppState.instance.onPracticeStudioAsrReset = null;
+    AppState.instance.onPracticeStudioDetectAyah = null;
+    AppState.instance.onPracticeStudioEnsureAiReady = null;
     AppState.instance.trackerConfigNotifier
         .removeListener(_onTrackerConfigChanged);
     _ctrl?.removeListener(_onControllerProgressTick);

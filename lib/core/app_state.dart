@@ -736,6 +736,11 @@ class AppState extends ChangeNotifier {
   void Function(Float32List chunk, {bool isFinal})?
       onPracticeStudioAsrFeedChunk;
   VoidCallback? onPracticeStudioAsrReset;
+  Future<({int surah, int ayah, bool isUnique, int candidateCount})?> Function(
+    String asrText, {
+    bool isFinal,
+  })? onPracticeStudioDetectAyah;
+  Future<bool> Function()? onPracticeStudioEnsureAiReady;
 
   /// True while Live Sholat ("Sajadah Pintar") streams mic chunks through offline
   /// Sherpa-ONNX ASR for Arabic keyword spotting (Allahu Akbar, Sami'allahu, Aamiin, Salam).

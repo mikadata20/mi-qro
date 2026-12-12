@@ -88,6 +88,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   int _studioAsrSampleFill = 0;
   int _asrConsumedCompactLen = 0;
   DateTime? _lastAsrMatchAt;
+  bool _autoAyahDetectEnabled = true;
+  bool _aiDetectedLock = false;
+  String? _liveAsrSnippet;
+  bool _aiDetectInFlight = false;
+  DateTime? _lastAiDetectAt;
+  String _lastAiDetectQuery = '';
+  Float32List? _playingPlaybackPcm16k;
+  int _playbackAsrCursorSample = 0;
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -191,7 +199,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         .addListener(_onSynthPositionTick);
     _playheadTicker = createTicker((_) {
       if (!mounted) return;
-      if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
+      final synth = MaqamToneSynthesizer.instance;
+      if (synth.isPlaying || _micActive) {
         if (_micActive && _ayahStripWords.isNotEmpty) {
           final now = DateTime.now();
           final dtSec = _lastVoiceWordTickAt == null
@@ -203,10 +212,49 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           _advanceVoiceWordSync(dtSec, now, sample);
         } else {
           _lastVoiceWordTickAt = null;
+          if (synth.isPlaying &&
+              _autoAyahDetectEnabled &&
+              _playingPlaybackPcm16k != null &&
+              _playingPlaybackPcm16k!.length >= _studioAsrAccum.length) {
+            final pcm = _playingPlaybackPcm16k!;
+            final double p =
+                synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
+            final int targetSample = (p * pcm.length).round().clamp(0, pcm.length);
+            if (targetSample + 16000 < _playbackAsrCursorSample) {
+              _playbackAsrCursorSample = targetSample;
+              _asrConsumedCompactLen = 0;
+              AppState.instance.onPracticeStudioAsrReset?.call();
+            }
+            while (_playbackAsrCursorSample + _studioAsrAccum.length <=
+                targetSample) {
+              final slice = Float32List.fromList(
+                Float32List.sublistView(
+                  pcm,
+                  _playbackAsrCursorSample,
+                  _playbackAsrCursorSample + _studioAsrAccum.length,
+                ),
+              );
+              _playbackAsrCursorSample += _studioAsrAccum.length;
+              AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice);
+            }
+          }
         }
         _playheadFrameNotifier.value++;
       } else {
         _lastVoiceWordTickAt = null;
+        if (_playingPlaybackPcm16k != null) {
+          final int rem = _playingPlaybackPcm16k!.length - _playbackAsrCursorSample;
+          if (rem > 1600 && rem < _playingPlaybackPcm16k!.length) {
+            AppState.instance.onPracticeStudioAsrFeedChunk?.call(
+              Float32List.sublistView(
+                  _playingPlaybackPcm16k!, _playbackAsrCursorSample),
+              isFinal: true,
+            );
+          }
+          _playingPlaybackPcm16k = null;
+          AppState.instance.isPracticeStudioAsrListening = false;
+          AppState.instance.onPracticeStudioAsrTranscript = null;
+        }
         _playheadTicker?.stop();
       }
     });
@@ -494,9 +542,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _studioAsrSampleFill = 0;
       _asrConsumedCompactLen = 0;
       _lastAsrMatchAt = null;
+      _playingPlaybackPcm16k = null;
+      _playbackAsrCursorSample = 0;
+      _lastAiDetectQuery = '';
+      if (_autoAyahDetectEnabled) {
+        _aiDetectedLock = false;
+        _liveAsrSnippet = null;
+      }
       AppState.instance.onPracticeStudioAsrReset?.call();
       AppState.instance.onPracticeStudioAsrTranscript = _onStudioAsrTranscript;
       AppState.instance.isPracticeStudioAsrListening = true;
+      if (_autoAyahDetectEnabled) {
+        unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call());
+      }
       _recStopwatch
         ..reset()
         ..start();
@@ -741,6 +799,22 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final preset = _currentPreset;
       final Uint8List? customWav = analyzer.referenceWavFor(preset.customWavKey);
       if (customWav != null) {
+        if (_autoAyahDetectEnabled) {
+          final pcm = PitchMaqamAnalyzer.decodeWavTo16kHzMono(customWav);
+          if (pcm != null && pcm.isNotEmpty) {
+            _playingPlaybackPcm16k = pcm;
+            _playbackAsrCursorSample = 0;
+            _asrConsumedCompactLen = 0;
+            _lastAiDetectQuery = '';
+            _aiDetectedLock = false;
+            _liveAsrSnippet = null;
+            AppState.instance.onPracticeStudioAsrReset?.call();
+            AppState.instance.onPracticeStudioAsrTranscript =
+                _onStudioAsrTranscript;
+            AppState.instance.isPracticeStudioAsrListening = true;
+            unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call());
+          }
+        }
         await synth.playWavBytes(
           customWav,
           speed: _playbackSpeed,
@@ -2300,27 +2374,21 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     return buf.toString();
   }
 
-  void _onStudioAsrTranscript(String text, bool isFinal) {
-    if (!mounted || !_micActive || _ayahStripWords.isEmpty) return;
-    final String compact = _normalizeArabicSkeleton(text);
-    if (compact.isEmpty) {
-      if (isFinal) _asrConsumedCompactLen = 0;
-      return;
-    }
+  bool _matchWordsInCurrentStrip(String compact, {bool resetCursor = false}) {
+    if (compact.isEmpty || _ayahStripWords.isEmpty) return false;
     String delta = compact;
-    if (_asrConsumedCompactLen > 0 &&
+    if (!resetCursor &&
+        _asrConsumedCompactLen > 0 &&
         _asrConsumedCompactLen <= compact.length) {
       delta = compact.substring(_asrConsumedCompactLen);
-    } else if (_asrConsumedCompactLen > compact.length) {
+    } else if (resetCursor || _asrConsumedCompactLen > compact.length) {
       _asrConsumedCompactLen = 0;
     }
-    if (delta.isEmpty) {
-      if (isFinal) _asrConsumedCompactLen = 0;
-      return;
-    }
+    if (delta.isEmpty) return false;
 
-    int curIdx =
-        _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
+    int curIdx = resetCursor
+        ? 0
+        : _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
     bool advanced = false;
 
     while (delta.isNotEmpty && curIdx < _ayahStripWords.length) {
@@ -2356,7 +2424,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         advanced = true;
         delta = delta.substring(consumedChars);
         _asrConsumedCompactLen = compact.length - delta.length;
-        // If there are still spoken letters in delta, probe the next word
         if (delta.length >= 2 && curIdx + 1 < _ayahStripWords.length) {
           curIdx++;
         } else {
@@ -2366,12 +2433,113 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         break;
       }
     }
+    return advanced;
+  }
+
+  Future<void> _detectAyahWithAi(
+    String rawText,
+    String compact, {
+    required bool isFinal,
+  }) async {
+    final detector = AppState.instance.onPracticeStudioDetectAyah;
+    if (detector == null || _aiDetectInFlight) return;
+    _aiDetectInFlight = true;
+    _lastAiDetectAt = DateTime.now();
+    _lastAiDetectQuery = compact;
+    try {
+      final res = await detector(rawText, isFinal: isFinal);
+      if (!mounted || res == null) return;
+      final bool isPlaybackStreaming =
+          MaqamToneSynthesizer.instance.isPlaying &&
+              _playingPlaybackPcm16k != null;
+      if (!_micActive && !isPlaybackStreaming) return;
+      if (!_autoAyahDetectEnabled) return;
+
+      final bool alreadyDisplayed = res.surah == _ayahStripSurah &&
+          res.ayah >= _ayahStripStartAyah &&
+          res.ayah <= _ayahStripEndAyah;
+      final bool noRecentWordMatch = _lastAsrMatchAt == null ||
+          DateTime.now().difference(_lastAsrMatchAt!).inMilliseconds > 1500;
+      final bool isNextSequentialAyah =
+          res.surah == _ayahStripSurah && res.ayah == _ayahStripEndAyah + 1;
+
+      if (alreadyDisplayed) {
+        if (!_aiDetectedLock) {
+          setState(() => _aiDetectedLock = true);
+        }
+        return;
+      }
+
+      if (!_aiDetectedLock ||
+          res.isUnique ||
+          isNextSequentialAyah ||
+          noRecentWordMatch) {
+        await _loadAyahStripVerses(
+          surahOverride: res.surah,
+          startAyahOverride: res.ayah,
+          fromAiDetection: true,
+        );
+        if (!mounted) return;
+        final bool matched =
+            _matchWordsInCurrentStrip(compact, resetCursor: true);
+        if (matched) {
+          _playheadFrameNotifier.value++;
+        }
+      }
+    } finally {
+      _aiDetectInFlight = false;
+    }
+  }
+
+  void _onStudioAsrTranscript(String text, bool isFinal) {
+    final bool isPlaybackStreaming =
+        MaqamToneSynthesizer.instance.isPlaying &&
+            _playingPlaybackPcm16k != null;
+    if (!mounted || (!_micActive && !isPlaybackStreaming)) return;
+
+    final String trimmed = text.trim();
+    if (trimmed.isNotEmpty) {
+      _liveAsrSnippet = trimmed.length > 34
+          ? trimmed.substring(trimmed.length - 34)
+          : trimmed;
+      _playheadFrameNotifier.value++;
+    }
+
+    final String compact = _normalizeArabicSkeleton(text);
+    if (compact.isEmpty) {
+      if (isFinal) _asrConsumedCompactLen = 0;
+      return;
+    }
+
+    final bool canMatchCurrent = _aiDetectedLock ||
+        !_autoAyahDetectEnabled ||
+        (_selectedOfflineClip?.id == 'default_studio_maqam' && _micActive);
+    bool advanced = false;
+    if (canMatchCurrent && _ayahStripWords.isNotEmpty) {
+      advanced = _matchWordsInCurrentStrip(compact);
+    }
 
     if (isFinal) {
       _asrConsumedCompactLen = 0;
     }
     if (advanced) {
+      if (!_aiDetectedLock && _autoAyahDetectEnabled) {
+        setState(() => _aiDetectedLock = true);
+      }
       _playheadFrameNotifier.value++;
+      return;
+    }
+
+    // Auto-Ayah Detection across all 6,236 Quran verses (like Voice Search)
+    if (_autoAyahDetectEnabled && compact.length >= 5) {
+      final int sinceDetectMs = _lastAiDetectAt == null
+          ? 9999
+          : DateTime.now().difference(_lastAiDetectAt!).inMilliseconds;
+      if (!_aiDetectInFlight &&
+          (isFinal ||
+              (compact != _lastAiDetectQuery && sinceDetectMs >= 320))) {
+        unawaited(_detectAyahWithAi(trimmed, compact, isFinal: isFinal));
+      }
     }
   }
 
@@ -2581,13 +2749,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     ['وَإِن', 'لَّمْ', 'تُؤْمِنُوا', 'لِي', 'فَاعْتَزِلُونِ', '﴿21﴾'],
   ];
 
-  Future<void> _loadAyahStripVerses() async {
-    final int surah = _customTargetSurah ?? _ayahStripSurah;
-    final int start = _customTargetSurah != null
-        ? (_customTargetAyah ?? 1)
-        : _ayahStripStartAyah;
+  Future<void> _loadAyahStripVerses({
+    int? surahOverride,
+    int? startAyahOverride,
+    bool fromAiDetection = false,
+  }) async {
+    final int surah = surahOverride ?? _customTargetSurah ?? _ayahStripSurah;
+    final int start = startAyahOverride ??
+        (_customTargetSurah != null
+            ? (_customTargetAyah ?? 1)
+            : _ayahStripStartAyah);
     final int maxAyah = QuranMetadata.getAyahCount(surah);
-    final int end = _customTargetSurah != null
+    final int end = (surahOverride != null || _customTargetSurah != null)
         ? math.min(maxAyah, start + 2)
         : math.min(maxAyah, _ayahStripEndAyah);
 
@@ -2662,6 +2835,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         ..addAll(List.generate(words.length, (_) => GlobalKey()));
       _voiceWordProgress = 0.0;
       _lastScrolledAyahWordIdx = -1;
+      if (fromAiDetection) {
+        _aiDetectedLock = true;
+      }
     });
   }
 
@@ -2753,6 +2929,32 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             ),
             actions: [
               TextButton(
+                onPressed: () {
+                  setState(() {
+                    _autoAyahDetectEnabled = true;
+                    _aiDetectedLock = false;
+                    _customTargetSurah = null;
+                    _customTargetAyah = null;
+                    _liveAsrSnippet = null;
+                  });
+                  Navigator.pop(ctx);
+                  unawaited(
+                      AppState.instance.onPracticeStudioEnsureAiReady?.call());
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded,
+                        size: 14, color: StudioPalette.cyan),
+                    const SizedBox(width: 4),
+                    Text(
+                      _isId ? 'Mode Auto AI' : 'Auto AI Mode',
+                      style: const TextStyle(color: StudioPalette.cyan),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: Text(_isId ? 'Batal' : 'Cancel'),
               ),
@@ -2763,7 +2965,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   backgroundColor: StudioPalette.cyan,
                   foregroundColor: StudioPalette.bgDeep,
                 ),
-                child: Text(_isId ? 'Terapkan' : 'Apply'),
+                child: Text(_isId ? 'Kunci Ayat' : 'Lock Ayah'),
               ),
             ],
           );
@@ -2772,6 +2974,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     );
     if (picked != null && mounted) {
       setState(() {
+        _autoAyahDetectEnabled = false;
+        _aiDetectedLock = false;
         _customTargetSurah = picked.surah;
         _customTargetAyah = picked.ayah;
         _ayahStripVisible = true;
@@ -2809,6 +3013,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           Color backlightColor = StudioPalette.goldGlow;
           bool voiceActiveNow = false;
 
+          final bool isScanningCustomAudio =
+              liveIsPlaying && _playingPlaybackPcm16k != null;
+          final bool showAiScanningHint = _autoAyahDetectEnabled &&
+              !_aiDetectedLock &&
+              (_micActive || isScanningCustomAudio);
+
           if (_micActive) {
             activeIdx = _voiceWordProgress
                 .floor()
@@ -2837,17 +3047,27 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             }
           } else if ((liveIsPlaying || _scrubPreviewFrac != null) &&
               liveProgress != null) {
-            final bool isDefaultAdDukhan =
-                _selectedOfflineClip?.id == 'default_studio_maqam' &&
-                    _ayahStripSurah == 44 &&
-                    _ayahStripStartAyah == 16;
-            if (isDefaultAdDukhan) {
-              final int posMs =
-                  (liveProgress.clamp(0.0, 1.0) * 69056.0).round();
-              activeIdx = _resolveDefaultStudioStripIndex(posMs);
+            if (_playingPlaybackPcm16k != null && _aiDetectedLock) {
+              activeIdx = _voiceWordProgress
+                  .floor()
+                  .clamp(0, _ayahStripWords.length - 1);
+              if (_isAyahMarkerToken(_ayahStripWords[activeIdx].text) &&
+                  activeIdx + 1 < _ayahStripWords.length) {
+                activeIdx++;
+              }
             } else {
-              final weighted = _energyWeightedProgress(preset, liveProgress);
-              activeIdx = _resolveWeightedStripIndex(weighted);
+              final bool isDefaultAdDukhan =
+                  _selectedOfflineClip?.id == 'default_studio_maqam' &&
+                      _ayahStripSurah == 44 &&
+                      _ayahStripStartAyah == 16;
+              if (isDefaultAdDukhan) {
+                final int posMs =
+                    (liveProgress.clamp(0.0, 1.0) * 69056.0).round();
+                activeIdx = _resolveDefaultStudioStripIndex(posMs);
+              } else {
+                final weighted = _energyWeightedProgress(preset, liveProgress);
+                activeIdx = _resolveWeightedStripIndex(weighted);
+              }
             }
             backlightColor = StudioPalette.goldGlow;
             voiceActiveNow = liveIsPlaying;
@@ -2900,20 +3120,36 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.menu_book_rounded,
+                          showAiScanningHint
+                              ? Icons.auto_awesome_rounded
+                              : (_autoAyahDetectEnabled
+                                  ? Icons.auto_awesome_rounded
+                                  : Icons.menu_book_rounded),
                           size: 13,
-                          color: _micActive && voiceActiveNow
-                              ? backlightColor
-                              : StudioPalette.goldGlow,
+                          color: showAiScanningHint
+                              ? StudioPalette.cyan
+                              : (_micActive && voiceActiveNow
+                                  ? backlightColor
+                                  : (_aiDetectedLock
+                                      ? StudioPalette.accEmerald
+                                      : StudioPalette.goldGlow)),
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          '$surahName $_ayahStripStartAyah–$_ayahStripEndAyah',
-                          style: const TextStyle(
+                          showAiScanningHint
+                              ? (_isId ? 'AI Deteksi...' : 'AI Detect...')
+                              : (_autoAyahDetectEnabled && _aiDetectedLock
+                                  ? 'AI • $surahName $_ayahStripStartAyah–$_ayahStripEndAyah'
+                                  : (_autoAyahDetectEnabled
+                                      ? 'AI • $surahName $_ayahStripStartAyah–$_ayahStripEndAyah'
+                                      : '$surahName $_ayahStripStartAyah–$_ayahStripEndAyah')),
+                          style: TextStyle(
                             fontFamily: 'cairo',
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
-                            color: StudioPalette.textSecondary,
+                            color: showAiScanningHint
+                                ? StudioPalette.cyan
+                                : StudioPalette.textSecondary,
                           ),
                         ),
                       ],
@@ -2922,7 +3158,35 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Directionality(
+                  child: showAiScanningHint
+                      ? Align(
+                          alignment: Alignment.centerRight,
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Text(
+                              _liveAsrSnippet != null &&
+                                      _liveAsrSnippet!.isNotEmpty
+                                  ? _liveAsrSnippet!
+                                  : (_isId
+                                      ? 'AI sedang mendeteksi surat & ayat dari suara...'
+                                      : 'AI detecting surah & ayah from audio...'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontFamily: _liveAsrSnippet != null
+                                    ? 'HafsSmart'
+                                    : 'cairo',
+                                fontFamilyFallback: const [
+                                  'cairo',
+                                  'sans-serif',
+                                ],
+                                fontSize: _liveAsrSnippet != null ? 16.5 : 11.5,
+                                color: StudioPalette.cyan,
+                              ),
+                            ),
+                          ),
+                        )
+                      : Directionality(
                     textDirection: TextDirection.rtl,
                     child: SingleChildScrollView(
                       controller: _ayahStripScrollCtrl,
@@ -5762,6 +6026,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       setState(() {
                         _activeRemotePreset = preset;
                         _selectedOfflineClip = null;
+                        _customTargetSurah = null;
+                        _customTargetAyah = null;
+                        _aiDetectedLock = false;
+                        _liveAsrSnippet = null;
+                        _autoAyahDetectEnabled = true;
                         _hasActiveReference = true;
                         _activeTab = PracticeStudioTab.studio;
                       });
