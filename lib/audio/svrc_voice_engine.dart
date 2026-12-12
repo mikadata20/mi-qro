@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' as io;
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'pitch_maqam_analyzer.dart';
@@ -289,15 +290,22 @@ class SvrcEngineManager extends ChangeNotifier {
   static final SvrcEngineManager instance = SvrcEngineManager._();
 
   static const String _prefsPresetsKey = 'svrc_reference_presets_v1';
+  static const String _prefsCdnUrlKey = 'svrc_model_cdn_base_url_v1';
+  static const String _prefsAutoDownloadKey = 'svrc_auto_download_enabled_v1';
 
   final List<SvrcVoiceEngine> engines = [
-    SeedVcOnnxEngineAdapter(),
     RvcOnnxEngineAdapter(),
+    SeedVcOnnxEngineAdapter(),
   ];
 
-  SvrcEngineType _selectedEngineType = SvrcEngineType.seedVc;
+  SvrcEngineType _selectedEngineType = SvrcEngineType.rvcV2;
   SvrcEngineStatus _status = SvrcEngineStatus.notReady;
   String? _modelDir;
+  String _modelCdnBaseUrl = '';
+  bool _autoDownloadEnabled = true;
+  double _downloadProgress = 0.0;
+  String _downloadStatusText = '';
+  bool _isDownloading = false;
   bool _initialized = false;
 
   final List<SvrcReferencePreset> _presets = [];
@@ -305,6 +313,11 @@ class SvrcEngineManager extends ChangeNotifier {
   SvrcEngineType get selectedEngineType => _selectedEngineType;
   SvrcEngineStatus get status => _status;
   String? get modelDir => _modelDir;
+  String get modelCdnBaseUrl => _modelCdnBaseUrl;
+  bool get autoDownloadEnabled => _autoDownloadEnabled;
+  double get downloadProgress => _downloadProgress;
+  String get downloadStatusText => _downloadStatusText;
+  bool get isDownloading => _isDownloading;
   List<SvrcReferencePreset> get presets => List.unmodifiable(_presets);
 
   SvrcVoiceEngine get activeEngine => engines.firstWhere(
@@ -327,7 +340,138 @@ class SvrcEngineManager extends ChangeNotifier {
       } catch (_) {}
     }
 
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _modelCdnBaseUrl = (prefs.getString(_prefsCdnUrlKey) ?? '').trim();
+      _autoDownloadEnabled = prefs.getBool(_prefsAutoDownloadKey) ?? true;
+    } catch (_) {}
+
     await _loadPresets();
+    await refreshStatus();
+
+    // Auto-download on-device ONNX models after install when CDN URL is configured
+    if (!kIsWeb &&
+        _autoDownloadEnabled &&
+        _modelCdnBaseUrl.isNotEmpty &&
+        _status == SvrcEngineStatus.notReady) {
+      Future<void>.microtask(() => downloadRequiredModels());
+    }
+  }
+
+  Future<void> setModelCdnBaseUrl(String rawUrl) async {
+    final normalized = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    _modelCdnBaseUrl = normalized;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsCdnUrlKey, normalized);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> setAutoDownloadEnabled(bool enabled) async {
+    _autoDownloadEnabled = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefsAutoDownloadKey, enabled);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<bool> downloadRequiredModels({bool force = false}) async {
+    if (kIsWeb) {
+      _downloadStatusText = 'Unduhan model ONNX lokal hanya untuk Android/Mobile.';
+      notifyListeners();
+      return false;
+    }
+    if (_isDownloading) return false;
+    if (_modelCdnBaseUrl.isEmpty) {
+      _downloadStatusText =
+          'Atur URL CDN model RVC/SVC terlebih dahulu (0 KB di APK Play Store).';
+      notifyListeners();
+      return false;
+    }
+    final dirPath = _modelDir;
+    if (dirPath == null || dirPath.isEmpty) return false;
+
+    _isDownloading = true;
+    _status = SvrcEngineStatus.downloading;
+    _downloadProgress = 0.0;
+    _downloadStatusText = 'Menyiapkan unduhan model...';
+    notifyListeners();
+
+    final files = activeEngine.requiredModelFiles;
+    final client = http.Client();
+    try {
+      for (int idx = 0; idx < files.length; idx++) {
+        final name = files[idx];
+        final dest = io.File('$dirPath${io.Platform.pathSeparator}$name');
+        if (!force && await dest.exists() && await dest.length() >= 1024) {
+          _downloadProgress = (idx + 1) / files.length;
+          notifyListeners();
+          continue;
+        }
+        final url = Uri.parse('$_modelCdnBaseUrl/$name');
+        _downloadStatusText = 'Mengunduh $name (${idx + 1}/${files.length})...';
+        notifyListeners();
+
+        final req = http.Request('GET', url);
+        final res = await client.send(req);
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          _downloadStatusText =
+              'Gagal mengunduh $name (HTTP ${res.statusCode}).';
+          _status = SvrcEngineStatus.error;
+          _isDownloading = false;
+          notifyListeners();
+          return false;
+        }
+
+        final partFile = io.File('${dest.path}.part');
+        final sink = partFile.openWrite();
+        final totalBytes = res.contentLength ?? 0;
+        int received = 0;
+        await for (final chunk in res.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (totalBytes > 0) {
+            final fileFrac = (received / totalBytes).clamp(0.0, 1.0);
+            _downloadProgress = (idx + fileFrac) / files.length;
+            notifyListeners();
+          }
+        }
+        await sink.close();
+        if (await dest.exists()) await dest.delete();
+        await partFile.rename(dest.path);
+      }
+      _downloadProgress = 1.0;
+      _downloadStatusText = 'Model siap digunakan offline!';
+      await refreshStatus();
+      return _status == SvrcEngineStatus.ready;
+    } catch (e) {
+      _downloadStatusText = 'Unduhan gagal: $e';
+      _status = SvrcEngineStatus.error;
+      return false;
+    } finally {
+      _isDownloading = false;
+      client.close();
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteDownloadedModels() async {
+    final dirPath = _modelDir;
+    if (dirPath == null || dirPath.isEmpty) return;
+    try {
+      final dir = io.Directory(dirPath);
+      if (await dir.exists()) {
+        await for (final entity in dir.list()) {
+          if (entity is io.File) {
+            await entity.delete();
+          }
+        }
+      }
+    } catch (_) {}
+    _downloadProgress = 0.0;
+    _downloadStatusText = 'Cache model lokal dihapus.';
     await refreshStatus();
   }
 

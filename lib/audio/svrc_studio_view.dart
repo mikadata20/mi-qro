@@ -486,6 +486,161 @@ class _SvrcStudioViewState extends State<SvrcStudioView> {
     }
   }
 
+  Future<void> _configureModelCdnUrl() async {
+    final ctrl = TextEditingController(text: _manager.modelCdnBaseUrl);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: StudioPalette.surface,
+        title: const Text(
+          'URL CDN Model ONNX',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          style: const TextStyle(color: StudioPalette.textPrimary, fontSize: 12),
+          decoration: const InputDecoration(
+            hintText: 'https://cdn.domain-anda.com/svrc-models',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved != null) {
+      await _manager.setModelCdnBaseUrl(saved);
+    }
+  }
+
+  Future<void> _showSvrcUserGuide() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => SafeArea(
+        top: false,
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          maxChildSize: 0.92,
+          minChildSize: 0.45,
+          builder: (_, scrollCtrl) => ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book_rounded,
+                      color: StudioPalette.goldGlow, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Panduan Pengguna — AI Maqom Voice Studio (SVRC)',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w900,
+                        color: StudioPalette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(dlgCtx).pop(),
+                    icon: const Icon(Icons.close_rounded,
+                        color: StudioPalette.textSecondary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _guideStep(
+                'Langkah 1 — Siapkan Suara Sumber (Source Voice)',
+                'Tekan "Record" untuk merekam bacaan tilawah Anda (16 kHz jernih), atau tekan "Import Audio" untuk memilih file MP3, WAV, atau M4A dari perangkat. Anda dapat memutar ulang (Play), melihat bentuk gelombang (waveform), atau menghapus (Delete) jika ingin mengulang.',
+              ),
+              _guideStep(
+                'Langkah 2 — Pilih Suara Referensi (Reference Voice)',
+                'Tekan "Select Reference Audio" untuk memilih karakter suara dari preset lokal (Arabic Vocal, Qori Style, Nasheed, Soft Vocal, Deep Male Vocal, atau User Custom Voice), atau tekan "Import" untuk memakai contoh audio referensi Anda sendiri. Anda bisa menekan ikon Play untuk pratinjau dan ikon Pensil untuk mengganti nama preset.',
+              ),
+              _guideStep(
+                'Langkah 3 — Atur Parameter Suara (Voice Settings)',
+                '• Pitch Control (-12 s/d +12 st): menaikkan atau menurunkan tinggi nada.\n'
+                    '• Voice Similarity (0–100%): seberapa dekat karakter warna suara mengikuti referensi.\n'
+                    '• Conversion Strength (0–100%): intensitas transformasi vokal (default 80% agar tetap natural).\n'
+                    '• F0 Condition (Aktif): menjaga melodi asli, cengkok Maqam, dan panjang mad/tajwid agar tidak rusak.\n'
+                    '• Vocal Enhancement: memperjelas kejernihan vokal.',
+              ),
+              _guideStep(
+                'Langkah 4 — Unduh Model Offline (0 KB di APK) & Konversi',
+                'Agar ukuran aplikasi di Play Store tetap ringan, model AI ONNX (RVC v2 / Seed-VC) tidak dibundel di APK. Pastikan toggle "Unduh otomatis model setelah install" aktif dan URL CDN Model sudah terisi, atau tekan "Unduh Model". Setelah status menunjukkan "Siap Offline", tekan "✨ CONVERT VOICE" untuk memproses di perangkat tanpa internet.',
+              ),
+              _guideStep(
+                'Langkah 5 — Bandingkan & Simpan Hasil (A/B Result)',
+                'Gunakan tombol "Original Voice" dan "AI Voice" untuk membandingkan hasil sebelum & sesudah konversi secara langsung. Tekan "Save Audio" atau "Export WAV" untuk menyimpan/membagikan audio hasil ke perangkat Anda.',
+              ),
+              _guideStep(
+                'Privasi & Keamanan Data',
+                'Your voice recordings stay on your device. Seluruh rekaman suara, file referensi, dan pemrosesan konversi disimpan serta dijalankan secara lokal di perangkat Anda.',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _guideStep(String title, String body) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: StudioPalette.bgCanvas,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11.8,
+              fontWeight: FontWeight.w800,
+              color: StudioPalette.cyan,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            body,
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 10.8,
+              height: 1.4,
+              color: StudioPalette.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _exportAudio({required bool asMp3}) async {
     final wav = (_abListenAi && _lastResult?.outputWavBytes != null)
         ? _lastResult!.outputWavBytes
@@ -564,6 +719,12 @@ class _SvrcStudioViewState extends State<SvrcStudioView> {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: 'Panduan SVRC',
+                onPressed: () => unawaited(_showSvrcUserGuide()),
+                icon: const Icon(Icons.help_outline_rounded,
+                    color: StudioPalette.cyan, size: 20),
               ),
             ],
           ),
@@ -907,6 +1068,75 @@ class _SvrcStudioViewState extends State<SvrcStudioView> {
                         fontSize: 10,
                         color: StudioPalette.textSecondary,
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: SwitchListTile.adaptive(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Unduh otomatis model setelah install (0 KB di APK)',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10.8,
+                            color: StudioPalette.textPrimary,
+                          ),
+                        ),
+                        value: _manager.autoDownloadEnabled,
+                        onChanged: (v) =>
+                            unawaited(_manager.setAutoDownloadEnabled(v)),
+                      ),
+                    ),
+                    if (_manager.isDownloading) ...[
+                      LinearProgressIndicator(value: _manager.downloadProgress),
+                      const SizedBox(height: 4),
+                    ],
+                    if (_manager.downloadStatusText.isNotEmpty) ...[
+                      Text(
+                        _manager.downloadStatusText,
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10,
+                          color: StudioPalette.cyan,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _manager.isDownloading
+                              ? null
+                              : () => unawaited(_configureModelCdnUrl()),
+                          icon: const Icon(Icons.link_rounded, size: 14),
+                          label: const Text('URL CDN Model',
+                              style: TextStyle(fontSize: 11)),
+                        ),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: StudioPalette.proBlue,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: _manager.isDownloading
+                              ? null
+                              : () => unawaited(_manager.downloadRequiredModels()),
+                          icon: const Icon(Icons.cloud_download_rounded, size: 14),
+                          label: const Text('Unduh Model',
+                              style: TextStyle(fontSize: 11)),
+                        ),
+                        if (ready)
+                          TextButton(
+                            onPressed: () =>
+                                unawaited(_manager.deleteDownloadedModels()),
+                            child: const Text('Hapus Cache',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: StudioPalette.recordRed)),
+                          ),
+                      ],
                     ),
                   ],
                 ),

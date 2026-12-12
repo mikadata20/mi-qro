@@ -461,22 +461,22 @@ class DawPitchCanvasPainter extends CustomPainter {
       );
     }
 
-    // 10. Golden vertical playhead beam + glowing dot on reference curve
+    // 10. Light-blue vertical playhead beam + red glowing dot on reference curve
     final double playX = secToX(curSec);
     final bool hasPlayPos = playbackProgress != null;
     canvas.drawLine(
       Offset(playX, 0),
       Offset(playX, size.height),
       Paint()
-        ..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.24 : 0.10)
+        ..color = StudioPalette.sky.withValues(alpha: hasPlayPos ? 0.28 : 0.12)
         ..strokeWidth = 7.0,
     );
     canvas.drawLine(
       Offset(playX, 0),
       Offset(playX, size.height),
       Paint()
-        ..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.92 : 0.42)
-        ..strokeWidth = 1.5,
+        ..color = StudioPalette.sky.withValues(alpha: hasPlayPos ? 0.95 : 0.50)
+        ..strokeWidth = 1.6,
     );
     final double dotY = (hasActiveReference && curve.length >= 2)
         ? stToY(preset.targetAtProgress(
@@ -484,13 +484,13 @@ class DawPitchCanvasPainter extends CustomPainter {
         : 8.0;
     canvas.drawCircle(
       Offset(playX, dotY),
-      7.5,
-      Paint()..color = StudioPalette.goldGlow.withValues(alpha: hasPlayPos ? 0.34 : 0.16),
+      8.0,
+      Paint()..color = StudioPalette.recordRed.withValues(alpha: hasPlayPos ? 0.38 : 0.20),
     );
     canvas.drawCircle(
       Offset(playX, dotY),
-      3.8,
-      Paint()..color = hasPlayPos ? const Color(0xFFFFF8E1) : StudioPalette.goldGlow,
+      4.2,
+      Paint()..color = StudioPalette.recordRed,
     );
 
     canvas.restore();
@@ -869,8 +869,8 @@ class DawComparePitchPainter extends CustomPainter {
         Offset(px, padY - 4),
         Offset(px, size.height - padY + 4),
         Paint()
-          ..color = StudioPalette.goldGlow.withValues(alpha: 0.9)
-          ..strokeWidth = 1.5,
+          ..color = StudioPalette.sky.withValues(alpha: 0.92)
+          ..strokeWidth = 1.6,
       );
     }
   }
