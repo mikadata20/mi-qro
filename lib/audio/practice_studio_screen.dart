@@ -217,7 +217,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         } else {
           _lastVoiceWordTickAt = null;
           if (synth.isPlaying &&
-              _autoAyahDetectEnabled &&
               _playingPlaybackPcm16k != null &&
               _playingPlaybackPcm16k!.length >= _studioAsrAccum.length) {
             final pcm = _playingPlaybackPcm16k!;
@@ -249,7 +248,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             }
             if (synth.isPlaying &&
                 _playingPlaybackPcm16k != null &&
-                _aiDetectedLock) {
+                (_aiDetectedLock || !_autoAyahDetectEnabled)) {
               _advancePlaybackWordBridge(
                 pcm,
                 targetSample: targetSample,
@@ -829,30 +828,28 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final preset = _currentPreset;
       final Uint8List? customWav = analyzer.referenceWavFor(preset.customWavKey);
       if (customWav != null) {
-        if (_autoAyahDetectEnabled) {
-          final pcm = _uploadedPcm16kByPresetId[preset.id] ??
-              PitchMaqamAnalyzer.decodeWavTo16kHzMono(
-                customWav,
-                maxSeconds: 180,
-              );
-          if (pcm != null && pcm.isNotEmpty) {
-            _playingPlaybackPcm16k = pcm;
-            _playbackAsrCursorSample = 0;
-            _asrConsumedCompactLen = 0;
-            _lastAsrAnchorWordIdx = 0;
-            _voiceWordProgress = 0.0;
-            _lastAsrMatchAt = null;
-            _lastPlaybackBridgeTickAt = null;
-            _lastAiDetectQuery = '';
-            _aiDetectedLock = false;
-            _liveAsrSnippet = null;
-            AppState.instance.onPracticeStudioAsrReset?.call();
-            AppState.instance.onPracticeStudioAsrTranscript =
-                _onStudioAsrTranscript;
-            AppState.instance.isPracticeStudioAsrListening = true;
-            unawaited(
-                AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
-          }
+        final pcm = _uploadedPcm16kByPresetId[preset.id] ??
+            PitchMaqamAnalyzer.decodeWavTo16kHzMono(
+              customWav,
+              maxSeconds: 180,
+            );
+        if (pcm != null && pcm.isNotEmpty) {
+          _playingPlaybackPcm16k = pcm;
+          _playbackAsrCursorSample = 0;
+          _asrConsumedCompactLen = 0;
+          _lastAsrAnchorWordIdx = 0;
+          _voiceWordProgress = 0.0;
+          _lastAsrMatchAt = null;
+          _lastPlaybackBridgeTickAt = null;
+          _lastAiDetectQuery = '';
+          _aiDetectedLock = !_autoAyahDetectEnabled;
+          _liveAsrSnippet = null;
+          AppState.instance.onPracticeStudioAsrReset?.call();
+          AppState.instance.onPracticeStudioAsrTranscript =
+              _onStudioAsrTranscript;
+          AppState.instance.isPracticeStudioAsrListening = true;
+          unawaited(
+              AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
         }
         await synth.playWavBytes(
           customWav,
@@ -3285,12 +3282,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     if (picked != null && mounted) {
       setState(() {
         _autoAyahDetectEnabled = false;
-        _aiDetectedLock = false;
+        _aiDetectedLock = true;
         _customTargetSurah = picked.surah;
         _customTargetAyah = picked.ayah;
         _ayahStripVisible = true;
       });
       await _loadAyahStripVerses();
+      if (mounted) {
+        unawaited(
+            AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
+      }
     }
   }
 
@@ -3366,7 +3367,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             }
           } else if ((liveIsPlaying || _scrubPreviewFrac != null) &&
               liveProgress != null) {
-            if (_playingPlaybackPcm16k != null && _aiDetectedLock) {
+            if (_playingPlaybackPcm16k != null &&
+                (_aiDetectedLock || !_autoAyahDetectEnabled)) {
               activeIdx = _voiceWordProgress
                   .floor()
                   .clamp(0, _ayahStripWords.length - 1);
@@ -3443,7 +3445,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                               ? Icons.auto_awesome_rounded
                               : (_autoAyahDetectEnabled
                                   ? Icons.auto_awesome_rounded
-                                  : Icons.menu_book_rounded),
+                                  : Icons.lock_rounded),
                           size: 13,
                           color: showAiScanningHint
                               ? StudioPalette.cyan
