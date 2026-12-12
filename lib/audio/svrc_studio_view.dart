@@ -1,0 +1,1101 @@
+import 'dart:async';
+import 'dart:io' as io;
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
+import 'maqam_tone_synthesizer.dart';
+import 'nagham_audio_import.dart';
+import 'practice_studio_painters.dart';
+import 'svrc_voice_engine.dart';
+
+class SvrcStudioView extends StatefulWidget {
+  final bool isDesktop;
+
+  const SvrcStudioView({super.key, this.isDesktop = false});
+
+  @override
+  State<SvrcStudioView> createState() => _SvrcStudioViewState();
+}
+
+class _SvrcStudioViewState extends State<SvrcStudioView> {
+  final SvrcEngineManager _manager = SvrcEngineManager.instance;
+  final MaqamToneSynthesizer _synth = MaqamToneSynthesizer.instance;
+
+  // Source Voice state (local only)
+  AudioRecorder? _recorder;
+  StreamSubscription<Uint8List>? _micSub;
+  final List<int> _recordedPcm = <int>[];
+  bool _isRecording = false;
+  int _recSec = 0;
+  Timer? _recTimer;
+  String _sourceLabel = 'Belum ada rekaman / audio sumber';
+  Float32List? _sourceSamples16k;
+  Uint8List? _sourceWavBytes;
+  List<double> _sourceWaveform = const [];
+
+  // Reference Voice state
+  SvrcReferencePreset? _selectedPreset;
+  Float32List? _importedRefSamples16k;
+  Uint8List? _importedRefWavBytes;
+
+  // Voice Conversion Settings
+  SvrcConversionSettings _settings = const SvrcConversionSettings();
+
+  // Conversion execution & result state
+  bool _isConverting = false;
+  bool _cancelRequested = false;
+  double _convertProgress = 0.0;
+  String _convertStage = '';
+  SvrcConversionResult? _lastResult;
+  bool _abListenAi = false; // false = Original Voice, true = AI Voice
+  String? _activePlayingTag; // 'source', 'ref', 'result_orig', 'result_ai'
+
+  @override
+  void initState() {
+    super.initState();
+    _manager.addListener(_onManagerChanged);
+    unawaited(_manager.init().then((_) {
+      if (!mounted) return;
+      if (_selectedPreset == null && _manager.presets.isNotEmpty) {
+        setState(() => _selectedPreset = _manager.presets.first);
+      }
+    }));
+  }
+
+  @override
+  void dispose() {
+    _manager.removeListener(_onManagerChanged);
+    _recTimer?.cancel();
+    unawaited(_stopRecording(keepAudio: false));
+    super.dispose();
+  }
+
+  void _onManagerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+    );
+  }
+
+  List<double> _computeBars(Float32List samples, {int count = 64}) {
+    if (samples.length < count) return const [];
+    final int step = math.max(1, samples.length ~/ count);
+    final raw = <double>[];
+    double maxR = 1e-4;
+    for (int b = 0; b < count; b++) {
+      final int s = b * step;
+      final int e = b == count - 1 ? samples.length : math.min(samples.length, s + step);
+      double sumSq = 0.0;
+      for (int i = s; i < e; i++) {
+        sumSq += samples[i] * samples[i];
+      }
+      final rms = math.sqrt(sumSq / math.max(1, e - s));
+      if (rms > maxR) maxR = rms;
+      raw.add(rms);
+    }
+    return raw.map((r) => (r / maxR).clamp(0.06, 1.0)).toList(growable: false);
+  }
+
+  Future<void> _toggleRecordSource() async {
+    if (_isRecording) {
+      await _stopRecording(keepAudio: true);
+      return;
+    }
+    await _synth.stop();
+    try {
+      final rec = AudioRecorder();
+      final ok = await rec.hasPermission();
+      if (!ok) {
+        await rec.dispose();
+        _toast('Izin mikrofon ditolak.');
+        return;
+      }
+      final stream = await rec.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+      _recorder = rec;
+      _recordedPcm.clear();
+      _isRecording = true;
+      _recSec = 0;
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && _isRecording) setState(() => _recSec++);
+      });
+      _micSub = stream.listen((bytes) {
+        if (!_isRecording || bytes.length < 2) return;
+        final aligned = bytes.offsetInBytes % 2 != 0
+            ? Uint8List.fromList(bytes)
+            : bytes;
+        final i16 = Int16List.view(
+          aligned.buffer,
+          aligned.offsetInBytes,
+          aligned.lengthInBytes ~/ 2,
+        );
+        _recordedPcm.addAll(i16);
+      });
+      if (mounted) setState(() {});
+    } catch (e) {
+      _isRecording = false;
+      _toast('Gagal merekam: $e');
+    }
+  }
+
+  Future<void> _stopRecording({bool keepAudio = true}) async {
+    _isRecording = false;
+    _recTimer?.cancel();
+    _recTimer = null;
+    try {
+      await _micSub?.cancel();
+    } catch (_) {}
+    _micSub = null;
+    final rec = _recorder;
+    _recorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+      } catch (_) {}
+      try {
+        await rec.dispose();
+      } catch (_) {}
+    }
+
+    if (keepAudio && _recordedPcm.length >= 1600) {
+      final pcm = Int16List.fromList(_recordedPcm);
+      final floats = Float32List(pcm.length);
+      for (int i = 0; i < pcm.length; i++) {
+        floats[i] = pcm[i] / 32768.0;
+      }
+      final wav = MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: 16000);
+      final dur = pcm.length / 16000.0;
+      if (mounted) {
+        setState(() {
+          _sourceSamples16k = floats;
+          _sourceWavBytes = wav;
+          _sourceWaveform = _computeBars(floats);
+          _sourceLabel = 'Rekaman Mic (${dur.toStringAsFixed(1)} d)';
+        });
+      }
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _importSourceAudio() async {
+    final imported = await pickAndDecodeAudioFile16kHz();
+    if (imported == null || !mounted) {
+      if (mounted && !supportsBrowserAudioImport) {
+        _toast('Pemilih audio hanya tersedia di Android & Web.');
+      }
+      return;
+    }
+    final pcm = Int16List(imported.samples16kHz.length);
+    for (int i = 0; i < imported.samples16kHz.length; i++) {
+      pcm[i] = (imported.samples16kHz[i] * 32767.0).round().clamp(-32767, 32767);
+    }
+    final wav = MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: 16000);
+    setState(() {
+      _sourceSamples16k = imported.samples16kHz;
+      _sourceWavBytes = wav;
+      _sourceWaveform = _computeBars(imported.samples16kHz);
+      _sourceLabel =
+          '${imported.fileName} (${imported.durationSec.toStringAsFixed(1)} d)';
+    });
+  }
+
+  void _deleteSourceAudio() {
+    unawaited(_synth.stop());
+    setState(() {
+      _sourceSamples16k = null;
+      _sourceWavBytes = null;
+      _sourceWaveform = const [];
+      _sourceLabel = 'Belum ada rekaman / audio sumber';
+      _lastResult = null;
+      _activePlayingTag = null;
+    });
+  }
+
+  Future<void> _playWavBytes(Uint8List wav, String tag) async {
+    if (_synth.isPlaying && _activePlayingTag == tag) {
+      await _synth.stop();
+      setState(() => _activePlayingTag = null);
+      return;
+    }
+    setState(() => _activePlayingTag = tag);
+    await _synth.playWavBytes(
+      wav,
+      volume: _settings.volume,
+      onCompleted: () {
+        if (mounted) setState(() => _activePlayingTag = null);
+      },
+    );
+  }
+
+  Future<void> _previewReference() async {
+    final p = _selectedPreset;
+    if (p == null) return;
+    if (_synth.isPlaying && _activePlayingTag == 'ref') {
+      await _synth.stop();
+      setState(() => _activePlayingTag = null);
+      return;
+    }
+    if (p.id == 'imported_custom_ref' && _importedRefWavBytes != null) {
+      await _playWavBytes(_importedRefWavBytes!, 'ref');
+      return;
+    }
+    if (p.localWavPath != null && !kIsWeb) {
+      setState(() => _activePlayingTag = 'ref');
+      await _synth.playFileOrUrl(
+        p.localWavPath!,
+        isLocalFile: true,
+        clipId: p.id,
+        volume: _settings.volume,
+        onCompleted: () {
+          if (mounted) setState(() => _activePlayingTag = null);
+        },
+      );
+      return;
+    }
+    if (p.assetPath != null) {
+      setState(() => _activePlayingTag = 'ref');
+      await _synth.playAsset(
+        p.assetPath!,
+        clipId: p.id,
+        volume: _settings.volume,
+        onCompleted: () {
+          if (mounted) setState(() => _activePlayingTag = null);
+        },
+      );
+    }
+  }
+
+  Future<void> _importReferenceAudio() async {
+    final imported = await pickAndDecodeAudioFile16kHz();
+    if (imported == null || !mounted) return;
+    final pcm = Int16List(imported.samples16kHz.length);
+    for (int i = 0; i < imported.samples16kHz.length; i++) {
+      pcm[i] = (imported.samples16kHz[i] * 32767.0).round().clamp(-32767, 32767);
+    }
+    final wav = MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: 16000);
+    String? savedPath;
+    if (!kIsWeb) {
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        final dir = io.Directory('${docs.path}${io.Platform.pathSeparator}svrc_refs');
+        if (!await dir.exists()) await dir.create(recursive: true);
+        final file = io.File(
+            '${dir.path}${io.Platform.pathSeparator}ref_${DateTime.now().millisecondsSinceEpoch}.wav');
+        await file.writeAsBytes(wav);
+        savedPath = file.path;
+      } catch (_) {}
+    }
+    final preset = SvrcReferencePreset(
+      id: savedPath != null
+          ? 'custom_${DateTime.now().millisecondsSinceEpoch}'
+          : 'imported_custom_ref',
+      name: imported.fileName,
+      category: SvrcPresetCategory.userCustomVoice,
+      localWavPath: savedPath,
+      durationSec: imported.durationSec,
+    );
+    if (savedPath != null) {
+      await _manager.addCustomPreset(preset);
+    }
+    if (!mounted) return;
+    setState(() {
+      _importedRefSamples16k = imported.samples16kHz;
+      _importedRefWavBytes = wav;
+      _selectedPreset = preset;
+    });
+  }
+
+  Future<void> _openPresetPickerSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: StudioPalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (dlgCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Select Reference Voice Preset',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: StudioPalette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _manager.presets.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (_, idx) {
+                    final p = _manager.presets[idx];
+                    final selected = _selectedPreset?.id == p.id;
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(
+                          color: selected
+                              ? StudioPalette.cyan
+                              : StudioPalette.border,
+                        ),
+                      ),
+                      tileColor: StudioPalette.bgCanvas,
+                      title: Text(
+                        p.name,
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: StudioPalette.textPrimary,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${p.category.label} • ${p.durationSec.toStringAsFixed(1)}s',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10.5,
+                          color: StudioPalette.textSecondary,
+                        ),
+                      ),
+                      trailing: selected
+                          ? const Icon(Icons.check_circle_rounded,
+                              color: StudioPalette.cyan)
+                          : null,
+                      onTap: () {
+                        setState(() => _selectedPreset = p);
+                        Navigator.of(dlgCtx).pop();
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _renameSelectedPreset() async {
+    final p = _selectedPreset;
+    if (p == null) return;
+    final ctrl = TextEditingController(text: p.name);
+    final res = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: StudioPalette.surface,
+        title: const Text(
+          'Edit Nama Preset',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 14,
+            fontWeight: FontWeight.w800,
+            color: StudioPalette.textPrimary,
+          ),
+        ),
+        content: TextField(
+          controller: ctrl,
+          style: const TextStyle(color: StudioPalette.textPrimary),
+          decoration: const InputDecoration(border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(ctrl.text.trim()),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (res != null && res.isNotEmpty) {
+      await _manager.renamePreset(p.id, res);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _runConversion() async {
+    if (_sourceSamples16k == null || _sourceSamples16k!.length < 1600) {
+      _toast('Rekam atau impor Source Voice terlebih dahulu.');
+      return;
+    }
+    if (_selectedPreset == null) {
+      _toast('Pilih Reference Voice terlebih dahulu.');
+      return;
+    }
+
+    setState(() {
+      _isConverting = true;
+      _cancelRequested = false;
+      _convertProgress = 0.08;
+      _convertStage = 'Memeriksa kesiapan model ONNX lokal...';
+    });
+
+    final refSamples = _importedRefSamples16k ?? Float32List(1600);
+    final res = await _manager.activeEngine.convert(
+      source16kHz: _sourceSamples16k!,
+      reference16kHz: refSamples,
+      settings: _settings,
+      modelDir: _manager.modelDir,
+      onProgress: (p, stage) {
+        if (mounted) {
+          setState(() {
+            _convertProgress = p;
+            _convertStage = stage;
+          });
+        }
+      },
+      isCancelled: () => _cancelRequested,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isConverting = false;
+      _lastResult = res;
+      _convertProgress = res.success ? 1.0 : 0.0;
+      _convertStage = res.success ? 'Konversi selesai' : (res.errorMessage ?? '');
+    });
+    if (!res.success && res.errorMessage != null) {
+      _toast(res.errorMessage!);
+    }
+  }
+
+  Future<void> _exportAudio({required bool asMp3}) async {
+    final wav = (_abListenAi && _lastResult?.outputWavBytes != null)
+        ? _lastResult!.outputWavBytes
+        : _sourceWavBytes;
+    if (wav == null) {
+      _toast('Belum ada audio untuk diekspor.');
+      return;
+    }
+    if (asMp3) {
+      _toast(
+        'Ekspor on-device menggunakan format WAV (lossless 16 kHz) karena encoder MP3 belum dibundel.',
+      );
+    }
+    if (kIsWeb) {
+      _toast('Audio WAV siap (${(wav.length / 1024).round()} KB).');
+      return;
+    }
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final file = io.File(
+        '${docs.path}${io.Platform.pathSeparator}svrc_export_${DateTime.now().millisecondsSinceEpoch}.wav',
+      );
+      await file.writeAsBytes(wav);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'audio/wav')],
+        text: 'Mi-Qro AI Maqom Voice Studio',
+      );
+    } catch (e) {
+      _toast('Gagal mengekspor: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final engine = _manager.activeEngine;
+    final ready = _manager.status == SvrcEngineStatus.ready;
+    final hasAiResult = _lastResult?.success == true && _lastResult?.outputWavBytes != null;
+
+    return ListView(
+      padding: EdgeInsets.all(widget.isDesktop ? 16 : 12),
+      children: [
+        // HEADER
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: StudioPalette.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: StudioPalette.goldGlow.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded,
+                  color: StudioPalette.goldGlow, size: 22),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MAQOM VOICE STUDIO',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.6,
+                        color: StudioPalette.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'AI Singing Voice Conversion • Your voice recordings stay on your device.',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10.5,
+                        color: StudioPalette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // SECTION 1: SOURCE VOICE
+        _sectionCard(
+          title: '1. SOURCE VOICE',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _isRecording
+                            ? StudioPalette.recordRed
+                            : StudioPalette.proBlue,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => unawaited(_toggleRecordSource()),
+                      icon: Icon(
+                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _isRecording ? 'Stop ($_recSec s)' : 'Record',
+                        style: const TextStyle(
+                            fontFamily: 'cairo', fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: StudioPalette.textPrimary,
+                        side: const BorderSide(color: StudioPalette.border),
+                      ),
+                      onPressed: _isRecording
+                          ? null
+                          : () => unawaited(_importSourceAudio()),
+                      icon: const Icon(Icons.upload_file_rounded, size: 16),
+                      label: const Text(
+                        'Import Audio',
+                        style: TextStyle(
+                            fontFamily: 'cairo', fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _sourceLabel,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11,
+                  color: StudioPalette.textSecondary,
+                ),
+              ),
+              if (_sourceWaveform.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 36,
+                  child: CustomPaint(
+                    painter: DawWaveformStripPainter(
+                      bars: _sourceWaveform,
+                      progress: 0.0,
+                      referenceCurve: const [],
+                      hasActiveReference: false,
+                      seedKey: 'svrc_src',
+                    ),
+                  ),
+                ),
+              ],
+              if (_sourceWavBytes != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: () =>
+                          unawaited(_playWavBytes(_sourceWavBytes!, 'source')),
+                      icon: Icon(
+                        _synth.isPlaying && _activePlayingTag == 'source'
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _synth.isPlaying && _activePlayingTag == 'source'
+                            ? 'Pause'
+                            : 'Play',
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                          foregroundColor: StudioPalette.recordRed),
+                      onPressed: _deleteSourceAudio,
+                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                      label: const Text('Delete'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // SECTION 2: REFERENCE VOICE
+        _sectionCard(
+          title: '2. REFERENCE VOICE',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: StudioPalette.cyan,
+                        side: const BorderSide(color: StudioPalette.cyan),
+                      ),
+                      onPressed: () => unawaited(_openPresetPickerSheet()),
+                      icon: const Icon(Icons.library_music_rounded, size: 16),
+                      label: const Text(
+                        'Select Reference Audio',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontFamily: 'cairo', fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: StudioPalette.textPrimary,
+                      side: const BorderSide(color: StudioPalette.border),
+                    ),
+                    onPressed: () => unawaited(_importReferenceAudio()),
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('Import'),
+                  ),
+                ],
+              ),
+              if (_selectedPreset != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: StudioPalette.bgCanvas,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: StudioPalette.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _selectedPreset!.name,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: StudioPalette.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '${_selectedPreset!.category.label} • ${_selectedPreset!.durationSec.toStringAsFixed(1)}s',
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 10,
+                                color: StudioPalette.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit Nama Preset',
+                        onPressed: () => unawaited(_renameSelectedPreset()),
+                        icon: const Icon(Icons.edit_rounded,
+                            size: 16, color: StudioPalette.textSecondary),
+                      ),
+                      IconButton(
+                        tooltip: 'Preview Reference',
+                        onPressed: () => unawaited(_previewReference()),
+                        icon: Icon(
+                          _synth.isPlaying && _activePlayingTag == 'ref'
+                              ? Icons.pause_circle_filled_rounded
+                              : Icons.play_circle_filled_rounded,
+                          size: 24,
+                          color: StudioPalette.goldGlow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // SECTION 3: VOICE SETTINGS
+        _sectionCard(
+          title: '3. VOICE SETTINGS',
+          child: Column(
+            children: [
+              _sliderRow(
+                'Pitch Control (${_settings.pitchSemitones >= 0 ? "+" : ""}${_settings.pitchSemitones.round()} st)',
+                _settings.pitchSemitones,
+                -12.0,
+                12.0,
+                (v) => setState(() =>
+                    _settings = _settings.copyWith(pitchSemitones: v)),
+              ),
+              _sliderRow(
+                'Voice Similarity (${(_settings.voiceSimilarity * 100).round()}%)',
+                _settings.voiceSimilarity,
+                0.0,
+                1.0,
+                (v) => setState(() =>
+                    _settings = _settings.copyWith(voiceSimilarity: v)),
+              ),
+              _sliderRow(
+                'Conversion Strength (${(_settings.conversionStrength * 100).round()}%)',
+                _settings.conversionStrength,
+                0.0,
+                1.0,
+                (v) => setState(() =>
+                    _settings = _settings.copyWith(conversionStrength: v)),
+              ),
+              _sliderRow(
+                'Volume (${(_settings.volume * 100).round()}%)',
+                _settings.volume,
+                0.1,
+                1.0,
+                (v) => setState(() => _settings = _settings.copyWith(volume: v)),
+              ),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'F0 Condition (Pertahankan Melodi & Tajwid)',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    color: StudioPalette.textPrimary,
+                  ),
+                ),
+                value: _settings.f0Condition,
+                onChanged: (v) => setState(
+                    () => _settings = _settings.copyWith(f0Condition: v)),
+              ),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Vocal Enhancement',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    color: StudioPalette.textPrimary,
+                  ),
+                ),
+                value: _settings.vocalEnhancement,
+                onChanged: (v) => setState(
+                    () => _settings = _settings.copyWith(vocalEnhancement: v)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // SECTION 4: CONVERSION + ON-DEVICE ENGINE AUDIT STATUS
+        _sectionCard(
+          title: '4. CONVERSION (ON-DEVICE AI ENGINE)',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  for (final e in _manager.engines)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: ChoiceChip(
+                          label: Text(
+                            e.type == SvrcEngineType.seedVc ? 'Seed-VC' : 'RVC v2',
+                            style: const TextStyle(
+                                fontFamily: 'cairo', fontSize: 11),
+                          ),
+                          selected: _manager.selectedEngineType == e.type,
+                          onSelected: (_) =>
+                              unawaited(_manager.selectEngine(e.type)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: StudioPalette.bgCanvas,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: ready
+                        ? StudioPalette.accEmerald
+                        : StudioPalette.accAmber.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ready
+                          ? '● ${engine.displayName} — Siap Offline'
+                          : '● ${engine.displayName} — Model Belum Tersedia di Perangkat',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w800,
+                        color: ready
+                            ? StudioPalette.accEmerald
+                            : StudioPalette.accAmber,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${engine.architectureNote}\nLisensi: ${engine.licenseInfo}',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10,
+                        color: StudioPalette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (_isConverting) ...[
+                LinearProgressIndicator(value: _convertProgress),
+                const SizedBox(height: 6),
+                Text(
+                  _convertStage,
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    color: StudioPalette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton(
+                  onPressed: () => setState(() => _cancelRequested = true),
+                  child: const Text('Cancel'),
+                ),
+              ] else
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: StudioPalette.goldGlow,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => unawaited(_runConversion()),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                  label: const Text(
+                    '✨ CONVERT VOICE',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // SECTION 5: RESULT (A/B COMPARISON & EXPORT)
+        _sectionCard(
+          title: '5. RESULT (A/B COMPARISON)',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('Original Voice')),
+                      selected: !_abListenAi,
+                      onSelected: (_) => setState(() => _abListenAi = false),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Center(child: Text('AI Voice')),
+                      selected: _abListenAi,
+                      onSelected: (_) => setState(() => _abListenAi = true),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (_abListenAi && !hasAiResult)
+                Text(
+                  _lastResult?.errorMessage ??
+                      'Output AI belum tersedia karena model ONNX Seed-VC/RVC belum terpasang di perangkat.',
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    color: StudioPalette.accAmber,
+                  ),
+                )
+              else if (_sourceWavBytes != null)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    final bytes = (_abListenAi && hasAiResult)
+                        ? _lastResult!.outputWavBytes!
+                        : _sourceWavBytes!;
+                    unawaited(_playWavBytes(
+                      bytes,
+                      _abListenAi ? 'result_ai' : 'result_orig',
+                    ));
+                  },
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(
+                    _abListenAi ? 'Play AI Voice' : 'Play Original Voice',
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => unawaited(_exportAudio(asMp3: false)),
+                      child: const Text('Save Audio',
+                          style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => unawaited(_exportAudio(asMp3: false)),
+                      child: const Text('Export WAV',
+                          style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => unawaited(_exportAudio(asMp3: true)),
+                      child: const Text('Export MP3',
+                          style: TextStyle(fontSize: 11)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionCard({required String title, required Widget child}) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: StudioPalette.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: 'cairo',
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.7,
+              color: StudioPalette.cyan,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Material(
+            type: MaterialType.transparency,
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sliderRow(
+    String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            color: StudioPalette.textSecondary,
+          ),
+        ),
+        Slider(
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          activeColor: StudioPalette.goldGlow,
+          inactiveColor: StudioPalette.border,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}

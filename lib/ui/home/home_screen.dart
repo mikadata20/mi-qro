@@ -681,10 +681,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'Notasi 8 Maqam interaktif, contoh Qari Loop A–B & Drill Bidik Nada'
               : 'Interactive 8 Maqamat cards, Qari A–B loops & ±cents drill',
           onTap: () {
-            PitchMaqamSheet.show(
-              context,
-              initialTab: NaghamStudioTab.library,
-            );
+            PitchMaqamSheet.show(context);
           },
         ),
         _QuickSheetAction(
@@ -1854,10 +1851,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: Icons.library_music_rounded,
                 gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
                 label: isId ? 'Maqam\nLibrary' : 'Maqam\nLibrary',
-                onTap: () => PitchMaqamSheet.show(
-                  context,
-                  initialTab: NaghamStudioTab.library,
-                ),
+                onTap: () => PitchMaqamSheet.show(context),
               ),
             ),
             const SizedBox(width: 7),

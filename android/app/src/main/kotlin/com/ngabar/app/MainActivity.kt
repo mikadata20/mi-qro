@@ -64,6 +64,7 @@ class MainActivity : FlutterActivity() {
     private val LIGHT_EVENTS_CHANNEL = "com.ngabar.app/light_events"
     private val COMPASS_CHANNEL = "com.ngabar.app/compass"
     private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
+    private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -74,7 +75,10 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_SCREEN_RECORD = 9401
+        private const val REQ_AUDIO_IMPORT = 9402
     }
+
+    private var pendingAudioImportResult: MethodChannel.Result? = null
 
     private var screenRecordChannel: MethodChannel? = null
     private var iqroTtsChannel: MethodChannel? = null
@@ -188,6 +192,24 @@ class MainActivity : FlutterActivity() {
                         result.success(isInstalled)
                     }
                 }.start()
+            } else {
+                result.notImplemented()
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_IMPORT_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "pickAndDecodeAudio16kHz") {
+                if (pendingAudioImportResult != null) {
+                    result.error("BUSY", "Audio picker already open", null)
+                    return@setMethodCallHandler
+                }
+                pendingAudioImportResult = result
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_AUDIO_IMPORT)
             } else {
                 result.notImplemented()
             }
@@ -819,6 +841,22 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_AUDIO_IMPORT) {
+            val pending = pendingAudioImportResult
+            pendingAudioImportResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pending?.success(null)
+                return
+            }
+            Thread {
+                val decoded = AudioImportHelper.decodeUriTo16kPcmFile(this, uri, cacheDir)
+                runOnUiThread {
+                    pending?.success(decoded)
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_SCREEN_RECORD) {
             val pendingResult = pendingScreenRecordResult
             pendingScreenRecordResult = null

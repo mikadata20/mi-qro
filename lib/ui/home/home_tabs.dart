@@ -345,10 +345,7 @@ class HomeBelajarTab extends StatelessWidget {
               subtitle: isId
                   ? 'Kartu not interaktif, contoh Qari + Loop A–B & Drill Bidik Nada'
                   : 'Tappable scale notes, Qari A–B clips & live ±cents pitch drill',
-              onTap: () => PitchMaqamSheet.show(
-                context,
-                initialTab: NaghamStudioTab.library,
-              ),
+              onTap: () => PitchMaqamSheet.show(context),
             ),
             const SizedBox(height: 9),
             _LearnActionTile(

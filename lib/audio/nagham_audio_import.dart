@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'nagham_audio_import_stub.dart'
+    if (dart.library.io) 'nagham_audio_import_io.dart'
     if (dart.library.js_interop) 'nagham_audio_import_web.dart' as impl;
 
 class ImportedAudioPcm {

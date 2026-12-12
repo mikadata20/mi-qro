@@ -59,6 +59,7 @@ class MaqamPhrasePreset {
   final String? remoteSenderName;
   final double? remoteTonicHz;
   final String? customWavKey;
+  final List<double> waveformBars;
 
   const MaqamPhrasePreset({
     required this.id,
@@ -77,6 +78,7 @@ class MaqamPhrasePreset {
     this.remoteSenderName,
     this.remoteTonicHz,
     this.customWavKey,
+    this.waveformBars = const [],
   });
 
   String title(bool isIndonesian) => isIndonesian ? titleId : titleEn;
@@ -554,6 +556,17 @@ class PitchMaqamAnalyzer {
   /// Active guide frequency (Hz): either canonical Maqam reference key or personal vocal Qarar.
   double effectiveGuideTonicHz(TilawahMaqam maqam) =>
       useOriginalKeyNotifier.value ? canonicalTonicHzFor(maqam) : userTonicHz;
+
+  /// Default Studio reference clip (extracted F0 & waveform in maqam_478_pitch_data.json).
+  static const MaqamReferenceClip defaultStudioClip = MaqamReferenceClip(
+    id: 'default_studio_maqam',
+    maqam: TilawahMaqam.nahawand,
+    assetPath: 'assets/audio/maqam/default_studio_maqam.mp3',
+    labelId: 'Ad-Dukhan (Default Studio)',
+    labelEn: 'Ad-Dukhan (Studio Default)',
+    styleTagId: 'Default Studio • Nahawand',
+    styleTagEn: 'Studio Default • Nahawand',
+  );
 
   /// Rich Maqam Library cards with Arabic degree names, mood tags & authentic EveryAyah Qari examples.
   static const Map<TilawahMaqam, MaqamLibraryEntry> libraryCatalog = {
@@ -2309,12 +2322,35 @@ class PitchMaqamAnalyzer {
     final rawSemis = voicedHz
         .map((hz) => _hzToSemitones(hz, tonic).clamp(-12.0, 14.0))
         .toList(growable: false);
-    final smoothed = _resampleCurve(rawSemis, targetLen: 48);
+    final smoothed = _resampleCurve(rawSemis, targetLen: 96);
+    const int barCount = 72;
+    final int step = math.max(1, samples16kHz.length ~/ barCount);
+    final rawBars = <double>[];
+    double maxRms = 1e-4;
+    for (int b = 0; b < barCount; b++) {
+      final int start = b * step;
+      final int end = b == barCount - 1
+          ? samples16kHz.length
+          : math.min(samples16kHz.length, start + step);
+      double sumSq = 0.0;
+      final int count = math.max(1, end - start);
+      for (int i = start; i < end; i++) {
+        final v = samples16kHz[i];
+        sumSq += v * v;
+      }
+      final rms = math.sqrt(sumSq / count);
+      if (rms > maxRms) maxRms = rms;
+      rawBars.add(rms);
+    }
+    final waveformBars = rawBars
+        .map((r) => (r / maxRms).clamp(0.06, 1.0))
+        .toList(growable: false);
+
     final id = 'audio_${DateTime.now().millisecondsSinceEpoch}';
     if (backingWavBytes != null) {
       cacheReferenceWav(id, backingWavBytes);
     }
-    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 15.0);
+    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 180.0);
     return MaqamPhrasePreset(
       id: id,
       maqam: maqam,
@@ -2328,6 +2364,7 @@ class PitchMaqamAnalyzer {
       curveSemitones: smoothed,
       remoteTonicHz: tonic,
       customWavKey: backingWavBytes != null ? id : null,
+      waveformBars: waveformBars,
     );
   }
 

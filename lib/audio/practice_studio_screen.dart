@@ -16,8 +16,9 @@ import 'pitch_maqam_analyzer.dart';
 import 'pitch_maqam_sheet.dart';
 import 'practice_studio_painters.dart';
 import 'quran_audio_service.dart';
+import 'svrc_studio_view.dart';
 
-enum PracticeStudioTab { studio, analyze, library, history }
+enum PracticeStudioTab { studio, svrc, analyze, library, history }
 
 /// Full-screen Dark DAW Practice Studio ("Ngabar PitchLab PRO"):
 /// - Responsive Desktop/Web 2-column workstation (`>= 760px`) & Mobile DAW interface (`< 760px`)
@@ -147,7 +148,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _selectedMaqam = _activeRemotePreset!.maqam;
       _expandedLibraryMaqam = _selectedMaqam;
       _selectedLevel = _activeRemotePreset!.level;
+    } else if (_selectedOfflineClip == null && _selectedExtraClip == null) {
+      _selectedOfflineClip = PitchMaqamAnalyzer.defaultStudioClip;
+      _selectedMaqam = PitchMaqamAnalyzer.defaultStudioClip.maqam;
+      _expandedLibraryMaqam = _selectedMaqam;
     }
+    unawaited(analyzer.loadOfflineClipPitchData().then((_) {
+      if (mounted) setState(() {});
+    }));
     _manualMinHz = analyzer.vocalMinHz ?? 110.0;
     _manualMaxHz = analyzer.vocalMaxHz ?? 330.0;
 
@@ -1301,6 +1309,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       'Studio',
                     ),
                     _desktopNavTab(
+                      PracticeStudioTab.svrc,
+                      Icons.auto_awesome_rounded,
+                      'SVRC',
+                    ),
+                    _desktopNavTab(
                       PracticeStudioTab.analyze,
                       Icons.bar_chart_rounded,
                       'Analyze',
@@ -2058,6 +2071,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       child: Row(
         children: [
           _mobileNavTab(PracticeStudioTab.studio, 'Studio'),
+          _mobileNavTab(PracticeStudioTab.svrc, 'SVRC'),
           _mobileNavTab(PracticeStudioTab.analyze, 'Analyze'),
           _mobileNavTab(PracticeStudioTab.library, 'Library'),
           _mobileNavTab(PracticeStudioTab.history, 'History'),
@@ -2167,6 +2181,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Widget _buildActiveTabBody({required bool isDesktop}) {
     return switch (_activeTab) {
       PracticeStudioTab.studio => _buildStudioTab(isDesktop: isDesktop),
+      PracticeStudioTab.svrc => SvrcStudioView(isDesktop: isDesktop),
       PracticeStudioTab.analyze => _buildAnalyzeTab(isDesktop: isDesktop),
       PracticeStudioTab.library => _buildLibraryTab(isDesktop: isDesktop),
       PracticeStudioTab.history => _buildHistoryTab(isDesktop: isDesktop),
@@ -2188,10 +2203,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     );
     final latestSample = analyzer.latestSampleNotifier.value;
     final recordedBars = analyzer.computeWaveformBars(barCount: isDesktop ? 92 : 64);
-    final offlineBars = _selectedOfflineClip == null
-        ? const <double>[]
-        : (analyzer.pitchProfileForClip(_selectedOfflineClip!.id)?.waveformBars ??
-            const <double>[]);
+    final offlineBars = preset.waveformBars.isNotEmpty
+        ? preset.waveformBars
+        : (_selectedOfflineClip == null
+            ? const <double>[]
+            : (analyzer.pitchProfileForClip(_selectedOfflineClip!.id)?.waveformBars ??
+                const <double>[]));
     final waveformBars = recordedBars.isNotEmpty ? recordedBars : offlineBars;
 
     final Duration curPos = synth.isPlaying
