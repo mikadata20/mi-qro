@@ -3301,7 +3301,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     required bool isPlaying,
   }) {
     if (_ayahStripWords.isEmpty) return const SizedBox.shrink();
-    final surahName = QuranMetadata.getSurahNameArabic(_ayahStripSurah);
     final analyzer = PitchMaqamAnalyzer.instance;
 
     return Padding(
@@ -3412,40 +3411,192 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             });
           }
 
+          final int activeAyahNum = (activeIdx >= 0 &&
+                  activeIdx < _ayahStripWords.length)
+              ? _ayahStripWords[activeIdx].ayah
+              : _ayahStripWords.first.ayah;
+          final currentAyahItems = <int>[];
+          for (int i = 0; i < _ayahStripWords.length; i++) {
+            if (_ayahStripWords[i].ayah == activeAyahNum) {
+              currentAyahItems.add(i);
+            }
+          }
+
           return Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            constraints: const BoxConstraints(minHeight: 74, maxHeight: 112),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             decoration: BoxDecoration(
               color: StudioPalette.surface,
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: _micActive && voiceActiveNow
-                    ? backlightColor.withValues(alpha: 0.7)
+                color: (_micActive || liveIsPlaying) && voiceActiveNow
+                    ? backlightColor.withValues(alpha: 0.72)
                     : StudioPalette.border,
               ),
             ),
-            child: Row(
+            child: Stack(
               children: [
-                InkWell(
-                  onTap: () => unawaited(_openAyahStripPicker()),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: StudioPalette.surfaceElevated,
+                Center(
+                  child: showAiScanningHint
+                      ? (!aiReady
+                          ? InkWell(
+                              onTap: dl.isDownloading
+                                  ? null
+                                  : () => unawaited(AppState.instance
+                                      .onPracticeStudioEnsureAiReady
+                                      ?.call(context)),
+                              child: Text(
+                                dl.isDownloading
+                                    ? (_isId
+                                        ? 'Mengunduh Model AI (${(dl.progress * 100).round()}%)...'
+                                        : 'Downloading AI Model (${(dl.progress * 100).round()}%)...')
+                                    : (_isId
+                                        ? 'Ketuk di sini untuk aktifkan AI Deteksi Ayat (72MB)'
+                                        : 'Tap here to activate AI Ayah Detection (72MB)'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: StudioPalette.goldGlow,
+                                ),
+                              ),
+                            )
+                          : Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: Text(
+                                _liveAsrSnippet != null &&
+                                        _liveAsrSnippet!.isNotEmpty
+                                    ? _liveAsrSnippet!
+                                    : (_isId
+                                        ? 'AI siap — dengarkan / baca ayat...'
+                                        : 'AI ready — listening for ayah...'),
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: _liveAsrSnippet != null
+                                      ? 'HafsSmart'
+                                      : 'cairo',
+                                  fontFamilyFallback: const [
+                                    'cairo',
+                                    'sans-serif',
+                                  ],
+                                  fontSize:
+                                      _liveAsrSnippet != null ? 20.0 : 12.5,
+                                  color: StudioPalette.cyan,
+                                ),
+                              ),
+                            ))
+                      : SingleChildScrollView(
+                          controller: _ayahStripScrollCtrl,
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Center(
+                              child: Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 5,
+                                runSpacing: 4,
+                                children: currentAyahItems.map((i) {
+                                  final item = _ayahStripWords[i];
+                                  final bool isActive = i == activeIdx;
+                                  final bool isPassed =
+                                      activeIdx >= 0 && i < activeIdx;
+                                  return GestureDetector(
+                                    onTap: () {
+                                      setState(() {
+                                        _lastAsrAnchorWordIdx = i;
+                                        _voiceWordProgress = i.toDouble();
+                                        _lastScrolledAyahWordIdx = -1;
+                                      });
+                                    },
+                                    child: AnimatedContainer(
+                                      key: i < _ayahWordKeys.length
+                                          ? _ayahWordKeys[i]
+                                          : null,
+                                      duration:
+                                          const Duration(milliseconds: 140),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isActive ? 11 : 4,
+                                        vertical: 5,
+                                      ),
+                                      decoration: isActive
+                                          ? BoxDecoration(
+                                              color: backlightColor
+                                                  .withValues(alpha: 0.28),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                color: backlightColor
+                                                    .withValues(alpha: 0.92),
+                                                width: 1.4,
+                                              ),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: backlightColor
+                                                      .withValues(alpha: 0.42),
+                                                  blurRadius: 12,
+                                                  spreadRadius: 1,
+                                                ),
+                                              ],
+                                            )
+                                          : const BoxDecoration(
+                                              color: Colors.transparent,
+                                            ),
+                                      child: Text(
+                                        item.text,
+                                        style: TextStyle(
+                                          fontFamily: 'HafsSmart',
+                                          fontFamilyFallback: const [
+                                            'cairo',
+                                            'sans-serif',
+                                          ],
+                                          fontSize: isActive ? 22.5 : 21.0,
+                                          height: 1.4,
+                                          color: isActive
+                                              ? StudioPalette.textPrimary
+                                              : isPassed
+                                                  ? StudioPalette.accEmerald
+                                                      .withValues(alpha: 0.72)
+                                                  : StudioPalette.textPrimary
+                                                      .withValues(alpha: 0.88),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  child: Tooltip(
+                    message: _isId
+                        ? 'Pilih Surat / Mode Auto AI'
+                        : 'Select Surah / Auto AI Mode',
+                    child: InkWell(
+                      onTap: () => unawaited(_openAyahStripPicker()),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: StudioPalette.border),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          showAiScanningHint
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: StudioPalette.surfaceElevated
+                              .withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: StudioPalette.border.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        child: Icon(
+                          _autoAyahDetectEnabled
                               ? Icons.auto_awesome_rounded
-                              : (_autoAyahDetectEnabled
-                                  ? Icons.auto_awesome_rounded
-                                  : Icons.lock_rounded),
+                              : Icons.lock_rounded,
                           size: 13,
                           color: showAiScanningHint
                               ? StudioPalette.cyan
@@ -3455,153 +3606,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                       ? StudioPalette.accEmerald
                                       : StudioPalette.goldGlow)),
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          showAiScanningHint
-                              ? (_isId ? 'AI Deteksi...' : 'AI Detect...')
-                              : (_autoAyahDetectEnabled && _aiDetectedLock
-                                  ? 'AI • $surahName $_ayahStripStartAyah–$_ayahStripEndAyah'
-                                  : (_autoAyahDetectEnabled
-                                      ? 'AI • $surahName $_ayahStripStartAyah–$_ayahStripEndAyah'
-                                      : '$surahName $_ayahStripStartAyah–$_ayahStripEndAyah')),
-                          style: TextStyle(
-                            fontFamily: 'cairo',
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: showAiScanningHint
-                                ? StudioPalette.cyan
-                                : StudioPalette.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: showAiScanningHint
-                      ? (!aiReady
-                          ? InkWell(
-                              onTap: dl.isDownloading
-                                  ? null
-                                  : () => unawaited(AppState.instance
-                                      .onPracticeStudioEnsureAiReady
-                                      ?.call(context)),
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  dl.isDownloading
-                                      ? (_isId
-                                          ? 'Mengunduh Model AI (${(dl.progress * 100).round()}%)...'
-                                          : 'Downloading AI Model (${(dl.progress * 100).round()}%)...')
-                                      : (_isId
-                                          ? 'Ketuk di sini untuk aktifkan AI Deteksi Ayat (72MB)'
-                                          : 'Tap here to activate AI Ayah Detection (72MB)'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: StudioPalette.goldGlow,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : Align(
-                              alignment: Alignment.centerRight,
-                              child: Directionality(
-                                textDirection: TextDirection.rtl,
-                                child: Text(
-                                  _liveAsrSnippet != null &&
-                                          _liveAsrSnippet!.isNotEmpty
-                                      ? _liveAsrSnippet!
-                                      : (_isId
-                                          ? 'AI siap — dengarkan / baca ayat...'
-                                          : 'AI ready — listening for ayah...'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: _liveAsrSnippet != null
-                                        ? 'HafsSmart'
-                                        : 'cairo',
-                                    fontFamilyFallback: const [
-                                      'cairo',
-                                      'sans-serif',
-                                    ],
-                                    fontSize:
-                                        _liveAsrSnippet != null ? 16.5 : 11.5,
-                                    color: StudioPalette.cyan,
-                                  ),
-                                ),
-                              ),
-                            ))
-                      : Directionality(
-                    textDirection: TextDirection.rtl,
-                    child: SingleChildScrollView(
-                      controller: _ayahStripScrollCtrl,
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: List.generate(_ayahStripWords.length, (i) {
-                          final item = _ayahStripWords[i];
-                          final bool isActive = i == activeIdx;
-                          final bool isPassed = activeIdx >= 0 && i < activeIdx;
-                          return GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                _lastAsrAnchorWordIdx = i;
-                                _voiceWordProgress = i.toDouble();
-                                _lastScrolledAyahWordIdx = -1;
-                              });
-                            },
-                            child: Container(
-                              key: i < _ayahWordKeys.length
-                                  ? _ayahWordKeys[i]
-                                  : null,
-                              margin: const EdgeInsets.symmetric(horizontal: 3),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 2),
-                              decoration: isActive
-                                  ? BoxDecoration(
-                                      color:
-                                          backlightColor.withValues(alpha: 0.22),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: backlightColor.withValues(
-                                            alpha: 0.85),
-                                        width: 1.1,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: backlightColor.withValues(
-                                              alpha: 0.38),
-                                          blurRadius: 8,
-                                        ),
-                                      ],
-                                    )
-                                  : null,
-                              child: Text(
-                                item.text,
-                                style: TextStyle(
-                                  fontFamily: 'HafsSmart',
-                                  fontFamilyFallback: const [
-                                    'cairo',
-                                    'sans-serif',
-                                  ],
-                                  fontSize: isActive ? 19.0 : 17.5,
-                                  height: 1.35,
-                                  color: isActive
-                                      ? StudioPalette.textPrimary
-                                      : isPassed
-                                          ? StudioPalette.textSecondary
-                                              .withValues(alpha: 0.55)
-                                          : StudioPalette.textPrimary
-                                              .withValues(alpha: 0.88),
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
                       ),
                     ),
                   ),
