@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/app_state.dart';
+import '../core/highlighting_controller.dart';
 import '../maglis/maglis_controller.dart';
 import 'maqam_extra_pack_service.dart';
 import 'maqam_tone_synthesizer.dart';
@@ -62,6 +64,21 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   bool _hasActiveReference = true;
   int? _customTargetSurah;
   int? _customTargetAyah;
+
+  // Running Ayah Strip with Voice-Synced Backlight
+  late final rq.QuranRepository _quranRepo =
+      rq.QuranRepository(rq.QuranMetadataService());
+  final ScrollController _ayahStripScrollCtrl = ScrollController();
+  int _ayahStripSurah = 44;
+  int _ayahStripStartAyah = 16;
+  int _ayahStripEndAyah = 22;
+  bool _ayahStripVisible = true;
+  List<({int surah, int ayah, int wordIndex, String text})> _ayahStripWords =
+      const [];
+  final List<GlobalKey> _ayahWordKeys = [];
+  double _voiceWordProgress = 0.0;
+  DateTime? _lastVoiceWordTickAt;
+  int _lastScrolledAyahWordIdx = -1;
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -166,11 +183,35 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _playheadTicker = createTicker((_) {
       if (!mounted) return;
       if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
+        if (_micActive && _ayahStripWords.isNotEmpty) {
+          final now = DateTime.now();
+          final dtSec = _lastVoiceWordTickAt == null
+              ? 0.016
+              : (now.difference(_lastVoiceWordTickAt!).inMilliseconds / 1000.0)
+                  .clamp(0.0, 0.25);
+          _lastVoiceWordTickAt = now;
+          final sample = PitchMaqamAnalyzer.instance.latestSampleNotifier.value;
+          final bool isVoicedNow =
+              sample != null && sample.isVoiced && _liveLevelCacheDb > -42.0;
+          if (isVoicedNow) {
+            _voiceWordProgress = (_voiceWordProgress + dtSec * 1.85)
+                .clamp(0.0, (_ayahStripWords.length - 1).toDouble());
+          }
+        } else {
+          _lastVoiceWordTickAt = null;
+        }
         _playheadFrameNotifier.value++;
       } else {
+        _lastVoiceWordTickAt = null;
         _playheadTicker?.stop();
       }
     });
+    if (widget.initialSurah != null) {
+      _ayahStripSurah = widget.initialSurah!;
+      _ayahStripStartAyah = widget.initialAyah ?? 1;
+      _ayahStripEndAyah = _ayahStripStartAyah + 2;
+    }
+    unawaited(_loadAyahStripVerses());
     unawaited(MaqamExtraPackService.instance.init());
 
     unawaited(analyzer.loadPreferences().then((_) {
@@ -197,6 +238,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   void dispose() {
     _playheadTicker?.dispose();
     _playheadFrameNotifier.dispose();
+    _ayahStripScrollCtrl.dispose();
     _recStopwatch.stop();
     MaqamToneSynthesizer.instance.playbackPositionNotifier
         .removeListener(_onSynthPositionTick);
@@ -440,6 +482,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _micActive = true;
       _micStarting = false;
       _recSeconds = 0;
+      _voiceWordProgress = 0.0;
+      _lastVoiceWordTickAt = null;
+      _lastScrolledAyahWordIdx = -1;
       _recStopwatch
         ..reset()
         ..start();
@@ -2178,6 +2223,376 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   // TAB ROUTER & SHARED STUDIO WORKSPACE
   // ===========================================================================
 
+  static const List<List<String>> _fallbackAdDukhan16To22 = [
+    ['يَوْمَ', 'نَبْطِشُ', 'الْبَطْشَةَ', 'الْكُبْرَىٰ', 'إِنَّا', 'مُنتَقِمُونَ', '﴿١٦﴾'],
+    ['وَلَقَدْ', 'فَتَنَّا', 'قَبْلَهُمْ', 'قَوْمَ', 'فِرْعَوْنَ', 'وَجَاءَهُمْ', 'رَسُولٌ', 'كَرِيمٌ', '﴿١٧﴾'],
+    ['أَنْ', 'أَدُّوا', 'إِلَيَّ', 'عِبَادَ', 'اللَّهِ', 'ۖ', 'إِنِّي', 'لَكُمْ', 'رَسُولٌ', 'أَمِينٌ', '﴿١٨﴾'],
+    ['وَأَن', 'لَّا', 'تَعْلُوا', 'عَلَى', 'اللَّهِ', 'ۖ', 'إِنِّي', 'آتِيكُم', 'بِسُلْطَانٍ', 'مُّبِينٍ', '﴿١٩﴾'],
+    ['وَإِنِّي', 'عُذْتُ', 'بِرَبِّي', 'وَرَبِّكُمْ', 'أَن', 'تَرْجُمُونِ', '﴿٢٠﴾'],
+    ['وَإِن', 'لَّمْ', 'تُؤْمِنُوا', 'لِي', 'فَاعْتَزِلُونِ', '﴿٢١﴾'],
+    ['فَدَعَا', 'رَبَّهُ', 'أَنَّ', 'هَٰؤُلَاءِ', 'قَوْمٌ', 'مُّجْرِمُونَ', '﴿٢٢﴾'],
+  ];
+
+  Future<void> _loadAyahStripVerses() async {
+    final int surah = _customTargetSurah ?? _ayahStripSurah;
+    final int start = _customTargetSurah != null
+        ? (_customTargetAyah ?? 1)
+        : _ayahStripStartAyah;
+    final int maxAyah = QuranMetadata.getAyahCount(surah);
+    final int end = _customTargetSurah != null
+        ? math.min(maxAyah, start + 2)
+        : math.min(maxAyah, _ayahStripEndAyah);
+
+    final words = <({int surah, int ayah, int wordIndex, String text})>[];
+    try {
+      await _quranRepo.loadSurahAsync(surah);
+      for (int a = start; a <= end; a++) {
+        final v = _quranRepo.getVerse(surah, a);
+        if (v != null && v.uthmaniWords.isNotEmpty) {
+          for (int i = 0; i < v.uthmaniWords.length; i++) {
+            words.add((
+              surah: surah,
+              ayah: a,
+              wordIndex: i,
+              text: v.uthmaniWords[i],
+            ));
+          }
+          words.add((
+            surah: surah,
+            ayah: a,
+            wordIndex: v.uthmaniWords.length,
+            text: '﴿$a﴾',
+          ));
+        }
+      }
+    } catch (_) {
+      // Fallback handled below when asset bundle isn't loaded (e.g. unit tests)
+    }
+
+    if (words.isEmpty && surah == 44 && start == 16) {
+      for (int idx = 0; idx < _fallbackAdDukhan16To22.length; idx++) {
+        final ayahNum = 16 + idx;
+        final wList = _fallbackAdDukhan16To22[idx];
+        for (int i = 0; i < wList.length; i++) {
+          words.add((surah: 44, ayah: ayahNum, wordIndex: i, text: wList[i]));
+        }
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _ayahStripSurah = surah;
+      _ayahStripStartAyah = start;
+      _ayahStripEndAyah = end;
+      _ayahStripWords = words;
+      _ayahWordKeys
+        ..clear()
+        ..addAll(List.generate(words.length, (_) => GlobalKey()));
+      _voiceWordProgress = 0.0;
+      _lastScrolledAyahWordIdx = -1;
+    });
+  }
+
+  Future<void> _openAyahStripPicker() async {
+    int tempSurah = _ayahStripSurah;
+    int tempAyah = _ayahStripStartAyah;
+    final picked = await showDialog<({int surah, int ayah})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final maxAyah = QuranMetadata.getAyahCount(tempSurah);
+          if (tempAyah > maxAyah) tempAyah = 1;
+          return AlertDialog(
+            backgroundColor: StudioPalette.surface,
+            title: Text(
+              _isId ? 'Pilih Ayat Latihan' : 'Select Practice Ayah',
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: StudioPalette.textPrimary,
+              ),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<int>(
+                  initialValue: tempSurah,
+                  dropdownColor: StudioPalette.surfaceElevated,
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 13,
+                    color: StudioPalette.textPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: _isId ? 'Surah' : 'Surah',
+                    labelStyle: const TextStyle(color: StudioPalette.textMuted),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: const BorderSide(color: StudioPalette.border),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  items: List.generate(114, (i) {
+                    final s = i + 1;
+                    final name = QuranMetadata.getSurahNameArabic(s);
+                    return DropdownMenuItem(
+                      value: s,
+                      child: Text('$s. $name'),
+                    );
+                  }),
+                  onChanged: (v) {
+                    if (v != null) {
+                      setLocal(() {
+                        tempSurah = v;
+                        tempAyah = 1;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: tempAyah,
+                  dropdownColor: StudioPalette.surfaceElevated,
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 13,
+                    color: StudioPalette.textPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: _isId ? 'Ayat Awal' : 'Start Ayah',
+                    labelStyle: const TextStyle(color: StudioPalette.textMuted),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: const BorderSide(color: StudioPalette.border),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  items: List.generate(maxAyah, (i) {
+                    final a = i + 1;
+                    return DropdownMenuItem(
+                      value: a,
+                      child: Text('Ayat $a'),
+                    );
+                  }),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => tempAyah = v);
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_isId ? 'Batal' : 'Cancel'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(ctx, (surah: tempSurah, ayah: tempAyah)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: StudioPalette.cyan,
+                  foregroundColor: StudioPalette.bgDeep,
+                ),
+                child: Text(_isId ? 'Terapkan' : 'Apply'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _customTargetSurah = picked.surah;
+        _customTargetAyah = picked.ayah;
+        _ayahStripVisible = true;
+      });
+      await _loadAyahStripVerses();
+    }
+  }
+
+  Widget _buildRunningAyahStrip({
+    required MaqamPhrasePreset preset,
+    required double? activeProgress,
+    required bool isPlaying,
+  }) {
+    if (_ayahStripWords.isEmpty) return const SizedBox.shrink();
+    final surahName = QuranMetadata.getSurahNameArabic(_ayahStripSurah);
+    final analyzer = PitchMaqamAnalyzer.instance;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: ValueListenableBuilder<int>(
+        valueListenable: _playheadFrameNotifier,
+        builder: (_, __, ___) {
+          int activeIdx = -1;
+          Color backlightColor = StudioPalette.goldGlow;
+          bool voiceActiveNow = false;
+
+          if (_micActive) {
+            activeIdx = _voiceWordProgress
+                .floor()
+                .clamp(0, _ayahStripWords.length - 1);
+            final sample = analyzer.latestSampleNotifier.value;
+            voiceActiveNow =
+                sample != null && sample.isVoiced && _liveLevelCacheDb > -42.0;
+            if (sample != null && sample.isVoiced) {
+              final tonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
+              final singerSt = 12.0 * (math.log(sample.hz / tonic) / math.ln2);
+              final progress = (activeProgress ?? 0.0).clamp(0.0, 1.0);
+              final targetSt = preset.targetAtProgress(progress);
+              double bestErr = double.infinity;
+              for (int oct = -1; oct <= 1; oct++) {
+                final err = (singerSt - (targetSt + oct * 12.0)).abs();
+                if (err < bestErr) bestErr = err;
+              }
+              backlightColor =
+                  StudioPalette.accuracyColorForSemitones(bestErr);
+            } else {
+              backlightColor = StudioPalette.textMuted;
+            }
+          } else if (isPlaying && activeProgress != null) {
+            activeIdx = (activeProgress * _ayahStripWords.length)
+                .floor()
+                .clamp(0, _ayahStripWords.length - 1);
+            backlightColor = StudioPalette.goldGlow;
+            voiceActiveNow = true;
+          }
+
+          if (activeIdx >= 0 &&
+              activeIdx != _lastScrolledAyahWordIdx &&
+              activeIdx < _ayahWordKeys.length) {
+            _lastScrolledAyahWordIdx = activeIdx;
+            final targetKey = _ayahWordKeys[activeIdx];
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final ctx = targetKey.currentContext;
+              if (ctx != null) {
+                Scrollable.ensureVisible(
+                  ctx,
+                  alignment: 0.5,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                );
+              }
+            });
+          }
+
+          return Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: StudioPalette.surface,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(
+                color: _micActive && voiceActiveNow
+                    ? backlightColor.withValues(alpha: 0.7)
+                    : StudioPalette.border,
+              ),
+            ),
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: () => unawaited(_openAyahStripPicker()),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.surfaceElevated,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: StudioPalette.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.menu_book_rounded,
+                          size: 13,
+                          color: _micActive && voiceActiveNow
+                              ? backlightColor
+                              : StudioPalette.goldGlow,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '$surahName $_ayahStripStartAyah–$_ayahStripEndAyah',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: StudioPalette.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: SingleChildScrollView(
+                      controller: _ayahStripScrollCtrl,
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: List.generate(_ayahStripWords.length, (i) {
+                          final item = _ayahStripWords[i];
+                          final bool isActive = i == activeIdx;
+                          final bool isPassed = activeIdx >= 0 && i < activeIdx;
+                          return Container(
+                            key: i < _ayahWordKeys.length
+                                ? _ayahWordKeys[i]
+                                : null,
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: isActive
+                                ? BoxDecoration(
+                                    color:
+                                        backlightColor.withValues(alpha: 0.22),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: backlightColor.withValues(
+                                          alpha: 0.85),
+                                      width: 1.1,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: backlightColor.withValues(
+                                            alpha: 0.38),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  )
+                                : null,
+                            child: Text(
+                              item.text,
+                              style: TextStyle(
+                                fontFamily: 'Uthmani',
+                                fontSize: isActive ? 17.5 : 16.0,
+                                height: 1.35,
+                                fontWeight: isActive
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: isActive
+                                    ? StudioPalette.textPrimary
+                                    : isPassed
+                                        ? StudioPalette.textSecondary
+                                            .withValues(alpha: 0.55)
+                                        : StudioPalette.textPrimary
+                                            .withValues(alpha: 0.88),
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildActiveTabBody({required bool isDesktop}) {
     return switch (_activeTab) {
       PracticeStudioTab.studio => _buildStudioTab(isDesktop: isDesktop),
@@ -2222,7 +2637,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final bool showIdleOverlay = result.userCurve.isEmpty &&
         !synth.isPlaying &&
         !_micActive &&
-        _sessionStatusText == null;
+        _sessionStatusText == null &&
+        !(_hasActiveReference && _selectedOfflineClip != null);
 
     return Padding(
       padding: EdgeInsets.all(isDesktop ? 12 : 8),
@@ -2340,6 +2756,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   ),
                 ],
               ),
+            ),
+
+          // Running Ayah Strip with Voice-Synced Backlight
+          if (_ayahStripVisible && _ayahStripWords.isNotEmpty)
+            _buildRunningAyahStrip(
+              preset: preset,
+              activeProgress: activeProgress,
+              isPlaying: synth.isPlaying,
             ),
 
           // Main Piano-Roll Pitch Canvas
