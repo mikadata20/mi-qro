@@ -74,12 +74,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   int _ayahStripStartAyah = 16;
   int _ayahStripEndAyah = 21;
   bool _ayahStripVisible = true;
-  List<({int surah, int ayah, int wordIndex, String text})> _ayahStripWords =
-      const [];
+  List<({int surah, int ayah, int wordIndex, String text, String normPh})>
+      _ayahStripWords = const [];
   List<double> _ayahStripWordWeights = const [];
   final List<GlobalKey> _ayahWordKeys = [];
   double _voiceWordProgress = 0.0;
+  int _lastAsrAnchorWordIdx = 0;
   DateTime? _lastVoiceWordTickAt;
+  DateTime? _lastPlaybackBridgeTickAt;
   int _lastScrolledAyahWordIdx = -1;
   double _prevVoiceDb = -60.0;
   double _prevVoiceHz = 0.0;
@@ -90,6 +92,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   DateTime? _lastAsrMatchAt;
   bool _autoAyahDetectEnabled = true;
   bool _aiDetectedLock = false;
+  bool _extendingAyahStrip = false;
   String? _liveAsrSnippet;
   bool _aiDetectInFlight = false;
   DateTime? _lastAiDetectAt;
@@ -244,11 +247,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               _playbackAsrCursorSample += _studioAsrAccum.length;
               fedCount++;
             }
+            if (synth.isPlaying &&
+                _playingPlaybackPcm16k != null &&
+                _aiDetectedLock) {
+              _advancePlaybackWordBridge(
+                pcm,
+                targetSample: targetSample,
+              );
+            }
           }
         }
         _playheadFrameNotifier.value++;
       } else {
         _lastVoiceWordTickAt = null;
+        _lastPlaybackBridgeTickAt = null;
         if (_playingPlaybackPcm16k != null) {
           final int rem = _playingPlaybackPcm16k!.length - _playbackAsrCursorSample;
           if (rem > 1600 && rem < _playingPlaybackPcm16k!.length) {
@@ -552,7 +564,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _micStarting = false;
       _recSeconds = 0;
       _voiceWordProgress = 0.0;
+      _lastAsrAnchorWordIdx = 0;
       _lastVoiceWordTickAt = null;
+      _lastPlaybackBridgeTickAt = null;
       _lastScrolledAyahWordIdx = -1;
       _studioAsrSampleFill = 0;
       _asrConsumedCompactLen = 0;
@@ -825,6 +839,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             _playingPlaybackPcm16k = pcm;
             _playbackAsrCursorSample = 0;
             _asrConsumedCompactLen = 0;
+            _lastAsrAnchorWordIdx = 0;
+            _voiceWordProgress = 0.0;
+            _lastAsrMatchAt = null;
+            _lastPlaybackBridgeTickAt = null;
             _lastAiDetectQuery = '';
             _aiDetectedLock = false;
             _liveAsrSnippet = null;
@@ -2369,47 +2387,153 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     return count < 2 ? 2 : count;
   }
 
-  static String _normalizeArabicSkeleton(String input) {
+  static String _canonicalPhoneme(String raw) {
+    if (raw.isEmpty) return '';
+    // First apply recite_quran's official phonetic normalizer if it matches core tokens
+    final String ph = rq.PhoneticSearch.normalizeQuery(raw);
+    final String src = ph.isNotEmpty ? ph : raw;
     final buf = StringBuffer();
-    for (final rune in input.runes) {
-      // Strip harakat, tatweel, waqf marks, digits & punctuation
+    int prev = -1;
+    for (final rune in src.runes) {
+      // Strip harakat, tatweel, waqf marks & zero-cost markers (qalqalah, sakt, etc.)
       if ((rune >= 0x064B && rune <= 0x065F) ||
           rune == 0x0670 ||
-          (rune >= 0x06D6 && rune <= 0x06ED) ||
-          rune == 0x0640) {
+          (rune >= 0x06D6 && rune <= 0x06ED && rune != 0x06E5 && rune != 0x06E6) ||
+          rune == 0x0640 ||
+          rune == 0x0686 ||
+          rune == 0x0619) {
         continue;
       }
-      if (rune == 0x0622 ||
+      int mapped = rune;
+      if (rune == 0x0621 ||
+          rune == 0x0622 ||
           rune == 0x0623 ||
           rune == 0x0625 ||
-          rune == 0x0671) {
-        buf.write('ا');
-      } else if (rune == 0x0649) {
-        buf.write('ي');
+          rune == 0x0671 ||
+          rune == 0x0672 ||
+          rune == 0x0673) {
+        mapped = 0x0627; // ا
+      } else if (rune == 0x0649 || rune == 0x06E6 || rune == 0x0626) {
+        mapped = 0x064A; // ي
+      } else if (rune == 0x06E5 || rune == 0x0624) {
+        mapped = 0x0648; // و
+      } else if (rune == 0x06BA) {
+        mapped = 0x0646; // ن
+      } else if (rune == 0x06FE) {
+        mapped = 0x0645; // م
       } else if (rune == 0x0629) {
-        buf.write('ه');
-      } else if (rune >= 0x0621 && rune <= 0x064A) {
-        buf.writeCharCode(rune);
+        mapped = 0x0647; // ه
+      } else if (rune < 0x0621 || rune > 0x064A) {
+        continue;
+      }
+      if (mapped != prev) {
+        buf.writeCharCode(mapped);
+        prev = mapped;
       }
     }
     return buf.toString();
   }
 
+  static int _editDistance(String a, String b) {
+    final int m = a.length;
+    final int n = b.length;
+    if (m == 0) return n;
+    if (n == 0) return m;
+    var prev = List<int>.generate(n + 1, (j) => j);
+    var curr = List<int>.filled(n + 1, 0);
+    for (int i = 1; i <= m; i++) {
+      curr[0] = i;
+      final int ac = a.codeUnitAt(i - 1);
+      for (int j = 1; j <= n; j++) {
+        final int cost = ac == b.codeUnitAt(j - 1) ? 0 : 1;
+        final int del = prev[j] + 1;
+        final int ins = curr[j - 1] + 1;
+        final int sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
+  }
+
+  /// Fuzzy phonetic match returning `(startPosInDelta, consumedEndInDelta)` or `null`.
+  static ({int start, int end})? _findWordInDelta(
+    String target,
+    String delta, {
+    required int maxStartOffset,
+  }) {
+    if (target.isEmpty || delta.isEmpty) return null;
+    final int tLen = target.length;
+
+    // 1. Fast exact full-word or >=3-char prefix match
+    final int exactPos = delta.indexOf(target);
+    if (exactPos >= 0 && exactPos <= maxStartOffset) {
+      return (start: exactPos, end: exactPos + tLen);
+    }
+    if (tLen >= 3) {
+      final String pref = target.substring(0, math.min(tLen, 3));
+      final int prefPos = delta.indexOf(pref);
+      if (prefPos >= 0 && prefPos <= maxStartOffset) {
+        return (
+          start: prefPos,
+          end: math.min(delta.length, prefPos + tLen),
+        );
+      }
+    }
+
+    // 2. Bounded edit-distance window for >= 3-char phonetic words (handles minor
+    //    hamza/alif/idgham/madd differences between Uthmani & Zipformer ASR)
+    if (tLen >= 3 && delta.length >= tLen - 1) {
+      final int maxEdits = tLen >= 6 ? 2 : 1;
+      final int limitStart = math.min(delta.length - 1, maxStartOffset);
+      int bestDist = 999;
+      int bestStart = -1;
+      int bestEnd = -1;
+      for (int s = 0; s <= limitStart; s++) {
+        for (int wLen in [tLen, tLen - 1, tLen + 1]) {
+          if (wLen < 2 || s + wLen > delta.length) continue;
+          final sub = delta.substring(s, s + wLen);
+          final d = _editDistance(target, sub);
+          if (d <= maxEdits && d < bestDist) {
+            bestDist = d;
+            bestStart = s;
+            bestEnd = s + wLen;
+            if (d == 0) break;
+          }
+        }
+        if (bestDist == 0) break;
+      }
+      if (bestStart >= 0) {
+        return (start: bestStart, end: bestEnd);
+      }
+    }
+    return null;
+  }
+
   bool _matchWordsInCurrentStrip(String compact, {bool resetCursor = false}) {
     if (compact.isEmpty || _ayahStripWords.isEmpty) return false;
-    String delta = compact;
-    if (!resetCursor &&
-        _asrConsumedCompactLen > 0 &&
-        _asrConsumedCompactLen <= compact.length) {
-      delta = compact.substring(_asrConsumedCompactLen);
-    } else if (resetCursor || _asrConsumedCompactLen > compact.length) {
+
+    // Never rewind consumed cursor blindly when buffer is shorter ONLY after true reset.
+    if (resetCursor) {
+      _asrConsumedCompactLen = 0;
+    } else if (_asrConsumedCompactLen > compact.length) {
+      // Underlying recognizer buffer actually reset on a new utterance; keep curIdx!
       _asrConsumedCompactLen = 0;
     }
+
+    String delta = _asrConsumedCompactLen > 0
+        ? compact.substring(_asrConsumedCompactLen)
+        : compact;
     if (delta.isEmpty) return false;
 
     int curIdx = resetCursor
         ? 0
-        : _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
+        : math.max(
+            _lastAsrAnchorWordIdx,
+            _voiceWordProgress.floor(),
+          ).clamp(0, _ayahStripWords.length - 1);
     bool advanced = false;
 
     while (delta.isNotEmpty && curIdx < _ayahStripWords.length) {
@@ -2421,31 +2545,37 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       int consumedChars = 0;
       int looked = 0;
       for (int probe = curIdx;
-          probe < _ayahStripWords.length && looked < 3;
+          probe < _ayahStripWords.length && looked < 10;
           probe++) {
         if (_isAyahMarkerToken(_ayahStripWords[probe].text)) continue;
         looked++;
-        final targetSkel =
-            _normalizeArabicSkeleton(_ayahStripWords[probe].text);
-        if (targetSkel.isEmpty) continue;
-        final int prefixLen = math.min(targetSkel.length, 3);
-        final String prefix = targetSkel.substring(0, prefixLen);
-        final int pos = delta.indexOf(prefix);
-        if (pos >= 0 && pos <= 4) {
+        final target = _ayahStripWords[probe].normPh;
+        if (target.isEmpty) continue;
+        // Require tighter start offset for very short 2-char particles so they don't false-hit ahead
+        final int maxOffset = target.length <= 2
+            ? (looked <= 2 ? 4 : 2)
+            : (looked == 1 ? 8 : 14);
+        final hit = _findWordInDelta(
+          target,
+          delta,
+          maxStartOffset: maxOffset,
+        );
+        if (hit != null) {
           matchedIdx = probe;
-          consumedChars = math.min(delta.length, pos + targetSkel.length);
+          consumedChars = hit.end.clamp(1, delta.length);
           break;
         }
       }
 
       if (matchedIdx >= 0) {
         curIdx = matchedIdx;
+        _lastAsrAnchorWordIdx = curIdx;
         _voiceWordProgress = curIdx.toDouble();
         _lastAsrMatchAt = DateTime.now();
         advanced = true;
         delta = delta.substring(consumedChars);
         _asrConsumedCompactLen = compact.length - delta.length;
-        if (delta.length >= 2 && curIdx + 1 < _ayahStripWords.length) {
+        if (curIdx + 1 < _ayahStripWords.length && delta.length >= 2) {
           curIdx++;
         } else {
           break;
@@ -2454,7 +2584,63 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         break;
       }
     }
+
+    // Check if we need to auto-append subsequent ayahs as recitation progresses
+    if (advanced) {
+      final int activeWordIdx = _lastAsrAnchorWordIdx.clamp(0, _ayahStripWords.length - 1);
+      if (_ayahStripWords[activeWordIdx].ayah >= _ayahStripEndAyah) {
+        unawaited(_appendNextAyahsToStrip());
+      }
+    }
     return advanced;
+  }
+
+  void _advancePlaybackWordBridge(
+    Float32List pcm, {
+    required int targetSample,
+  }) {
+    if (_ayahStripWords.isEmpty || pcm.isEmpty) return;
+    final now = DateTime.now();
+    final double dtSec = _lastPlaybackBridgeTickAt == null
+        ? 0.016
+        : (now.difference(_lastPlaybackBridgeTickAt!).inMilliseconds / 1000.0)
+            .clamp(0.0, 0.25);
+    _lastPlaybackBridgeTickAt = now;
+
+    // Sample local RMS around playback cursor so silence/breaths freeze the highlight
+    final int center = targetSample.clamp(0, pcm.length - 1);
+    final int s0 = math.max(0, center - 640);
+    final int s1 = math.min(pcm.length, center + 640);
+    double sumSq = 0.0;
+    for (int i = s0; i < s1; i++) {
+      final v = pcm[i];
+      sumSq += v * v;
+    }
+    final double rms = s1 > s0 ? math.sqrt(sumSq / (s1 - s0)) : 0.0;
+    if (rms < 0.014) return;
+
+    // Bridge up to +1.8 words past latest ASR anchor so movement stays silky between chunks
+    final int maxAllowed = math.min(
+      _ayahStripWords.length - 1,
+      _lastAsrAnchorWordIdx + 2,
+    );
+    if (_voiceWordProgress >= maxAllowed.toDouble()) return;
+
+    int curIdx = _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
+    final double expectedWordSec =
+        (_ayahStripWordWeights.length == _ayahStripWords.length &&
+                _ayahStripWordWeights[curIdx] > 0.1)
+            ? _ayahStripWordWeights[curIdx]
+            : (_arabicBaseLetterCount(_ayahStripWords[curIdx].text) * 0.34)
+                .clamp(0.75, 2.8);
+    double next = (_voiceWordProgress + (dtSec / expectedWordSec) * 0.85)
+        .clamp(0.0, maxAllowed.toDouble());
+    final int nextIdx = next.floor().clamp(0, _ayahStripWords.length - 1);
+    if (_isAyahMarkerToken(_ayahStripWords[nextIdx].text) &&
+        nextIdx + 1 <= maxAllowed) {
+      next = (nextIdx + 1).toDouble();
+    }
+    _voiceWordProgress = next;
   }
 
   Future<void> _detectAyahWithAi(
@@ -2526,11 +2712,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _playheadFrameNotifier.value++;
     }
 
-    final String compact = _normalizeArabicSkeleton(text);
-    if (compact.isEmpty) {
-      if (isFinal) _asrConsumedCompactLen = 0;
-      return;
-    }
+    final String compact = _canonicalPhoneme(text);
+    if (compact.isEmpty) return;
 
     final bool canMatchCurrent = _aiDetectedLock ||
         !_autoAyahDetectEnabled ||
@@ -2540,9 +2723,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       advanced = _matchWordsInCurrentStrip(compact);
     }
 
-    if (isFinal) {
-      _asrConsumedCompactLen = 0;
-    }
     if (advanced) {
       if (!_aiDetectedLock && _autoAyahDetectEnabled) {
         setState(() => _aiDetectedLock = true);
@@ -2551,15 +2731,23 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       return;
     }
 
-    // Auto-Ayah Detection across all 6,236 Quran verses (like Voice Search)
-    if (_autoAyahDetectEnabled && compact.length >= 5) {
+    // Auto-Ayah Detection across all 6,236 Quran verses (like Voice Search),
+    // or switch surah/ayah if user jumped elsewhere after silence.
+    if (_autoAyahDetectEnabled && compact.length >= 4) {
       final int sinceDetectMs = _lastAiDetectAt == null
           ? 9999
           : DateTime.now().difference(_lastAiDetectAt!).inMilliseconds;
+      final String recentTail = compact.length > 24
+          ? compact.substring(compact.length - 24)
+          : compact;
       if (!_aiDetectInFlight &&
           (isFinal ||
               (compact != _lastAiDetectQuery && sinceDetectMs >= 320))) {
-        unawaited(_detectAyahWithAi(trimmed, compact, isFinal: isFinal));
+        unawaited(_detectAyahWithAi(
+          trimmed,
+          _aiDetectedLock ? recentTail : compact,
+          isFinal: isFinal,
+        ));
       }
     }
   }
@@ -2684,13 +2872,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       return;
     }
 
-    // When Sherpa-ONNX Arabic ASR is actively matching live spoken words, let ASR drive
-    // exact word boundaries instead of advancing on a timer.
+    // When Sherpa-ONNX Arabic ASR matched recently (<1400ms), allow only smooth
+    // bounded acoustic bridge (+1.6 words ahead of ASR anchor); freeze if silent.
     if (_lastAsrMatchAt != null &&
-        now.difference(_lastAsrMatchAt!).inMilliseconds < 3500) {
-      _prevVoiceDb = _liveLevelCacheDb;
-      _prevVoiceHz = sample.hz;
-      return;
+        now.difference(_lastAsrMatchAt!).inMilliseconds < 1400) {
+      final int maxAllowed = math.min(
+        _ayahStripWords.length - 1,
+        _lastAsrAnchorWordIdx + 2,
+      );
+      if (_voiceWordProgress >= maxAllowed.toDouble()) {
+        _prevVoiceDb = _liveLevelCacheDb;
+        _prevVoiceHz = sample.hz;
+        return;
+      }
     }
 
     int curIdx =
@@ -2700,6 +2894,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       curIdx++;
       _voiceWordProgress = curIdx.toDouble();
     }
+
+    final bool hasRecentAsr = _lastAsrMatchAt != null &&
+        now.difference(_lastAsrMatchAt!).inMilliseconds < 1400;
+    final int maxCap = hasRecentAsr
+        ? math.min(_ayahStripWords.length - 1, _lastAsrAnchorWordIdx + 2)
+        : _ayahStripWords.length - 1;
 
     // Use canonical Al-Husary word duration (in seconds) when available, else Arabic letter count
     final double expectedWordSec =
@@ -2729,14 +2929,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _prevVoiceDb = _liveLevelCacheDb;
     _prevVoiceHz = sample.hz;
 
-    double next = (_voiceWordProgress + step)
-        .clamp(0.0, (_ayahStripWords.length - 1).toDouble());
+    double next = (_voiceWordProgress + step).clamp(0.0, maxCap.toDouble());
     final int nextIdx = next.floor().clamp(0, _ayahStripWords.length - 1);
     if (_isAyahMarkerToken(_ayahStripWords[nextIdx].text) &&
-        nextIdx + 1 < _ayahStripWords.length) {
+        nextIdx + 1 <= maxCap) {
       next = (nextIdx + 1).toDouble();
     }
     _voiceWordProgress = next;
+    if (_ayahStripWords[next.floor().clamp(0, _ayahStripWords.length - 1)]
+            .ayah >=
+        _ayahStripEndAyah) {
+      unawaited(_appendNextAyahsToStrip());
+    }
   }
 
   double _energyWeightedProgress(
@@ -2785,7 +2989,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         ? math.min(maxAyah, start + 2)
         : math.min(maxAyah, _ayahStripEndAyah);
 
-    final words = <({int surah, int ayah, int wordIndex, String text})>[];
+    final words =
+        <({int surah, int ayah, int wordIndex, String text, String normPh})>[];
     try {
       await Future.wait([
         _quranRepo.loadSurahAsync(surah),
@@ -2795,11 +3000,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         final v = _quranRepo.getVerse(surah, a);
         if (v != null && v.uthmaniWords.isNotEmpty) {
           for (int i = 0; i < v.uthmaniWords.length; i++) {
+            final int phIdx = v.phonemeWords.isNotEmpty
+                ? ((i < v.wordMap.length)
+                    ? v.wordMap[i].clamp(0, v.phonemeWords.length - 1)
+                    : i.clamp(0, v.phonemeWords.length - 1))
+                : 0;
+            final String rawPh = v.phonemeWords.isNotEmpty
+                ? v.phonemeWords[phIdx]
+                : v.uthmaniWords[i];
             words.add((
               surah: surah,
               ayah: a,
               wordIndex: i,
               text: v.uthmaniWords[i],
+              normPh: _canonicalPhoneme(rawPh.isNotEmpty ? rawPh : v.uthmaniWords[i]),
             ));
           }
           words.add((
@@ -2807,6 +3021,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             ayah: a,
             wordIndex: v.uthmaniWords.length,
             text: '﴿$a﴾',
+            normPh: '',
           ));
         }
       }
@@ -2819,7 +3034,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         final ayahNum = 16 + idx;
         final wList = _fallbackAdDukhan16To21[idx];
         for (int i = 0; i < wList.length; i++) {
-          words.add((surah: 44, ayah: ayahNum, wordIndex: i, text: wList[i]));
+          final w = wList[i];
+          words.add((
+            surah: 44,
+            ayah: ayahNum,
+            wordIndex: i,
+            text: w,
+            normPh: _isAyahMarkerToken(w) ? '' : _canonicalPhoneme(w),
+          ));
         }
       }
     }
@@ -2855,11 +3077,78 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         ..clear()
         ..addAll(List.generate(words.length, (_) => GlobalKey()));
       _voiceWordProgress = 0.0;
+      _lastAsrAnchorWordIdx = 0;
       _lastScrolledAyahWordIdx = -1;
       if (fromAiDetection) {
         _aiDetectedLock = true;
       }
     });
+  }
+
+  Future<void> _appendNextAyahsToStrip() async {
+    if (_extendingAyahStrip) return;
+    final int maxAyah = QuranMetadata.getAyahCount(_ayahStripSurah);
+    if (_ayahStripEndAyah >= maxAyah) return;
+    _extendingAyahStrip = true;
+    try {
+      final int nextStart = _ayahStripEndAyah + 1;
+      final int nextEnd = math.min(maxAyah, nextStart + 1);
+      await _quranRepo.loadSurahAsync(_ayahStripSurah);
+      final addedWords =
+          <({int surah, int ayah, int wordIndex, String text, String normPh})>[];
+      final addedWeights = <double>[];
+      for (int a = nextStart; a <= nextEnd; a++) {
+        final v = _quranRepo.getVerse(_ayahStripSurah, a);
+        if (v != null && v.uthmaniWords.isNotEmpty) {
+          final timing = QuranTimingService.instance
+              .getCachedAyahTiming(_ayahStripSurah, a);
+          for (int i = 0; i < v.uthmaniWords.length; i++) {
+            final int phIdx = v.phonemeWords.isNotEmpty
+                ? ((i < v.wordMap.length)
+                    ? v.wordMap[i].clamp(0, v.phonemeWords.length - 1)
+                    : i.clamp(0, v.phonemeWords.length - 1))
+                : 0;
+            final String rawPh = v.phonemeWords.isNotEmpty
+                ? v.phonemeWords[phIdx]
+                : v.uthmaniWords[i];
+            addedWords.add((
+              surah: _ayahStripSurah,
+              ayah: a,
+              wordIndex: i,
+              text: v.uthmaniWords[i],
+              normPh:
+                  _canonicalPhoneme(rawPh.isNotEmpty ? rawPh : v.uthmaniWords[i]),
+            ));
+            double sec =
+                (_arabicBaseLetterCount(v.uthmaniWords[i]) * 0.34).clamp(0.7, 2.8);
+            if (timing != null && i < timing.words.length) {
+              final durMs = timing.words[i].endMs - timing.words[i].startMs;
+              if (durMs > 120) sec = (durMs / 1000.0).clamp(0.35, 5.5);
+            }
+            addedWeights.add(sec);
+          }
+          addedWords.add((
+            surah: _ayahStripSurah,
+            ayah: a,
+            wordIndex: v.uthmaniWords.length,
+            text: '﴿$a﴾',
+            normPh: '',
+          ));
+          addedWeights.add(0.0);
+        }
+      }
+      if (addedWords.isNotEmpty && mounted) {
+        setState(() {
+          _ayahStripEndAyah = nextEnd;
+          _ayahStripWords = [..._ayahStripWords, ...addedWords];
+          _ayahStripWordWeights = [..._ayahStripWordWeights, ...addedWeights];
+          _ayahWordKeys
+              .addAll(List.generate(addedWords.length, (_) => GlobalKey()));
+        });
+      }
+    } finally {
+      _extendingAyahStrip = false;
+    }
   }
 
   Future<void> _openAyahStripPicker() async {
@@ -3258,6 +3547,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                           return GestureDetector(
                             onTap: () {
                               setState(() {
+                                _lastAsrAnchorWordIdx = i;
                                 _voiceWordProgress = i.toDouble();
                                 _lastScrolledAyahWordIdx = -1;
                               });
