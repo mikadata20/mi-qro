@@ -2564,8 +2564,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                             child: Text(
                               item.text,
                               style: TextStyle(
-                                fontFamily: 'Uthmani',
-                                fontSize: isActive ? 17.5 : 16.0,
+                                fontFamily: 'HafsSmart',
+                                fontSize: isActive ? 19.0 : 17.5,
                                 height: 1.35,
                                 fontWeight: isActive
                                     ? FontWeight.w700
