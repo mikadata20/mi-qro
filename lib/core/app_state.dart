@@ -732,15 +732,18 @@ class AppState extends ChangeNotifier {
   /// True while Practice Studio streams live 16kHz mic chunks through Sherpa-ONNX
   /// for real-time word-by-word ayah backlight tracking.
   bool isPracticeStudioAsrListening = false;
+  final ValueNotifier<bool> isPracticeStudioAiReadyNotifier =
+      ValueNotifier<bool>(false);
   void Function(String text, bool isFinal)? onPracticeStudioAsrTranscript;
-  void Function(Float32List chunk, {bool isFinal})?
+  bool Function(Float32List chunk, {bool isFinal})?
       onPracticeStudioAsrFeedChunk;
   VoidCallback? onPracticeStudioAsrReset;
   Future<({int surah, int ayah, bool isUnique, int candidateCount})?> Function(
     String asrText, {
     bool isFinal,
   })? onPracticeStudioDetectAyah;
-  Future<bool> Function()? onPracticeStudioEnsureAiReady;
+  Future<bool> Function(BuildContext? dialogContext)?
+      onPracticeStudioEnsureAiReady;
 
   /// True while Live Sholat ("Sajadah Pintar") streams mic chunks through offline
   /// Sherpa-ONNX ASR for Arabic keyword spotting (Allahu Akbar, Sami'allahu, Aamiin, Salam).

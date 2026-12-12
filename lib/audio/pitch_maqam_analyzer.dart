@@ -2208,7 +2208,10 @@ class PitchMaqamAnalyzer {
   }
 
   /// Pure-Dart RIFF/WAVE decoder converting 8/16/24/32-bit mono/stereo WAV into 16kHz Float32 PCM.
-  static Float32List? decodeWavTo16kHzMono(Uint8List wavBytes) {
+  static Float32List? decodeWavTo16kHzMono(
+    Uint8List wavBytes, {
+    int maxSeconds = 15,
+  }) {
     if (wavBytes.length < 44) return null;
     if (String.fromCharCodes(wavBytes.sublist(0, 4)) != 'RIFF' ||
         String.fromCharCodes(wavBytes.sublist(8, 12)) != 'WAVE') {
@@ -2249,8 +2252,9 @@ class PitchMaqamAnalyzer {
     final int totalFrames = dataLength ~/ frameStride;
     if (totalFrames < 512) return null;
 
-    // Decode mono mix capped cleanly to first 15 source seconds
-    final int maxSrcFrames = math.min(totalFrames, srcSampleRate * 15);
+    // Decode mono mix capped cleanly to [maxSeconds] source seconds
+    final int maxSrcFrames =
+        math.min(totalFrames, srcSampleRate * maxSeconds.clamp(1, 600));
     final monoSrc = Float32List(maxSrcFrames);
 
     for (int f = 0; f < maxSrcFrames; f++) {

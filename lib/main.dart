@@ -423,6 +423,7 @@ class _OrchestratorState extends State<_Orchestrator>
   bool _maglisPausedAutoMuted = false;
   Timer? _maglisIdleTimer;
   Timer? _enginePrewarmTimer;
+  Future<bool>? _engineInitFuture;
   int _prewarmEpoch = 0;
   DateTime? _maglisSoloSince;
   bool _hasAttachedMaglisBroadcast = false;
@@ -550,10 +551,11 @@ class _OrchestratorState extends State<_Orchestrator>
         _engine.resetBuffer();
       }
     };
-    AppState.instance.onPracticeStudioEnsureAiReady = () async {
-      final ok = await _ensureEngineReady();
+    AppState.instance.onPracticeStudioEnsureAiReady =
+        (BuildContext? dialogContext) async {
+      final ok = await _ensureEngineReady(dialogContext: dialogContext);
       if (ok) {
-        unawaited(_voiceSearchCtrl.preloadIndex());
+        await _voiceSearchCtrl.preloadIndex();
       }
       return ok;
     };
@@ -565,9 +567,9 @@ class _OrchestratorState extends State<_Orchestrator>
       await _voiceSearchCtrl.preloadIndex();
       var anchor = await _voiceSearchCtrl.processRealtime(
         trimmed,
-        minLength: 5,
+        minLength: 4,
       );
-      if (anchor == null && isFinal) {
+      if (anchor == null && (isFinal || trimmed.length >= 6)) {
         anchor = await _voiceSearchCtrl.stopSearch(
           trimmed,
           requireUnique: false,
@@ -583,13 +585,12 @@ class _OrchestratorState extends State<_Orchestrator>
         );
       }
       final top = res?.topMatch;
-      if (top != null &&
-          (res!.candidates.length <= 3 || trimmed.length >= 16)) {
+      if (top != null) {
         return (
           surah: top.surah,
           ayah: top.ayah,
-          isUnique: res.isUnique,
-          candidateCount: res.candidates.length,
+          isUnique: res?.isUnique ?? false,
+          candidateCount: res?.candidates.length ?? 1,
         );
       }
       return null;
@@ -597,10 +598,12 @@ class _OrchestratorState extends State<_Orchestrator>
     AppState.instance.onPracticeStudioAsrFeedChunk =
         (chunk, {bool isFinal = false}) {
       if (_engine.isInitialized) {
-        _engine.transcribe(chunk, isFinal: isFinal);
-      } else if (!_isEngineLoading) {
+        AppState.instance.isPracticeStudioAiReadyNotifier.value = true;
+        return _engine.transcribe(chunk, isFinal: isFinal);
+      } else if (!_isEngineLoading && _engineInitFuture == null) {
         unawaited(_trySilentEnsureEngineForStudio());
       }
+      return false;
     };
     _transcriptionSub?.cancel();
     _transcriptionSub = _engine.transcriptionStream.listen((res) {
@@ -1277,6 +1280,8 @@ class _OrchestratorState extends State<_Orchestrator>
         try {
           await ModelAssetManager.instance.ensureModelExtracted();
           await _engine.initialize();
+          AppState.instance.isPracticeStudioAiReadyNotifier.value =
+              _engine.isInitialized;
         } catch (e) {
           DebugLogger.logSimple(
             'ASR',
@@ -1291,6 +1296,7 @@ class _OrchestratorState extends State<_Orchestrator>
   /// On Web, prompts for user bandwidth consent if the ~72MB model is not yet downloaded.
   void _resetFailedEngine(String detail) {
     AppState.instance.resetModelDownload();
+    AppState.instance.isPracticeStudioAiReadyNotifier.value = false;
     _engine = SherpaEngine();
     _setupEngineSubscriptions();
     DebugLogger.logSimple('ASR', '❌ ENGINE INIT ERROR: $detail');
@@ -1309,7 +1315,9 @@ class _OrchestratorState extends State<_Orchestrator>
   }
 
   Future<void> _trySilentEnsureEngineForStudio() async {
-    if (_engine.isInitialized || _isEngineLoading) return;
+    if (_engine.isInitialized || _isEngineLoading || _engineInitFuture != null) {
+      return;
+    }
     if (PlatformCapabilities.isWeb) {
       final cached = await _engine.isModelCached();
       if (!cached) return;
@@ -1318,49 +1326,76 @@ class _OrchestratorState extends State<_Orchestrator>
     try {
       await ModelAssetManager.instance.ensureModelExtracted();
       await _engine.initialize();
+      AppState.instance.isPracticeStudioAiReadyNotifier.value =
+          _engine.isInitialized;
     } catch (_) {
     } finally {
       _isEngineLoading = false;
     }
   }
 
-  Future<bool> _ensureEngineReady() async {
+  Future<bool> _ensureEngineReady({BuildContext? dialogContext}) async {
     _cancelEnginePrewarm();
 
-    if (_engine.isInitialized) return true;
-
-    if (PlatformCapabilities.isWeb) {
-      final bool isCached = await _engine.isModelCached();
-      if (!isCached && mounted) {
-        final bool? proceed = await DialogService.showModelDownload(context);
-        if (proceed != true) {
-          return false;
-        }
-      }
+    if (_engine.isInitialized) {
+      AppState.instance.isPracticeStudioAiReadyNotifier.value = true;
+      return true;
+    }
+    if (_engineInitFuture != null) {
+      return _engineInitFuture!;
     }
 
-    if (!_engine.isInitialized) {
-      if (mounted) setState(() => _isEngineLoading = true);
-      AppState.instance.startModelDownload();
-      try {
-        await ModelAssetManager.instance.ensureModelExtracted();
-        await _engine.initialize();
-        if (_engine.isInitialized) {
-          AppState.instance.completeModelDownload();
-        } else {
-          final String webErr =
-              PlatformCapabilities.isWeb ? getWebSherpaError() : '';
-          _resetFailedEngine(
-            webErr.isNotEmpty ? webErr : 'Engine initialization incomplete',
-          );
+    final activeCtx = (dialogContext != null && dialogContext.mounted)
+        ? dialogContext
+        : context;
+
+    final future = () async {
+      if (PlatformCapabilities.isWeb) {
+        final bool isCached = await _engine.isModelCached();
+        if (!isCached && activeCtx.mounted) {
+          final bool? proceed =
+              await DialogService.showModelDownload(activeCtx);
+          if (proceed != true) {
+            return false;
+          }
         }
-      } catch (e) {
-        _resetFailedEngine('$e');
-      } finally {
-        if (mounted) setState(() => _isEngineLoading = false);
+      }
+
+      if (!_engine.isInitialized) {
+        if (mounted) setState(() => _isEngineLoading = true);
+        AppState.instance.startModelDownload();
+        try {
+          await ModelAssetManager.instance.ensureModelExtracted();
+          await _engine.initialize();
+          if (_engine.isInitialized) {
+            AppState.instance.completeModelDownload();
+            AppState.instance.isPracticeStudioAiReadyNotifier.value = true;
+          } else {
+            final String webErr =
+                PlatformCapabilities.isWeb ? getWebSherpaError() : '';
+            _resetFailedEngine(
+              webErr.isNotEmpty ? webErr : 'Engine initialization incomplete',
+            );
+          }
+        } catch (e) {
+          _resetFailedEngine('$e');
+        } finally {
+          if (mounted) setState(() => _isEngineLoading = false);
+        }
+      }
+      AppState.instance.isPracticeStudioAiReadyNotifier.value =
+          _engine.isInitialized;
+      return _engine.isInitialized;
+    }();
+
+    _engineInitFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_engineInitFuture, future)) {
+        _engineInitFuture = null;
       }
     }
-    return _engine.isInitialized;
   }
 
   Future<bool> _ensureMicPermission(PermissionReason reason) async {

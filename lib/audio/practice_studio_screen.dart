@@ -96,6 +96,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   String _lastAiDetectQuery = '';
   Float32List? _playingPlaybackPcm16k;
   int _playbackAsrCursorSample = 0;
+  final Map<String, Float32List> _uploadedPcm16kByPresetId = {};
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -225,8 +226,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               _asrConsumedCompactLen = 0;
               AppState.instance.onPracticeStudioAsrReset?.call();
             }
+            int fedCount = 0;
             while (_playbackAsrCursorSample + _studioAsrAccum.length <=
-                targetSample) {
+                    targetSample &&
+                fedCount < 2) {
               final slice = Float32List.fromList(
                 Float32List.sublistView(
                   pcm,
@@ -234,8 +237,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   _playbackAsrCursorSample + _studioAsrAccum.length,
                 ),
               );
+              final bool accepted =
+                  AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice) ??
+                      false;
+              if (!accepted) break;
               _playbackAsrCursorSample += _studioAsrAccum.length;
-              AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice);
+              fedCount++;
             }
           }
         }
@@ -486,27 +493,35 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         return;
       }
 
-      const configs = <RecordConfig>[
-        RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: _studioSampleRate,
-          numChannels: 1,
-          autoGain: false,
-          echoCancel: false,
-          noiseSuppress: false,
-          audioInterruption: AudioInterruptionMode.none,
-          androidConfig: AndroidRecordConfig(
-            audioSource: AndroidAudioSource.mic,
-            audioManagerMode: AudioManagerMode.modeNormal,
-            manageBluetooth: false,
-          ),
-        ),
-        RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: _studioSampleRate,
-          numChannels: 1,
-        ),
-      ];
+      const configs = kIsWeb
+          ? <RecordConfig>[
+              RecordConfig(
+                encoder: AudioEncoder.pcm16bits,
+                sampleRate: _studioSampleRate,
+                numChannels: 1,
+              ),
+            ]
+          : <RecordConfig>[
+              RecordConfig(
+                encoder: AudioEncoder.pcm16bits,
+                sampleRate: _studioSampleRate,
+                numChannels: 1,
+                autoGain: false,
+                echoCancel: false,
+                noiseSuppress: false,
+                audioInterruption: AudioInterruptionMode.none,
+                androidConfig: AndroidRecordConfig(
+                  audioSource: AndroidAudioSource.mic,
+                  audioManagerMode: AudioManagerMode.modeNormal,
+                  manageBluetooth: false,
+                ),
+              ),
+              RecordConfig(
+                encoder: AudioEncoder.pcm16bits,
+                sampleRate: _studioSampleRate,
+                numChannels: 1,
+              ),
+            ];
 
       Stream<Uint8List>? stream;
       for (int i = 0; i < configs.length; i++) {
@@ -553,7 +568,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       AppState.instance.onPracticeStudioAsrTranscript = _onStudioAsrTranscript;
       AppState.instance.isPracticeStudioAsrListening = true;
       if (_autoAyahDetectEnabled) {
-        unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call());
+        unawaited(
+            AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
       }
       _recStopwatch
         ..reset()
@@ -800,7 +816,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final Uint8List? customWav = analyzer.referenceWavFor(preset.customWavKey);
       if (customWav != null) {
         if (_autoAyahDetectEnabled) {
-          final pcm = PitchMaqamAnalyzer.decodeWavTo16kHzMono(customWav);
+          final pcm = _uploadedPcm16kByPresetId[preset.id] ??
+              PitchMaqamAnalyzer.decodeWavTo16kHzMono(
+                customWav,
+                maxSeconds: 180,
+              );
           if (pcm != null && pcm.isNotEmpty) {
             _playingPlaybackPcm16k = pcm;
             _playbackAsrCursorSample = 0;
@@ -812,7 +832,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             AppState.instance.onPracticeStudioAsrTranscript =
                 _onStudioAsrTranscript;
             AppState.instance.isPracticeStudioAsrListening = true;
-            unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call());
+            unawaited(
+                AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
           }
         }
         await synth.playWavBytes(
@@ -2938,8 +2959,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     _liveAsrSnippet = null;
                   });
                   Navigator.pop(ctx);
-                  unawaited(
-                      AppState.instance.onPracticeStudioEnsureAiReady?.call());
+                  unawaited(AppState.instance.onPracticeStudioEnsureAiReady
+                      ?.call(context));
                 },
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -2998,7 +3019,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       child: ValueListenableBuilder<int>(
         valueListenable: _playheadFrameNotifier,
         builder: (_, __, ___) {
-          final synth = MaqamToneSynthesizer.instance;
+          return ListenableBuilder(
+            listenable: Listenable.merge([
+              AppState.instance.isPracticeStudioAiReadyNotifier,
+              AppState.instance.modelDownloadNotifier,
+            ]),
+            builder: (_, __) {
+              final bool aiReady =
+                  AppState.instance.isPracticeStudioAiReadyNotifier.value;
+              final dl = AppState.instance.modelDownloadNotifier.value;
+              final synth = MaqamToneSynthesizer.instance;
           final bool liveIsPlaying = synth.isPlaying;
           final double durSec = liveIsPlaying &&
                   synth.playbackDurationNotifier.value.inMilliseconds > 0
@@ -3159,33 +3189,62 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 const SizedBox(width: 8),
                 Expanded(
                   child: showAiScanningHint
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: Directionality(
-                            textDirection: TextDirection.rtl,
-                            child: Text(
-                              _liveAsrSnippet != null &&
-                                      _liveAsrSnippet!.isNotEmpty
-                                  ? _liveAsrSnippet!
-                                  : (_isId
-                                      ? 'AI sedang mendeteksi surat & ayat dari suara...'
-                                      : 'AI detecting surah & ayah from audio...'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: _liveAsrSnippet != null
-                                    ? 'HafsSmart'
-                                    : 'cairo',
-                                fontFamilyFallback: const [
-                                  'cairo',
-                                  'sans-serif',
-                                ],
-                                fontSize: _liveAsrSnippet != null ? 16.5 : 11.5,
-                                color: StudioPalette.cyan,
+                      ? (!aiReady
+                          ? InkWell(
+                              onTap: dl.isDownloading
+                                  ? null
+                                  : () => unawaited(AppState.instance
+                                      .onPracticeStudioEnsureAiReady
+                                      ?.call(context)),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  dl.isDownloading
+                                      ? (_isId
+                                          ? 'Mengunduh Model AI (${(dl.progress * 100).round()}%)...'
+                                          : 'Downloading AI Model (${(dl.progress * 100).round()}%)...')
+                                      : (_isId
+                                          ? 'Ketuk di sini untuk aktifkan AI Deteksi Ayat (72MB)'
+                                          : 'Tap here to activate AI Ayah Detection (72MB)'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: StudioPalette.goldGlow,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        )
+                            )
+                          : Align(
+                              alignment: Alignment.centerRight,
+                              child: Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: Text(
+                                  _liveAsrSnippet != null &&
+                                          _liveAsrSnippet!.isNotEmpty
+                                      ? _liveAsrSnippet!
+                                      : (_isId
+                                          ? 'AI siap — dengarkan / baca ayat...'
+                                          : 'AI ready — listening for ayah...'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: _liveAsrSnippet != null
+                                        ? 'HafsSmart'
+                                        : 'cairo',
+                                    fontFamilyFallback: const [
+                                      'cairo',
+                                      'sans-serif',
+                                    ],
+                                    fontSize:
+                                        _liveAsrSnippet != null ? 16.5 : 11.5,
+                                    color: StudioPalette.cyan,
+                                  ),
+                                ),
+                              ),
+                            ))
                       : Directionality(
                     textDirection: TextDirection.rtl,
                     child: SingleChildScrollView(
@@ -3257,6 +3316,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 ),
               ],
             ),
+          );
+            },
           );
         },
       ),
@@ -6023,6 +6084,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                         return;
                       }
                       PitchMaqamAnalyzer.instance.reset();
+                      _uploadedPcm16kByPresetId[preset.id] =
+                          imported.samples16kHz;
                       setState(() {
                         _activeRemotePreset = preset;
                         _selectedOfflineClip = null;
@@ -6034,6 +6097,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                         _hasActiveReference = true;
                         _activeTab = PracticeStudioTab.studio;
                       });
+                      unawaited(AppState.instance.onPracticeStudioEnsureAiReady
+                          ?.call(context));
                     },
                     icon: const Icon(Icons.upload_file_rounded, size: 18),
                     label: const Text('Impor Audio (MP3 / WAV / M4A)'),
