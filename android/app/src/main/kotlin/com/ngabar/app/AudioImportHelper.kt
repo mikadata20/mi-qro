@@ -20,7 +20,7 @@ import kotlin.math.min
  */
 object AudioImportHelper {
     private const val TARGET_SAMPLE_RATE = 16000
-    private const val MAX_DURATION_SEC = 180.0
+    private const val MAX_DURATION_SEC = 600.0
 
     fun queryDisplayName(context: Context, uri: Uri): String {
         var name = "audio_import.mp3"

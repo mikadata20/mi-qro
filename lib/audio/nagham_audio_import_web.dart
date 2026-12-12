@@ -62,9 +62,9 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
                 .toDart;
             final double rawDur =
                 audioBuffer.getProperty<JSNumber>('duration'.toJS).toDartDouble;
-            final double clampedDur = rawDur.clamp(0.4, 15.0);
+            final double clampedDur = rawDur.clamp(0.4, 600.0);
             final int targetLen =
-                (clampedDur * 16000.0).round().clamp(1024, 240000);
+                (clampedDur * 16000.0).round().clamp(1024, 9600000);
 
             final offlineAny =
                 _window.getProperty<JSAny?>('OfflineAudioContext'.toJS) ??

@@ -2302,8 +2302,9 @@ class PitchMaqamAnalyzer {
     Uint8List? backingWavBytes,
   }) {
     if (samples16kHz.length < _windowSamples) return null;
+    final int hop = samples16kHz.length > sampleRate * 60 ? 1024 : _hopSamples;
     final voicedHz = <double>[];
-    for (int off = 0; off + _windowSamples <= samples16kHz.length; off += _hopSamples) {
+    for (int off = 0; off + _windowSamples <= samples16kHz.length; off += hop) {
       final est = estimatePitchDetailed(
         samples16kHz,
         sampleRate,
@@ -2322,7 +2323,9 @@ class PitchMaqamAnalyzer {
     final rawSemis = voicedHz
         .map((hz) => _hzToSemitones(hz, tonic).clamp(-12.0, 14.0))
         .toList(growable: false);
-    final smoothed = _resampleCurve(rawSemis, targetLen: 96);
+    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 600.0);
+    final int targetPts = (dur * 3).round().clamp(96, 256);
+    final smoothed = _resampleCurve(rawSemis, targetLen: targetPts);
     const int barCount = 72;
     final int step = math.max(1, samples16kHz.length ~/ barCount);
     final rawBars = <double>[];
@@ -2350,7 +2353,6 @@ class PitchMaqamAnalyzer {
     if (backingWavBytes != null) {
       cacheReferenceWav(id, backingWavBytes);
     }
-    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 180.0);
     return MaqamPhrasePreset(
       id: id,
       maqam: maqam,

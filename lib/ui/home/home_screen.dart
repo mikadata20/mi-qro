@@ -1645,13 +1645,13 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
 
-        const SizedBox(height: 14),
+        SizedBox(height: wideLandscape ? 14 : 7),
 
         // 4. Main "Al-Quran" Card with 2x3 Feature Grid
         HomeGlowCard(
           p: p,
-          padding: const EdgeInsets.all(15),
-          radius: 24,
+          padding: EdgeInsets.all(wideLandscape ? 15 : 10),
+          radius: wideLandscape ? 24 : 18,
           child: Column(
             children: [
               // Card Header (tap to open Mushaf)
@@ -1659,8 +1659,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => unawaited(_openQuranReading(mushafMode: true)),
                 child: Row(
                   children: [
-                    const QuranRehalEmblem(size: 62),
-                    const SizedBox(width: 14),
+                    QuranRehalEmblem(size: wideLandscape ? 62 : 38),
+                    SizedBox(width: wideLandscape ? 14 : 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1669,43 +1669,45 @@ class _HomeScreenState extends State<HomeScreen> {
                             isAr ? 'القرآن الكريم' : 'Al-Quran',
                             style: TextStyle(
                               color: p.textPrimary,
-                              fontSize: 21,
+                              fontSize: wideLandscape ? 21 : 17,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.2,
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            isAr
-                                ? 'اقرأ واستمع وتدبّر كتاب الله الكريم'
-                                : (isId
-                                    ? 'Baca, dengar dan pahami kitab suci Al-Quran'
-                                    : 'Read, listen & master the Noble Quran'),
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 12.5,
-                              height: 1.3,
+                          if (wideLandscape) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              isAr
+                                  ? 'اقرأ واستمع وتدبّر كتاب الله الكريم'
+                                  : (isId
+                                      ? 'Baca, dengar dan pahami kitab suci Al-Quran'
+                                      : 'Read, listen & master the Noble Quran'),
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.5,
+                                height: 1.3,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
-                    HomeArrowCircle(p: p, size: 34),
+                    HomeArrowCircle(p: p, size: wideLandscape ? 34 : 28),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 14),
+              SizedBox(height: wideLandscape ? 14 : 8),
 
-              // Feature Grid (6 cols in PC/TV Landscape, 2x3 on Portrait/Mobile)
+              // Feature Grid (6 cols in PC/TV Landscape, 3x2 compact on Portrait/Mobile)
               GridView.count(
                 crossAxisCount: wideLandscape ? 6 : 3,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: wideLandscape ? 1.08 : 1.03,
+                crossAxisSpacing: wideLandscape ? 10 : 7,
+                mainAxisSpacing: wideLandscape ? 10 : 7,
+                childAspectRatio: wideLandscape ? 1.08 : 1.55,
                 children: [
                   _AlQuranGridTile(
                     p: p,
@@ -1756,9 +1758,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
 
-        const SizedBox(height: 12),
+        SizedBox(height: wideLandscape ? 12 : 7),
 
-        // 5 & 6. Iqro & Juz 'Amma (Side-by-Side on PC/TV Landscape, Stacked on Portrait)
+        // 5 & 6. Iqro & Juz 'Amma (Always Side-by-Side so all menus fit without scroll)
         if (wideLandscape)
           Row(
             children: [
@@ -1767,13 +1769,38 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(child: _buildJuzAmmaHeroCard(p, isId)),
             ],
           )
-        else ...[
-          _buildIqroHeroCard(p, app, isId),
-          const SizedBox(height: 11),
-          _buildJuzAmmaHeroCard(p, isId),
-        ],
+        else
+          Row(
+            children: [
+              Expanded(
+                child: _compactHomeCard(
+                  p: p,
+                  icon: Icons.menu_book_rounded,
+                  gradient: const [Color(0xFF22C55E), Color(0xFF065F46)],
+                  title: 'Iqro',
+                  subtitle: isId
+                      ? 'Jilid ${app.iqroJilid} • Hal ${app.iqroPage}'
+                      : 'Vol. ${app.iqroJilid} • P.${app.iqroPage}',
+                  onTap: () => unawaited(_openIqro()),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _compactHomeCard(
+                  p: p,
+                  icon: Icons.auto_stories_rounded,
+                  gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+                  title: "Juz 'Amma",
+                  subtitle: isId ? 'Juz 30 • Hafalan' : 'Juz 30 • Review',
+                  onTap: () => unawaited(
+                    _jumpToSurahAyah(78, 1, forceMushafMode: true),
+                  ),
+                ),
+              ),
+            ],
+          ),
 
-        const SizedBox(height: 11),
+        SizedBox(height: wideLandscape ? 11 : 7),
         if (wideLandscape)
           Row(
             children: [
@@ -1782,13 +1809,39 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(child: _buildSholatTutorHeroCard(p, isId)),
             ],
           )
-        else ...[
-          _buildSajadahSmartHeroCard(p, isId),
-          const SizedBox(height: 11),
-          _buildSholatTutorHeroCard(p, isId),
-        ],
+        else
+          Row(
+            children: [
+              Expanded(
+                child: _compactHomeCard(
+                  p: p,
+                  icon: Icons.explore_rounded,
+                  gradient: const [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+                  title: 'Sajadah Smart',
+                  subtitle: isId ? 'Kiblat + AI' : 'Qibla + AI',
+                  onTap: () => unawaited(
+                    SajadahSmartScreen.show(
+                      context,
+                      onOpenImamMode: () => unawaited(_openImamSetup()),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _compactHomeCard(
+                  p: p,
+                  icon: Icons.accessibility_new_rounded,
+                  gradient: const [Color(0xFF16A34A), Color(0xFF15803D)],
+                  title: isId ? 'Panduan Sholat' : 'Prayer Guide',
+                  subtitle: isId ? 'Otonom 5 Waktu' : '5 Daily Prayers',
+                  onTap: () => unawaited(SholatTutorScreen.show(context)),
+                ),
+              ),
+            ],
+          ),
 
-        const SizedBox(height: 16),
+        SizedBox(height: wideLandscape ? 16 : 8),
 
         // 7. "Fitur Lainnya" Section (Opsi A — 100% Real Features)
         Row(
@@ -2064,6 +2117,71 @@ class _HomeScreenState extends State<HomeScreen> {
     if (result == MaglisJoinResult.success) {
       app.setHomeMode(false);
     }
+  }
+
+  Widget _compactHomeCard({
+    required HomePalette p,
+    required IconData icon,
+    required List<Color> gradient,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return HomeTapScale(
+      onTap: onTap,
+      child: HomeGlowCard(
+        p: p,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        radius: 16,
+        highlightBorder: true,
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: gradient,
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, color: Colors.white, size: 18),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildIqroHeroCard(HomePalette p, AppState app, bool isId) {
