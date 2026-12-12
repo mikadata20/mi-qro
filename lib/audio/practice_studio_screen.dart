@@ -79,6 +79,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   double _voiceWordProgress = 0.0;
   DateTime? _lastVoiceWordTickAt;
   int _lastScrolledAyahWordIdx = -1;
+  double _prevVoiceDb = -60.0;
+  double _prevVoiceHz = 0.0;
+  DateTime? _lastSyllableOnsetAt;
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -191,12 +194,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   .clamp(0.0, 0.25);
           _lastVoiceWordTickAt = now;
           final sample = PitchMaqamAnalyzer.instance.latestSampleNotifier.value;
-          final bool isVoicedNow =
-              sample != null && sample.isVoiced && _liveLevelCacheDb > -42.0;
-          if (isVoicedNow) {
-            _voiceWordProgress = (_voiceWordProgress + dtSec * 1.85)
-                .clamp(0.0, (_ayahStripWords.length - 1).toDouble());
-          }
+          _advanceVoiceWordSync(dtSec, now, sample);
         } else {
           _lastVoiceWordTickAt = null;
         }
@@ -2223,6 +2221,90 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   // TAB ROUTER & SHARED STUDIO WORKSPACE
   // ===========================================================================
 
+  static bool _isAyahMarkerToken(String text) =>
+      text.startsWith('﴿') && text.endsWith('﴾');
+
+  static int _arabicBaseLetterCount(String text) {
+    int count = 0;
+    for (final rune in text.runes) {
+      if (rune >= 0x0621 && rune <= 0x064A) count++;
+    }
+    return count < 2 ? 2 : count;
+  }
+
+  void _advanceVoiceWordSync(
+      double dtSec, DateTime now, PitchSample? sample) {
+    if (_ayahStripWords.isEmpty) return;
+    final bool isVoicedNow =
+        sample != null && sample.isVoiced && _liveLevelCacheDb > -42.0;
+    if (!isVoicedNow) {
+      _prevVoiceDb = _liveLevelCacheDb;
+      _prevVoiceHz = 0.0;
+      return;
+    }
+
+    final int curIdx =
+        _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
+    if (_isAyahMarkerToken(_ayahStripWords[curIdx].text) &&
+        curIdx + 1 < _ayahStripWords.length) {
+      _voiceWordProgress = (curIdx + 1).toDouble();
+    }
+
+    final int baseLen = _arabicBaseLetterCount(_ayahStripWords[curIdx].text);
+    final double lengthFactor = (4.2 / baseLen).clamp(0.55, 1.45);
+
+    final double dbDelta = _liveLevelCacheDb - _prevVoiceDb;
+    final double hzRelDelta = _prevVoiceHz > 0
+        ? (sample.hz - _prevVoiceHz).abs() / _prevVoiceHz
+        : 0.0;
+    final bool steadySustain = dbDelta.abs() < 1.2 && hzRelDelta < 0.03;
+    final double maddFactor = steadySustain ? 0.55 : 1.0;
+
+    double step = dtSec * 1.45 * lengthFactor * maddFactor;
+
+    final int sinceOnsetMs = _lastSyllableOnsetAt == null
+        ? 999
+        : now.difference(_lastSyllableOnsetAt!).inMilliseconds;
+    if ((dbDelta > 2.8 || hzRelDelta > 0.07) && sinceOnsetMs >= 165) {
+      _lastSyllableOnsetAt = now;
+      step += 0.24 * lengthFactor;
+    }
+
+    _prevVoiceDb = _liveLevelCacheDb;
+    _prevVoiceHz = sample.hz;
+
+    double next =
+        (_voiceWordProgress + step).clamp(0.0, (_ayahStripWords.length - 1).toDouble());
+    final int nextIdx = next.floor().clamp(0, _ayahStripWords.length - 1);
+    if (_isAyahMarkerToken(_ayahStripWords[nextIdx].text) &&
+        nextIdx + 1 < _ayahStripWords.length) {
+      next = (nextIdx + 1).toDouble();
+    }
+    _voiceWordProgress = next;
+  }
+
+  double _energyWeightedProgress(
+      MaqamPhrasePreset preset, double rawProgress) {
+    final bars = preset.waveformBars;
+    if (bars.isEmpty) return rawProgress.clamp(0.0, 1.0);
+    final int n = bars.length;
+    final double clamped = rawProgress.clamp(0.0, 1.0);
+    final double exactPos = clamped * n;
+    double totalVoiced = 0.0;
+    double elapsedVoiced = 0.0;
+    for (int i = 0; i < n; i++) {
+      final double w = bars[i] >= 0.08 ? bars[i] : 0.02;
+      totalVoiced += w;
+      if (i + 1 <= exactPos) {
+        elapsedVoiced += w;
+      } else if (i < exactPos) {
+        elapsedVoiced += w * (exactPos - i);
+      }
+    }
+    if (totalVoiced <= 0.0) return clamped;
+    return (elapsedVoiced / totalVoiced).clamp(0.0, 1.0);
+  }
+
   static const List<List<String>> _fallbackAdDukhan16To22 = [
     ['يَوْمَ', 'نَبْطِشُ', 'الْبَطْشَةَ', 'الْكُبْرَىٰ', 'إِنَّا', 'مُنتَقِمُونَ', '﴿١٦﴾'],
     ['وَلَقَدْ', 'فَتَنَّا', 'قَبْلَهُمْ', 'قَوْمَ', 'فِرْعَوْنَ', 'وَجَاءَهُمْ', 'رَسُولٌ', 'كَرِيمٌ', '﴿١٧﴾'],
@@ -2449,9 +2531,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               backlightColor = StudioPalette.textMuted;
             }
           } else if (isPlaying && activeProgress != null) {
-            activeIdx = (activeProgress * _ayahStripWords.length)
+            final weighted = _energyWeightedProgress(preset, activeProgress);
+            activeIdx = (weighted * _ayahStripWords.length)
                 .floor()
                 .clamp(0, _ayahStripWords.length - 1);
+            if (_isAyahMarkerToken(_ayahStripWords[activeIdx].text) &&
+                activeIdx + 1 < _ayahStripWords.length) {
+              activeIdx++;
+            }
             backlightColor = StudioPalette.goldGlow;
             voiceActiveNow = true;
           }
@@ -2535,48 +2622,57 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                           final item = _ayahStripWords[i];
                           final bool isActive = i == activeIdx;
                           final bool isPassed = activeIdx >= 0 && i < activeIdx;
-                          return Container(
-                            key: i < _ayahWordKeys.length
-                                ? _ayahWordKeys[i]
-                                : null,
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2),
-                            decoration: isActive
-                                ? BoxDecoration(
-                                    color:
-                                        backlightColor.withValues(alpha: 0.22),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: backlightColor.withValues(
-                                          alpha: 0.85),
-                                      width: 1.1,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
+                          return GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _voiceWordProgress = i.toDouble();
+                                _lastScrolledAyahWordIdx = -1;
+                              });
+                            },
+                            child: Container(
+                              key: i < _ayahWordKeys.length
+                                  ? _ayahWordKeys[i]
+                                  : null,
+                              margin: const EdgeInsets.symmetric(horizontal: 3),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: isActive
+                                  ? BoxDecoration(
+                                      color:
+                                          backlightColor.withValues(alpha: 0.22),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
                                         color: backlightColor.withValues(
-                                            alpha: 0.38),
-                                        blurRadius: 8,
+                                            alpha: 0.85),
+                                        width: 1.1,
                                       ),
-                                    ],
-                                  )
-                                : null,
-                            child: Text(
-                              item.text,
-                              style: TextStyle(
-                                fontFamily: 'HafsSmart',
-                                fontSize: isActive ? 19.0 : 17.5,
-                                height: 1.35,
-                                fontWeight: isActive
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: isActive
-                                    ? StudioPalette.textPrimary
-                                    : isPassed
-                                        ? StudioPalette.textSecondary
-                                            .withValues(alpha: 0.55)
-                                        : StudioPalette.textPrimary
-                                            .withValues(alpha: 0.88),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: backlightColor.withValues(
+                                              alpha: 0.38),
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    )
+                                  : null,
+                              child: Text(
+                                item.text,
+                                style: TextStyle(
+                                  fontFamily: 'HafsSmart',
+                                  fontFamilyFallback: const [
+                                    'cairo',
+                                    'sans-serif',
+                                  ],
+                                  fontSize: isActive ? 19.0 : 17.5,
+                                  height: 1.35,
+                                  color: isActive
+                                      ? StudioPalette.textPrimary
+                                      : isPassed
+                                          ? StudioPalette.textSecondary
+                                              .withValues(alpha: 0.55)
+                                          : StudioPalette.textPrimary
+                                              .withValues(alpha: 0.88),
+                                ),
                               ),
                             ),
                           );
