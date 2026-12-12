@@ -15,7 +15,15 @@ class ImportedAudioPcm {
   });
 }
 
-Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHz() =>
-    impl.pickAndDecodeAudioFile16kHzImpl();
+typedef AudioImportProgressCallback = void Function(
+  double progress,
+  String statusId,
+  String statusEn,
+);
+
+Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHz({
+  AudioImportProgressCallback? onProgress,
+}) =>
+    impl.pickAndDecodeAudioFile16kHzImpl(onProgress: onProgress);
 
 bool get supportsBrowserAudioImport => impl.supportsBrowserAudioImportImpl;

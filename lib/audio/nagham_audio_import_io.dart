@@ -8,9 +8,16 @@ const MethodChannel _audioImportChannel =
 
 bool get supportsBrowserAudioImportImpl => Platform.isAndroid;
 
-Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
+Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl({
+  AudioImportProgressCallback? onProgress,
+}) async {
   if (!Platform.isAndroid) return null;
   try {
+    onProgress?.call(
+      0.22,
+      'Memilih & mendekode audio/video...',
+      'Picking & decoding audio/video...',
+    );
     final res = await _audioImportChannel
         .invokeMapMethod<String, dynamic>('pickAndDecodeAudio16kHz');
     if (res == null) return null;
@@ -19,6 +26,11 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
     final durationSec = (res['durationSec'] as num?)?.toDouble() ?? 0.0;
     if (pcmPath == null || pcmPath.isEmpty) return null;
 
+    onProgress?.call(
+      0.72,
+      'Memuat sampel 16 kHz "$fileName"...',
+      'Loading 16 kHz samples "$fileName"...',
+    );
     final file = File(pcmPath);
     if (!await file.exists()) return null;
     final raw = await file.readAsBytes();

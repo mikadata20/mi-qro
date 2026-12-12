@@ -12,13 +12,16 @@ external JSObject get _window;
 
 bool get supportsBrowserAudioImportImpl => true;
 
-Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
+Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl({
+  AudioImportProgressCallback? onProgress,
+}) async {
   try {
     final completer = Completer<ImportedAudioPcm?>();
     final input =
         _document.callMethod<JSObject>('createElement'.toJS, 'input'.toJS);
     input.setProperty('type'.toJS, 'file'.toJS);
-    input.setProperty('accept'.toJS, 'audio/*,.wav,.mp3,.m4a,.ogg,.aac'.toJS);
+    input.setProperty(
+        'accept'.toJS, 'audio/*,video/*,.wav,.mp3,.m4a,.ogg,.aac,.mp4,.webm,.mov'.toJS);
 
     void finish(ImportedAudioPcm? res) {
       if (!completer.isCompleted) {
@@ -45,6 +48,11 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
           }
           final String name =
               file.getProperty<JSString?>('name'.toJS)?.toDart ?? 'audio.wav';
+          onProgress?.call(
+            0.18,
+            'Membaca "$name"...',
+            'Reading "$name"...',
+          );
           final jsBuf = await file
               .callMethod<JSPromise<JSArrayBuffer>>('arrayBuffer'.toJS)
               .toDart;
@@ -57,6 +65,11 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
           }
           final audioCtx = (ctorAny as JSFunction).callAsConstructor<JSObject>();
           try {
+            onProgress?.call(
+              0.40,
+              'Mendekode audio/video "$name"...',
+              'Decoding audio/video "$name"...',
+            );
             final audioBuffer = await audioCtx
                 .callMethod<JSPromise<JSObject>>('decodeAudioData'.toJS, jsBuf)
                 .toDart;
@@ -74,6 +87,11 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
               finish(null);
               return;
             }
+            onProgress?.call(
+              0.64,
+              'Mengekstrak track audio 16 kHz...',
+              'Extracting 16 kHz audio track...',
+            );
             final offlineCtx = (offlineAny as JSFunction)
                 .callAsConstructor<JSObject>(
                     1.toJS, targetLen.toJS, 16000.toJS);
@@ -90,6 +108,11 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl() async {
             final Float32List pcm = rendered
                 .callMethod<JSFloat32Array>('getChannelData'.toJS, 0.toJS)
                 .toDart;
+            onProgress?.call(
+              0.78,
+              'Menyiapkan buffer studio...',
+              'Preparing studio buffer...',
+            );
 
             finish(
               ImportedAudioPcm(

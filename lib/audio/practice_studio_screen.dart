@@ -6319,14 +6319,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     int pickSurah = _customTargetSurah ?? widget.initialSurah ?? 1;
     int pickAyah = _customTargetAyah ?? widget.initialAyah ?? 1;
     QariReciter pickQari = QuranAudioService.instance.selectedQari;
+    bool isImporting = false;
+    double importProgress = 0.0;
+    String importStatus = '';
 
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           backgroundColor: StudioPalette.surface,
           title: const Text(
-            'Upload Custom Audio / Qari',
+            'Upload Custom Audio / Video / Qari',
             style: TextStyle(
               fontFamily: 'cairo',
               fontSize: 15,
@@ -6339,59 +6343,183 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (isImporting) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: StudioPalette.bgCanvas,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: StudioPalette.cyan.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: StudioPalette.cyan,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                importStatus.isNotEmpty
+                                    ? importStatus
+                                    : (_isId
+                                        ? 'Memproses media ke Studio...'
+                                        : 'Processing media into Studio...'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: StudioPalette.cyan,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${(importProgress * 100).round()}%',
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: StudioPalette.goldGlow,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: importProgress > 0.0 ? importProgress : null,
+                            minHeight: 7,
+                            backgroundColor: StudioPalette.surfaceElevated,
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              StudioPalette.cyan,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (supportsBrowserAudioImport)
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: StudioPalette.proBlue,
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: () async {
-                      final imported = await pickAndDecodeAudioFile16kHz();
-                      if (imported == null || !mounted) return;
-                      final len = imported.samples16kHz.length;
-                      final pcm16 = Int16List(len);
-                      for (int i = 0; i < len; i++) {
-                        pcm16[i] = (imported.samples16kHz[i] * 32767.0)
-                            .round()
-                            .clamp(-32767, 32767);
-                      }
-                      final wav = MaqamToneSynthesizer.encodeWavMono16(
-                        pcm16,
-                        sampleRate: PitchMaqamAnalyzer.sampleRate,
-                      );
-                      final preset = PitchMaqamAnalyzer.instance
-                          .extractCustomPresetFrom16kHz(
-                        samples16kHz: imported.samples16kHz,
-                        maqam: _selectedMaqam,
-                        level: _selectedLevel,
-                        title: 'Audio: ${imported.fileName}',
-                        backingWavBytes: wav,
-                      );
-                      if (!dlgCtx.mounted) return;
-                      Navigator.of(dlgCtx).pop();
-                      if (preset == null) {
-                        _showToast('Vokal tidak terdeteksi di file audio.');
-                        return;
-                      }
-                      PitchMaqamAnalyzer.instance.reset();
-                      _uploadedPcm16kByPresetId[preset.id] =
-                          imported.samples16kHz;
-                      setState(() {
-                        _activeRemotePreset = preset;
-                        _selectedOfflineClip = null;
-                        _customTargetSurah = null;
-                        _customTargetAyah = null;
-                        _aiDetectedLock = false;
-                        _liveAsrSnippet = null;
-                        _autoAyahDetectEnabled = true;
-                        _hasActiveReference = true;
-                        _activeTab = PracticeStudioTab.studio;
-                      });
-                      unawaited(AppState.instance.onPracticeStudioEnsureAiReady
-                          ?.call(context));
-                    },
+                    onPressed: isImporting
+                        ? null
+                        : () async {
+                            setDlg(() {
+                              isImporting = true;
+                              importProgress = 0.08;
+                              importStatus = _isId
+                                  ? 'Memilih file audio / video...'
+                                  : 'Selecting audio / video file...';
+                            });
+                            final imported = await pickAndDecodeAudioFile16kHz(
+                              onProgress: (p, idText, enText) {
+                                if (!dlgCtx.mounted) return;
+                                setDlg(() {
+                                  importProgress = p.clamp(0.05, 0.99);
+                                  importStatus = _isId ? idText : enText;
+                                });
+                              },
+                            );
+                            if (imported == null || !mounted) {
+                              if (dlgCtx.mounted) {
+                                setDlg(() {
+                                  isImporting = false;
+                                  importProgress = 0.0;
+                                  importStatus = '';
+                                });
+                              }
+                              return;
+                            }
+                            if (dlgCtx.mounted) {
+                              setDlg(() {
+                                importProgress = 0.84;
+                                importStatus = _isId
+                                    ? 'Menganalisis kurva pitch F0 & waveform...'
+                                    : 'Extracting F0 pitch curve & waveform...';
+                              });
+                            }
+                            await Future<void>.delayed(
+                                const Duration(milliseconds: 24));
+                            final len = imported.samples16kHz.length;
+                            final pcm16 = Int16List(len);
+                            for (int i = 0; i < len; i++) {
+                              pcm16[i] = (imported.samples16kHz[i] * 32767.0)
+                                  .round()
+                                  .clamp(-32767, 32767);
+                            }
+                            final wav = MaqamToneSynthesizer.encodeWavMono16(
+                              pcm16,
+                              sampleRate: PitchMaqamAnalyzer.sampleRate,
+                            );
+                            final preset = PitchMaqamAnalyzer.instance
+                                .extractCustomPresetFrom16kHz(
+                              samples16kHz: imported.samples16kHz,
+                              maqam: _selectedMaqam,
+                              level: _selectedLevel,
+                              title: 'Audio: ${imported.fileName}',
+                              backingWavBytes: wav,
+                            );
+                            if (preset == null) {
+                              if (dlgCtx.mounted) {
+                                Navigator.of(dlgCtx).pop();
+                              }
+                              _showToast(
+                                  'Vokal tidak terdeteksi di file audio/video.');
+                              return;
+                            }
+                            if (dlgCtx.mounted) {
+                              setDlg(() {
+                                importProgress = 1.0;
+                                importStatus = _isId
+                                    ? 'Berhasil masuk ke Studio!'
+                                    : 'Ready in Practice Studio!';
+                              });
+                              await Future<void>.delayed(
+                                  const Duration(milliseconds: 140));
+                            }
+                            if (!dlgCtx.mounted) return;
+                            Navigator.of(dlgCtx).pop();
+                            PitchMaqamAnalyzer.instance.reset();
+                            _uploadedPcm16kByPresetId[preset.id] =
+                                imported.samples16kHz;
+                            setState(() {
+                              _activeRemotePreset = preset;
+                              _selectedOfflineClip = null;
+                              _customTargetSurah = null;
+                              _customTargetAyah = null;
+                              _aiDetectedLock = false;
+                              _liveAsrSnippet = null;
+                              _autoAyahDetectEnabled = true;
+                              _hasActiveReference = true;
+                              _activeTab = PracticeStudioTab.studio;
+                            });
+                            unawaited(AppState
+                                .instance.onPracticeStudioEnsureAiReady
+                                ?.call(context));
+                          },
                     icon: const Icon(Icons.upload_file_rounded, size: 18),
-                    label: const Text('Impor Audio (MP3 / WAV / M4A)'),
+                    label: Text(
+                      _isId
+                          ? 'Impor Audio / Video (MP3, WAV, M4A, MP4)'
+                          : 'Import Audio / Video (MP3, WAV, M4A, MP4)',
+                    ),
                   )
                 else ...[
                   const Text(
@@ -6418,37 +6546,94 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       ),
                       const SizedBox(width: 6),
                       ElevatedButton(
-                        onPressed: () async {
-                          final rawPath = pathCtrl.text.trim();
-                          if (rawPath.isEmpty) return;
-                          try {
-                            final f = io.File(rawPath);
-                            if (!await f.exists()) return;
-                            final rawBytes = await f.readAsBytes();
-                            final samples = PitchMaqamAnalyzer
-                                .decodeWavTo16kHzMono(rawBytes);
-                            if (samples == null) return;
-                            final preset = PitchMaqamAnalyzer.instance
-                                .extractCustomPresetFrom16kHz(
-                              samples16kHz: samples,
-                              maqam: _selectedMaqam,
-                              level: _selectedLevel,
-                              title:
-                                  'WAV: ${rawPath.split(RegExp(r"[/\\]")).last}',
-                              backingWavBytes: rawBytes,
-                            );
-                            if (preset != null && mounted && dlgCtx.mounted) {
-                              Navigator.of(dlgCtx).pop();
-                              PitchMaqamAnalyzer.instance.reset();
-                              setState(() {
-                                _activeRemotePreset = preset;
-                                _selectedOfflineClip = null;
-                                _hasActiveReference = true;
-                                _activeTab = PracticeStudioTab.studio;
-                              });
-                            }
-                          } catch (_) {}
-                        },
+                        onPressed: isImporting
+                            ? null
+                            : () async {
+                                final rawPath = pathCtrl.text.trim();
+                                if (rawPath.isEmpty) return;
+                                setDlg(() {
+                                  isImporting = true;
+                                  importProgress = 0.25;
+                                  importStatus = _isId
+                                      ? 'Membaca file .WAV...'
+                                      : 'Reading .WAV file...';
+                                });
+                                await Future<void>.delayed(
+                                    const Duration(milliseconds: 24));
+                                try {
+                                  final f = io.File(rawPath);
+                                  if (!await f.exists()) {
+                                    if (dlgCtx.mounted) {
+                                      setDlg(() => isImporting = false);
+                                    }
+                                    return;
+                                  }
+                                  final rawBytes = await f.readAsBytes();
+                                  if (dlgCtx.mounted) {
+                                    setDlg(() {
+                                      importProgress = 0.55;
+                                      importStatus = _isId
+                                          ? 'Mendekode PCM 16 kHz & pitch F0...'
+                                          : 'Decoding 16 kHz PCM & F0 pitch...';
+                                    });
+                                  }
+                                  await Future<void>.delayed(
+                                      const Duration(milliseconds: 20));
+                                  final samples = PitchMaqamAnalyzer
+                                      .decodeWavTo16kHzMono(rawBytes,
+                                          maxSeconds: 180);
+                                  if (samples == null) {
+                                    if (dlgCtx.mounted) {
+                                      setDlg(() => isImporting = false);
+                                    }
+                                    return;
+                                  }
+                                  final preset = PitchMaqamAnalyzer.instance
+                                      .extractCustomPresetFrom16kHz(
+                                    samples16kHz: samples,
+                                    maqam: _selectedMaqam,
+                                    level: _selectedLevel,
+                                    title:
+                                        'WAV: ${rawPath.split(RegExp(r"[/\\]")).last}',
+                                    backingWavBytes: rawBytes,
+                                  );
+                                  if (preset != null &&
+                                      mounted &&
+                                      dlgCtx.mounted) {
+                                    setDlg(() {
+                                      importProgress = 1.0;
+                                      importStatus = _isId
+                                          ? 'Berhasil masuk ke Studio!'
+                                          : 'Ready in Practice Studio!';
+                                    });
+                                    await Future<void>.delayed(
+                                        const Duration(milliseconds: 120));
+                                    if (!dlgCtx.mounted) return;
+                                    Navigator.of(dlgCtx).pop();
+                                    PitchMaqamAnalyzer.instance.reset();
+                                    _uploadedPcm16kByPresetId[preset.id] =
+                                        samples;
+                                    setState(() {
+                                      _activeRemotePreset = preset;
+                                      _selectedOfflineClip = null;
+                                      _customTargetSurah = null;
+                                      _customTargetAyah = null;
+                                      _aiDetectedLock = false;
+                                      _liveAsrSnippet = null;
+                                      _autoAyahDetectEnabled = true;
+                                      _hasActiveReference = true;
+                                      _activeTab = PracticeStudioTab.studio;
+                                    });
+                                    unawaited(AppState
+                                        .instance.onPracticeStudioEnsureAiReady
+                                        ?.call(context));
+                                  }
+                                } catch (_) {
+                                  if (dlgCtx.mounted) {
+                                    setDlg(() => isImporting = false);
+                                  }
+                                }
+                              },
                         child: const Text('Muat'),
                       ),
                     ],
@@ -6560,7 +6745,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dlgCtx).pop(),
+              onPressed: isImporting ? null : () => Navigator.of(dlgCtx).pop(),
               child: const Text('Tutup'),
             ),
           ],
