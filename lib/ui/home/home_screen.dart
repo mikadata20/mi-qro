@@ -186,20 +186,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> _onHomeCenterMicTap() async {
-    final app = AppState.instance;
-    if (widget.isRecording) {
-      app.setHomeMode(false);
-      return;
-    }
-    await _openQuranReading(mushafMode: app.isMushafMode);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !widget.isRecording) {
-        widget.onToggleRecord();
-      }
-    });
-  }
-
   Future<void> _openTajweedMode() async {
     final app = AppState.instance;
     if (!SubscriptionService.instance.isPremium) {
@@ -2895,9 +2881,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     isDark: p.isDark,
                     isRecording: widget.isRecording,
                     tooltip: isId
-                        ? 'Mulai Ngaji AI (Tahan: Cari Ayat)'
-                        : 'Start AI Recitation (Hold: Voice Search)',
-                    onTap: () => unawaited(_onHomeCenterMicTap()),
+                        ? 'Buka Mushaf Al-Quran (Tahan: Cari Ayat)'
+                        : 'Open Quran Mushaf (Hold: Voice Search)',
+                    onTap: () => unawaited(_openQuranReading(mushafMode: true)),
                     onLongPress: () => unawaited(_openVoiceSearch()),
                   ),
                 ),

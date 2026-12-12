@@ -1232,10 +1232,8 @@ class _HomeShinyOrangeMicButtonState extends State<HomeShinyOrangeMicButton>
                     ),
 
                     Icon(
-                      widget.isRecording
-                          ? Icons.stop_rounded
-                          : Icons.mic_rounded,
-                      size: 29,
+                      Icons.menu_book_rounded,
+                      size: 28,
                       color: Colors.white,
                       shadows: const [
                         Shadow(

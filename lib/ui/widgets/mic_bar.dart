@@ -143,6 +143,16 @@ class BottomActionBar extends StatelessWidget {
             final bool isTablet = layout.isTablet;
             final bool isNarrow = !layout.isWide && maxW < 360.0;
 
+            if (mode == MicBarMode.normal) {
+              return _buildProNormalDock(
+                context,
+                maxW: maxW,
+                layout: layout,
+                isDark: isDark,
+                isAr: isAr,
+              );
+            }
+
             if (mode == MicBarMode.recording) {
               return _buildCenteredRecordingDock(
                 context,
@@ -1015,6 +1025,282 @@ class BottomActionBar extends StatelessWidget {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// Pro symmetric normal reading dock:
+  /// Left: [Home] [Play Murottal] | Center: [Glowing Green Mic] | Right: [Search Voice] [Search Ayat]
+  Widget _buildProNormalDock(
+    BuildContext context, {
+    required double maxW,
+    required DeviceLayoutMetrics layout,
+    required bool isDark,
+    required bool isAr,
+  }) {
+    final app = AppState.instance;
+    final bool isId = app.isIndonesian;
+    final bool isTv = layout.isTv;
+    final bool isTablet = layout.isTablet;
+    final bool isNarrow = !layout.isWide && maxW < 360.0;
+
+    final double maxCap = isTv ? 460.0 : (isTablet ? 410.0 : 356.0);
+    final double targetWidth = math.min(maxW - 20.0, maxCap);
+    final double dockHeight = isTv ? 58.0 : (isTablet ? 52.0 : 48.0);
+    final double outerHeight = dockHeight + 16.0;
+    final double orbWidth = isTv ? 72.0 : (isNarrow ? 60.0 : 66.0);
+    final double orbHeight = dockHeight + 12.0;
+    final double btnHeight = isTv ? 44.0 : (isNarrow ? 36.0 : 38.0);
+    final double btnWidth = isTv ? 48.0 : (isNarrow ? 38.0 : 44.0);
+
+    final Color pillBg =
+        isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
+    final Color pillBorder = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.08);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8.0, left: 10.0, right: 10.0),
+      child: Center(
+        child: SizedBox(
+          width: targetWidth,
+          height: outerHeight,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              // Frosted capsule chassis
+              Container(
+                width: targetWidth,
+                height: dockHeight,
+                padding: const EdgeInsets.symmetric(horizontal: 10.0),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(24.0),
+                  border: Border.all(color: pillBorder, width: 1.1),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.10),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    // Left 1: Home
+                    Tooltip(
+                      message: isAr
+                          ? 'الرئيسية'
+                          : (isId ? 'Beranda (Tahan: Pengaturan)' : 'Home'),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          key: const ValueKey('footer_home_button'),
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: onHomeTap ?? onSettingsTap,
+                          onLongPress: onSettingsTap,
+                          child: Container(
+                            width: btnWidth,
+                            height: btnHeight,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  const Color(0xFFFDE047)
+                                      .withValues(alpha: isDark ? 0.22 : 0.28),
+                                  const Color(0xFFF59E0B)
+                                      .withValues(alpha: isDark ? 0.14 : 0.18),
+                                ],
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFFBBF24)
+                                    .withValues(alpha: isDark ? 0.45 : 0.55),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.home_rounded,
+                              size: 21,
+                              color: Color(0xFFEAB308),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Left 2: Play Murottal
+                    ListenableBuilder(
+                      listenable: Listenable.merge([
+                        QuranAudioService.instance.isPlayingNotifier,
+                        QuranAudioService.instance.playbackModeNotifier,
+                        IqroAudioService.instance.isPlayingNotifier,
+                      ]),
+                      builder: (context, _) {
+                        final isPlaying = isIqroMode
+                            ? IqroAudioService.instance.isPlayingNotifier.value
+                            : QuranAudioService.instance.isPlayingNotifier.value;
+                        final pMode =
+                            QuranAudioService.instance.playbackModeNotifier.value;
+                        final bool hasTransDot =
+                            !isIqroMode && pMode.includesTranslation;
+                        return GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onLongPress: isIqroMode
+                              ? null
+                              : () => MurottalControlSheet.show(context),
+                          child: _buildActionButton(
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              alignment: Alignment.center,
+                              children: [
+                                Icon(
+                                  isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 22.0,
+                                  color: isPlaying
+                                      ? const Color(0xFF10B981)
+                                      : _btnFg(isDark),
+                                ),
+                                if (hasTransDot)
+                                  Positioned(
+                                    top: -2,
+                                    right: -5,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                        vertical: 0.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0EA5E9),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        pMode ==
+                                                QuranAudioPlaybackMode
+                                                    .indonesianTranslationOnly
+                                            ? 'ID'
+                                            : '+Arti',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 6.8,
+                                          fontWeight: FontWeight.w900,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            tooltip: isId
+                                ? '${isPlaying ? "Jeda" : "Putar"} Murottal'
+                                : '${isPlaying ? "Pause" : "Play"} Murottal',
+                            isActive: isPlaying,
+                            isDark: isDark,
+                            borderlessWhenInactive: true,
+                            width: btnWidth,
+                            height: btnHeight,
+                            dockHeight: dockHeight,
+                            onTap: onPlayReciteTap ?? () {},
+                          ),
+                        );
+                      },
+                    ),
+
+                    const Spacer(),
+                    SizedBox(width: orbWidth + 8),
+                    const Spacer(),
+
+                    // Right 1: Search Ayat Voice
+                    _buildActionButton(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.center,
+                          children: [
+                            Icon(
+                              Icons.search_rounded,
+                              size: 20.0,
+                              color: _btnFg(isDark, isActive: isVoiceSearching),
+                            ),
+                            Positioned(
+                              right: -1,
+                              bottom: 0,
+                              child: Container(
+                                padding: const EdgeInsets.all(1),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF0F151D)
+                                      : Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.mic_rounded,
+                                  size: 9.5,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      tooltip: isId
+                          ? 'Cari Ayat dengan Suara'
+                          : 'Voice Verse Search',
+                      isActive: isVoiceSearching,
+                      isDark: isDark,
+                      borderlessWhenInactive: true,
+                      width: btnWidth,
+                      height: btnHeight,
+                      dockHeight: dockHeight,
+                      onTap: onVoiceSearchTap ?? () {},
+                    ),
+                    const SizedBox(width: 8),
+                    // Right 2: Search Ayat (Pilih Surah / Ayat)
+                    _buildActionButton(
+                      child: Icon(
+                        Icons.manage_search_rounded,
+                        size: 21.0,
+                        color: _btnFg(isDark),
+                      ),
+                      tooltip: isId ? 'Cari Ayat / Surah' : 'Search Ayah / Surah',
+                      isActive: false,
+                      isDark: isDark,
+                      borderlessWhenInactive: true,
+                      width: btnWidth,
+                      height: btnHeight,
+                      dockHeight: dockHeight,
+                      onTap: onSurahTap,
+                    ),
+                  ],
+                ),
+              ),
+
+              // Center Glowing Green Mic
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20.0),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF10B981)
+                          .withValues(alpha: isDark ? 0.55 : 0.40),
+                      blurRadius: 20,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: _buildMicButton(
+                  width: orbWidth,
+                  height: orbHeight,
+                  isDark: isDark,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
