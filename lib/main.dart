@@ -544,8 +544,28 @@ class _OrchestratorState extends State<_Orchestrator>
       engine: _engine,
       repository: _repo,
     );
+    AppState.instance.onPracticeStudioAsrReset = () {
+      if (_engine.isInitialized) {
+        _engine.resetBuffer();
+      }
+    };
+    AppState.instance.onPracticeStudioAsrFeedChunk =
+        (chunk, {bool isFinal = false}) {
+      if (_engine.isInitialized) {
+        _engine.transcribe(chunk, isFinal: isFinal);
+      } else if (!_isEngineLoading) {
+        unawaited(_trySilentEnsureEngineForStudio());
+      }
+    };
     _transcriptionSub?.cancel();
     _transcriptionSub = _engine.transcriptionStream.listen((res) {
+      if (AppState.instance.isPracticeStudioAsrListening && mounted) {
+        if (res.text.isNotEmpty || res.isFinal) {
+          AppState.instance.onPracticeStudioAsrTranscript
+              ?.call(res.text, res.isFinal);
+        }
+        return;
+      }
       if (AppState.instance.isLiveSholatAsrListening && _isRecording && mounted) {
         if (res.text.isNotEmpty || res.isFinal) {
           AppState.instance.onLiveSholatAsrTranscript?.call(res.text, res.isFinal);
@@ -1053,6 +1073,8 @@ class _OrchestratorState extends State<_Orchestrator>
         .removeListener(_onIqroPlaybackChanged);
     IqroAudioService.instance.stop();
     _transcriptionSub?.cancel();
+    AppState.instance.onPracticeStudioAsrFeedChunk = null;
+    AppState.instance.onPracticeStudioAsrReset = null;
     AppState.instance.trackerConfigNotifier
         .removeListener(_onTrackerConfigChanged);
     _ctrl?.removeListener(_onControllerProgressTick);
@@ -1236,6 +1258,22 @@ class _OrchestratorState extends State<_Orchestrator>
         icon: Icons.error_outline_rounded,
         isWarning: true,
       ));
+    }
+  }
+
+  Future<void> _trySilentEnsureEngineForStudio() async {
+    if (_engine.isInitialized || _isEngineLoading) return;
+    if (PlatformCapabilities.isWeb) {
+      final cached = await _engine.isModelCached();
+      if (!cached) return;
+    }
+    _isEngineLoading = true;
+    try {
+      await ModelAssetManager.instance.ensureModelExtracted();
+      await _engine.initialize();
+    } catch (_) {
+    } finally {
+      _isEngineLoading = false;
     }
   }
 

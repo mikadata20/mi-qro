@@ -1382,23 +1382,28 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 14),
 
-        // 2. Hero Banner ("Mari Ngaji Bersama")
+        // 2. Hero Banner ("Mi-Qro • Quran Digital • Audio • AI")
         HeroMosqueBanner(
           p: p,
-          title: isAr
-              ? 'هيا نقرأ القرآن معًا'
-              : (isId ? 'Mari Ngaji Bersama' : "Let's Recite Together"),
-          subtitle: isAr
-              ? 'تقرّب إلى الله بتلاوة كتابه'
-              : (isId
-                  ? 'Dekatkan diri kepada Allah'
-                  : 'Draw closer to Allah in a live Majlis'),
+          title: 'Mi-Qro',
+          subtitle: 'Quran Digital • Audio • AI',
           liveBadgeText: maglis.inSession
               ? (isId
                   ? 'Majelis Aktif • ${maglis.participantCount} Peserta'
                   : 'Live Majlis • ${maglis.participantCount} Peers')
               : null,
           onTap: () => unawaited(_openMaglis()),
+          onOpenMushaf: () => unawaited(_openQuranReading(mushafMode: true)),
+          onOpenHafalan: () => unawaited(_showHafalanQuickSheet(p)),
+          onOpenTerjemahan: () =>
+              unawaited(_openQuranReading(mushafMode: false)),
+          onOpenVoiceSearch: () => unawaited(_openVoiceSearch()),
+          onOpenTajweed: () => unawaited(_openTajweedMode()),
+          onOpenMaqamStudio: () => PitchMaqamSheet.show(context),
+          onOpenSettings: () => DialogService.showSettings(
+            context,
+            controller: widget.controller,
+          ),
         ),
 
         const SizedBox(height: 12),

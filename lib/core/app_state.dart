@@ -9,6 +9,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -727,6 +728,14 @@ class AppState extends ChangeNotifier {
   /// Hook registered by [PrayerModeView] to receive ASR transcripts while
   /// [isPrayerAutoWakeListening] is active.
   void Function(String text)? onPrayerAutoWakeTranscript;
+
+  /// True while Practice Studio streams live 16kHz mic chunks through Sherpa-ONNX
+  /// for real-time word-by-word ayah backlight tracking.
+  bool isPracticeStudioAsrListening = false;
+  void Function(String text, bool isFinal)? onPracticeStudioAsrTranscript;
+  void Function(Float32List chunk, {bool isFinal})?
+      onPracticeStudioAsrFeedChunk;
+  VoidCallback? onPracticeStudioAsrReset;
 
   /// True while Live Sholat ("Sajadah Pintar") streams mic chunks through offline
   /// Sherpa-ONNX ASR for Arabic keyword spotting (Allahu Akbar, Sami'allahu, Aamiin, Salam).

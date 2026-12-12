@@ -252,14 +252,23 @@ class HomeArrowCircle extends StatelessWidget {
   }
 }
 
-/// Hero Banner ("Mari Ngaji Bersama") with lime-to-emerald gradient,
-/// custom painted mosque & crescent moon artwork, and circular CTA button.
+/// Hero Banner ("Mi-Qro • Quran Digital • Audio • AI") rendering the custom
+/// high-resolution glowing emerald-gold banner artwork with interactive zones
+/// for Mushaf, AI Voice Detection, Voice Analyzer, Machine Learning, Hafalan,
+/// Terjemahan, Ngaji Bersama, and Settings gear.
 class HeroMosqueBanner extends StatelessWidget {
   final HomePalette p;
   final String title;
   final String subtitle;
   final String? liveBadgeText;
   final VoidCallback onTap;
+  final VoidCallback? onOpenMushaf;
+  final VoidCallback? onOpenHafalan;
+  final VoidCallback? onOpenTerjemahan;
+  final VoidCallback? onOpenVoiceSearch;
+  final VoidCallback? onOpenTajweed;
+  final VoidCallback? onOpenMaqamStudio;
+  final VoidCallback? onOpenSettings;
 
   const HeroMosqueBanner({
     super.key,
@@ -268,308 +277,174 @@ class HeroMosqueBanner extends StatelessWidget {
     required this.subtitle,
     this.liveBadgeText,
     required this.onTap,
+    this.onOpenMushaf,
+    this.onOpenHafalan,
+    this.onOpenTerjemahan,
+    this.onOpenVoiceSearch,
+    this.onOpenTajweed,
+    this.onOpenMaqamStudio,
+    this.onOpenSettings,
   });
+
+  void _handleZoneTap(Offset localPos, Size size) {
+    if (size.width <= 0 || size.height <= 0) {
+      onTap();
+      return;
+    }
+    final double fx = (localPos.dx / size.width).clamp(0.0, 1.0);
+    final double fy = (localPos.dy / size.height).clamp(0.0, 1.0);
+
+    // Far-right circular Settings gear button
+    if (fx >= 0.925 && onOpenSettings != null) {
+      onOpenSettings!();
+      return;
+    }
+
+    // Bottom quick-pill strip (Mushaf Digital | Hafalan & Murojaah | Terjemahan | Ngaji Bersama)
+    if (fy >= 0.68 && fx >= 0.52 && fx < 0.93) {
+      if (fx < 0.63) {
+        (onOpenMushaf ?? onTap)();
+      } else if (fx < 0.75) {
+        (onOpenHafalan ?? onTap)();
+      } else if (fx < 0.84) {
+        (onOpenTerjemahan ?? onTap)();
+      } else {
+        onTap();
+      }
+      return;
+    }
+
+    // Upper-right AI feature cards (AI Voice Detection | Voice Analyzer | AI Machine Learning)
+    if (fy < 0.68 && fx >= 0.54 && fx < 0.925) {
+      if (fx < 0.64) {
+        (onOpenVoiceSearch ?? onOpenMushaf ?? onTap)();
+      } else if (fx < 0.77) {
+        (onOpenTajweed ?? onOpenMushaf ?? onTap)();
+      } else {
+        (onOpenMaqamStudio ?? onOpenTajweed ?? onTap)();
+      }
+      return;
+    }
+
+    // Left Mi-Qro brand + glowing Quran on rehal
+    (onOpenMushaf ?? onTap)();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return HomeTapScale(
-      onTap: onTap,
-      child: Container(
-        height: 112,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              Color(0xFF4ADE80),
-              Color(0xFF10B981),
-              Color(0xFF047857),
-              Color(0xFF064E3B),
-            ],
-            stops: [0.0, 0.36, 0.72, 1.0],
-          ),
-          border: Border.all(
-            color: const Color(0xFFD9F99D).withValues(alpha: 0.75),
-            width: 1.3,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF22C55E).withValues(alpha: p.isDark ? 0.30 : 0.22),
-              blurRadius: 20,
-              offset: const Offset(0, 6),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width - 32;
+        final double height = width * (185.0 / 1024.0);
+        final double radius = (height * 0.24).clamp(14.0, 32.0);
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (details) {
+            HapticFeedback.selectionClick();
+            _handleZoneTap(details.localPosition, Size(width, height));
+          },
+          child: Container(
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF10B981)
+                      .withValues(alpha: p.isDark ? 0.34 : 0.22),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(21),
-          child: Stack(
-            children: [
-              // Soft sun/lime sheen on top-left
-              Positioned(
-                left: -24,
-                top: -28,
-                child: Container(
-                  width: 130,
-                  height: 110,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: RadialGradient(
-                      colors: [
-                        const Color(0xFFECFCCB).withValues(alpha: 0.55),
-                        Colors.transparent,
-                      ],
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: Image.asset(
+                    'assets/icon/miqro_home_banner.png',
+                    width: width,
+                    height: height,
+                    fit: BoxFit.fill,
+                    filterQuality: FilterQuality.high,
+                    semanticLabel:
+                        'Mi-Qro Quran Digital Audio AI Banner',
+                    errorBuilder: (_, __, ___) => Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(radius),
+                        gradient: const LinearGradient(
+                          colors: [
+                            Color(0xFF10B981),
+                            Color(0xFF047857),
+                            Color(0xFF064E3B),
+                          ],
+                        ),
+                      ),
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              // Mosque + Crescent vector artwork on the right
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _HeroMosquePainter(),
-                ),
-              ),
-              // Content
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
+                if (liveBadgeText != null)
+                  Positioned(
+                    top: 6,
+                    left: 14,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF022C22).withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color:
+                              const Color(0xFF86EFAC).withValues(alpha: 0.75),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (liveBadgeText != null) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2.5,
-                              ),
-                              margin: const EdgeInsets.only(bottom: 5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF022C22).withValues(alpha: 0.65),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: const Color(0xFF86EFAC).withValues(alpha: 0.65),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF4ADE80),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    liveBadgeText!,
-                                    style: const TextStyle(
-                                      color: Color(0xFFECFDF5),
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.2,
-                              shadows: [
-                                Shadow(
-                                  color: Color(0x45022C22),
-                                  blurRadius: 8,
-                                  offset: Offset(0, 2),
-                                ),
-                              ],
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4ADE80),
+                              shape: BoxShape.circle,
                             ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(width: 5),
                           Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.92),
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
+                            liveBadgeText!,
+                            style: const TextStyle(
+                              color: Color(0xFFECFDF5),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 48),
-                    Align(
-                      alignment: Alignment.bottomRight,
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.22),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Icon(
-                          Icons.chevron_right_rounded,
-                          color: Color(0xFF047857),
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
-}
-
-class _HeroMosquePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double w = size.width;
-    final double h = size.height;
-
-    // Crescent moon & stars on right sky
-    final moonCenter = Offset(w * 0.80, h * 0.26);
-    final moonPaint = Paint()..color = const Color(0xFFFEF08A);
-    final moonPath = Path()
-      ..addOval(Rect.fromCircle(center: moonCenter, radius: 10.5));
-    final cutPath = Path()
-      ..addOval(Rect.fromCircle(
-        center: Offset(moonCenter.dx + 4.2, moonCenter.dy - 2.2),
-        radius: 9.2,
-      ));
-    final crescent = Path.combine(PathOperation.difference, moonPath, cutPath);
-    canvas.drawPath(crescent, moonPaint);
-
-    // Twinkling stars
-    final starPaint = Paint()..color = const Color(0xCCFEF9C3);
-    for (final pt in [
-      Offset(w * 0.67, h * 0.20),
-      Offset(w * 0.72, h * 0.30),
-      Offset(w * 0.88, h * 0.18),
-      Offset(w * 0.93, h * 0.32),
-      Offset(w * 0.61, h * 0.28),
-    ]) {
-      canvas.drawCircle(pt, 1.4, starPaint);
-    }
-
-    // Soft rolling hill at bottom right
-    final hillPaint = Paint()
-      ..color = const Color(0xFF064E3B).withValues(alpha: 0.55);
-    final hillPath = Path()
-      ..moveTo(w * 0.42, h)
-      ..quadraticBezierTo(w * 0.68, h * 0.72, w, h * 0.84)
-      ..lineTo(w, h)
-      ..close();
-    canvas.drawPath(hillPath, hillPaint);
-
-    // Mosque base building (cream-ivory silhouette)
-    final double cx = w * 0.77;
-    final double baseTop = h * 0.64;
-    final double baseH = h - baseTop;
-    final wallPaint = Paint()..color = const Color(0xFFECFDF5).withValues(alpha: 0.90);
-    final domePaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFF6EE7B7), Color(0xFF059669)],
-      ).createShader(Rect.fromLTWH(cx - 32, h * 0.28, 64, 42));
-    final archPaint = Paint()..color = const Color(0xFF065F46);
-
-    // Left & right minarets
-    for (final mx in [cx - 46, cx + 46]) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(mx - 5, h * 0.42, 10, h * 0.58),
-          const Radius.circular(2),
-        ),
-        wallPaint,
-      );
-      final minaretCap = Path()
-        ..moveTo(mx - 6, h * 0.42)
-        ..quadraticBezierTo(mx, h * 0.26, mx + 6, h * 0.42)
-        ..close();
-      canvas.drawPath(minaretCap, domePaint);
-    }
-
-    // Main wall
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTWH(cx - 38, baseTop, 76, baseH),
-        topLeft: const Radius.circular(6),
-        topRight: const Radius.circular(6),
-      ),
-      wallPaint,
-    );
-
-    // Center dome
-    final mainDome = Path()
-      ..moveTo(cx - 24, baseTop)
-      ..cubicTo(cx - 24, baseTop - 22, cx - 6, baseTop - 30, cx, baseTop - 36)
-      ..cubicTo(cx + 6, baseTop - 30, cx + 24, baseTop - 22, cx + 24, baseTop)
-      ..close();
-    canvas.drawPath(mainDome, domePaint);
-
-    // Side mini domes
-    for (final dx in [-26.0, 26.0]) {
-      final sideDome = Path()
-        ..moveTo(cx + dx - 11, baseTop)
-        ..quadraticBezierTo(cx + dx, baseTop - 18, cx + dx + 11, baseTop)
-        ..close();
-      canvas.drawPath(sideDome, domePaint);
-    }
-
-    // Center arched doorway + side windows
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTWH(cx - 7, baseTop + 12, 14, baseH - 12),
-        topLeft: const Radius.circular(8),
-        topRight: const Radius.circular(8),
-      ),
-      archPaint,
-    );
-    for (final wx in [-22.0, 22.0]) {
-      canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          Rect.fromLTWH(cx + wx - 4, baseTop + 16, 8, 12),
-          topLeft: const Radius.circular(4),
-          topRight: const Radius.circular(4),
-        ),
-        archPaint,
-      );
-    }
-
-    // Decorative green trees flanking the mosque
-    final treePaint = Paint()..color = const Color(0xFF15803D).withValues(alpha: 0.90);
-    canvas.drawCircle(Offset(cx - 60, h * 0.80), 10, treePaint);
-    canvas.drawCircle(Offset(cx - 53, h * 0.86), 8, treePaint);
-    canvas.drawCircle(Offset(cx + 58, h * 0.82), 9, treePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Glossy 3D-inspired icon medallion for feature grid & quick tools.

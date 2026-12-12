@@ -18,6 +18,7 @@ import 'pitch_maqam_analyzer.dart';
 import 'pitch_maqam_sheet.dart';
 import 'practice_studio_painters.dart';
 import 'quran_audio_service.dart';
+import 'quran_timing_service.dart';
 import 'svrc_studio_view.dart';
 
 enum PracticeStudioTab { studio, svrc, analyze, library, history }
@@ -71,10 +72,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   final ScrollController _ayahStripScrollCtrl = ScrollController();
   int _ayahStripSurah = 44;
   int _ayahStripStartAyah = 16;
-  int _ayahStripEndAyah = 22;
+  int _ayahStripEndAyah = 21;
   bool _ayahStripVisible = true;
   List<({int surah, int ayah, int wordIndex, String text})> _ayahStripWords =
       const [];
+  List<double> _ayahStripWordWeights = const [];
   final List<GlobalKey> _ayahWordKeys = [];
   double _voiceWordProgress = 0.0;
   DateTime? _lastVoiceWordTickAt;
@@ -82,6 +84,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   double _prevVoiceDb = -60.0;
   double _prevVoiceHz = 0.0;
   DateTime? _lastSyllableOnsetAt;
+  final Float32List _studioAsrAccum = Float32List(7680);
+  int _studioAsrSampleFill = 0;
+  int _asrConsumedCompactLen = 0;
+  DateTime? _lastAsrMatchAt;
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -237,6 +243,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _playheadTicker?.dispose();
     _playheadFrameNotifier.dispose();
     _ayahStripScrollCtrl.dispose();
+    AppState.instance.isPracticeStudioAsrListening = false;
+    AppState.instance.onPracticeStudioAsrTranscript = null;
     _recStopwatch.stop();
     MaqamToneSynthesizer.instance.playbackPositionNotifier
         .removeListener(_onSynthPositionTick);
@@ -483,6 +491,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _voiceWordProgress = 0.0;
       _lastVoiceWordTickAt = null;
       _lastScrolledAyahWordIdx = -1;
+      _studioAsrSampleFill = 0;
+      _asrConsumedCompactLen = 0;
+      _lastAsrMatchAt = null;
+      AppState.instance.onPracticeStudioAsrReset?.call();
+      AppState.instance.onPracticeStudioAsrTranscript = _onStudioAsrTranscript;
+      AppState.instance.isPracticeStudioAsrListening = true;
       _recStopwatch
         ..reset()
         ..start();
@@ -552,6 +566,25 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         floats[i] = int16[i] / 32768.0;
       }
       PitchMaqamAnalyzer.instance.onAudioChunk(floats);
+      int srcPos = 0;
+      while (srcPos < floats.length) {
+        final int space = _studioAsrAccum.length - _studioAsrSampleFill;
+        final int take = math.min(space, floats.length - srcPos);
+        _studioAsrAccum.setRange(
+          _studioAsrSampleFill,
+          _studioAsrSampleFill + take,
+          floats,
+          srcPos,
+        );
+        _studioAsrSampleFill += take;
+        srcPos += take;
+        if (_studioAsrSampleFill >= _studioAsrAccum.length) {
+          AppState.instance.onPracticeStudioAsrFeedChunk?.call(
+            Float32List.fromList(_studioAsrAccum),
+          );
+          _studioAsrSampleFill = 0;
+        }
+      }
     }
 
     _pcmCarry = offset < combined.length
@@ -565,6 +598,15 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final wasActive = _micActive;
     _micActive = false;
     _micStarting = false;
+    if (_studioAsrSampleFill > 0) {
+      AppState.instance.onPracticeStudioAsrFeedChunk?.call(
+        Float32List.sublistView(_studioAsrAccum, 0, _studioAsrSampleFill),
+        isFinal: true,
+      );
+      _studioAsrSampleFill = 0;
+    }
+    AppState.instance.isPracticeStudioAsrListening = false;
+    AppState.instance.onPracticeStudioAsrTranscript = null;
     _recStopwatch.stop();
     _recTimer?.cancel();
     _recTimer = null;
@@ -2232,6 +2274,216 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     return count < 2 ? 2 : count;
   }
 
+  static String _normalizeArabicSkeleton(String input) {
+    final buf = StringBuffer();
+    for (final rune in input.runes) {
+      // Strip harakat, tatweel, waqf marks, digits & punctuation
+      if ((rune >= 0x064B && rune <= 0x065F) ||
+          rune == 0x0670 ||
+          (rune >= 0x06D6 && rune <= 0x06ED) ||
+          rune == 0x0640) {
+        continue;
+      }
+      if (rune == 0x0622 ||
+          rune == 0x0623 ||
+          rune == 0x0625 ||
+          rune == 0x0671) {
+        buf.write('ا');
+      } else if (rune == 0x0649) {
+        buf.write('ي');
+      } else if (rune == 0x0629) {
+        buf.write('ه');
+      } else if (rune >= 0x0621 && rune <= 0x064A) {
+        buf.writeCharCode(rune);
+      }
+    }
+    return buf.toString();
+  }
+
+  void _onStudioAsrTranscript(String text, bool isFinal) {
+    if (!mounted || !_micActive || _ayahStripWords.isEmpty) return;
+    final String compact = _normalizeArabicSkeleton(text);
+    if (compact.isEmpty) {
+      if (isFinal) _asrConsumedCompactLen = 0;
+      return;
+    }
+    String delta = compact;
+    if (_asrConsumedCompactLen > 0 &&
+        _asrConsumedCompactLen <= compact.length) {
+      delta = compact.substring(_asrConsumedCompactLen);
+    } else if (_asrConsumedCompactLen > compact.length) {
+      _asrConsumedCompactLen = 0;
+    }
+    if (delta.isEmpty) {
+      if (isFinal) _asrConsumedCompactLen = 0;
+      return;
+    }
+
+    int curIdx =
+        _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
+    bool advanced = false;
+
+    while (delta.isNotEmpty && curIdx < _ayahStripWords.length) {
+      if (_isAyahMarkerToken(_ayahStripWords[curIdx].text)) {
+        curIdx++;
+        continue;
+      }
+      int matchedIdx = -1;
+      int consumedChars = 0;
+      int looked = 0;
+      for (int probe = curIdx;
+          probe < _ayahStripWords.length && looked < 3;
+          probe++) {
+        if (_isAyahMarkerToken(_ayahStripWords[probe].text)) continue;
+        looked++;
+        final targetSkel =
+            _normalizeArabicSkeleton(_ayahStripWords[probe].text);
+        if (targetSkel.isEmpty) continue;
+        final int prefixLen = math.min(targetSkel.length, 3);
+        final String prefix = targetSkel.substring(0, prefixLen);
+        final int pos = delta.indexOf(prefix);
+        if (pos >= 0 && pos <= 4) {
+          matchedIdx = probe;
+          consumedChars = math.min(delta.length, pos + targetSkel.length);
+          break;
+        }
+      }
+
+      if (matchedIdx >= 0) {
+        curIdx = matchedIdx;
+        _voiceWordProgress = curIdx.toDouble();
+        _lastAsrMatchAt = DateTime.now();
+        advanced = true;
+        delta = delta.substring(consumedChars);
+        _asrConsumedCompactLen = compact.length - delta.length;
+        // If there are still spoken letters in delta, probe the next word
+        if (delta.length >= 2 && curIdx + 1 < _ayahStripWords.length) {
+          curIdx++;
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+
+    if (isFinal) {
+      _asrConsumedCompactLen = 0;
+    }
+    if (advanced) {
+      _playheadFrameNotifier.value++;
+    }
+  }
+
+  /// Acoustically valley-snapped millisecond word timings for `default_studio_maqam.mp3`
+  /// (`69056 ms`, Surah Ad-Dukhan 44:16–21), including the Qori's exact waqf & ibtida'
+  /// repetition of `أَنْ أَدُّوا إِلَيَّ عِبَادَ اللَّهِ` in Ayah 18 (`31820..37760 ms`).
+  static const List<(int, int, int, int)> _defaultStudioAdDukhanTimings = [
+    (320, 1580, 16, 0),
+    (1580, 2700, 16, 1),
+    (2700, 4290, 16, 2),
+    (4290, 6820, 16, 3),
+    (7060, 8510, 16, 4),
+    (8510, 11320, 16, 5),
+    (11560, 12970, 17, 0),
+    (12970, 14800, 17, 1),
+    (14800, 15710, 17, 2),
+    (15710, 16680, 17, 3),
+    (16680, 17720, 17, 4),
+    (17720, 19940, 17, 5),
+    (19940, 21490, 17, 6),
+    (21490, 23660, 17, 7),
+    (24400, 25360, 18, 0),
+    (25360, 27220, 18, 1),
+    (27220, 28260, 18, 2),
+    (28260, 29110, 18, 3),
+    (29110, 30880, 18, 4),
+    (31820, 32740, 18, 0),
+    (32740, 34470, 18, 1),
+    (34470, 35370, 18, 2),
+    (35370, 36240, 18, 3),
+    (36240, 37760, 18, 4),
+    (37860, 39600, 18, 5),
+    (39600, 39970, 18, 6),
+    (39970, 41020, 18, 7),
+    (41020, 42140, 18, 8),
+    (42920, 43390, 19, 0),
+    (43390, 43830, 19, 1),
+    (43830, 44840, 19, 2),
+    (44840, 45150, 19, 3),
+    (45150, 46280, 19, 4),
+    (47000, 49990, 19, 5),
+    (49990, 51140, 19, 6),
+    (51140, 53290, 19, 7),
+    (53290, 54420, 19, 8),
+    (54920, 56630, 20, 0),
+    (56630, 57280, 20, 1),
+    (57280, 58940, 20, 2),
+    (58940, 60270, 20, 3),
+    (60270, 61110, 20, 4),
+    (61110, 63240, 20, 5),
+    (64040, 64660, 21, 0),
+    (64660, 65350, 21, 1),
+    (65350, 66530, 21, 2),
+    (66530, 66740, 21, 3),
+    (66740, 68950, 21, 4),
+  ];
+
+  int _resolveDefaultStudioStripIndex(int posMs) {
+    int targetAyah = 16;
+    int targetWord = 0;
+    for (final (startMs, endMs, ayah, wordIdx)
+        in _defaultStudioAdDukhanTimings) {
+      if (posMs >= startMs) {
+        targetAyah = ayah;
+        targetWord = wordIdx;
+        if (posMs < endMs) break;
+      } else {
+        break;
+      }
+    }
+    for (int i = 0; i < _ayahStripWords.length; i++) {
+      final item = _ayahStripWords[i];
+      if (item.ayah == targetAyah &&
+          item.wordIndex == targetWord &&
+          !_isAyahMarkerToken(item.text)) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  int _resolveWeightedStripIndex(double weightedProgress) {
+    if (_ayahStripWords.isEmpty) return 0;
+    if (_ayahStripWordWeights.length != _ayahStripWords.length) {
+      int idx = (weightedProgress * _ayahStripWords.length)
+          .floor()
+          .clamp(0, _ayahStripWords.length - 1);
+      if (_isAyahMarkerToken(_ayahStripWords[idx].text) &&
+          idx + 1 < _ayahStripWords.length) {
+        idx++;
+      }
+      return idx;
+    }
+    double total = 0.0;
+    for (final w in _ayahStripWordWeights) {
+      total += w;
+    }
+    if (total <= 0.0) return 0;
+    final double target = weightedProgress.clamp(0.0, 1.0) * total;
+    double acc = 0.0;
+    for (int i = 0; i < _ayahStripWordWeights.length; i++) {
+      acc += _ayahStripWordWeights[i];
+      if (target <= acc && _ayahStripWordWeights[i] > 0.0) {
+        return i;
+      }
+    }
+    for (int i = _ayahStripWords.length - 1; i >= 0; i--) {
+      if (!_isAyahMarkerToken(_ayahStripWords[i].text)) return i;
+    }
+    return 0;
+  }
+
   void _advanceVoiceWordSync(
       double dtSec, DateTime now, PitchSample? sample) {
     if (_ayahStripWords.isEmpty) return;
@@ -2243,38 +2495,53 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       return;
     }
 
-    final int curIdx =
+    // When Sherpa-ONNX Arabic ASR is actively matching live spoken words, let ASR drive
+    // exact word boundaries instead of advancing on a timer.
+    if (_lastAsrMatchAt != null &&
+        now.difference(_lastAsrMatchAt!).inMilliseconds < 3500) {
+      _prevVoiceDb = _liveLevelCacheDb;
+      _prevVoiceHz = sample.hz;
+      return;
+    }
+
+    int curIdx =
         _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
     if (_isAyahMarkerToken(_ayahStripWords[curIdx].text) &&
         curIdx + 1 < _ayahStripWords.length) {
-      _voiceWordProgress = (curIdx + 1).toDouble();
+      curIdx++;
+      _voiceWordProgress = curIdx.toDouble();
     }
 
-    final int baseLen = _arabicBaseLetterCount(_ayahStripWords[curIdx].text);
-    final double lengthFactor = (4.2 / baseLen).clamp(0.55, 1.45);
+    // Use canonical Al-Husary word duration (in seconds) when available, else Arabic letter count
+    final double expectedWordSec =
+        (_ayahStripWordWeights.length == _ayahStripWords.length &&
+                _ayahStripWordWeights[curIdx] > 0.1)
+            ? _ayahStripWordWeights[curIdx]
+            : (_arabicBaseLetterCount(_ayahStripWords[curIdx].text) * 0.34)
+                .clamp(0.75, 2.8);
 
     final double dbDelta = _liveLevelCacheDb - _prevVoiceDb;
     final double hzRelDelta = _prevVoiceHz > 0
         ? (sample.hz - _prevVoiceHz).abs() / _prevVoiceHz
         : 0.0;
     final bool steadySustain = dbDelta.abs() < 1.2 && hzRelDelta < 0.03;
-    final double maddFactor = steadySustain ? 0.55 : 1.0;
+    final double maddFactor = steadySustain ? 0.62 : 1.0;
 
-    double step = dtSec * 1.45 * lengthFactor * maddFactor;
+    double step = (dtSec / expectedWordSec) * maddFactor;
 
     final int sinceOnsetMs = _lastSyllableOnsetAt == null
         ? 999
         : now.difference(_lastSyllableOnsetAt!).inMilliseconds;
-    if ((dbDelta > 2.8 || hzRelDelta > 0.07) && sinceOnsetMs >= 165) {
+    if ((dbDelta > 2.8 || hzRelDelta > 0.07) && sinceOnsetMs >= 180) {
       _lastSyllableOnsetAt = now;
-      step += 0.24 * lengthFactor;
+      step += (0.16 / expectedWordSec).clamp(0.05, 0.22);
     }
 
     _prevVoiceDb = _liveLevelCacheDb;
     _prevVoiceHz = sample.hz;
 
-    double next =
-        (_voiceWordProgress + step).clamp(0.0, (_ayahStripWords.length - 1).toDouble());
+    double next = (_voiceWordProgress + step)
+        .clamp(0.0, (_ayahStripWords.length - 1).toDouble());
     final int nextIdx = next.floor().clamp(0, _ayahStripWords.length - 1);
     if (_isAyahMarkerToken(_ayahStripWords[nextIdx].text) &&
         nextIdx + 1 < _ayahStripWords.length) {
@@ -2305,14 +2572,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     return (elapsedVoiced / totalVoiced).clamp(0.0, 1.0);
   }
 
-  static const List<List<String>> _fallbackAdDukhan16To22 = [
-    ['يَوْمَ', 'نَبْطِشُ', 'الْبَطْشَةَ', 'الْكُبْرَىٰ', 'إِنَّا', 'مُنتَقِمُونَ', '﴿١٦﴾'],
-    ['وَلَقَدْ', 'فَتَنَّا', 'قَبْلَهُمْ', 'قَوْمَ', 'فِرْعَوْنَ', 'وَجَاءَهُمْ', 'رَسُولٌ', 'كَرِيمٌ', '﴿١٧﴾'],
-    ['أَنْ', 'أَدُّوا', 'إِلَيَّ', 'عِبَادَ', 'اللَّهِ', 'ۖ', 'إِنِّي', 'لَكُمْ', 'رَسُولٌ', 'أَمِينٌ', '﴿١٨﴾'],
-    ['وَأَن', 'لَّا', 'تَعْلُوا', 'عَلَى', 'اللَّهِ', 'ۖ', 'إِنِّي', 'آتِيكُم', 'بِسُلْطَانٍ', 'مُّبِينٍ', '﴿١٩﴾'],
-    ['وَإِنِّي', 'عُذْتُ', 'بِرَبِّي', 'وَرَبِّكُمْ', 'أَن', 'تَرْجُمُونِ', '﴿٢٠﴾'],
-    ['وَإِن', 'لَّمْ', 'تُؤْمِنُوا', 'لِي', 'فَاعْتَزِلُونِ', '﴿٢١﴾'],
-    ['فَدَعَا', 'رَبَّهُ', 'أَنَّ', 'هَٰؤُلَاءِ', 'قَوْمٌ', 'مُّجْرِمُونَ', '﴿٢٢﴾'],
+  static const List<List<String>> _fallbackAdDukhan16To21 = [
+    ['يَوْمَ', 'نَبْطِشُ', 'الْبَطْشَةَ', 'الْكُبْرَىٰ', 'إِنَّا', 'مُنتَقِمُونَ', '﴿16﴾'],
+    ['وَلَقَدْ', 'فَتَنَّا', 'قَبْلَهُمْ', 'قَوْمَ', 'فِرْعَوْنَ', 'وَجَاءَهُمْ', 'رَسُولٌ', 'كَرِيمٌ', '﴿17﴾'],
+    ['أَنْ', 'أَدُّوا', 'إِلَيَّ', 'عِبَادَ', 'اللَّهِ', 'إِنِّي', 'لَكُمْ', 'رَسُولٌ', 'أَمِينٌ', '﴿18﴾'],
+    ['وَأَن', 'لَّا', 'تَعْلُوا', 'عَلَى', 'اللَّهِ', 'إِنِّي', 'آتِيكُم', 'بِسُلْطَانٍ', 'مُّبِينٍ', '﴿19﴾'],
+    ['وَإِنِّي', 'عُذْتُ', 'بِرَبِّي', 'وَرَبِّكُمْ', 'أَن', 'تَرْجُمُونِ', '﴿20﴾'],
+    ['وَإِن', 'لَّمْ', 'تُؤْمِنُوا', 'لِي', 'فَاعْتَزِلُونِ', '﴿21﴾'],
   ];
 
   Future<void> _loadAyahStripVerses() async {
@@ -2327,7 +2593,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
     final words = <({int surah, int ayah, int wordIndex, String text})>[];
     try {
-      await _quranRepo.loadSurahAsync(surah);
+      await Future.wait([
+        _quranRepo.loadSurahAsync(surah),
+        QuranTimingService.instance.ensureSurahLoaded(surah),
+      ]);
       for (int a = start; a <= end; a++) {
         final v = _quranRepo.getVerse(surah, a);
         if (v != null && v.uthmaniWords.isNotEmpty) {
@@ -2352,13 +2621,33 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
 
     if (words.isEmpty && surah == 44 && start == 16) {
-      for (int idx = 0; idx < _fallbackAdDukhan16To22.length; idx++) {
+      for (int idx = 0; idx < _fallbackAdDukhan16To21.length; idx++) {
         final ayahNum = 16 + idx;
-        final wList = _fallbackAdDukhan16To22[idx];
+        final wList = _fallbackAdDukhan16To21[idx];
         for (int i = 0; i < wList.length; i++) {
           words.add((surah: 44, ayah: ayahNum, wordIndex: i, text: wList[i]));
         }
       }
+    }
+
+    // Build canonical per-word duration weights (seconds) from QuranTimingService
+    final weights = <double>[];
+    for (final item in words) {
+      if (_isAyahMarkerToken(item.text)) {
+        weights.add(0.0);
+        continue;
+      }
+      double sec = (_arabicBaseLetterCount(item.text) * 0.34).clamp(0.7, 2.8);
+      final timing =
+          QuranTimingService.instance.getCachedAyahTiming(item.surah, item.ayah);
+      if (timing != null && item.wordIndex < timing.words.length) {
+        final wt = timing.words[item.wordIndex];
+        final durMs = wt.endMs - wt.startMs;
+        if (durMs > 120) {
+          sec = (durMs / 1000.0).clamp(0.35, 5.5);
+        }
+      }
+      weights.add(sec);
     }
 
     if (!mounted) return;
@@ -2367,6 +2656,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _ayahStripStartAyah = start;
       _ayahStripEndAyah = end;
       _ayahStripWords = words;
+      _ayahStripWordWeights = weights;
       _ayahWordKeys
         ..clear()
         ..addAll(List.generate(words.length, (_) => GlobalKey()));
@@ -2504,6 +2794,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       child: ValueListenableBuilder<int>(
         valueListenable: _playheadFrameNotifier,
         builder: (_, __, ___) {
+          final synth = MaqamToneSynthesizer.instance;
+          final bool liveIsPlaying = synth.isPlaying;
+          final double durSec = liveIsPlaying &&
+                  synth.playbackDurationNotifier.value.inMilliseconds > 0
+              ? synth.playbackDurationNotifier.value.inMilliseconds / 1000.0
+              : preset.durationSeconds;
+          final double? liveProgress = _smoothActiveProgress(durSec) ??
+              (liveIsPlaying
+                  ? synth.playbackProgressNotifier.value
+                  : activeProgress);
+
           int activeIdx = -1;
           Color backlightColor = StudioPalette.goldGlow;
           bool voiceActiveNow = false;
@@ -2512,13 +2813,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             activeIdx = _voiceWordProgress
                 .floor()
                 .clamp(0, _ayahStripWords.length - 1);
+            if (_isAyahMarkerToken(_ayahStripWords[activeIdx].text) &&
+                activeIdx + 1 < _ayahStripWords.length) {
+              activeIdx++;
+            }
             final sample = analyzer.latestSampleNotifier.value;
             voiceActiveNow =
                 sample != null && sample.isVoiced && _liveLevelCacheDb > -42.0;
             if (sample != null && sample.isVoiced) {
               final tonic = analyzer.effectiveGuideTonicHz(_selectedMaqam);
               final singerSt = 12.0 * (math.log(sample.hz / tonic) / math.ln2);
-              final progress = (activeProgress ?? 0.0).clamp(0.0, 1.0);
+              final progress = (liveProgress ?? 0.0).clamp(0.0, 1.0);
               final targetSt = preset.targetAtProgress(progress);
               double bestErr = double.infinity;
               for (int oct = -1; oct <= 1; oct++) {
@@ -2530,17 +2835,22 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             } else {
               backlightColor = StudioPalette.textMuted;
             }
-          } else if (isPlaying && activeProgress != null) {
-            final weighted = _energyWeightedProgress(preset, activeProgress);
-            activeIdx = (weighted * _ayahStripWords.length)
-                .floor()
-                .clamp(0, _ayahStripWords.length - 1);
-            if (_isAyahMarkerToken(_ayahStripWords[activeIdx].text) &&
-                activeIdx + 1 < _ayahStripWords.length) {
-              activeIdx++;
+          } else if ((liveIsPlaying || _scrubPreviewFrac != null) &&
+              liveProgress != null) {
+            final bool isDefaultAdDukhan =
+                _selectedOfflineClip?.id == 'default_studio_maqam' &&
+                    _ayahStripSurah == 44 &&
+                    _ayahStripStartAyah == 16;
+            if (isDefaultAdDukhan) {
+              final int posMs =
+                  (liveProgress.clamp(0.0, 1.0) * 69056.0).round();
+              activeIdx = _resolveDefaultStudioStripIndex(posMs);
+            } else {
+              final weighted = _energyWeightedProgress(preset, liveProgress);
+              activeIdx = _resolveWeightedStripIndex(weighted);
             }
             backlightColor = StudioPalette.goldGlow;
-            voiceActiveNow = true;
+            voiceActiveNow = liveIsPlaying;
           }
 
           if (activeIdx >= 0 &&
