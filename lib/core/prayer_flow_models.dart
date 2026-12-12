@@ -201,6 +201,10 @@ class PrayerFlowConfig {
   /// Enable sajadah touch-lock protection during Prayer Mode Rakaat Flow.
   final bool imamTouchLock;
 
+  /// Auto Mode: opens Voice Search Ayat first, follows detected surah,
+  /// returns to Search after Amin & after surah ends or Imam stops for ruku'.
+  final bool autoSearchMode;
+
   const PrayerFlowConfig({
     this.enabled = false,
     this.rakaatCount = 2,
@@ -223,6 +227,7 @@ class PrayerFlowConfig {
     this.autoPauseOnSajdah = true,
     this.sajdahPauseSeconds = 12,
     this.imamTouchLock = false,
+    this.autoSearchMode = false,
   });
 
   factory PrayerFlowConfig.defaultConfig() {
@@ -320,6 +325,7 @@ class PrayerFlowConfig {
       autoPauseOnSajdah: autoPauseOnSajdah,
       sajdahPauseSeconds: sajdahSec,
       imamTouchLock: imamTouchLock,
+      autoSearchMode: autoSearchMode,
     );
   }
 
@@ -384,6 +390,7 @@ class PrayerFlowConfig {
     bool? autoPauseOnSajdah,
     int? sajdahPauseSeconds,
     bool? imamTouchLock,
+    bool? autoSearchMode,
   }) {
     return PrayerFlowConfig(
       enabled: enabled ?? this.enabled,
@@ -410,6 +417,7 @@ class PrayerFlowConfig {
       autoPauseOnSajdah: autoPauseOnSajdah ?? this.autoPauseOnSajdah,
       sajdahPauseSeconds: sajdahPauseSeconds ?? this.sajdahPauseSeconds,
       imamTouchLock: imamTouchLock ?? this.imamTouchLock,
+      autoSearchMode: autoSearchMode ?? this.autoSearchMode,
     ).normalized();
   }
 
@@ -435,6 +443,7 @@ class PrayerFlowConfig {
         'autoPauseOnSajdah': autoPauseOnSajdah,
         'sajdahPauseSeconds': sajdahPauseSeconds,
         'imamTouchLock': imamTouchLock,
+        'autoSearchMode': autoSearchMode,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -496,6 +505,7 @@ class PrayerFlowConfig {
       sajdahPauseSeconds:
           (json['sajdahPauseSeconds'] as num?)?.toInt() ?? 12,
       imamTouchLock: (json['imamTouchLock'] as bool?) ?? false,
+      autoSearchMode: (json['autoSearchMode'] as bool?) ?? false,
     ).normalized();
   }
 

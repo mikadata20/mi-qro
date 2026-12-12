@@ -695,6 +695,12 @@ class AppState extends ChangeNotifier {
   bool isPrayerRakaatContext = false;
   final ValueNotifier<bool> prayerRakaatContextNotifier =
       ValueNotifier<bool>(false);
+  final ValueNotifier<bool> imamAutoSearchRequestedNotifier =
+      ValueNotifier<bool>(false);
+
+  void triggerImamAutoSearch(bool active) {
+    imamAutoSearchRequestedNotifier.value = active;
+  }
   bool prayerAutoNext = true;
   final ValueNotifier<bool> prayerAutoNextNotifier = ValueNotifier<bool>(true);
 

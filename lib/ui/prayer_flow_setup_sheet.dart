@@ -449,6 +449,62 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Auto Mode (Hands-Free Imam Voice Search Loop)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: _draft.autoSearchMode
+                            ? accent.withValues(alpha: 0.14)
+                            : cardBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _draft.autoSearchMode
+                              ? accent.withValues(alpha: 0.65)
+                              : border,
+                        ),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          secondary: Icon(
+                            Icons.hearing_rounded,
+                            color: _draft.autoSearchMode ? accent : mutedText,
+                          ),
+                          title: Text(
+                            _id
+                                ? 'Auto Mode (Deteksi Bacaan Imam)'
+                                : 'Auto Mode (Follow Imam Recitation)',
+                            style: TextStyle(
+                              color: primaryText,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: Text(
+                            _id
+                                ? 'Buka Search Ayat otomatis saat mulai, setelah Amin, dan saat Imam rukuk / selesai membaca.'
+                                : 'Auto-opens Voice Search on start, after Amin, and when Imam finishes or stops to ruku.',
+                            style: TextStyle(
+                              color: mutedText,
+                              fontSize: 11,
+                            ),
+                          ),
+                          value: _draft.autoSearchMode,
+                          activeTrackColor: accent,
+                          onChanged: (v) => setState(() {
+                            _draft = _draft.copyWith(
+                              autoSearchMode: v,
+                              enabled: v ? true : _draft.enabled,
+                            );
+                          }),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
                     // 0. Live 5-Waktu Schedule Strip + City Selector + Daily Tracker
                     _buildFiveWaktuScheduleCard(
                       builtInPresets: builtInPresets,

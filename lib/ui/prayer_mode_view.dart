@@ -339,10 +339,12 @@ class _PrayerModeViewState extends State<PrayerModeView>
   // Brief DND tip banner on entering Prayer Mode
   bool _showDndTip = true;
   Timer? _dndTipTimer;
+  Timer? _autoRukuSilenceTimer;
 
   PrayerFlowConfig get _flow => AppState.instance.prayerFlowConfig;
   bool get _isRakaatContext => AppState.instance.isPrayerRakaatContext;
   bool get _flowActive => _isRakaatContext && _flow.enabled;
+  bool get _isAutoSearchMode => _flowActive && _flow.autoSearchMode;
 
   RakaatConfig _rakaatAt(int index) {
     final list = _flow.rakaats;
@@ -520,11 +522,48 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
   // ── Rakaat Flow State Machine Actions ─────────────────────────────────────
 
+  void _returnToImamAutoSearch() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _autoRukuSilenceTimer?.cancel();
+    _autoRukuSilenceTimer = null;
+    _sirrAutoPaceTimer?.cancel();
+    _sirrAutoPaceTimer = null;
+    _sirrWordCursor = -1;
+    _autoWakeListeningActive = false;
+    AppState.instance.setPrayerAsrGate(paused: true, autoWakeListening: false);
+    AppState.instance.requestPrayerAsrReset();
+    AppState.instance.triggerImamAutoSearch(true);
+    if (mounted) setState(() {});
+  }
+
+  void _resetAutoRukuSilenceTimer() {
+    _autoRukuSilenceTimer?.cancel();
+    if (!_isAutoSearchMode || !widget.isRecording) return;
+    if (_phase == _PrayerPhase.aminPause ||
+        _phase == _PrayerPhase.ayahPause ||
+        _phase == _PrayerPhase.sajdahPause ||
+        _phase == _PrayerPhase.rakaatPause) {
+      return;
+    }
+    // If Imam stops reading for >= 6 seconds (e.g. went to Ruku mid-surah),
+    // automatically return to Search Ayat mode for the next recitation.
+    _autoRukuSilenceTimer = Timer(const Duration(seconds: 6), () {
+      if (!mounted || !_isAutoSearchMode) return;
+      _returnToImamAutoSearch();
+    });
+  }
+
   void _restartFlowFromBeginning() {
     _lastSajdahPausedKey = null;
     _sirrAutoPlayOverride = false;
     _sirrWordCursor = -1;
     _touchLocked = _flowActive && _flow.imamTouchLock;
+    if (_isAutoSearchMode) {
+      _phase = _PrayerPhase.fatihah;
+      _returnToImamAutoSearch();
+      return;
+    }
     final r0 = _rakaatAt(0);
     final initialPhase =
         r0.includeFatihah ? _PrayerPhase.fatihah : _PrayerPhase.surah;
@@ -727,7 +766,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
       _pauseRemainingSeconds = (_pauseRemainingSeconds - 1).clamp(0, 999);
       if (_pauseRemainingSeconds <= 0) {
         t.cancel();
-        _enterReadingPhase(_currentRakaatIndex, _PrayerPhase.surah);
+        if (_isAutoSearchMode) {
+          _returnToImamAutoSearch();
+        } else {
+          _enterReadingPhase(_currentRakaatIndex, _PrayerPhase.surah);
+        }
       } else {
         setState(() {});
       }
@@ -737,6 +780,10 @@ class _PrayerModeViewState extends State<PrayerModeView>
   }
 
   void _onRakaatReadingCompleted() {
+    if (_isAutoSearchMode) {
+      _returnToImamAutoSearch();
+      return;
+    }
     if (_currentRakaatIndex + 1 >= _flow.rakaatCount) {
       _enterFinishedPhase();
     } else {
@@ -1095,16 +1142,29 @@ class _PrayerModeViewState extends State<PrayerModeView>
       }
 
       final RakaatConfig r = _currentRakaat;
-      final int expectedSurah =
-          _phase == _PrayerPhase.fatihah ? 1 : r.surahNumber;
-      final int startAyah =
-          _phase == _PrayerPhase.fatihah ? 1 : r.startAyah;
-      final int endAyah =
-          _phase == _PrayerPhase.fatihah ? 7 : r.endAyah;
+      final int ctrlTarget = widget.controller.targetSurah > 0
+          ? widget.controller.targetSurah
+          : 1;
+      if (_isAutoSearchMode && !AppState.instance.imamAutoSearchRequestedNotifier.value) {
+        _lockedSurah = ctrlTarget;
+        _phase = ctrlTarget == 1 ? _PrayerPhase.fatihah : _PrayerPhase.surah;
+      }
+      final int expectedSurah = _isAutoSearchMode
+          ? ctrlTarget
+          : (_phase == _PrayerPhase.fatihah ? 1 : r.surahNumber);
+      final int startAyah = _isAutoSearchMode
+          ? 1
+          : (_phase == _PrayerPhase.fatihah ? 1 : r.startAyah);
+      final int endAyah = _isAutoSearchMode
+          ? QuranMetadata.getAyahCount(expectedSurah)
+          : (_phase == _PrayerPhase.fatihah ? 7 : r.endAyah);
 
       if (activeReciting &&
           AppState.instance.prayerAutoNext &&
           widget.controller.targetSurah == expectedSurah) {
+        if (_isAutoSearchMode) {
+          _resetAutoRukuSilenceTimer();
+        }
         final int? ctrlAyah = widget.controller.activeAyah.value;
 
         // Check if current section reached or crossed its configured endAyah
@@ -1318,6 +1378,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
         .removeListener(_onFlowConfigChanged);
     AppState.instance.prayerAutoNextNotifier
         .removeListener(_onAutoNextChanged);
+    _autoRukuSilenceTimer?.cancel();
+    _autoRukuSilenceTimer = null;
     AppState.instance.onPrayerAutoWakeTranscript = null;
     AppState.instance.setPrayerAsrGate(paused: false, autoWakeListening: false);
     widget.controller.removeListener(_onControllerChanged);

@@ -133,6 +133,8 @@ class _TrackingScreenState extends State<TrackingScreen>
     AppState.instance.mushafModeNotifier.addListener(_onMushafModeChanged);
     AppState.instance.currentMushafPage.addListener(_onMushafPageChanged);
     AppState.instance.isAudioPlaying.addListener(_onAudioPlayingChanged);
+    AppState.instance.imamAutoSearchRequestedNotifier
+        .addListener(_onImamAutoSearchRequested);
 
     // Warm up Surah timings and Ayah 1 audio in memory/disk in the background for zero-latency instant play
     unawaited(QuranTimingService.instance
@@ -187,6 +189,20 @@ class _TrackingScreenState extends State<TrackingScreen>
     }
   }
 
+  void _onImamAutoSearchRequested() {
+    if (!mounted) return;
+    if (AppState.instance.imamAutoSearchRequestedNotifier.value &&
+        !widget.isVoiceSearching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            AppState.instance.imamAutoSearchRequestedNotifier.value &&
+            !widget.isVoiceSearching) {
+          widget.onVoiceSearchToggle();
+        }
+      });
+    }
+  }
+
   Future<void> _checkAndStopAudioIfMinimized() async {
     try {
       final isOffOrLocked =
@@ -207,6 +223,8 @@ class _TrackingScreenState extends State<TrackingScreen>
     _sambungAyatTimer?.cancel();
     _sambungAyatTimer = null;
     AppState.instance.isAudioPlaying.removeListener(_onAudioPlayingChanged);
+    AppState.instance.imamAutoSearchRequestedNotifier
+        .removeListener(_onImamAutoSearchRequested);
     AppState.instance.stopVerseAudio();
     if (!PlatformCapabilities.isWeb) {
       WidgetsBinding.instance.removeObserver(this);
@@ -263,6 +281,10 @@ class _TrackingScreenState extends State<TrackingScreen>
         }
       });
     } else if (!widget.isVoiceSearching && oldWidget.isVoiceSearching) {
+      AppState.instance.triggerImamAutoSearch(false);
+      if (AppState.instance.isPrayerMode) {
+        AppState.instance.setPrayerAsrGate(paused: false, autoWakeListening: false);
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && Navigator.of(context).canPop()) {
           Navigator.of(context).popUntil((route) => route.isFirst);
