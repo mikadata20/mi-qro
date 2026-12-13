@@ -109,6 +109,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   int _sequencerConfiguredSurah = 0;
   bool _sequencerExpectingNewSegment = true;
   String _sequencerLastAsrText = '';
+  rq.TranscriptionResult? _lastStudioAsrResult;
 
   bool get _isSequencerPrecisionActive =>
       _sequencerSurahWords.isNotEmpty &&
@@ -2872,9 +2873,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       }
 
       if (!_aiDetectedLock ||
-          res.isUnique ||
           isNextSequentialAyah ||
-          noRecentWordMatch) {
+          (noRecentWordMatch && res.isUnique)) {
+        final bool wasBasmalah =
+            _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
         final bool surahChanged = res.surah != _ayahStripSurah;
         await _loadAyahStripVerses(
           surahOverride: res.surah,
@@ -2882,20 +2884,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           fromAiDetection: true,
         );
         if (!mounted) return;
-        if (surahChanged) {
-          // Clear cumulative Basmalah/previous-surah ASR buffer so DictationSequencer
-          // tracks the newly detected surah cleanly from word 0.
+        if (surahChanged && wasBasmalah) {
+          // Only flush ASR buffer when transitioning out of Basmalah 1:1
           AppState.instance.onPracticeStudioAsrReset?.call();
-          _lastAsrMatchAt = (res.surah == 1 && res.ayah == 1)
-              ? null
-              : DateTime.now();
         }
-        if (!_isSequencerPrecisionActive) {
-          final bool matched =
-              _matchWordsInCurrentStrip(compact, resetCursor: true);
-          if (matched) {
-            _playheadFrameNotifier.value++;
-          }
+        _lastAsrMatchAt = (res.surah == 1 && res.ayah == 1)
+            ? null
+            : DateTime.now();
+        // Immediately replay latest TranscriptionResult so DictationSequencer
+        // snaps to the exact word currently being recited (even mid-ayah!)
+        if (_lastStudioAsrResult != null && !(surahChanged && wasBasmalah)) {
+          _onStudioAsrResult(_lastStudioAsrResult!);
         }
       }
     } finally {
@@ -2935,7 +2934,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         matchingStrictness: baseCfg.matchingStrictness,
         enableEarlyMatching: true,
         enableAutoReanchor: true,
-        reanchorStallThreshold: 18,
+        reanchorStallThreshold: 4,
       ),
     );
     _studioSequencer.setSurahReference(
@@ -3037,6 +3036,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   }
 
   void _onStudioAsrResult(rq.TranscriptionResult result) {
+    _lastStudioAsrResult = result;
     final bool isPlaybackStreaming =
         MaqamToneSynthesizer.instance.isPlaying &&
             _playingPlaybackPcm16k != null;
@@ -3117,7 +3117,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final int stallMs = _lastAsrMatchAt == null
           ? 9999
           : DateTime.now().difference(_lastAsrMatchAt!).inMilliseconds;
-      if (!isBasmalahStart && stallMs < 1800) return;
+      // Once locked on a real (non-Basmalah) Surah, stay locked on it and let
+      // DictationSequencer track ayah-by-ayah! Only re-search another Surah if
+      // currently on Basmalah 1:1 or completely stalled for > 8 seconds.
+      if (!isBasmalahStart && stallMs < 8000) return;
       if (compact.length < 5) return;
       final int sinceDetectMs = _lastAiDetectAt == null
           ? 9999
@@ -3130,7 +3133,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           : trimmed;
       if (!_aiDetectInFlight &&
           (isFinal ||
-              (recentTail != _lastAiDetectQuery && sinceDetectMs >= 450))) {
+              (recentTail != _lastAiDetectQuery && sinceDetectMs >= 700))) {
         unawaited(_detectAyahWithAi(
           rawTail,
           recentTail,
