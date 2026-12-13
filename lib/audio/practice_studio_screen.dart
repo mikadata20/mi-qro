@@ -111,6 +111,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   int _sequencerConfiguredSurah = 0;
   bool _sequencerExpectingNewSegment = true;
   String _sequencerLastAsrText = '';
+  int _sequencerPrefixSkipChars = 0;
   rq.TranscriptionResult? _lastStudioAsrResult;
 
   bool get _isSequencerPrecisionActive =>
@@ -2954,7 +2955,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         matchingStrictness: baseCfg.matchingStrictness,
         enableEarlyMatching: true,
         enableAutoReanchor: true,
-        reanchorStallThreshold: 4,
+        reanchorStallThreshold: 16,
       ),
     );
     _studioSequencer.setSurahReference(
@@ -2971,6 +2972,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _studioTokenProcessor.reset();
     _sequencerExpectingNewSegment = true;
     _sequencerLastAsrText = '';
+    _sequencerPrefixSkipChars = 0;
   }
 
   int _findStripIndexForContinuousWord(rq.ContinuousQuranWord cw) {
@@ -3026,6 +3028,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _studioTokenProcessor.reset();
       _sequencerExpectingNewSegment = true;
       _sequencerLastAsrText = '';
+      _sequencerPrefixSkipChars = 0;
       AppState.instance.onPracticeStudioAsrReset?.call();
     }
   }
@@ -3093,8 +3096,46 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
     if (asrText.isEmpty) return;
 
-    final bool isNewSeg = _sequencerExpectingNewSegment;
-    if (isNewSeg) {
+    // Skip any leading Ta'awwudz / Basmalah / intro phonemes before Word 0 of
+    // the locked Surah so DictationSequencer anchors cleanly onto Word 0!
+    bool forceNewSegForPrefix = false;
+    if (_lastAsrMatchAt == null &&
+        _sequencerPrefixSkipChars == 0 &&
+        _studioSequencer.targetWordCursor >= 0 &&
+        _studioSequencer.targetWordCursor < _sequencerSurahWords.length) {
+      final int cursor = _studioSequencer.targetWordCursor;
+      final String firstWordPh =
+          _sequencerSurahWords[cursor].phoneme.replaceAll(' ', '');
+      if (firstWordPh.length >= 3 && asrText.length >= firstWordPh.length + 3) {
+        final int maxDist = (firstWordPh.length * 0.35).ceil().clamp(1, 3);
+        final matches = rq.findNearMatches(firstWordPh, asrText, maxDist);
+        if (matches.isNotEmpty) {
+          matches.sort((a, b) {
+            final cmp = a.dist.compareTo(b.dist);
+            return cmp != 0 ? cmp : a.start.compareTo(b.start);
+          });
+          final bestStart = matches.first.start;
+          if (bestStart > 0 && bestStart < asrText.length) {
+            _sequencerPrefixSkipChars = bestStart;
+            forceNewSegForPrefix = true;
+          }
+        }
+      }
+    }
+
+    if (_sequencerPrefixSkipChars > 0) {
+      if (_sequencerPrefixSkipChars >= asrText.length) {
+        _sequencerPrefixSkipChars = 0;
+      } else {
+        asrText = asrText.substring(_sequencerPrefixSkipChars);
+        final int tsCut =
+            math.min(_sequencerPrefixSkipChars, charDurations.length);
+        charDurations = charDurations.sublist(tsCut);
+      }
+    }
+
+    final bool isNewSeg = _sequencerExpectingNewSegment || forceNewSegForPrefix;
+    if (_sequencerExpectingNewSegment) {
       _sequencerExpectingNewSegment = false;
     }
     if (!isNewSeg && asrText == _sequencerLastAsrText) return;
