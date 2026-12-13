@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:record/record.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
+import '../core/almatsurat_catalog.dart';
 import '../core/app_state.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
@@ -149,7 +151,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
 
-  // Tasbih & checklist state (Tab 3)
+  // Tasbih & Al-Ma'tsurat state (Tab 3)
+  int _dzikirSubMode = 0; // 0 = Tasbih, 1 = Al-Ma'tsurat
   int _tasbihIndex = 1; // Default Subhanallah (33x)
   int _tasbihCount = 0;
   int? _customTasbihTarget; // null = use preset.target (e.g. 3/33/100)
@@ -157,6 +160,144 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   bool _tasbihBlink = false;
   Timer? _tasbihBlinkTimer;
   Timer? _tasbihAutoNextTimer;
+
+  // Al-Ma'tsurat state (Pagi/Petang, Sughro/Kubro + Mode Prayer Quran backlight)
+  AlMatsuratTime _alMatsuratTime =
+      AlMatsuratCatalog.defaultTimeFor(DateTime.now());
+  AlMatsuratVariant _alMatsuratVariant = AlMatsuratVariant.sughro;
+  int _alMatsuratIndex = 0;
+  int _alMatsuratCount = 0;
+  bool _alMatsuratShowTranslation = true;
+  int _alMatsuratPrayerBoundSurah = 0;
+  bool _alMatsuratPassageCompletedGuard = false;
+  int _alMatsuratAsrFill = 0;
+  final Float32List _alMatsuratAsrBuf = Float32List(1600);
+  bool _alMatsuratCtrlListenerAttached = false;
+
+  List<AlMatsuratItem> get _alMatsuratItems =>
+      AlMatsuratCatalog.itemsFor(_alMatsuratVariant);
+
+  AlMatsuratItem get _currentAlMatsuratItem {
+    final items = _alMatsuratItems;
+    return items[_alMatsuratIndex.clamp(0, items.length - 1)];
+  }
+
+  Future<void> _bindAlMatsuratQuranEngine(AlMatsuratItem item) async {
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl == null || !item.isQuranPassage) return;
+    final int surah = item.quranSurah!;
+    final int startAyah = item.quranStartAyah!;
+    _alMatsuratPassageCompletedGuard = false;
+    await ctrl.setTargetSurah(
+      surah,
+      preserveOtherSurahStates: false,
+      clearTargetSurah: true,
+    );
+    if (!mounted) return;
+    AppState.instance.onPracticeStudioAsrReset?.call();
+    ctrl.setManualAyah(surah, startAyah);
+    ctrl.startRecordingSession();
+    _alMatsuratPrayerBoundSurah = surah;
+    if (!_alMatsuratCtrlListenerAttached) {
+      ctrl.globalRevision.addListener(_onAlMatsuratPrayerTick);
+      ctrl.activeAyah.addListener(_onAlMatsuratPrayerTick);
+      _alMatsuratCtrlListenerAttached = true;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _unbindAlMatsuratQuranEngine() {
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl != null && _alMatsuratCtrlListenerAttached) {
+      ctrl.globalRevision.removeListener(_onAlMatsuratPrayerTick);
+      ctrl.activeAyah.removeListener(_onAlMatsuratPrayerTick);
+      _alMatsuratCtrlListenerAttached = false;
+    }
+    if (ctrl != null && _alMatsuratPrayerBoundSurah != 0) {
+      try {
+        ctrl.finalize();
+      } catch (_) {}
+      _alMatsuratPrayerBoundSurah = 0;
+    }
+    _alMatsuratAsrFill = 0;
+    _alMatsuratPassageCompletedGuard = false;
+  }
+
+  void _onAlMatsuratPrayerTick() {
+    if (!mounted || _dzikirSubMode != 1 || !_voiceDzikirActive) return;
+    final item = _currentAlMatsuratItem;
+    if (!item.isQuranPassage || _alMatsuratPassageCompletedGuard) return;
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl == null || ctrl.targetSurah != item.quranSurah) return;
+
+    final int surah = item.quranSurah!;
+    final int endAyah = item.quranEndAyah!;
+    final int? activeAyah = ctrl.activeAyah.value;
+    final endVerse = ctrl.repository.getVerse(surah, endAyah);
+    if (endVerse == null || endVerse.uthmaniWords.isEmpty) return;
+
+    final int lastWordIdx = endVerse.uthmaniWords.length - 1;
+    final bool passedEndAyah = activeAyah != null && activeAyah > endAyah;
+    final bool lastWordMatched =
+        ctrl.isWordGreen(endAyah, lastWordIdx, surah: surah) ||
+            ctrl.isWordYellow(endAyah, lastWordIdx, surah: surah);
+
+    if (passedEndAyah || lastWordMatched) {
+      _alMatsuratPassageCompletedGuard = true;
+      _incrementAlMatsurat(fromVoice: true);
+    }
+  }
+
+  void _selectAlMatsuratIndex(int index) {
+    _tasbihAutoNextTimer?.cancel();
+    final items = _alMatsuratItems;
+    final clamped = index.clamp(0, items.length - 1);
+    setState(() {
+      _alMatsuratIndex = clamped;
+      _alMatsuratCount = 0;
+      _alMatsuratPassageCompletedGuard = false;
+    });
+    final nextItem = _currentAlMatsuratItem;
+    if (_voiceDzikirActive && nextItem.isQuranPassage) {
+      unawaited(_bindAlMatsuratQuranEngine(nextItem));
+    } else {
+      _unbindAlMatsuratQuranEngine();
+    }
+  }
+
+  void _incrementAlMatsurat({bool fromVoice = false}) {
+    final item = _currentAlMatsuratItem;
+    final int target = item.repeatCount;
+    final int next = _alMatsuratCount + 1;
+    setState(() => _alMatsuratCount = next);
+    _triggerTasbihBlink();
+
+    if (next >= target) {
+      unawaited(HapticFeedback.heavyImpact());
+      unawaited(_playTargetBeep());
+      if (_tasbihAutoNext && _alMatsuratIndex + 1 < _alMatsuratItems.length) {
+        _tasbihAutoNextTimer?.cancel();
+        _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
+          if (!mounted || _dzikirSubMode != 1) return;
+          if (_alMatsuratIndex + 1 < _alMatsuratItems.length) {
+            _selectAlMatsuratIndex(_alMatsuratIndex + 1);
+          }
+        });
+      }
+    } else {
+      unawaited(HapticFeedback.lightImpact());
+      // For multi-repeat Quran passages (e.g. Al-Ikhlas / Al-Falaq / An-Nas 3x),
+      // re-arm Mode Prayer HighlightingController cleanly for the next repetition!
+      if (_voiceDzikirActive && item.isQuranPassage) {
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 500), () {
+          if (!mounted || !_voiceDzikirActive || _dzikirSubMode != 1) return;
+          if (_currentAlMatsuratItem.id == item.id) {
+            unawaited(_bindAlMatsuratQuranEngine(item));
+          }
+        }));
+      }
+    }
+  }
 
   // Hands-free Voice Dzikir (Smart Phrase VAD + adaptive noise floor)
   bool _voiceDzikirActive = false;
@@ -346,6 +487,25 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       _voiceSpeechMs = 0;
       _voiceSilenceMs = 0;
       _lastVoiceCountAt = null;
+      _alMatsuratAsrFill = 0;
+
+      // If starting voice while on an Al-Ma'tsurat Quran passage, activate
+      // Mode Prayer's HighlightingController + ensure AI model is ready!
+      if (_dzikirSubMode == 1 && _currentAlMatsuratItem.isQuranPassage) {
+        final qItem = _currentAlMatsuratItem;
+        unawaited(_bindAlMatsuratQuranEngine(qItem));
+        unawaited(AppState.instance.onPracticeStudioEnsureAiReady
+            ?.call(context)
+            .then((ok) {
+          if (ok &&
+              mounted &&
+              _voiceDzikirActive &&
+              _dzikirSubMode == 1 &&
+              _currentAlMatsuratItem.id == qItem.id) {
+            unawaited(_bindAlMatsuratQuranEngine(qItem));
+          }
+        }));
+      }
 
       _dzikirMicSub = stream.listen(
         (bytes) {
@@ -353,17 +513,47 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           final int samples = bytes.length ~/ 2;
           final bd = ByteData.sublistView(bytes);
           double sumSq = 0.0;
+          final bool feedingQuranAsr = _dzikirSubMode == 1 &&
+              _currentAlMatsuratItem.isQuranPassage &&
+              activeSampleRate == 16000;
           for (int i = 0; i < samples; i++) {
             final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
             sumSq += s * s;
+            if (feedingQuranAsr) {
+              _alMatsuratAsrBuf[_alMatsuratAsrFill++] = s;
+              if (_alMatsuratAsrFill >= _alMatsuratAsrBuf.length) {
+                AppState.instance.onPracticeStudioAsrFeedChunk?.call(
+                  Float32List.fromList(_alMatsuratAsrBuf),
+                );
+                _alMatsuratAsrFill = 0;
+              }
+            }
           }
           final double rms = math.sqrt(sumSq / samples);
+          final double normLevel = (rms * 5.0).clamp(0.0, 1.0);
+
+          if (feedingQuranAsr) {
+            final bool speaking = rms >= 0.022;
+            if ((_voiceSpeakingNow != speaking) ||
+                (normLevel - _voiceLiveLevel).abs() > 0.08) {
+              setState(() {
+                _voiceSpeakingNow = speaking;
+                _voiceLiveLevel = normLevel;
+              });
+            }
+            return;
+          }
+
           final int chunkMs =
               ((samples * 1000) / activeSampleRate).round().clamp(10, 250);
+          final bool longDua =
+              _dzikirSubMode == 1 && _currentAlMatsuratItem.isLongDua;
+          final int minSpeechMs = longDua ? 1600 : 90;
+          final int endSilenceMs = longDua ? 650 : 180;
+          final int maxPhraseMs = longDua ? 14000 : 1350;
 
           final double startThresh = math.max(0.028, _voiceNoiseFloor * 2.8);
           final double endThresh = math.max(0.018, _voiceNoiseFloor * 1.9);
-          final double normLevel = (rms * 5.0).clamp(0.0, 1.0);
 
           if (rms >= startThresh) {
             _voiceInPhrase = true;
@@ -383,8 +573,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
           bool shouldCount = false;
           if (_voiceInPhrase &&
-              _voiceSpeechMs >= 90 &&
-              (_voiceSilenceMs >= 180 || _voiceSpeechMs >= 1350)) {
+              _voiceSpeechMs >= minSpeechMs &&
+              (_voiceSilenceMs >= endSilenceMs || _voiceSpeechMs >= maxPhraseMs)) {
             final now = DateTime.now();
             final bool coolOk = _lastVoiceCountAt == null ||
                 now.difference(_lastVoiceCountAt!).inMilliseconds >= 420;
@@ -398,7 +588,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           }
 
           if (shouldCount) {
-            _incrementTasbih(fromVoice: true);
+            if (_dzikirSubMode == 1) {
+              _incrementAlMatsurat(fromVoice: true);
+            } else {
+              _incrementTasbih(fromVoice: true);
+            }
           } else if ((_voiceSpeakingNow != _voiceInPhrase) ||
               (normLevel - _voiceLiveLevel).abs() > 0.08) {
             setState(() {
@@ -432,6 +626,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   }
 
   Future<void> _stopVoiceDzikir() async {
+    _unbindAlMatsuratQuranEngine();
     _voiceDzikirActive = false;
     _voiceDzikirStarting = false;
     _voiceSpeakingNow = false;
@@ -893,7 +1088,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       child: GestureDetector(
         key: key,
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _tabIndex = index),
+        onTap: () {
+          if (index != 2 && _voiceDzikirActive) {
+            unawaited(_stopVoiceDzikir());
+          }
+          setState(() => _tabIndex = index);
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
@@ -1744,6 +1944,123 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Sub-mode switcher: Tasbih | Al-Ma'tsurat
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : emerald.withValues(alpha: 0.16),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    key: const ValueKey('sajadah_submode_tasbih'),
+                    onTap: () {
+                      if (_dzikirSubMode == 0) return;
+                      _unbindAlMatsuratQuranEngine();
+                      setState(() => _dzikirSubMode = 0);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                        color: _dzikirSubMode == 0
+                            ? emerald
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.fingerprint_rounded,
+                            size: 16,
+                            color: _dzikirSubMode == 0 ? Colors.white : subCol,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            isId ? 'Tasbih' : 'Tasbih',
+                            style: TextStyle(
+                              color:
+                                  _dzikirSubMode == 0 ? Colors.white : textCol,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: GestureDetector(
+                    key: const ValueKey('sajadah_submode_almatsurat'),
+                    onTap: () {
+                      if (_dzikirSubMode == 1) return;
+                      setState(() => _dzikirSubMode = 1);
+                      if (_voiceDzikirActive &&
+                          _currentAlMatsuratItem.isQuranPassage) {
+                        unawaited(
+                            _bindAlMatsuratQuranEngine(_currentAlMatsuratItem));
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                        color: _dzikirSubMode == 1
+                            ? emerald
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.menu_book_rounded,
+                            size: 16,
+                            color: _dzikirSubMode == 1 ? Colors.white : subCol,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            "Al-Ma'tsurat",
+                            style: TextStyle(
+                              color:
+                                  _dzikirSubMode == 1 ? Colors.white : textCol,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          if (_dzikirSubMode == 1) ...[
+            _buildAlMatsuratSection(
+              isDark: isDark,
+              isId: isId,
+              surface: surface,
+              textCol: textCol,
+              subCol: subCol,
+              emerald: emerald,
+              gold: gold,
+            ),
+            const SizedBox(height: 14),
+          ] else ...[
           // Tasbih Presets Selector
           SizedBox(
             height: 36,
@@ -2081,6 +2398,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             ),
           ),
 
+          ],
           const SizedBox(height: 14),
 
           Text(
@@ -2153,6 +2471,606 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAlMatsuratSection({
+    required bool isDark,
+    required bool isId,
+    required Color surface,
+    required Color textCol,
+    required Color subCol,
+    required Color emerald,
+    required Color gold,
+  }) {
+    final items = _alMatsuratItems;
+    final item = _currentAlMatsuratItem;
+    final int target = item.repeatCount;
+    final bool doneTarget = _alMatsuratCount >= target;
+    final double itemProgress = (_alMatsuratCount / target).clamp(0.0, 1.0);
+    final double overallProgress =
+        ((_alMatsuratIndex + (doneTarget ? 1 : 0)) / items.length)
+            .clamp(0.0, 1.0);
+    final prayerCtrl = AppState.instance.highlightingController;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Time (Pagi/Petang) + Variant (Sughro/Kubro) + Translation toggle
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 6,
+              children: [
+                ChoiceChip(
+                  label: Text(isId ? '☀️ Pagi' : '☀️ Morning'),
+                  selected: _alMatsuratTime == AlMatsuratTime.pagi,
+                  selectedColor: gold.withValues(alpha: 0.22),
+                  labelStyle: TextStyle(
+                    color: _alMatsuratTime == AlMatsuratTime.pagi
+                        ? gold
+                        : subCol,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) =>
+                      setState(() => _alMatsuratTime = AlMatsuratTime.pagi),
+                ),
+                ChoiceChip(
+                  label: Text(isId ? '🌙 Petang' : '🌙 Evening'),
+                  selected: _alMatsuratTime == AlMatsuratTime.petang,
+                  selectedColor: const Color(0xFF6366F1).withValues(alpha: 0.22),
+                  labelStyle: TextStyle(
+                    color: _alMatsuratTime == AlMatsuratTime.petang
+                        ? const Color(0xFF6366F1)
+                        : subCol,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) =>
+                      setState(() => _alMatsuratTime = AlMatsuratTime.petang),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              children: [
+                ChoiceChip(
+                  label: const Text('Sughro'),
+                  selected: _alMatsuratVariant == AlMatsuratVariant.sughro,
+                  selectedColor: emerald.withValues(alpha: 0.2),
+                  labelStyle: TextStyle(
+                    color: _alMatsuratVariant == AlMatsuratVariant.sughro
+                        ? emerald
+                        : subCol,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    setState(() {
+                      _alMatsuratVariant = AlMatsuratVariant.sughro;
+                      _alMatsuratIndex = 0;
+                      _alMatsuratCount = 0;
+                    });
+                    if (_voiceDzikirActive &&
+                        _currentAlMatsuratItem.isQuranPassage) {
+                      unawaited(
+                          _bindAlMatsuratQuranEngine(_currentAlMatsuratItem));
+                    } else {
+                      _unbindAlMatsuratQuranEngine();
+                    }
+                  },
+                ),
+                ChoiceChip(
+                  label: const Text('Kubro'),
+                  selected: _alMatsuratVariant == AlMatsuratVariant.kubro,
+                  selectedColor: emerald.withValues(alpha: 0.2),
+                  labelStyle: TextStyle(
+                    color: _alMatsuratVariant == AlMatsuratVariant.kubro
+                        ? emerald
+                        : subCol,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) {
+                    setState(() {
+                      _alMatsuratVariant = AlMatsuratVariant.kubro;
+                      _alMatsuratIndex = 0;
+                      _alMatsuratCount = 0;
+                    });
+                    if (_voiceDzikirActive &&
+                        _currentAlMatsuratItem.isQuranPassage) {
+                      unawaited(
+                          _bindAlMatsuratQuranEngine(_currentAlMatsuratItem));
+                    } else {
+                      _unbindAlMatsuratQuranEngine();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 8),
+
+        // Overall Al-Ma'tsurat Progress Bar
+        Row(
+          children: [
+            Text(
+              isId
+                  ? 'Bacaan ${_alMatsuratIndex + 1} / ${items.length}'
+                  : 'Item ${_alMatsuratIndex + 1} / ${items.length}',
+              style: TextStyle(
+                color: subCol,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: overallProgress,
+                  minHeight: 6,
+                  backgroundColor: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : emerald.withValues(alpha: 0.12),
+                  valueColor: AlwaysStoppedAnimation<Color>(emerald),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: () => setState(
+                  () => _alMatsuratShowTranslation = !_alMatsuratShowTranslation),
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text(
+                  _alMatsuratShowTranslation
+                      ? (isId ? 'Arti: ON' : 'Meaning: ON')
+                      : (isId ? 'Arti: OFF' : 'Meaning: OFF'),
+                  style: TextStyle(
+                    color: emerald,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+
+        // Main Al-Ma'tsurat Reading & Voice Tracking Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: surface,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: doneTarget
+                  ? gold
+                  : (_tasbihBlink
+                      ? emerald
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.09)
+                          : emerald.withValues(alpha: 0.22))),
+              width: _tasbihBlink ? 2.0 : 1.2,
+            ),
+          ),
+          child: Column(
+            children: [
+              // Title + Engine Badge
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isId ? item.titleId : item.titleEn,
+                      style: TextStyle(
+                        color: doneTarget ? gold : textCol,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: (item.isQuranPassage
+                              ? const Color(0xFF0EA5E9)
+                              : emerald)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      item.isQuranPassage
+                          ? (isId ? 'AI Prayer Backlight' : 'Prayer AI Backlight')
+                          : (item.isLongDua
+                              ? (isId ? 'Doa Panjang' : 'Long Dua')
+                              : (isId ? 'Voice Dzikir' : 'Voice Dhikr')),
+                      style: TextStyle(
+                        color: item.isQuranPassage
+                            ? const Color(0xFF0EA5E9)
+                            : emerald,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 12),
+
+              // Quran Passage with Mode Prayer HighlightingController Backlight
+              if (item.isQuranPassage)
+                ListenableBuilder(
+                  listenable: Listenable.merge([
+                    AppState.instance.isPracticeStudioAiReadyNotifier,
+                    if (prayerCtrl != null) prayerCtrl.globalRevision,
+                    if (prayerCtrl != null) prayerCtrl.activeAyah,
+                  ]),
+                  builder: (_, __) {
+                    final int surah = item.quranSurah!;
+                    final int startAyah = item.quranStartAyah!;
+                    final int endAyah = item.quranEndAyah!;
+                    final bool aiReady =
+                        AppState.instance.isPracticeStudioAiReadyNotifier.value;
+                    final bool bound = prayerCtrl != null &&
+                        _alMatsuratPrayerBoundSurah == surah &&
+                        prayerCtrl.targetSurah == surah;
+                    final int rawAyah =
+                        bound ? (prayerCtrl.activeAyah.value ?? startAyah) : startAyah;
+                    final int displayAyah = rawAyah.clamp(startAyah, endAyah);
+                    final rq.QuranVerse? verse =
+                        prayerCtrl?.repository.getVerse(surah, displayAyah);
+
+                    if (verse == null && prayerCtrl != null) {
+                      unawaited(prayerCtrl.repository
+                          .loadSurahAsync(surah)
+                          .then((_) {
+                        if (mounted) setState(() {});
+                      }));
+                    }
+
+                    int lastMatchedWord = -1;
+                    if (bound && verse != null) {
+                      for (int w = 0; w < verse.uthmaniWords.length; w++) {
+                        if (prayerCtrl.isWordGreen(displayAyah, w, surah: surah) ||
+                            prayerCtrl.isWordYellow(displayAyah, w, surah: surah)) {
+                          lastMatchedWord = w;
+                        }
+                      }
+                    }
+
+                    return Column(
+                      children: [
+                        if (endAyah > startAyah)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              isId
+                                  ? 'Ayat $displayAyah dari $startAyah–$endAyah'
+                                  : 'Ayah $displayAyah of $startAyah–$endAyah',
+                              style: TextStyle(
+                                color: subCol,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        if (verse != null)
+                          Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 5,
+                              runSpacing: 6,
+                              children: [
+                                for (int w = 0;
+                                    w < verse.uthmaniWords.length;
+                                    w++)
+                                  Builder(builder: (_) {
+                                    final bool isGreen = bound &&
+                                        prayerCtrl.isWordGreen(displayAyah, w,
+                                            surah: surah);
+                                    final bool isYellow = bound &&
+                                        prayerCtrl.isWordYellow(displayAyah, w,
+                                            surah: surah);
+                                    final bool isActive = _voiceDzikirActive &&
+                                        bound &&
+                                        aiReady &&
+                                        w ==
+                                            (lastMatchedWord >= 0
+                                                ? lastMatchedWord
+                                                : 0);
+                                    final bool isPassed =
+                                        (isGreen || isYellow) &&
+                                            w <
+                                                (lastMatchedWord >= 0
+                                                    ? lastMatchedWord
+                                                    : 0);
+                                    return AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 140),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isActive ? 8 : 3,
+                                        vertical: 3,
+                                      ),
+                                      decoration: isActive
+                                          ? BoxDecoration(
+                                              color:
+                                                  gold.withValues(alpha: 0.24),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: gold.withValues(
+                                                    alpha: 0.85),
+                                              ),
+                                            )
+                                          : const BoxDecoration(
+                                              color: Colors.transparent),
+                                      child: Text(
+                                        verse.uthmaniWords[w],
+                                        style: TextStyle(
+                                          fontFamily: 'HafsSmart',
+                                          fontSize: isActive ? 25 : 23,
+                                          height: 1.55,
+                                          color: isActive
+                                              ? textCol
+                                              : (isPassed || isGreen
+                                                  ? emerald
+                                                  : textCol),
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                Text(
+                                  '﴿$displayAyah﴾',
+                                  style: TextStyle(
+                                    fontFamily: 'HafsSmart',
+                                    fontSize: 21,
+                                    color: gold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text(
+                              isId
+                                  ? 'Memuat ayat Al-Qur\'an...'
+                                  : 'Loading Quranic verse...',
+                              style: TextStyle(color: subCol, fontSize: 12),
+                            ),
+                          ),
+                        if (_voiceDzikirActive && !aiReady)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: TextButton.icon(
+                              onPressed: () => unawaited(AppState.instance
+                                  .onPracticeStudioEnsureAiReady
+                                  ?.call(context)),
+                              icon: const Icon(Icons.download_rounded, size: 15),
+                              label: Text(
+                                isId
+                                    ? 'Aktifkan Model AI Backlight (72MB)'
+                                    : 'Enable AI Backlight Model (72MB)',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                )
+              else
+                // Prophetic Dhikr / Long Dua Arabic Display
+                Text(
+                  item.arabicFor(_alMatsuratTime),
+                  textDirection: TextDirection.rtl,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'HafsSmart',
+                    color: doneTarget ? gold : textCol,
+                    fontSize: item.isLongDua ? 22 : 25,
+                    height: 1.65,
+                  ),
+                ),
+
+              if (_alMatsuratShowTranslation) ...[
+                const SizedBox(height: 8),
+                Text(
+                  isId ? item.summaryId : item.summaryEn,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: subCol,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 14),
+
+              // Compact Tactile Blink Counter Ring
+              GestureDetector(
+                key: const ValueKey('sajadah_almatsurat_tap_btn'),
+                onTap: () => _incrementAlMatsurat(fromVoice: false),
+                child: AnimatedScale(
+                  scale: _tasbihBlink
+                      ? 1.07
+                      : (_voiceSpeakingNow ? 1.025 : 1.0),
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutBack,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 118,
+                    height: 118,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: _tasbihBlink
+                          ? [
+                              BoxShadow(
+                                color: (doneTarget ? gold : emerald)
+                                    .withValues(alpha: 0.55),
+                                blurRadius: 22,
+                                spreadRadius: 5,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 112,
+                          height: 112,
+                          child: CircularProgressIndicator(
+                            value: itemProgress,
+                            strokeWidth: _tasbihBlink ? 9 : 7,
+                            backgroundColor: isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : emerald.withValues(alpha: 0.12),
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              doneTarget ? gold : emerald,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 94,
+                          height: 94,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: (doneTarget ? gold : emerald)
+                                .withValues(alpha: isDark ? 0.16 : 0.10),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                '$_alMatsuratCount / $target',
+                                key: const ValueKey('sajadah_almatsurat_count'),
+                                style: TextStyle(
+                                  color: doneTarget ? gold : textCol,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                doneTarget
+                                    ? (isId ? 'Selesai ✨' : 'Done ✨')
+                                    : (_voiceDzikirActive
+                                        ? (isId ? 'Dengar...' : 'Listening...')
+                                        : (isId ? 'Ketuk +1' : 'Tap +1')),
+                                style: TextStyle(
+                                  color: doneTarget ? gold : emerald,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              if (_voiceDzikirActive) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: 160,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: _voiceLiveLevel.clamp(0.04, 1.0),
+                      minHeight: 4,
+                      backgroundColor: emerald.withValues(alpha: 0.14),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        _voiceSpeakingNow
+                            ? const Color(0xFF34D399)
+                            : emerald.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              // Controls: Voice AI + Prev + Next + Auto-Next
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('sajadah_almatsurat_voice_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _voiceDzikirActive
+                          ? const Color(0xFFEF4444)
+                          : const Color(0xFF0EA5E9),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: _voiceDzikirStarting
+                        ? null
+                        : () => unawaited(_toggleVoiceDzikir()),
+                    icon: Icon(
+                      _voiceDzikirActive
+                          ? Icons.mic_off_rounded
+                          : Icons.mic_rounded,
+                      size: 16,
+                    ),
+                    label: Text(
+                      _voiceDzikirActive
+                          ? (isId ? 'Stop Suara' : 'Stop Voice')
+                          : (isId ? 'AI Suara' : 'Voice AI'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _alMatsuratIndex > 0
+                        ? () => _selectAlMatsuratIndex(_alMatsuratIndex - 1)
+                        : null,
+                    icon: const Icon(Icons.skip_previous_rounded, size: 17),
+                    label: Text(isId ? 'Sebelum' : 'Prev'),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: emerald),
+                    onPressed: _alMatsuratIndex + 1 < items.length
+                        ? () => _selectAlMatsuratIndex(_alMatsuratIndex + 1)
+                        : () => _selectAlMatsuratIndex(0),
+                    icon: const Icon(Icons.skip_next_rounded, size: 17),
+                    label: Text(
+                      _alMatsuratIndex + 1 < items.length
+                          ? (isId ? 'Berikut' : 'Next')
+                          : (isId ? 'Ulangi' : 'Restart'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
