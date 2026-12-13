@@ -436,8 +436,20 @@ bool downloadAudioBytesInBrowserImpl(Uint8List bytes, String fileName) {
     final a = _document.callMethod<JSObject>('createElement'.toJS, 'a'.toJS);
     a.setProperty('href'.toJS, objUrl);
     a.setProperty('download'.toJS, fileName.toJS);
+    final style = a.getProperty<JSObject>('style'.toJS);
+    style.setProperty('display'.toJS, 'none'.toJS);
+    final body = _document.getProperty<JSObject?>('body'.toJS);
+    body?.callMethod('appendChild'.toJS, a);
     a.callMethod('click'.toJS);
-    urlObj.callMethod('revokeObjectURL'.toJS, objUrl);
+    // Delay revoking the blob URL so Chrome completes saving the file to Downloads
+    Timer(const Duration(seconds: 10), () {
+      try {
+        body?.callMethod('removeChild'.toJS, a);
+      } catch (_) {}
+      try {
+        urlObj.callMethod('revokeObjectURL'.toJS, objUrl);
+      } catch (_) {}
+    });
     return true;
   } catch (_) {
     return false;

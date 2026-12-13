@@ -1618,6 +1618,53 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                         ),
                       ),
                     ),
+                    if (_currentPreset.customWavKey != null &&
+                        supportsWebYouTubeCapture) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          final wav = PitchMaqamAnalyzer.instance
+                              .referenceWavFor(_currentPreset.customWavKey);
+                          if (wav == null || wav.isEmpty) return;
+                          final safe = _currentPreset
+                              .title(_isId)
+                              .replaceAll(RegExp(r'[^A-Za-z0-9_\-.]'), '_');
+                          downloadAudioBytesInBrowser(wav, '$safe.wav');
+                          _showToast(_isId
+                              ? 'Mengunduh "$safe.wav"...'
+                              : 'Downloading "$safe.wav"...');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: StudioPalette.cyan.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: StudioPalette.cyan.withValues(alpha: 0.55),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.download_rounded,
+                                  size: 14, color: StudioPalette.cyan),
+                              SizedBox(width: 4),
+                              Text(
+                                'WAV',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: StudioPalette.cyan,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -2338,6 +2385,37 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 ),
               ],
             ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            tooltip: _isId
+                ? 'Unduh Audio Ekstrak (.WAV)'
+                : 'Download Extracted Audio (.WAV)',
+            onPressed: () {
+              final wav = PitchMaqamAnalyzer.instance
+                  .referenceWavFor(_currentPreset.customWavKey);
+              if (wav == null || wav.isEmpty) {
+                _showToast(_isId
+                    ? 'Belum ada audio ekstrak/impor aktif untuk diunduh.'
+                    : 'No extracted/imported audio loaded yet.');
+                return;
+              }
+              final safe = _currentPreset
+                  .title(_isId)
+                  .replaceAll(RegExp(r'[^A-Za-z0-9_\-.]'), '_');
+              final ok = downloadAudioBytesInBrowser(wav, '$safe.wav');
+              _showToast(ok
+                  ? (_isId
+                      ? 'Mengunduh "$safe.wav"...'
+                      : 'Downloading "$safe.wav"...')
+                  : (_isId
+                      ? 'Unduh langsung hanya tersedia di versi Web.'
+                      : 'Direct download is available on Web.'));
+            },
+            icon: const Icon(Icons.download_rounded,
+                size: 18, color: StudioPalette.cyan),
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
@@ -6648,7 +6726,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
     int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
-    bool alsoDownloadWav = false;
+    bool alsoDownloadWav = true;
 
     await showDialog<void>(
       context: context,
