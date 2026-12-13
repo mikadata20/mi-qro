@@ -2865,35 +2865,31 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final bool isNextSequentialAyah =
           res.surah == _ayahStripSurah && res.ayah == _ayahStripEndAyah + 1;
 
+      final bool wasBasmalah =
+          _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
+      final bool isIncomingBasmalah = res.surah == 1 && res.ayah == 1;
+
       if (alreadyDisplayed) {
-        if (!_aiDetectedLock) {
+        if (!_aiDetectedLock && !isIncomingBasmalah) {
           setState(() => _aiDetectedLock = true);
         }
         return;
       }
 
       if (!_aiDetectedLock ||
+          (wasBasmalah && !isIncomingBasmalah) ||
           isNextSequentialAyah ||
           (noRecentWordMatch && res.isUnique)) {
-        final bool wasBasmalah =
-            _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
-        final bool surahChanged = res.surah != _ayahStripSurah;
         await _loadAyahStripVerses(
           surahOverride: res.surah,
           startAyahOverride: res.ayah,
           fromAiDetection: true,
         );
         if (!mounted) return;
-        if (surahChanged && wasBasmalah) {
-          // Only flush ASR buffer when transitioning out of Basmalah 1:1
-          AppState.instance.onPracticeStudioAsrReset?.call();
-        }
-        _lastAsrMatchAt = (res.surah == 1 && res.ayah == 1)
-            ? null
-            : DateTime.now();
+        _lastAsrMatchAt = isIncomingBasmalah ? null : DateTime.now();
         // Immediately replay latest TranscriptionResult so DictationSequencer
-        // snaps to the exact word currently being recited (even mid-ayah!)
-        if (_lastStudioAsrResult != null && !(surahChanged && wasBasmalah)) {
+        // snaps straight to the exact word currently being recited!
+        if (_lastStudioAsrResult != null && !isIncomingBasmalah) {
           _onStudioAsrResult(_lastStudioAsrResult!);
         }
       }
@@ -3165,15 +3161,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final int sinceDetectMs = _lastAiDetectAt == null
           ? 9999
           : DateTime.now().difference(_lastAiDetectAt!).inMilliseconds;
-      final String recentTail = compact.length > 24
-          ? compact.substring(compact.length - 24)
+      final String recentTail = compact.length > 26
+          ? compact.substring(compact.length - 26)
           : compact;
+      final String rawTail = trimmed.length > 42
+          ? trimmed.substring(trimmed.length - 42).trim()
+          : trimmed;
       if (!_aiDetectInFlight &&
           (isFinal ||
-              (compact != _lastAiDetectQuery && sinceDetectMs >= 320))) {
+              (recentTail != _lastAiDetectQuery && sinceDetectMs >= 360))) {
         unawaited(_detectAyahWithAi(
-          trimmed,
-          _aiDetectedLock ? recentTail : compact,
+          rawTail,
+          recentTail,
           isFinal: isFinal,
         ));
       }
@@ -3508,7 +3507,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _lastAsrAnchorWordIdx = 0;
       _lastScrolledAyahWordIdx = -1;
       if (fromAiDetection) {
-        _aiDetectedLock = true;
+        // Never hard-lock on Basmalah (1:1) since nearly every Surah begins with it
+        _aiDetectedLock = !(surah == 1 && start == 1);
       }
     });
     _configureStudioSequencer(surah, start, forceClear: true);
