@@ -6869,21 +6869,49 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                             const SizedBox(height: 10),
                             buildYouTubeWebPlayer(ytVideoId!),
                             const SizedBox(height: 8),
-                            Text(
-                              isCapturingTab
-                                  ? (_isId
-                                      ? '🔴 Menangkap audio YouTube ($captureSec dtk) — putar video lalu klik Selesai!'
-                                      : '🔴 Capturing tab audio (${captureSec}s) — play video then click Finish!')
-                                  : (_isId
-                                      ? 'Klik "Tangkap Audio Tab" → pilih tab ini & centang "Share tab audio", lalu putar videonya.'
-                                      : 'Click "Capture Tab Audio" → pick this tab & enable "Share tab audio", then play.'),
-                              style: TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 10.5,
-                                color: isCapturingTab
-                                    ? const Color(0xFFF87171)
-                                    : StudioPalette.textMuted,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    isCapturingTab
+                                        ? (_isId
+                                            ? '🔴 Menangkap audio ($captureSec dtk) — putar video lalu klik Selesai!'
+                                            : '🔴 Capturing audio (${captureSec}s) — play video then Finish!')
+                                        : (_isId
+                                            ? 'Klik "Tangkap Audio" → pilih tab YouTube & centang "Share tab audio".'
+                                            : 'Click "Capture Audio" → pick YouTube tab & check "Share tab audio".'),
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 10.5,
+                                      color: isCapturingTab
+                                          ? const Color(0xFFF87171)
+                                          : StudioPalette.textMuted,
+                                    ),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      openYouTubeInNewTab(ytVideoId!),
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.open_in_new_rounded,
+                                      size: 13, color: StudioPalette.cyan),
+                                  label: Text(
+                                    _isId ? 'Tab YT' : 'YT Tab',
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: StudioPalette.cyan,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 8),
                             FilledButton.icon(

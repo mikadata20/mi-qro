@@ -8,6 +8,8 @@ Widget buildYouTubeWebPlayerImpl(String videoId) {
   return const SizedBox.shrink();
 }
 
+void openYouTubeInNewTabImpl(String videoId) {}
+
 class _StubTabAudioCapture implements WebTabAudioCaptureHandle {
   @override
   Future<bool> start() async => false;

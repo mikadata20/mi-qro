@@ -46,6 +46,10 @@ bool get supportsWebYouTubeCapture => impl.supportsWebYouTubeCaptureImpl;
 Widget buildYouTubeWebPlayer(String videoId) =>
     impl.buildYouTubeWebPlayerImpl(videoId);
 
+/// Opens the YouTube video in a new browser tab (fallback if owner disables embedding).
+void openYouTubeInNewTab(String videoId) =>
+    impl.openYouTubeInNewTabImpl(videoId);
+
 /// Captures tab/system audio (e.g. from the embedded YouTube player or any browser tab)
 /// via `navigator.mediaDevices.getDisplayMedia` and decodes to 16 kHz mono PCM.
 abstract class WebTabAudioCaptureHandle {

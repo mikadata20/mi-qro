@@ -30,9 +30,18 @@ Widget buildYouTubeWebPlayerImpl(String videoId) {
     ui_web.platformViewRegistry.registerViewFactory(viewType, (int _) {
       final iframe =
           _document.callMethod<JSObject>('createElement'.toJS, 'iframe'.toJS);
+      // Required so Chrome allows cross-origin YouTube embed inside our
+      // COEP (Cross-Origin-Embedder-Policy: credentialless) WASM page.
+      iframe.callMethod('setAttribute'.toJS, 'credentialless'.toJS, ''.toJS);
+      iframe.setProperty('credentialless'.toJS, true.toJS);
+      iframe.callMethod(
+        'setAttribute'.toJS,
+        'referrerpolicy'.toJS,
+        'strict-origin-when-cross-origin'.toJS,
+      );
       iframe.setProperty(
         'src'.toJS,
-        'https://www.youtube-nocookie.com/embed/$videoId?rel=0&modestbranding=1&playsinline=1'
+        'https://www.youtube.com/embed/$videoId?rel=0&modestbranding=1&playsinline=1'
             .toJS,
       );
       iframe.setProperty(
@@ -56,6 +65,17 @@ Widget buildYouTubeWebPlayerImpl(String videoId) {
       child: HtmlElementView(viewType: viewType),
     ),
   );
+}
+
+void openYouTubeInNewTabImpl(String videoId) {
+  try {
+    _window.callMethod(
+      'open'.toJS,
+      'https://www.youtube.com/watch?v=$videoId'.toJS,
+      '_blank'.toJS,
+      'noopener,noreferrer'.toJS,
+    );
+  } catch (_) {}
 }
 
 Future<ImportedAudioPcm?> _decodeArrayBufferTo16kHz({
@@ -145,7 +165,9 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
       audioOpt.setProperty('noiseSuppression'.toJS, false.toJS);
       audioOpt.setProperty('autoGainControl'.toJS, false.toJS);
       constraints.setProperty('audio'.toJS, audioOpt);
-      constraints.setProperty('preferCurrentTab'.toJS, true.toJS);
+      // Allow picking either this tab (embedded YouTube) OR a separate YouTube tab
+      constraints.setProperty('selfBrowserSurface'.toJS, 'include'.toJS);
+      constraints.setProperty('surfaceSwitching'.toJS, 'include'.toJS);
 
       final stream = await mediaDevices
           .callMethod<JSPromise<JSObject>>(
