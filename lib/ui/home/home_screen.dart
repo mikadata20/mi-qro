@@ -18,6 +18,7 @@ import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
+import '../../qiroat/qiroat_viral_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
@@ -617,6 +618,19 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.auto_awesome_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
+          title: isId
+              ? "Qiro'at Viral Studio (DNA Qori & MTQ)"
+              : "Qira'at Viral Studio (Qari DNA & MTQ)",
+          subtitle: isId
+              ? "Cek mirip Qori siapa, Auto-Reel 9:16, Juri MTQ, Qira'at Sab'ah, Makhraj & Tebak Maqam"
+              : "Qari DNA match, 9:16 Reel card, MTQ 4-field judge, 7 Qira'at, Makhraj & Maqam quiz",
+          onTap: () {
+            unawaited(QiroatViralStudioScreen.show(context));
+          },
+        ),
         _QuickSheetAction(
           icon: Icons.explore_rounded,
           gradient: const [Color(0xFF10B981), Color(0xFFD97706)],
