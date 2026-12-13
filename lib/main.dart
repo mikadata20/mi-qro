@@ -1183,6 +1183,7 @@ class _OrchestratorState extends State<_Orchestrator>
           // silently discarding the final word's right-context tail every ayah.
         },
       );
+      AppState.instance.highlightingController = _ctrl;
       _syncMaglisBroadcastListeners();
       _ctrl!.addListener(_onControllerProgressTick);
       _ctrl!.activeAyah.addListener(_onControllerProgressTick);

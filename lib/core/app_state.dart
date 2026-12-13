@@ -730,6 +730,10 @@ class AppState extends ChangeNotifier {
   /// [isPrayerAutoWakeListening] is active.
   void Function(String text)? onPrayerAutoWakeTranscript;
 
+  /// Shared Prayer/Mushaf [HighlightingController] so Practice Studio can use
+  /// the exact same proven word-by-word ASR tracking engine as Mode Prayer.
+  HighlightingController? highlightingController;
+
   /// True while Practice Studio streams live 16kHz mic chunks through Sherpa-ONNX
   /// for real-time word-by-word ayah backlight tracking.
   bool isPracticeStudioAsrListening = false;

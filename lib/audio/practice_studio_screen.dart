@@ -114,6 +114,32 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   String _sequencerLastAsrText = '';
   int _sequencerPrefixSkipChars = 0;
   rq.TranscriptionResult? _lastStudioAsrResult;
+  int _prayerEngineBoundSurah = 0;
+
+  Future<void> _startPrayerEngineTracking(int surah, int ayah) async {
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl == null) return;
+    await ctrl.setTargetSurah(
+      surah,
+      preserveOtherSurahStates: false,
+      clearTargetSurah: true,
+    );
+    if (!mounted) return;
+    AppState.instance.onPracticeStudioAsrReset?.call();
+    ctrl.setManualAyah(surah, ayah);
+    ctrl.startRecordingSession();
+    _prayerEngineBoundSurah = surah;
+    _playheadFrameNotifier.value++;
+  }
+
+  void _stopPrayerEngineTracking() {
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl == null || _prayerEngineBoundSurah == 0) return;
+    try {
+      ctrl.finalize();
+    } catch (_) {}
+    _prayerEngineBoundSurah = 0;
+  }
 
   bool get _isSequencerPrecisionActive =>
       _sequencerSurahWords.isNotEmpty &&
@@ -244,15 +270,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           _lastVoiceWordTickAt = null;
           if (synth.isPlaying &&
               _playingPlaybackPcm16k != null &&
-              _playingPlaybackPcm16k!.length >= _studioAsrAccum.length) {
+              _playingPlaybackPcm16k!.length >= 1600) {
             final pcm = _playingPlaybackPcm16k!;
             final double p =
                 synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
             final int targetSample = (p * pcm.length).round().clamp(0, pcm.length);
-            if (targetSample + 16000 < _playbackAsrCursorSample ||
-                targetSample - _playbackAsrCursorSample > 32000) {
-              _playbackAsrCursorSample =
-                  targetSample > 16000 ? targetSample - 16000 : 0;
+            // Only reset ASR buffer when user explicitly scrubs backward (>1s)
+            if (targetSample + 16000 < _playbackAsrCursorSample) {
+              _playbackAsrCursorSample = targetSample;
               _asrConsumedCompactLen = 0;
               _lastAsrAnchorWordIdx = 0;
               _voiceWordProgress = 0.0;
@@ -260,34 +285,26 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               _sequencerExpectingNewSegment = true;
               _sequencerLastAsrText = '';
               _sequencerPrefixSkipChars = 0;
-              if (_sequencerSurahWords.isNotEmpty &&
-                  _sequencerConfiguredSurah == _ayahStripSurah) {
-                final int startGlobal = _ayahStripStartAyah == 1 &&
-                        _sequencerBasmalahWordCount > 0
-                    ? 0
-                    : (_sequencerBasmalahWordCount +
-                        _quranRepo.getAyahStartGlobalIndex(
-                            _ayahStripSurah, _ayahStripStartAyah));
-                _studioSequencer.jumpToWord(
-                  rq.JumpToWordCommand(globalWordIndex: startGlobal),
-                );
+              final ctrl = AppState.instance.highlightingController;
+              if (ctrl != null && _prayerEngineBoundSurah == _ayahStripSurah) {
+                ctrl.clearHighlightsForSurah(_ayahStripSurah);
+                ctrl.setManualAyah(_ayahStripSurah, _ayahStripStartAyah);
+                ctrl.startRecordingSession();
               }
               AppState.instance.onPracticeStudioAsrReset?.call();
             }
+            const int feedChunkLen = 1600; // 100ms @ 16kHz — identical to Mode Prayer
             int fedCount = 0;
-            final int maxFeedPerFrame = kIsWeb ? 1 : 2;
-            while (_playbackAsrCursorSample + _studioAsrAccum.length <=
-                    targetSample &&
+            final int maxFeedPerFrame = kIsWeb ? 3 : 4;
+            while (_playbackAsrCursorSample + feedChunkLen <= targetSample &&
                 fedCount < maxFeedPerFrame) {
               final slice = Float32List.fromList(
                 Float32List.sublistView(
                   pcm,
                   _playbackAsrCursorSample,
-                  _playbackAsrCursorSample + _studioAsrAccum.length,
+                  _playbackAsrCursorSample + feedChunkLen,
                 ),
               );
-              // Auto-gain normalization for quiet tab-captured / uploaded audio
-              // so Sherpa-ONNX always receives clear speech amplitude.
               double sumSq = 0.0;
               for (int i = 0; i < slice.length; i++) {
                 final s = slice[i];
@@ -304,7 +321,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice) ??
                       false;
               if (!accepted) break;
-              _playbackAsrCursorSample += _studioAsrAccum.length;
+              _playbackAsrCursorSample += feedChunkLen;
               fedCount++;
             }
             if (synth.isPlaying &&
@@ -332,6 +349,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             );
           }
           _playingPlaybackPcm16k = null;
+          _stopPrayerEngineTracking();
           AppState.instance.isPracticeStudioAsrListening = false;
           AppState.instance.onPracticeStudioAsrTranscript = null;
           AppState.instance.onPracticeStudioAsrResult = null;
@@ -372,6 +390,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _playheadTicker?.dispose();
     _playheadFrameNotifier.dispose();
     _ayahStripScrollCtrl.dispose();
+    _stopPrayerEngineTracking();
     AppState.instance.isPracticeStudioAsrListening = false;
     AppState.instance.onPracticeStudioAsrTranscript = null;
     AppState.instance.onPracticeStudioAsrResult = null;
@@ -654,8 +673,21 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           _ayahStripStartAyah,
           forceClear: true,
         );
+        unawaited(_startPrayerEngineTracking(
+          _ayahStripSurah,
+          _ayahStripStartAyah,
+        ));
       }
-      unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
+      unawaited(AppState.instance.onPracticeStudioEnsureAiReady
+          ?.call(context)
+          .then((ok) {
+        if (ok && mounted && _micActive && (!_autoAyahDetectEnabled || _aiDetectedLock)) {
+          unawaited(_startPrayerEngineTracking(
+            _ayahStripSurah,
+            _ayahStripStartAyah,
+          ));
+        }
+      }));
       _recStopwatch
         ..reset()
         ..start();
@@ -764,6 +796,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       );
       _studioAsrSampleFill = 0;
     }
+    _stopPrayerEngineTracking();
     AppState.instance.isPracticeStudioAsrListening = false;
     AppState.instance.onPracticeStudioAsrTranscript = null;
     AppState.instance.onPracticeStudioAsrResult = null;
@@ -942,9 +975,24 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               _ayahStripStartAyah,
               forceClear: true,
             );
+            await _startPrayerEngineTracking(
+              _ayahStripSurah,
+              _ayahStripStartAyah,
+            );
           }
-          unawaited(
-              AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
+          unawaited(AppState.instance.onPracticeStudioEnsureAiReady
+              ?.call(context)
+              .then((ok) {
+            if (ok &&
+                mounted &&
+                MaqamToneSynthesizer.instance.isPlaying &&
+                (!_autoAyahDetectEnabled || _aiDetectedLock)) {
+              unawaited(_startPrayerEngineTracking(
+                _ayahStripSurah,
+                _ayahStripStartAyah,
+              ));
+            }
+          }));
         }
         try {
           await synth.playWavBytes(
@@ -2925,6 +2973,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       if (alreadyDisplayed) {
         if (!_aiDetectedLock && !isIncomingBasmalah) {
           setState(() => _aiDetectedLock = true);
+          unawaited(_startPrayerEngineTracking(res.surah, res.ayah));
         }
         return;
       }
@@ -2937,6 +2986,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         );
         if (!mounted) return;
         _lastAsrMatchAt = DateTime.now();
+        unawaited(_startPrayerEngineTracking(res.surah, res.ayah));
         // Immediately replay latest TranscriptionResult so DictationSequencer
         // locks onto the exact word currently being recited and tracks ayah-by-ayah!
         if (_lastStudioAsrResult != null) {
@@ -3860,6 +3910,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       AppState.instance.onPracticeStudioAsrReset?.call();
       await _loadAyahStripVerses();
       if (mounted) {
+        if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
+          unawaited(_startPrayerEngineTracking(picked.surah, picked.ayah));
+        }
         unawaited(
             AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
       }
@@ -3879,17 +3932,48 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       child: ValueListenableBuilder<int>(
         valueListenable: _playheadFrameNotifier,
         builder: (_, __, ___) {
+          final prayerCtrl = AppState.instance.highlightingController;
           return ListenableBuilder(
             listenable: Listenable.merge([
               AppState.instance.isPracticeStudioAiReadyNotifier,
               AppState.instance.modelDownloadNotifier,
+              if (prayerCtrl != null) prayerCtrl.globalRevision,
+              if (prayerCtrl != null) prayerCtrl.activeAyah,
+              if (prayerCtrl != null) prayerCtrl.debugRecognizedText,
             ]),
             builder: (_, __) {
               final bool aiReady =
                   AppState.instance.isPracticeStudioAiReadyNotifier.value;
               final dl = AppState.instance.modelDownloadNotifier.value;
               final synth = MaqamToneSynthesizer.instance;
-          final bool liveIsPlaying = synth.isPlaying;
+              final bool liveIsPlaying = synth.isPlaying;
+              final bool usePrayerEngineView = prayerCtrl != null &&
+                  _prayerEngineBoundSurah == _ayahStripSurah &&
+                  prayerCtrl.targetSurah == _ayahStripSurah &&
+                  (_aiDetectedLock || !_autoAyahDetectEnabled) &&
+                  (liveIsPlaying || _micActive) &&
+                  aiReady;
+              final int prayerActiveAyah =
+                  prayerCtrl?.activeAyah.value ?? _ayahStripStartAyah;
+              final rq.QuranVerse? prayerVerse = usePrayerEngineView
+                  ? prayerCtrl.repository
+                      .getVerse(_ayahStripSurah, prayerActiveAyah)
+                  : null;
+              int prayerLastMatchedWord = -1;
+              if (usePrayerEngineView && prayerVerse != null) {
+                for (int w = 0; w < prayerVerse.uthmaniWords.length; w++) {
+                  if (prayerCtrl.isWordGreen(prayerActiveAyah, w,
+                          surah: _ayahStripSurah) ||
+                      prayerCtrl.isWordYellow(prayerActiveAyah, w,
+                          surah: _ayahStripSurah)) {
+                    prayerLastMatchedWord = w;
+                  }
+                }
+              }
+              final String? liveDebugAsr = (prayerCtrl != null &&
+                      prayerCtrl.debugRecognizedText.value.trim().isNotEmpty)
+                  ? prayerCtrl.debugRecognizedText.value.trim()
+                  : _liveAsrSnippet;
           final double durSec = liveIsPlaying &&
                   synth.playbackDurationNotifier.value.inMilliseconds > 0
               ? synth.playbackDurationNotifier.value.inMilliseconds / 1000.0
@@ -4059,7 +4143,153 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                 ),
                               ),
                             ))
-                      : SingleChildScrollView(
+                      : usePrayerEngineView && prayerVerse != null
+                          ? SingleChildScrollView(
+                              controller: _ayahStripScrollCtrl,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              child: Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: Center(
+                                  child: Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 5,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (int w = 0;
+                                          w < prayerVerse.uthmaniWords.length;
+                                          w++)
+                                        Builder(builder: (_) {
+                                          final bool isGreen =
+                                              prayerCtrl.isWordGreen(
+                                            prayerActiveAyah,
+                                            w,
+                                            surah: _ayahStripSurah,
+                                          );
+                                          final bool isYellow =
+                                              prayerCtrl.isWordYellow(
+                                            prayerActiveAyah,
+                                            w,
+                                            surah: _ayahStripSurah,
+                                          );
+                                          final bool isRed =
+                                              prayerCtrl.isWordRed(
+                                            prayerActiveAyah,
+                                            w,
+                                            surah: _ayahStripSurah,
+                                          );
+                                          final int focusIdx =
+                                              prayerLastMatchedWord >= 0
+                                                  ? prayerLastMatchedWord
+                                                  : 0;
+                                          final bool isActive = w == focusIdx;
+                                          final bool isPassed =
+                                              (isGreen || isYellow) &&
+                                                  w < focusIdx;
+                                          final Color wordBacklight = isRed
+                                              ? const Color(0xFFFF6B6B)
+                                              : backlightColor;
+                                          return GestureDetector(
+                                            onTap: () {
+                                              prayerCtrl.setManualAyah(
+                                                _ayahStripSurah,
+                                                prayerActiveAyah,
+                                              );
+                                              prayerCtrl
+                                                  .startRecordingSession();
+                                            },
+                                            child: AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 140),
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: isActive ? 11 : 4,
+                                                vertical: 5,
+                                              ),
+                                              decoration: isActive
+                                                  ? BoxDecoration(
+                                                      color: wordBacklight
+                                                          .withValues(
+                                                              alpha: 0.28),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              10),
+                                                      border: Border.all(
+                                                        color: wordBacklight
+                                                            .withValues(
+                                                                alpha: 0.92),
+                                                        width: 1.4,
+                                                      ),
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: wordBacklight
+                                                              .withValues(
+                                                                  alpha: 0.42),
+                                                          blurRadius: 12,
+                                                          spreadRadius: 1,
+                                                        ),
+                                                      ],
+                                                    )
+                                                  : const BoxDecoration(
+                                                      color: Colors.transparent,
+                                                    ),
+                                              child: Text(
+                                                prayerVerse.uthmaniWords[w],
+                                                style: TextStyle(
+                                                  fontFamily: 'HafsSmart',
+                                                  fontFamilyFallback: const [
+                                                    'cairo',
+                                                    'sans-serif',
+                                                  ],
+                                                  fontSize:
+                                                      isActive ? 22.5 : 21.0,
+                                                  height: 1.4,
+                                                  color: isActive
+                                                      ? StudioPalette
+                                                          .textPrimary
+                                                      : isPassed
+                                                          ? StudioPalette
+                                                              .accEmerald
+                                                              .withValues(
+                                                                  alpha: 0.85)
+                                                          : isRed
+                                                              ? const Color(
+                                                                  0xFFFF8A80)
+                                                              : StudioPalette
+                                                                  .textPrimary
+                                                                  .withValues(
+                                                                      alpha:
+                                                                          0.88),
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 4, vertical: 5),
+                                        child: Text(
+                                          '﴿$prayerActiveAyah﴾',
+                                          style: TextStyle(
+                                            fontFamily: 'HafsSmart',
+                                            fontFamilyFallback: const [
+                                              'cairo',
+                                              'sans-serif',
+                                            ],
+                                            fontSize: 20.0,
+                                            height: 1.4,
+                                            color: StudioPalette.goldGlow
+                                                .withValues(alpha: 0.85),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )
+                          : SingleChildScrollView(
                           controller: _ayahStripScrollCtrl,
                           padding: const EdgeInsets.symmetric(horizontal: 18),
                           child: Directionality(
@@ -4239,9 +4469,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                               ),
                             ),
                             child: Text(
-                              _liveAsrSnippet != null &&
-                                      _liveAsrSnippet!.isNotEmpty
-                                  ? 'AI: ${_liveAsrSnippet!.length > 22 ? _liveAsrSnippet!.substring(_liveAsrSnippet!.length - 22) : _liveAsrSnippet!}'
+                              liveDebugAsr != null && liveDebugAsr.isNotEmpty
+                                  ? 'AI: ${liveDebugAsr.length > 22 ? liveDebugAsr.substring(liveDebugAsr.length - 22) : liveDebugAsr}'
                                   : (_isId ? 'AI: Mendengarkan...' : 'AI: Listening...'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
