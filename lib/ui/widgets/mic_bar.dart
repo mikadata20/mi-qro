@@ -195,7 +195,7 @@ class BottomActionBar extends StatelessWidget {
                 (onToggleSambungAyat != null ? 1 : 0) +
                 2;
             final int recBtnCount =
-                onScreenRecordTap != null ? baseRecCount + 1 : baseRecCount;
+                onPrayerViewTap != null ? baseRecCount + 1 : baseRecCount;
             final double maxNormalCap =
                 isTv ? 620.0 : (isTablet ? 540.0 : 460.0);
             final double normalWidth = math.min(maxW - 20.0, maxNormalCap);
@@ -424,32 +424,26 @@ class BottomActionBar extends StatelessWidget {
                                                 onTap: onToggleSambungAyat!,
                                               ),
                                             ],
-                                            if (onScreenRecordTap != null) ...[
+                                            if (onPrayerViewTap != null) ...[
                                               SizedBox(width: gap),
                                               _buildActionButton(
                                                 child: Icon(
-                                                  isScreenRecording
-                                                      ? Icons.stop_circle_rounded
-                                                      : Icons.videocam_outlined,
+                                                  Icons.mosque_rounded,
                                                   size: 20.0,
-                                                  color: isScreenRecording
-                                                      ? const Color(0xFFE11D48)
-                                                      : _btnFg(isDark),
+                                                  color: _btnFg(isDark),
                                                 ),
                                                 tooltip: app.isIndonesian
-                                                    ? (isScreenRecording
-                                                        ? 'Hentikan Rekam Layar'
-                                                        : 'Rekam Layar & Audio')
-                                                    : (isScreenRecording
-                                                        ? 'Stop Screen Record'
-                                                        : 'Screen Record'),
-                                                isActive: isScreenRecording,
+                                                    ? 'Mode Prayer'
+                                                    : (isAr
+                                                        ? 'وضع الصلاة'
+                                                        : 'Prayer View'),
+                                                isActive: false,
                                                 isDark: isDark,
                                                 borderlessWhenInactive: true,
                                                 width: stdBtnWidth,
                                                 height: btnHeight,
                                                 dockHeight: dockHeight,
-                                                onTap: onScreenRecordTap!,
+                                                onTap: onPrayerViewTap!,
                                               ),
                                             ],
                                           ],
@@ -1533,22 +1527,14 @@ class BottomActionBar extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             buildRecIcon(
-                              key: const ValueKey('recording_screen_rec_btn'),
-                              icon: isScreenRecording
-                                  ? Icons.stop_circle_rounded
-                                  : Icons.videocam_rounded,
-                              color: isScreenRecording
-                                  ? const Color(0xFFE11D48)
-                                  : const Color(0xFF2563EB),
+                              key: const ValueKey('recording_prayer_mode_btn'),
+                              icon: Icons.mosque_rounded,
+                              color: const Color(0xFF0EA5E9),
                               tooltip: isId
-                                  ? (isScreenRecording
-                                      ? 'Hentikan Rekam Layar'
-                                      : 'Rekam Layar & Audio')
-                                  : (isScreenRecording
-                                      ? 'Stop Screen Record'
-                                      : 'Screen Record'),
-                              isActive: isScreenRecording,
-                              onTap: onScreenRecordTap,
+                                  ? 'Mode Prayer'
+                                  : (isAr ? 'وضع الصلاة' : 'Prayer View'),
+                              isActive: false,
+                              onTap: onPrayerViewTap,
                             ),
                             buildRecIcon(
                               key: const ValueKey('recording_sambung_btn'),
