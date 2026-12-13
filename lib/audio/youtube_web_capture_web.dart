@@ -397,3 +397,49 @@ Future<ImportedAudioPcm?> fetchAndDecodeDirectAudioUrl16kHzImpl(
     return null;
   }
 }
+
+Future<ImportedAudioPcm?> fetchAndDecodeYouTubeAuto16kHzImpl(
+  String videoId, {
+  AudioImportProgressCallback? onProgress,
+}) async {
+  try {
+    onProgress?.call(
+      0.16,
+      'Mengekstrak audio YouTube dari server...',
+      'Extracting YouTube audio from server...',
+    );
+    final resp = await _jsFetch('/api/yt-audio?id=$videoId'.toJS).toDart;
+    final ok = resp.getProperty<JSBoolean?>('ok'.toJS)?.toDart ?? false;
+    if (!ok) return null;
+    final jsBuf = await resp
+        .callMethod<JSPromise<JSArrayBuffer>>('arrayBuffer'.toJS)
+        .toDart;
+    return await _decodeArrayBufferTo16kHz(
+      jsBuf: jsBuf,
+      fileName: 'YouTube_$videoId.wav',
+      onProgress: onProgress,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+bool downloadAudioBytesInBrowserImpl(Uint8List bytes, String fileName) {
+  try {
+    final blobCtor = _window.getProperty<JSFunction>('Blob'.toJS);
+    final opts = JSObject();
+    opts.setProperty('type'.toJS, 'audio/wav'.toJS);
+    final parts = <JSAny>[bytes.toJS].toJS;
+    final blob = blobCtor.callAsConstructor<JSObject>(parts, opts);
+    final urlObj = _window.getProperty<JSObject>('URL'.toJS);
+    final objUrl = urlObj.callMethod<JSString>('createObjectURL'.toJS, blob);
+    final a = _document.callMethod<JSObject>('createElement'.toJS, 'a'.toJS);
+    a.setProperty('href'.toJS, objUrl);
+    a.setProperty('download'.toJS, fileName.toJS);
+    a.callMethod('click'.toJS);
+    urlObj.callMethod('revokeObjectURL'.toJS, objUrl);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}

@@ -6648,13 +6648,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
     int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
+    bool alsoDownloadWav = false;
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlg) {
-          Future<void> ingestImportedPcm(ImportedAudioPcm imported) async {
+          Future<void> ingestImportedPcm(
+            ImportedAudioPcm imported, {
+            bool downloadWav = false,
+          }) async {
             if (!mounted) return;
             if (dlgCtx.mounted) {
               setDlg(() {
@@ -6676,6 +6680,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               pcm16,
               sampleRate: PitchMaqamAnalyzer.sampleRate,
             );
+            if (downloadWav || alsoDownloadWav) {
+              final safeName = imported.fileName
+                  .replaceAll(RegExp(r'[^A-Za-z0-9_\-.]'), '_');
+              final wavName = safeName.toLowerCase().endsWith('.wav')
+                  ? safeName
+                  : '$safeName.wav';
+              downloadAudioBytesInBrowser(wav, wavName);
+            }
             final preset =
                 PitchMaqamAnalyzer.instance.extractCustomPresetFrom16kHz(
               samples16kHz: imported.samples16kHz,
@@ -7036,7 +7048,94 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                 ),
                               ],
                             ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: Checkbox(
+                                    value: alsoDownloadWav,
+                                    activeColor: StudioPalette.cyan,
+                                    onChanged: isImporting
+                                        ? null
+                                        : (v) => setDlg(
+                                            () => alsoDownloadWav = v ?? false),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    _isId
+                                        ? 'Sekalian unduh file .WAV ke perangkat'
+                                        : 'Also download .WAV file to device',
+                                    style: const TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 10.5,
+                                      color: StudioPalette.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                             const SizedBox(height: 8),
+                            if (!isCapturingTab) ...[
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: StudioPalette.cyan,
+                                  foregroundColor: StudioPalette.bgDeep,
+                                ),
+                                onPressed: isImporting
+                                    ? null
+                                    : () async {
+                                        setDlg(() {
+                                          isImporting = true;
+                                          importProgress = 0.12;
+                                          importStatus = _isId
+                                              ? 'Mencoba ekstrak 1-klik YouTube...'
+                                              : 'Trying 1-click YouTube extract...';
+                                        });
+                                        final imported =
+                                            await fetchAndDecodeYouTubeAuto16kHz(
+                                          ytVideoId!,
+                                          onProgress: (p, idT, enT) {
+                                            if (!dlgCtx.mounted) return;
+                                            setDlg(() {
+                                              importProgress =
+                                                  p.clamp(0.05, 0.99);
+                                              importStatus = _isId ? idT : enT;
+                                            });
+                                          },
+                                        );
+                                        if (imported == null) {
+                                          if (dlgCtx.mounted) {
+                                            setDlg(() {
+                                              isImporting = false;
+                                              importProgress = 0.0;
+                                              importStatus = '';
+                                            });
+                                          }
+                                          _showToast(_isId
+                                              ? 'Server YouTube memblokir ekstrak langsung — gunakan tombol merah "Tangkap Audio Tab" (100% berhasil).'
+                                              : 'YouTube blocked direct server fetch — use red "Capture Tab Audio" button.');
+                                          return;
+                                        }
+                                        await ingestImportedPcm(imported);
+                                      },
+                                icon: const Icon(Icons.bolt_rounded, size: 17),
+                                label: Text(
+                                  _isId
+                                      ? '1-Klik Ekstrak Audio YouTube → Studio'
+                                      : '1-Click Extract YouTube Audio → Studio',
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                            ],
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
                                 backgroundColor: isCapturingTab

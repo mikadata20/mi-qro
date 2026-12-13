@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'nagham_audio_import.dart';
 import 'youtube_web_capture.dart';
@@ -33,3 +34,11 @@ Future<ImportedAudioPcm?> fetchAndDecodeDirectAudioUrl16kHzImpl(
   AudioImportProgressCallback? onProgress,
 }) async =>
     null;
+
+Future<ImportedAudioPcm?> fetchAndDecodeYouTubeAuto16kHzImpl(
+  String videoId, {
+  AudioImportProgressCallback? onProgress,
+}) async =>
+    null;
+
+bool downloadAudioBytesInBrowserImpl(Uint8List bytes, String fileName) => false;

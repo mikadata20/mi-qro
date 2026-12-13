@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'nagham_audio_import.dart';
 import 'youtube_web_capture_stub.dart'
@@ -71,3 +72,15 @@ Future<ImportedAudioPcm?> fetchAndDecodeDirectAudioUrl16kHz(
   AudioImportProgressCallback? onProgress,
 }) =>
     impl.fetchAndDecodeDirectAudioUrl16kHzImpl(url, onProgress: onProgress);
+
+/// Attempts 1-click server-side YouTube audio extraction via `/api/yt-audio?id=...`
+/// and decodes directly to 16 kHz mono PCM. Returns `null` if YouTube blocks cloud IP.
+Future<ImportedAudioPcm?> fetchAndDecodeYouTubeAuto16kHz(
+  String videoId, {
+  AudioImportProgressCallback? onProgress,
+}) =>
+    impl.fetchAndDecodeYouTubeAuto16kHzImpl(videoId, onProgress: onProgress);
+
+/// Triggers an instant browser file download (e.g. extracted `.wav` audio) on Web.
+bool downloadAudioBytesInBrowser(Uint8List bytes, String fileName) =>
+    impl.downloadAudioBytesInBrowserImpl(bytes, fileName);
