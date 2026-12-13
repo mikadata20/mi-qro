@@ -1984,13 +1984,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             color: _dzikirSubMode == 0 ? Colors.white : subCol,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            isId ? 'Tasbih' : 'Tasbih',
-                            style: TextStyle(
-                              color:
-                                  _dzikirSubMode == 0 ? Colors.white : textCol,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
+                          Flexible(
+                            child: Text(
+                              isId ? 'Tasbih' : 'Tasbih',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _dzikirSubMode == 0
+                                    ? Colors.white
+                                    : textCol,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                         ],
@@ -2029,13 +2034,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             color: _dzikirSubMode == 1 ? Colors.white : subCol,
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            "Al-Ma'tsurat",
-                            style: TextStyle(
-                              color:
-                                  _dzikirSubMode == 1 ? Colors.white : textCol,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
+                          Flexible(
+                            child: Text(
+                              "Al-Ma'tsurat",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _dzikirSubMode == 1
+                                    ? Colors.white
+                                    : textCol,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                         ],
