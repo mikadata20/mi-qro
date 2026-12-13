@@ -7165,7 +7165,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
     int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
-    bool alsoDownloadWav = true;
+    bool alsoDownloadWav = false;
 
     await showDialog<void>(
       context: context,
@@ -7197,7 +7197,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               pcm16,
               sampleRate: PitchMaqamAnalyzer.sampleRate,
             );
-            if (downloadWav || alsoDownloadWav) {
+            if (downloadWav) {
               final safeName = imported.fileName
                   .replaceAll(RegExp(r'[^A-Za-z0-9_\-.]'), '_');
               final wavName = safeName.toLowerCase().endsWith('.wav')
@@ -7791,7 +7791,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                           }
                                           return;
                                         }
-                                        await ingestImportedPcm(imported);
+                                        await ingestImportedPcm(
+                                          imported,
+                                          downloadWav: alsoDownloadWav,
+                                        );
                                       }
                                     },
                               icon: Icon(
