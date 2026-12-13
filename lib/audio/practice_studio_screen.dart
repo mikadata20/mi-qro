@@ -6632,6 +6632,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     int captureSec = 0;
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
+    int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
 
     await showDialog<void>(
       context: context,
@@ -6704,26 +6705,130 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             );
           }
 
+          Widget buildSourceTabBtn(int idx, IconData icon, String label) {
+            final bool active = sourceTab == idx;
+            return Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(9),
+                onTap: isImporting || isCapturingTab
+                    ? null
+                    : () => setDlg(() => sourceTab = idx),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? StudioPalette.cyan.withValues(alpha: 0.18)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: active
+                          ? StudioPalette.cyan.withValues(alpha: 0.7)
+                          : Colors.transparent,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 14,
+                        color: active
+                            ? StudioPalette.cyan
+                            : StudioPalette.textMuted,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: active
+                                ? StudioPalette.textPrimary
+                                : StudioPalette.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
           return AlertDialog(
             backgroundColor: StudioPalette.surface,
-            title: Text(
-              supportsWebYouTubeCapture
-                  ? (_isId
-                      ? 'Import Audio / Video / YouTube'
-                      : 'Import Audio / Video / YouTube')
-                  : 'Upload Custom Audio / Video / Qari',
-              style: const TextStyle(
-                fontFamily: 'cairo',
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: StudioPalette.textPrimary,
-              ),
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            titlePadding: const EdgeInsets.fromLTRB(18, 16, 12, 8),
+            contentPadding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: StudioPalette.border),
             ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+            title: Row(
+              children: [
+                const Icon(Icons.library_music_rounded,
+                    size: 18, color: StudioPalette.cyan),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _isId ? 'Import Audio ke Studio' : 'Import Audio to Studio',
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: _isId ? 'Tutup' : 'Close',
+                  onPressed: isImporting
+                      ? null
+                      : () {
+                          captureTimer?.cancel();
+                          tabCapture?.dispose();
+                          Navigator.of(dlgCtx).pop();
+                        },
+                  icon: const Icon(Icons.close_rounded,
+                      size: 19, color: StudioPalette.textMuted),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Clean PRO Segmented Source Switcher
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: StudioPalette.border),
+                      ),
+                      child: Row(
+                        children: [
+                          if (supportsWebYouTubeCapture)
+                            buildSourceTabBtn(
+                                0, Icons.play_circle_fill_rounded, 'YouTube'),
+                          buildSourceTabBtn(
+                              1, Icons.upload_file_rounded, 'File / Mic'),
+                          buildSourceTabBtn(
+                              2, Icons.record_voice_over_rounded, 'Qari'),
+                        ],
+                      ),
+                    ),
                   if (isImporting) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -6794,7 +6899,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       ),
                     ),
                   ],
-                  if (supportsWebYouTubeCapture) ...[
+                  if (supportsWebYouTubeCapture && sourceTab == 0) ...[
                     Container(
                       padding: const EdgeInsets.all(10),
                       margin: const EdgeInsets.only(bottom: 12),
@@ -6867,7 +6972,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                           ),
                           if (ytVideoId != null) ...[
                             const SizedBox(height: 10),
-                            buildYouTubeWebPlayer(ytVideoId!),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 190),
+                              child: buildYouTubeWebPlayer(ytVideoId!),
+                            ),
                             const SizedBox(height: 8),
                             Row(
                               children: [
@@ -7068,7 +7176,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       ),
                     ),
                   ],
-                  if (supportsBrowserAudioImport)
+                  if (sourceTab == 1) ...[
+                    if (supportsBrowserAudioImport)
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: StudioPalette.proBlue,
@@ -7240,9 +7349,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   icon: const Icon(Icons.mic_rounded, size: 17),
                   label: const Text('Rekam Suara Guru / Speaker (8d)'),
                 ),
-                const Divider(height: 20, color: StudioPalette.border),
+                ],
+                if (sourceTab == 2) ...[
                 const Text(
-                  'Atau Pilih Ayat & Qari (EveryAyah):',
+                  'Pilih Ayat & Qari (EveryAyah):',
                   style: TextStyle(
                     fontFamily: 'cairo',
                     fontSize: 11.5,
@@ -7332,21 +7442,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   icon: const Icon(Icons.record_voice_over_rounded, size: 17),
                   label: Text('Putar QS $pickSurah:$pickAyah'),
                 ),
+                ],
               ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: isImporting
-                  ? null
-                  : () {
-                      captureTimer?.cancel();
-                      tabCapture?.dispose();
-                      Navigator.of(dlgCtx).pop();
-                    },
-              child: const Text('Tutup'),
-            ),
-          ],
+        ),
         );
         },
       ),
