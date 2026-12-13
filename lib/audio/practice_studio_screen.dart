@@ -21,6 +21,7 @@ import 'practice_studio_painters.dart';
 import 'quran_audio_service.dart';
 import 'quran_timing_service.dart';
 import 'svrc_studio_view.dart';
+import 'youtube_web_capture.dart';
 
 enum PracticeStudioTab { studio, svrc, analyze, library, history }
 
@@ -6619,205 +6620,465 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
   Future<void> _openUploadCustomAudioDialog() async {
     final pathCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
     int pickSurah = _customTargetSurah ?? widget.initialSurah ?? 1;
     int pickAyah = _customTargetAyah ?? widget.initialAyah ?? 1;
     QariReciter pickQari = QuranAudioService.instance.selectedQari;
     bool isImporting = false;
     double importProgress = 0.0;
     String importStatus = '';
+    String? ytVideoId;
+    bool isCapturingTab = false;
+    int captureSec = 0;
+    Timer? captureTimer;
+    WebTabAudioCaptureHandle? tabCapture;
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dlgCtx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: StudioPalette.surface,
-          title: const Text(
-            'Upload Custom Audio / Video / Qari',
-            style: TextStyle(
-              fontFamily: 'cairo',
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: StudioPalette.textPrimary,
+        builder: (ctx, setDlg) {
+          Future<void> ingestImportedPcm(ImportedAudioPcm imported) async {
+            if (!mounted) return;
+            if (dlgCtx.mounted) {
+              setDlg(() {
+                importProgress = 0.84;
+                importStatus = _isId
+                    ? 'Menganalisis kurva pitch F0 & waveform...'
+                    : 'Extracting F0 pitch curve & waveform...';
+              });
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 24));
+            final len = imported.samples16kHz.length;
+            final pcm16 = Int16List(len);
+            for (int i = 0; i < len; i++) {
+              pcm16[i] = (imported.samples16kHz[i] * 32767.0)
+                  .round()
+                  .clamp(-32767, 32767);
+            }
+            final wav = MaqamToneSynthesizer.encodeWavMono16(
+              pcm16,
+              sampleRate: PitchMaqamAnalyzer.sampleRate,
+            );
+            final preset =
+                PitchMaqamAnalyzer.instance.extractCustomPresetFrom16kHz(
+              samples16kHz: imported.samples16kHz,
+              maqam: _selectedMaqam,
+              level: _selectedLevel,
+              title: 'Audio: ${imported.fileName}',
+              backingWavBytes: wav,
+            );
+            if (preset == null) {
+              if (dlgCtx.mounted) {
+                Navigator.of(dlgCtx).pop();
+              }
+              _showToast('Vokal tidak terdeteksi di file audio/video.');
+              return;
+            }
+            if (dlgCtx.mounted) {
+              setDlg(() {
+                importProgress = 1.0;
+                importStatus = _isId
+                    ? 'Berhasil masuk ke Studio!'
+                    : 'Ready in Practice Studio!';
+              });
+              await Future<void>.delayed(const Duration(milliseconds: 140));
+            }
+            if (!dlgCtx.mounted) return;
+            Navigator.of(dlgCtx).pop();
+            PitchMaqamAnalyzer.instance.reset();
+            _uploadedPcm16kByPresetId[preset.id] = imported.samples16kHz;
+            setState(() {
+              _activeRemotePreset = preset;
+              _selectedOfflineClip = null;
+              _customTargetSurah = null;
+              _customTargetAyah = null;
+              _aiDetectedLock = false;
+              _liveAsrSnippet = null;
+              _autoAyahDetectEnabled = true;
+              _hasActiveReference = true;
+              _activeTab = PracticeStudioTab.studio;
+            });
+            unawaited(
+              AppState.instance.onPracticeStudioEnsureAiReady?.call(context),
+            );
+          }
+
+          return AlertDialog(
+            backgroundColor: StudioPalette.surface,
+            title: Text(
+              supportsWebYouTubeCapture
+                  ? (_isId
+                      ? 'Import Audio / Video / YouTube'
+                      : 'Import Audio / Video / YouTube')
+                  : 'Upload Custom Audio / Video / Qari',
+              style: const TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: StudioPalette.textPrimary,
+              ),
             ),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (isImporting) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: StudioPalette.bgCanvas,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: StudioPalette.cyan.withValues(alpha: 0.55),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (isImporting) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: StudioPalette.cyan.withValues(alpha: 0.55),
+                        ),
                       ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: StudioPalette.cyan,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                importStatus.isNotEmpty
-                                    ? importStatus
-                                    : (_isId
-                                        ? 'Memproses media ke Studio...'
-                                        : 'Processing media into Studio...'),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontFamily: 'cairo',
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                   color: StudioPalette.cyan,
                                 ),
                               ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  importStatus.isNotEmpty
+                                      ? importStatus
+                                      : (_isId
+                                          ? 'Memproses media ke Studio...'
+                                          : 'Processing media into Studio...'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: StudioPalette.cyan,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${(importProgress * 100).round()}%',
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: StudioPalette.goldGlow,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value:
+                                  importProgress > 0.0 ? importProgress : null,
+                              minHeight: 7,
+                              backgroundColor: StudioPalette.surfaceElevated,
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                StudioPalette.cyan,
+                              ),
                             ),
-                            Text(
-                              '${(importProgress * 100).round()}%',
-                              style: const TextStyle(
-                                fontFamily: 'cairo',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (supportsWebYouTubeCapture) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: StudioPalette.bgCanvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.play_circle_fill_rounded,
+                                  size: 16, color: Color(0xFFEF4444)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _isId
+                                      ? 'Dari Link YouTube / URL Audio (Web)'
+                                      : 'From YouTube Link / Audio URL (Web)',
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: StudioPalette.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: urlCtrl,
+                            enabled: !isImporting && !isCapturingTab,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 12,
+                              color: StudioPalette.textPrimary,
+                            ),
+                            decoration: InputDecoration(
+                              hintText:
+                                  'https://youtu.be/... atau link .mp3/.wav',
+                              hintStyle: const TextStyle(
+                                color: StudioPalette.textMuted,
                                 fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: StudioPalette.goldGlow,
+                              ),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 9),
+                              enabledBorder: OutlineInputBorder(
+                                borderSide: const BorderSide(
+                                    color: StudioPalette.border),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderSide:
+                                    const BorderSide(color: StudioPalette.cyan),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onChanged: (val) {
+                              final id = extractYouTubeVideoId(val);
+                              if (id != ytVideoId) {
+                                setDlg(() => ytVideoId = id);
+                              }
+                            },
+                          ),
+                          if (ytVideoId != null) ...[
+                            const SizedBox(height: 10),
+                            buildYouTubeWebPlayer(ytVideoId!),
+                            const SizedBox(height: 8),
+                            Text(
+                              isCapturingTab
+                                  ? (_isId
+                                      ? '🔴 Menangkap audio YouTube ($captureSec dtk) — putar video lalu klik Selesai!'
+                                      : '🔴 Capturing tab audio (${captureSec}s) — play video then click Finish!')
+                                  : (_isId
+                                      ? 'Klik "Tangkap Audio Tab" → pilih tab ini & centang "Share tab audio", lalu putar videonya.'
+                                      : 'Click "Capture Tab Audio" → pick this tab & enable "Share tab audio", then play.'),
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 10.5,
+                                color: isCapturingTab
+                                    ? const Color(0xFFF87171)
+                                    : StudioPalette.textMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: isCapturingTab
+                                    ? StudioPalette.accEmerald
+                                    : const Color(0xFFEF4444),
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: isImporting
+                                  ? null
+                                  : () async {
+                                      if (!isCapturingTab) {
+                                        tabCapture?.dispose();
+                                        tabCapture = createWebTabAudioCapture();
+                                        final ok = await tabCapture!.start();
+                                        if (!ok) {
+                                          _showToast(_isId
+                                              ? 'Pastikan memilih tab ini & centang "Bagikan audio tab".'
+                                              : 'Please select this tab and check "Share tab audio".');
+                                          return;
+                                        }
+                                        captureTimer?.cancel();
+                                        captureSec = 0;
+                                        captureTimer = Timer.periodic(
+                                          const Duration(seconds: 1),
+                                          (_) {
+                                            if (dlgCtx.mounted) {
+                                              setDlg(() => captureSec++);
+                                            }
+                                          },
+                                        );
+                                        if (dlgCtx.mounted) {
+                                          setDlg(() => isCapturingTab = true);
+                                        }
+                                      } else {
+                                        captureTimer?.cancel();
+                                        setDlg(() {
+                                          isCapturingTab = false;
+                                          isImporting = true;
+                                          importProgress = 0.14;
+                                          importStatus = _isId
+                                              ? 'Memproses audio YouTube...'
+                                              : 'Processing YouTube audio...';
+                                        });
+                                        final imported =
+                                            await tabCapture?.stopAndDecode(
+                                          title: 'YouTube ($ytVideoId)',
+                                          onProgress: (p, idT, enT) {
+                                            if (!dlgCtx.mounted) return;
+                                            setDlg(() {
+                                              importProgress =
+                                                  p.clamp(0.05, 0.99);
+                                              importStatus = _isId ? idT : enT;
+                                            });
+                                          },
+                                        );
+                                        if (imported == null) {
+                                          if (dlgCtx.mounted) {
+                                            setDlg(() {
+                                              isImporting = false;
+                                              importProgress = 0.0;
+                                              importStatus = '';
+                                            });
+                                          }
+                                          _showToast(_isId
+                                              ? 'Audio tidak tertangkap — pastikan video diputar saat merekam.'
+                                              : 'No audio captured — play the video while capturing.');
+                                          return;
+                                        }
+                                        await ingestImportedPcm(imported);
+                                      }
+                                    },
+                              icon: Icon(
+                                isCapturingTab
+                                    ? Icons.check_circle_rounded
+                                    : Icons.fiber_manual_record_rounded,
+                                size: 17,
+                              ),
+                              label: Text(
+                                isCapturingTab
+                                    ? (_isId
+                                        ? 'Selesai & Ekstrak Kurva F0 ($captureSec dtk)'
+                                        : 'Finish & Extract F0 (${captureSec}s)')
+                                    : (_isId
+                                        ? 'Tangkap Audio Tab YouTube → Studio'
+                                        : 'Capture YouTube Tab Audio → Studio'),
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ] else if (urlCtrl.text.trim().startsWith('http')) ...[
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: StudioPalette.cyan,
+                                foregroundColor: StudioPalette.bgDeep,
+                              ),
+                              onPressed: isImporting
+                                  ? null
+                                  : () async {
+                                      setDlg(() {
+                                        isImporting = true;
+                                        importProgress = 0.10;
+                                        importStatus = _isId
+                                            ? 'Mengambil audio dari URL...'
+                                            : 'Fetching audio from URL...';
+                                      });
+                                      final imported =
+                                          await fetchAndDecodeDirectAudioUrl16kHz(
+                                        urlCtrl.text.trim(),
+                                        onProgress: (p, idT, enT) {
+                                          if (!dlgCtx.mounted) return;
+                                          setDlg(() {
+                                            importProgress =
+                                                p.clamp(0.05, 0.99);
+                                            importStatus = _isId ? idT : enT;
+                                          });
+                                        },
+                                      );
+                                      if (imported == null) {
+                                        if (dlgCtx.mounted) {
+                                          setDlg(() {
+                                            isImporting = false;
+                                            importProgress = 0.0;
+                                            importStatus = '';
+                                          });
+                                        }
+                                        _showToast(_isId
+                                            ? 'Gagal mengambil URL audio — pastikan link langsung ke file .mp3/.wav.'
+                                            : 'Failed to fetch audio URL — ensure direct .mp3/.wav link.');
+                                        return;
+                                      }
+                                      await ingestImportedPcm(imported);
+                                    },
+                              icon: const Icon(Icons.cloud_download_rounded,
+                                  size: 17),
+                              label: Text(
+                                _isId
+                                    ? 'Ambil URL Audio & Ekstrak Kurva F0'
+                                    : 'Fetch Audio URL & Extract F0',
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: importProgress > 0.0 ? importProgress : null,
-                            minHeight: 7,
-                            backgroundColor: StudioPalette.surfaceElevated,
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              StudioPalette.cyan,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-                if (supportsBrowserAudioImport)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: StudioPalette.proBlue,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: isImporting
-                        ? null
-                        : () async {
-                            setDlg(() {
-                              isImporting = true;
-                              importProgress = 0.08;
-                              importStatus = _isId
-                                  ? 'Memilih file audio / video...'
-                                  : 'Selecting audio / video file...';
-                            });
-                            final imported = await pickAndDecodeAudioFile16kHz(
-                              onProgress: (p, idText, enText) {
-                                if (!dlgCtx.mounted) return;
-                                setDlg(() {
-                                  importProgress = p.clamp(0.05, 0.99);
-                                  importStatus = _isId ? idText : enText;
-                                });
-                              },
-                            );
-                            if (imported == null || !mounted) {
-                              if (dlgCtx.mounted) {
-                                setDlg(() {
-                                  isImporting = false;
-                                  importProgress = 0.0;
-                                  importStatus = '';
-                                });
-                              }
-                              return;
-                            }
-                            if (dlgCtx.mounted) {
+                  ],
+                  if (supportsBrowserAudioImport)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: StudioPalette.proBlue,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: isImporting || isCapturingTab
+                          ? null
+                          : () async {
                               setDlg(() {
-                                importProgress = 0.84;
+                                isImporting = true;
+                                importProgress = 0.08;
                                 importStatus = _isId
-                                    ? 'Menganalisis kurva pitch F0 & waveform...'
-                                    : 'Extracting F0 pitch curve & waveform...';
+                                    ? 'Memilih file audio / video...'
+                                    : 'Selecting audio / video file...';
                               });
-                            }
-                            await Future<void>.delayed(
-                                const Duration(milliseconds: 24));
-                            final len = imported.samples16kHz.length;
-                            final pcm16 = Int16List(len);
-                            for (int i = 0; i < len; i++) {
-                              pcm16[i] = (imported.samples16kHz[i] * 32767.0)
-                                  .round()
-                                  .clamp(-32767, 32767);
-                            }
-                            final wav = MaqamToneSynthesizer.encodeWavMono16(
-                              pcm16,
-                              sampleRate: PitchMaqamAnalyzer.sampleRate,
-                            );
-                            final preset = PitchMaqamAnalyzer.instance
-                                .extractCustomPresetFrom16kHz(
-                              samples16kHz: imported.samples16kHz,
-                              maqam: _selectedMaqam,
-                              level: _selectedLevel,
-                              title: 'Audio: ${imported.fileName}',
-                              backingWavBytes: wav,
-                            );
-                            if (preset == null) {
-                              if (dlgCtx.mounted) {
-                                Navigator.of(dlgCtx).pop();
+                              final imported =
+                                  await pickAndDecodeAudioFile16kHz(
+                                onProgress: (p, idText, enText) {
+                                  if (!dlgCtx.mounted) return;
+                                  setDlg(() {
+                                    importProgress = p.clamp(0.05, 0.99);
+                                    importStatus = _isId ? idText : enText;
+                                  });
+                                },
+                              );
+                              if (imported == null || !mounted) {
+                                if (dlgCtx.mounted) {
+                                  setDlg(() {
+                                    isImporting = false;
+                                    importProgress = 0.0;
+                                    importStatus = '';
+                                  });
+                                }
+                                return;
                               }
-                              _showToast(
-                                  'Vokal tidak terdeteksi di file audio/video.');
-                              return;
-                            }
-                            if (dlgCtx.mounted) {
-                              setDlg(() {
-                                importProgress = 1.0;
-                                importStatus = _isId
-                                    ? 'Berhasil masuk ke Studio!'
-                                    : 'Ready in Practice Studio!';
-                              });
-                              await Future<void>.delayed(
-                                  const Duration(milliseconds: 140));
-                            }
-                            if (!dlgCtx.mounted) return;
-                            Navigator.of(dlgCtx).pop();
-                            PitchMaqamAnalyzer.instance.reset();
-                            _uploadedPcm16kByPresetId[preset.id] =
-                                imported.samples16kHz;
-                            setState(() {
-                              _activeRemotePreset = preset;
-                              _selectedOfflineClip = null;
-                              _customTargetSurah = null;
-                              _customTargetAyah = null;
-                              _aiDetectedLock = false;
-                              _liveAsrSnippet = null;
-                              _autoAyahDetectEnabled = true;
-                              _hasActiveReference = true;
-                              _activeTab = PracticeStudioTab.studio;
-                            });
-                            unawaited(AppState
-                                .instance.onPracticeStudioEnsureAiReady
-                                ?.call(context));
-                          },
-                    icon: const Icon(Icons.upload_file_rounded, size: 18),
+                              await ingestImportedPcm(imported);
+                            },
+                      icon: const Icon(Icons.upload_file_rounded, size: 18),
                     label: Text(
                       _isId
                           ? 'Impor Audio / Video (MP3, WAV, M4A, MP4)'
@@ -7048,13 +7309,23 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           ),
           actions: [
             TextButton(
-              onPressed: isImporting ? null : () => Navigator.of(dlgCtx).pop(),
+              onPressed: isImporting
+                  ? null
+                  : () {
+                      captureTimer?.cancel();
+                      tabCapture?.dispose();
+                      Navigator.of(dlgCtx).pop();
+                    },
               child: const Text('Tutup'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
+    captureTimer?.cancel();
+    tabCapture?.dispose();
+    urlCtrl.dispose();
     pathCtrl.dispose();
   }
 

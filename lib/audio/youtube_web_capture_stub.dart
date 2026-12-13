@@ -1,0 +1,33 @@
+import 'package:flutter/material.dart';
+import 'nagham_audio_import.dart';
+import 'youtube_web_capture.dart';
+
+bool get supportsWebYouTubeCaptureImpl => false;
+
+Widget buildYouTubeWebPlayerImpl(String videoId) {
+  return const SizedBox.shrink();
+}
+
+class _StubTabAudioCapture implements WebTabAudioCaptureHandle {
+  @override
+  Future<bool> start() async => false;
+
+  @override
+  Future<ImportedAudioPcm?> stopAndDecode({
+    required String title,
+    AudioImportProgressCallback? onProgress,
+  }) async =>
+      null;
+
+  @override
+  void dispose() {}
+}
+
+WebTabAudioCaptureHandle createWebTabAudioCaptureImpl() =>
+    _StubTabAudioCapture();
+
+Future<ImportedAudioPcm?> fetchAndDecodeDirectAudioUrl16kHzImpl(
+  String url, {
+  AudioImportProgressCallback? onProgress,
+}) async =>
+    null;
