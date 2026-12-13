@@ -109,6 +109,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   final rq.AsrTokenProcessor _studioTokenProcessor = rq.AsrTokenProcessor();
   List<rq.ContinuousQuranWord> _sequencerSurahWords = const [];
   int _sequencerConfiguredSurah = 0;
+  int _sequencerBasmalahWordCount = 0;
   bool _sequencerExpectingNewSegment = true;
   String _sequencerLastAsrText = '';
   int _sequencerPrefixSkipChars = 0;
@@ -2932,21 +2933,40 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     if (words.isEmpty) {
       _sequencerSurahWords = const [];
       _sequencerConfiguredSurah = 0;
+      _sequencerBasmalahWordCount = 0;
       return;
     }
     _sequencerSurahWords = words;
     _sequencerConfiguredSurah = surah;
 
-    final phonemeWords = words.map((w) => w.phoneme).toList(growable: false);
-    final wordRules = words.map((w) => w.rules).toList(growable: false);
+    // When starting at Ayah 1 of any Surah (except Al-Fatihah & At-Tawbah),
+    // prepend the 4 authentic Basmalah phoneme words (1:1) so DictationSequencer
+    // natively absorbs Basmalah and transitions seamlessly onto Word 0 of Ayah 1!
+    List<rq.ContinuousQuranWord> basmalahWords = const [];
+    if (startAyah == 1 && surah != 1 && surah != 9) {
+      final s1 = _quranRepo.getSurahWords(1);
+      if (s1.isNotEmpty) {
+        basmalahWords = s1.where((w) => w.ayah == 1).toList(growable: false);
+      }
+    }
+    _sequencerBasmalahWordCount = basmalahWords.length;
+
+    final allWords = _sequencerBasmalahWordCount > 0
+        ? <rq.ContinuousQuranWord>[...basmalahWords, ...words]
+        : words;
+
+    final phonemeWords = allWords.map((w) => w.phoneme).toList(growable: false);
+    final wordRules = allWords.map((w) => w.rules).toList(growable: false);
     final boundaries = <int>[0];
     int acc = 0;
     for (final ph in phonemeWords) {
       acc += ph.length;
       boundaries.add(acc);
     }
-    final int startGlobalWord =
-        _quranRepo.getAyahStartGlobalIndex(surah, startAyah);
+    final int startGlobalWord = startAyah == 1 && _sequencerBasmalahWordCount > 0
+        ? 0
+        : (_sequencerBasmalahWordCount +
+            _quranRepo.getAyahStartGlobalIndex(surah, startAyah));
 
     final baseCfg = AppState.instance.trackerConfigNotifier.value;
     _studioSequencer.updateConfig(
@@ -2955,7 +2975,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         matchingStrictness: baseCfg.matchingStrictness,
         enableEarlyMatching: true,
         enableAutoReanchor: true,
-        reanchorStallThreshold: 16,
+        reanchorStallThreshold: 14,
       ),
     );
     _studioSequencer.setSurahReference(
@@ -3023,7 +3043,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
     if (globalIdx >= 0) {
       _studioSequencer.jumpToWord(
-        rq.JumpToWordCommand(globalWordIndex: globalIdx),
+        rq.JumpToWordCommand(
+          globalWordIndex: globalIdx + _sequencerBasmalahWordCount,
+        ),
       );
       _studioTokenProcessor.reset();
       _sequencerExpectingNewSegment = true;
@@ -3038,13 +3060,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final int wordId = raw['word_id'] as int? ?? -1;
     final bool isRed = raw['is_red'] as bool? ?? false;
     final bool isNeutral = raw['is_neutral'] as bool? ?? false;
-    if (isRed ||
-        isNeutral ||
-        wordId < 0 ||
-        wordId >= _sequencerSurahWords.length) {
+    if (isRed || isNeutral || wordId < 0) {
       return;
     }
-    final cw = _sequencerSurahWords[wordId];
+    // Absorbed Basmalah word before Ayah 1: keep highlight ready on Word 0
+    if (wordId < _sequencerBasmalahWordCount) {
+      _lastAsrMatchAt = DateTime.now();
+      return;
+    }
+    final int surahWordIdx = wordId - _sequencerBasmalahWordCount;
+    if (surahWordIdx < 0 || surahWordIdx >= _sequencerSurahWords.length) {
+      return;
+    }
+    final cw = _sequencerSurahWords[surahWordIdx];
     final int stripIdx = _findStripIndexForContinuousWord(cw);
     if (stripIdx < 0) return;
 
@@ -3100,6 +3128,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     // the locked Surah so DictationSequencer anchors cleanly onto Word 0!
     bool forceNewSegForPrefix = false;
     if (_lastAsrMatchAt == null &&
+        _sequencerBasmalahWordCount == 0 &&
         _sequencerPrefixSkipChars == 0 &&
         _studioSequencer.targetWordCursor >= 0 &&
         _studioSequencer.targetWordCursor < _sequencerSurahWords.length) {
@@ -3462,6 +3491,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     try {
       await Future.wait([
         _quranRepo.loadSurahAsync(surah),
+        if (surah != 1 && surah != 9 && start == 1)
+          _quranRepo.loadSurahAsync(1),
         QuranTimingService.instance.ensureSurahLoaded(surah),
       ]);
       for (int a = start; a <= end; a++) {
