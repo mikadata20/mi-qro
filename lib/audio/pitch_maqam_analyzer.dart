@@ -2283,9 +2283,10 @@ class PitchMaqamAnalyzer {
 
     if (srcSampleRate == sampleRate) return monoSrc;
 
-    // Linear resample down/up cleanly to 16000 Hz
+    // Linear resample down/up cleanly to 16000 Hz (never clamp to 15s mic buffer!)
+    final int maxOutSamples = sampleRate * maxSeconds.clamp(1, 600);
     final int targetLen =
-        ((maxSrcFrames * sampleRate) / srcSampleRate).round().clamp(512, _maxRecordedPcmSamples);
+        ((maxSrcFrames * sampleRate) / srcSampleRate).round().clamp(512, maxOutSamples);
     final resampled = Float32List(targetLen);
     for (int i = 0; i < targetLen; i++) {
       final double srcPos = (i * (maxSrcFrames - 1)) / math.max(1, targetLen - 1);

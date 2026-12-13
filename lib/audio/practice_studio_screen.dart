@@ -298,6 +298,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             final int maxFeedPerFrame = kIsWeb ? 3 : 4;
             while (_playbackAsrCursorSample + feedChunkLen <= targetSample &&
                 fedCount < maxFeedPerFrame) {
+              // Feed clean raw 16kHz PCM directly — 100% identical to Mode Prayer
+              // (no per-chunk gain pumping that distorts soft syllables/silence).
               final slice = Float32List.fromList(
                 Float32List.sublistView(
                   pcm,
@@ -305,18 +307,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   _playbackAsrCursorSample + feedChunkLen,
                 ),
               );
-              double sumSq = 0.0;
-              for (int i = 0; i < slice.length; i++) {
-                final s = slice[i];
-                sumSq += s * s;
-              }
-              final double rms = math.sqrt(sumSq / slice.length);
-              if (rms > 0.002 && rms < 0.08) {
-                final double gain = (0.12 / rms).clamp(1.0, 4.5);
-                for (int i = 0; i < slice.length; i++) {
-                  slice[i] = (slice[i] * gain).clamp(-0.98, 0.98);
-                }
-              }
               final bool accepted =
                   AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice) ??
                       false;
@@ -3970,10 +3960,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   }
                 }
               }
-              final String? liveDebugAsr = (prayerCtrl != null &&
-                      prayerCtrl.debugRecognizedText.value.trim().isNotEmpty)
-                  ? prayerCtrl.debugRecognizedText.value.trim()
-                  : _liveAsrSnippet;
           final double durSec = liveIsPlaying &&
                   synth.playbackDurationNotifier.value.inMilliseconds > 0
               ? synth.playbackDurationNotifier.value.inMilliseconds / 1000.0
@@ -4412,77 +4398,43 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     ),
                   ),
                 ),
-                if (!showAiScanningHint &&
-                    (!aiReady ||
-                        ((liveIsPlaying || _micActive) &&
-                            _playingPlaybackPcm16k != null)))
+                if (!showAiScanningHint && !aiReady)
                   Positioned(
                     bottom: 0,
                     right: 0,
-                    child: !aiReady
-                        ? InkWell(
-                            borderRadius: BorderRadius.circular(6),
-                            onTap: dl.isDownloading
-                                ? null
-                                : () => unawaited(AppState.instance
-                                    .onPracticeStudioEnsureAiReady
-                                    ?.call(context)),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: StudioPalette.goldGlow
-                                    .withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: StudioPalette.goldGlow
-                                      .withValues(alpha: 0.55),
-                                ),
-                              ),
-                              child: Text(
-                                dl.isDownloading
-                                    ? (_isId
-                                        ? 'AI ${(dl.progress * 100).round()}%...'
-                                        : 'AI ${(dl.progress * 100).round()}%...')
-                                    : (_isId
-                                        ? 'Aktifkan AI (72MB)'
-                                        : 'Enable AI (72MB)'),
-                                style: const TextStyle(
-                                  fontFamily: 'cairo',
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: StudioPalette.goldGlow,
-                                ),
-                              ),
-                            ),
-                          )
-                        : Container(
-                            constraints: const BoxConstraints(maxWidth: 210),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color:
-                                  StudioPalette.surfaceElevated.withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: StudioPalette.cyan.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: Text(
-                              liveDebugAsr != null && liveDebugAsr.isNotEmpty
-                                  ? 'AI: ${liveDebugAsr.length > 22 ? liveDebugAsr.substring(liveDebugAsr.length - 22) : liveDebugAsr}'
-                                  : (_isId ? 'AI: Mendengarkan...' : 'AI: Listening...'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textDirection: TextDirection.rtl,
-                              style: const TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: StudioPalette.cyan,
-                              ),
-                            ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: dl.isDownloading
+                          ? null
+                          : () => unawaited(AppState.instance
+                              .onPracticeStudioEnsureAiReady
+                              ?.call(context)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: StudioPalette.goldGlow.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color:
+                                StudioPalette.goldGlow.withValues(alpha: 0.55),
                           ),
+                        ),
+                        child: Text(
+                          dl.isDownloading
+                              ? 'AI ${(dl.progress * 100).round()}%...'
+                              : (_isId
+                                  ? 'Aktifkan AI (72MB)'
+                                  : 'Enable AI (72MB)'),
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: StudioPalette.goldGlow,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
