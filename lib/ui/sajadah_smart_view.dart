@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:record/record.dart';
 
+import '../audio/maqam_tone_synthesizer.dart';
 import '../core/app_state.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
@@ -148,10 +152,310 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   // Tasbih & checklist state (Tab 3)
   int _tasbihIndex = 1; // Default Subhanallah (33x)
   int _tasbihCount = 0;
+  int? _customTasbihTarget; // null = use preset.target (e.g. 3/33/100)
+  bool _tasbihAutoNext = true;
+  bool _tasbihBlink = false;
+  Timer? _tasbihBlinkTimer;
+  Timer? _tasbihAutoNextTimer;
+
+  // Hands-free Voice Dzikir (Smart Phrase VAD + adaptive noise floor)
+  bool _voiceDzikirActive = false;
+  bool _voiceDzikirStarting = false;
+  bool _voiceSpeakingNow = false;
+  double _voiceLiveLevel = 0.0;
+  String? _voiceDzikirError;
+  AudioRecorder? _dzikirRecorder;
+  StreamSubscription<Uint8List>? _dzikirMicSub;
+  double _voiceNoiseFloor = 0.008;
+  bool _voiceInPhrase = false;
+  int _voiceSpeechMs = 0;
+  int _voiceSilenceMs = 0;
+  DateTime? _lastVoiceCountAt;
+
   bool _checkWudhu = false;
   bool _checkQiblaLocked = false;
   bool _checkDnd = false;
   bool _checkPlacement = false;
+
+  int _effectiveTasbihTarget(_TasbihPreset preset) =>
+      _customTasbihTarget ?? preset.target;
+
+  /// Synthesizes a clean, gentle 2-tone ascending chime/beep (A5 → D6) offline
+  /// so target completion works identically on Web & Android with zero asset deps.
+  static Uint8List _buildTargetBeepWav() {
+    const int sr = 16000;
+    const int note1Samples = 2400; // 150ms
+    const int gapSamples = 640; // 40ms
+    const int note2Samples = 3680; // 230ms
+    final int total = note1Samples + gapSamples + note2Samples;
+    final pcm = Int16List(total);
+
+    for (int i = 0; i < note1Samples; i++) {
+      final t = i / sr;
+      final env = math.sin(math.pi * (i / note1Samples)) *
+          math.exp(-3.0 * (i / note1Samples));
+      final wave = 0.65 * math.sin(2 * math.pi * 880.0 * t) +
+          0.25 * math.sin(2 * math.pi * 1760.0 * t);
+      pcm[i] = (wave * env * 24000).round().clamp(-32767, 32767);
+    }
+    final int start2 = note1Samples + gapSamples;
+    for (int i = 0; i < note2Samples; i++) {
+      final t = i / sr;
+      final frac = i / note2Samples;
+      final env = (frac < 0.08 ? frac / 0.08 : 1.0) * math.exp(-3.6 * frac);
+      final wave = 0.68 * math.sin(2 * math.pi * 1174.66 * t) +
+          0.22 * math.sin(2 * math.pi * 2349.32 * t);
+      pcm[start2 + i] = (wave * env * 25500).round().clamp(-32767, 32767);
+    }
+    return MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: sr);
+  }
+
+  void _triggerTasbihBlink() {
+    _tasbihBlinkTimer?.cancel();
+    if (mounted) {
+      setState(() => _tasbihBlink = true);
+    }
+    _tasbihBlinkTimer = Timer(const Duration(milliseconds: 240), () {
+      if (mounted) setState(() => _tasbihBlink = false);
+    });
+  }
+
+  Future<void> _playTargetBeep() async {
+    try {
+      final wav = _buildTargetBeepWav();
+      await MaqamToneSynthesizer.instance.playWavBytes(
+        wav,
+        volume: 0.92,
+      );
+    } catch (_) {
+      try {
+        await SystemSound.play(SystemSoundType.alert);
+      } catch (_) {}
+    }
+  }
+
+  void _incrementTasbih({bool fromVoice = false}) {
+    final preset = _tasbihPresets[_tasbihIndex];
+    final int target = _effectiveTasbihTarget(preset);
+    final int next = _tasbihCount + 1;
+    setState(() => _tasbihCount = next);
+    _triggerTasbihBlink();
+
+    if (next == target) {
+      unawaited(HapticFeedback.heavyImpact());
+      unawaited(_playTargetBeep());
+      if (_tasbihAutoNext) {
+        _tasbihAutoNextTimer?.cancel();
+        _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
+          if (!mounted) return;
+          final currentPreset = _tasbihPresets[_tasbihIndex];
+          if (_tasbihCount >= _effectiveTasbihTarget(currentPreset)) {
+            setState(() {
+              _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
+              _tasbihCount = 0;
+              _customTasbihTarget = null;
+            });
+          }
+        });
+      }
+    } else {
+      unawaited(HapticFeedback.lightImpact());
+    }
+  }
+
+  Future<void> _toggleVoiceDzikir() async {
+    if (_voiceDzikirActive || _voiceDzikirStarting) {
+      await _stopVoiceDzikir();
+    } else {
+      await _startVoiceDzikir();
+    }
+  }
+
+  Future<void> _startVoiceDzikir() async {
+    if (_voiceDzikirActive || _voiceDzikirStarting) return;
+    setState(() {
+      _voiceDzikirStarting = true;
+      _voiceDzikirError = null;
+    });
+    final isId = AppState.instance.isIndonesian;
+    try {
+      final rec = AudioRecorder();
+      final bool allowed = await rec.hasPermission();
+      if (!allowed) {
+        await rec.dispose();
+        if (mounted) {
+          setState(() {
+            _voiceDzikirStarting = false;
+            _voiceDzikirError = isId
+                ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Dzikir Suara.'
+                : 'Microphone permission denied. Allow mic for Voice Dzikir.';
+          });
+        }
+        return;
+      }
+
+      Stream<Uint8List>? stream;
+      int activeSampleRate = 16000;
+      const configs = [
+        (
+          rate: 16000,
+          cfg: RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+            echoCancel: true,
+            noiseSuppress: true,
+            autoGain: true,
+          ),
+        ),
+        (
+          rate: 44100,
+          cfg: RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 44100,
+            numChannels: 1,
+          ),
+        ),
+      ];
+      for (int i = 0; i < configs.length; i++) {
+        try {
+          stream = await rec.startStream(configs[i].cfg);
+          activeSampleRate = configs[i].rate;
+          break;
+        } catch (_) {
+          if (i == configs.length - 1) rethrow;
+        }
+      }
+
+      if (stream == null) {
+        await rec.dispose();
+        if (mounted) {
+          setState(() {
+            _voiceDzikirStarting = false;
+            _voiceDzikirError = isId
+                ? 'Stream mikrofon tidak tersedia.'
+                : 'Microphone stream unavailable.';
+          });
+        }
+        return;
+      }
+
+      _dzikirRecorder = rec;
+      _voiceNoiseFloor = 0.008;
+      _voiceInPhrase = false;
+      _voiceSpeechMs = 0;
+      _voiceSilenceMs = 0;
+      _lastVoiceCountAt = null;
+
+      _dzikirMicSub = stream.listen(
+        (bytes) {
+          if (!mounted || !_voiceDzikirActive || bytes.length < 4) return;
+          final int samples = bytes.length ~/ 2;
+          final bd = ByteData.sublistView(bytes);
+          double sumSq = 0.0;
+          for (int i = 0; i < samples; i++) {
+            final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+            sumSq += s * s;
+          }
+          final double rms = math.sqrt(sumSq / samples);
+          final int chunkMs =
+              ((samples * 1000) / activeSampleRate).round().clamp(10, 250);
+
+          final double startThresh = math.max(0.028, _voiceNoiseFloor * 2.8);
+          final double endThresh = math.max(0.018, _voiceNoiseFloor * 1.9);
+          final double normLevel = (rms * 5.0).clamp(0.0, 1.0);
+
+          if (rms >= startThresh) {
+            _voiceInPhrase = true;
+            _voiceSpeechMs += chunkMs;
+            _voiceSilenceMs = 0;
+          } else if (_voiceInPhrase) {
+            if (rms < endThresh) {
+              _voiceSilenceMs += chunkMs;
+            } else {
+              _voiceSpeechMs += chunkMs;
+            }
+          } else {
+            // Adapt background noise floor slowly while silent
+            _voiceNoiseFloor =
+                (_voiceNoiseFloor * 0.94 + rms * 0.06).clamp(0.003, 0.045);
+          }
+
+          bool shouldCount = false;
+          if (_voiceInPhrase &&
+              _voiceSpeechMs >= 90 &&
+              (_voiceSilenceMs >= 180 || _voiceSpeechMs >= 1350)) {
+            final now = DateTime.now();
+            final bool coolOk = _lastVoiceCountAt == null ||
+                now.difference(_lastVoiceCountAt!).inMilliseconds >= 420;
+            if (coolOk) {
+              _lastVoiceCountAt = now;
+              shouldCount = true;
+            }
+            _voiceInPhrase = false;
+            _voiceSpeechMs = 0;
+            _voiceSilenceMs = 0;
+          }
+
+          if (shouldCount) {
+            _incrementTasbih(fromVoice: true);
+          } else if ((_voiceSpeakingNow != _voiceInPhrase) ||
+              (normLevel - _voiceLiveLevel).abs() > 0.08) {
+            setState(() {
+              _voiceSpeakingNow = _voiceInPhrase;
+              _voiceLiveLevel = normLevel;
+            });
+          }
+        },
+        onError: (_) => unawaited(_stopVoiceDzikir()),
+      );
+
+      if (mounted) {
+        setState(() {
+          _voiceDzikirActive = true;
+          _voiceDzikirStarting = false;
+          _voiceSpeakingNow = false;
+          _voiceLiveLevel = 0.0;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _voiceDzikirActive = false;
+          _voiceDzikirStarting = false;
+          _voiceDzikirError = isId
+              ? 'Gagal mengaktifkan mikrofon: $e'
+              : 'Failed to start microphone: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _stopVoiceDzikir() async {
+    _voiceDzikirActive = false;
+    _voiceDzikirStarting = false;
+    _voiceSpeakingNow = false;
+    _voiceLiveLevel = 0.0;
+    _voiceInPhrase = false;
+    _voiceSpeechMs = 0;
+    _voiceSilenceMs = 0;
+    final sub = _dzikirMicSub;
+    _dzikirMicSub = null;
+    try {
+      await sub?.cancel();
+    } catch (_) {}
+    final rec = _dzikirRecorder;
+    _dzikirRecorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+      } catch (_) {}
+      try {
+        await rec.dispose();
+      } catch (_) {}
+    }
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -308,6 +612,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _compassSub?.cancel();
     _proxTestSub?.cancel();
     _clockTimer?.cancel();
+    _tasbihBlinkTimer?.cancel();
+    _tasbihAutoNextTimer?.cancel();
+    unawaited(_stopVoiceDzikir());
     super.dispose();
   }
 
@@ -1428,9 +1735,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     required Color gold,
   }) {
     final preset = _tasbihPresets[_tasbihIndex];
-    final double progress =
-        (_tasbihCount / preset.target).clamp(0.0, 1.0);
-    final bool doneTarget = _tasbihCount >= preset.target;
+    final int target = _effectiveTasbihTarget(preset);
+    final double progress = (_tasbihCount / target).clamp(0.0, 1.0);
+    final bool doneTarget = _tasbihCount >= target;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -1465,9 +1772,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             : Colors.black.withValues(alpha: 0.08)),
                   ),
                   onSelected: (_) {
+                    _tasbihAutoNextTimer?.cancel();
                     setState(() {
                       _tasbihIndex = i;
                       _tasbihCount = 0;
+                      _customTasbihTarget = null;
                     });
                   },
                 );
@@ -1517,103 +1826,254 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                 const SizedBox(height: 14),
                 GestureDetector(
                   key: const ValueKey('sajadah_tasbih_tap_btn'),
-                  onTap: () {
-                    final int next = _tasbihCount + 1;
-                    setState(() => _tasbihCount = next);
-                    if (next == preset.target) {
-                      unawaited(HapticFeedback.heavyImpact());
-                    } else {
-                      unawaited(HapticFeedback.lightImpact());
-                    }
-                  },
-                  child: SizedBox(
-                    width: 158,
-                    height: 158,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        SizedBox(
-                          width: 154,
-                          height: 154,
-                          child: CircularProgressIndicator(
-                            value: progress,
-                            strokeWidth: 9,
-                            backgroundColor: isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : emerald.withValues(alpha: 0.12),
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              doneTarget ? gold : emerald,
+                  onTap: () => _incrementTasbih(fromVoice: false),
+                  child: AnimatedScale(
+                    scale: _tasbihBlink
+                        ? 1.07
+                        : (_voiceSpeakingNow ? 1.025 : 1.0),
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOutBack,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 166,
+                      height: 166,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        boxShadow: _tasbihBlink
+                            ? [
+                                BoxShadow(
+                                  color: (doneTarget ? gold : emerald)
+                                      .withValues(alpha: 0.58),
+                                  blurRadius: 26,
+                                  spreadRadius: 6,
+                                ),
+                              ]
+                            : (_voiceSpeakingNow
+                                ? [
+                                    BoxShadow(
+                                      color: emerald.withValues(alpha: 0.34),
+                                      blurRadius: 18,
+                                      spreadRadius: 2,
+                                    ),
+                                  ]
+                                : const []),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          SizedBox(
+                            width: 154,
+                            height: 154,
+                            child: CircularProgressIndicator(
+                              value: progress,
+                              strokeWidth: _tasbihBlink ? 11 : 9,
+                              backgroundColor: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : emerald.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                doneTarget
+                                    ? gold
+                                    : (_tasbihBlink
+                                        ? const Color(0xFF34D399)
+                                        : emerald),
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          width: 130,
-                          height: 130,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: (doneTarget ? gold : emerald)
-                                .withValues(alpha: isDark ? 0.16 : 0.10),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 130,
+                            height: 130,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: (doneTarget ? gold : emerald).withValues(
+                                alpha: _tasbihBlink
+                                    ? (isDark ? 0.34 : 0.24)
+                                    : (isDark ? 0.16 : 0.10),
+                              ),
+                              border: _tasbihBlink || _voiceSpeakingNow
+                                  ? Border.all(
+                                      color: (doneTarget ? gold : emerald)
+                                          .withValues(
+                                              alpha: _tasbihBlink ? 0.95 : 0.5),
+                                      width: _tasbihBlink ? 2.2 : 1.4,
+                                    )
+                                  : null,
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '$_tasbihCount',
+                                  key: const ValueKey('sajadah_tasbih_count'),
+                                  style: TextStyle(
+                                    color: doneTarget ? gold : textCol,
+                                    fontSize: 36,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.0,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '/ $target',
+                                  style: TextStyle(
+                                    color: subCol,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  doneTarget
+                                      ? (isId
+                                          ? 'Target Tercapai ✨'
+                                          : 'Target Reached ✨')
+                                      : (_voiceDzikirActive
+                                          ? (_voiceSpeakingNow
+                                              ? (isId
+                                                  ? 'Suara Terdeteksi...'
+                                                  : 'Voice Detected...')
+                                              : (isId
+                                                  ? 'Dengar Suara...'
+                                                  : 'Listening...'))
+                                          : (isId
+                                              ? 'Ketuk Tasbih'
+                                              : 'Tap Counter')),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: doneTarget ? gold : emerald,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '$_tasbihCount',
-                                key: const ValueKey('sajadah_tasbih_count'),
-                                style: TextStyle(
-                                  color: textCol,
-                                  fontSize: 36,
-                                  fontWeight: FontWeight.w900,
-                                  height: 1.0,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '/ ${preset.target}',
-                                style: TextStyle(
-                                  color: subCol,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                isId ? 'Ketuk Tasbih' : 'Tap Counter',
-                                style: TextStyle(
-                                  color: doneTarget ? gold : emerald,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
+                if (_voiceDzikirActive) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: 180,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: _voiceLiveLevel.clamp(0.04, 1.0),
+                        minHeight: 5,
+                        backgroundColor: emerald.withValues(alpha: 0.14),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          _voiceSpeakingNow
+                              ? const Color(0xFF34D399)
+                              : emerald.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (_voiceDzikirError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _voiceDzikirError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFEF4444),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Wrap(
                   alignment: WrapAlignment.center,
-                  spacing: 10,
+                  spacing: 8,
                   runSpacing: 8,
                   children: [
+                    FilledButton.icon(
+                      key: const ValueKey('sajadah_tasbih_voice_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _voiceDzikirActive
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFF0EA5E9),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: _voiceDzikirStarting
+                          ? null
+                          : () => unawaited(_toggleVoiceDzikir()),
+                      icon: Icon(
+                        _voiceDzikirActive
+                            ? Icons.mic_off_rounded
+                            : Icons.mic_rounded,
+                        size: 17,
+                      ),
+                      label: Text(
+                        _voiceDzikirActive
+                            ? (isId ? 'Stop Suara' : 'Stop Voice')
+                            : (isId ? 'Dzikir Suara' : 'Voice Dzikir'),
+                      ),
+                    ),
                     OutlinedButton.icon(
                       key: const ValueKey('sajadah_tasbih_reset_btn'),
-                      onPressed: () => setState(() => _tasbihCount = 0),
+                      onPressed: () {
+                        _tasbihAutoNextTimer?.cancel();
+                        setState(() => _tasbihCount = 0);
+                      },
                       icon: const Icon(Icons.refresh_rounded, size: 17),
                       label: Text(isId ? 'Reset' : 'Reset'),
                     ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: emerald),
                       onPressed: () {
+                        _tasbihAutoNextTimer?.cancel();
                         setState(() {
-                          _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
+                          _tasbihIndex =
+                              (_tasbihIndex + 1) % _tasbihPresets.length;
                           _tasbihCount = 0;
+                          _customTasbihTarget = null;
                         });
                       },
                       icon: const Icon(Icons.skip_next_rounded, size: 18),
                       label: Text(isId ? 'Dzikir Berikut' : 'Next Dzikir'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in const [33, 99, 100])
+                      ChoiceChip(
+                        label: Text('$t×'),
+                        selected: target == t,
+                        selectedColor: gold.withValues(alpha: 0.22),
+                        backgroundColor: isDark
+                            ? Colors.white.withValues(alpha: 0.04)
+                            : Colors.black.withValues(alpha: 0.03),
+                        labelStyle: TextStyle(
+                          color: target == t ? gold : subCol,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) {
+                          setState(() => _customTasbihTarget = t);
+                        },
+                      ),
+                    FilterChip(
+                      label: Text(isId ? 'Auto-Lanjut' : 'Auto-Next'),
+                      selected: _tasbihAutoNext,
+                      selectedColor: emerald.withValues(alpha: 0.18),
+                      checkmarkColor: emerald,
+                      labelStyle: TextStyle(
+                        color: _tasbihAutoNext ? emerald : subCol,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (v) => setState(() => _tasbihAutoNext = v),
                     ),
                   ],
                 ),
