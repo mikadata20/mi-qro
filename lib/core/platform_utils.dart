@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,10 +17,12 @@ enum MushafPageLayoutMode { auto, singlePage, twoPage }
 class DeviceLayoutMetrics {
   final DeviceFormFactor formFactor;
   final Size viewportSize;
+  final List<ui.DisplayFeature> displayFeatures;
 
   const DeviceLayoutMetrics({
     required this.formFactor,
     required this.viewportSize,
+    this.displayFeatures = const [],
   });
 
   bool get isPhone => formFactor == DeviceFormFactor.phone;
@@ -34,18 +37,68 @@ class DeviceLayoutMetrics {
       !isWide &&
       (viewportSize.height > viewportSize.width || viewportSize.width < 560);
 
+  /// Vertical physical hinge or fold crease (Samsung Galaxy Z Fold, Huawei Mate X/XT,
+  /// Pixel Fold, Oppo Find N, Surface Duo) when unfolded in book posture.
+  ui.DisplayFeature? get verticalFoldFeature {
+    for (final f in displayFeatures) {
+      if (f.type == ui.DisplayFeatureType.hinge ||
+          f.type == ui.DisplayFeatureType.fold) {
+        final b = f.bounds;
+        if (b.height >= b.width && b.height >= viewportSize.height * 0.5) {
+          return f;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Physical hinge width in logical pixels (0 for seamless foldables like Z Fold / Mate X).
+  double get verticalHingeWidth {
+    final f = verticalFoldFeature;
+    if (f == null) return 0.0;
+    return f.bounds.width.clamp(0.0, 48.0);
+  }
+
+  /// True when running on an unfolded book-style foldable (e.g. Samsung Z Fold 673×841,
+  /// Huawei Mate X 710×780) detected via vertical DisplayFeature or near-square wide screen.
+  bool get isFoldableUnfolded {
+    if (verticalFoldFeature != null && viewportSize.width >= 540) {
+      return true;
+    }
+    if (viewportSize.width >= 600 && viewportSize.height >= 440) {
+      final double aspect = viewportSize.width / viewportSize.height;
+      return aspect >= 0.72;
+    }
+    return false;
+  }
+
+  /// Whether the screen is wide enough (or unfolded) to offer a 1-Page / 2-Page Mushaf toggle.
+  bool get canToggleTwoPageMushaf =>
+      verticalFoldFeature != null || viewportSize.width >= 580;
+
   /// Whether PC/TV adaptive menus (sidebar / top command dock) should be used.
   /// Always reverts to classic mobile/portrait navigation when height >= width.
   bool get useDesktopOrTvMenu =>
       isPcOrTv && !isViewportPortrait && viewportSize.width >= 840;
 
   /// Whether Mushaf should display 2 pages side-by-side (RTL book spread).
-  /// Never enables 2-page view in portrait orientation.
+  /// Supports unfolded book-style foldables (Samsung Z Fold, Huawei Mate X/XT, Pixel Fold)
+  /// even in near-square portrait-unfolded posture, plus tablet/PC/TV landscape.
   bool shouldShowTwoPageMushaf(MushafPageLayoutMode mode) {
-    if (isViewportPortrait) return false;
     if (mode == MushafPageLayoutMode.singlePage) return false;
     if (mode == MushafPageLayoutMode.twoPage) {
-      return viewportSize.width >= 680;
+      return canToggleTwoPageMushaf;
+    }
+    if (verticalFoldFeature != null && viewportSize.width >= 540) {
+      return true;
+    }
+    if (isFoldableUnfolded) {
+      return true;
+    }
+    if (!isViewportPortrait &&
+        viewportSize.width >= 680 &&
+        viewportSize.height >= 440) {
+      return true;
     }
     return isPcOrTv && viewportSize.width >= 900 && viewportSize.height >= 440;
   }
@@ -88,12 +141,17 @@ class DeviceLayoutMetrics {
     BuildContext context, {
     DeviceLayoutPreference preference = DeviceLayoutPreference.auto,
   }) {
-    return fromSize(MediaQuery.sizeOf(context), preference: preference);
+    return fromSize(
+      MediaQuery.sizeOf(context),
+      preference: preference,
+      displayFeatures: MediaQuery.displayFeaturesOf(context),
+    );
   }
 
   static DeviceLayoutMetrics fromSize(
     Size size, {
     DeviceLayoutPreference preference = DeviceLayoutPreference.auto,
+    List<ui.DisplayFeature> displayFeatures = const [],
   }) {
     final DeviceFormFactor factor = switch (preference) {
       DeviceLayoutPreference.phone => DeviceFormFactor.phone,
@@ -102,7 +160,11 @@ class DeviceLayoutMetrics {
       DeviceLayoutPreference.tv => DeviceFormFactor.tv,
       DeviceLayoutPreference.auto => PlatformCapabilities.detectFormFactor(size),
     };
-    return DeviceLayoutMetrics(formFactor: factor, viewportSize: size);
+    return DeviceLayoutMetrics(
+      formFactor: factor,
+      viewportSize: size,
+      displayFeatures: displayFeatures,
+    );
   }
 }
 

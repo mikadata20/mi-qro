@@ -1494,12 +1494,16 @@ class _MushafViewState extends State<MushafView>
             );
 
             final bool isWideScreen = usableWidth > 650;
+            final double spineWidth = twoPageMode
+                ? math.max(12.0, layout.verticalHingeWidth)
+                : 0.0;
+            final double maxHalfWidth =
+                math.max(0.0, (usableWidth - spineWidth - 8.0) / 2.0);
             final double singlePageWidth = twoPageMode
-                ? math.min(usableHeight * 0.71, usableWidth * 0.46)
+                ? math.min(usableHeight * 0.72, maxHalfWidth)
                 : (isWideScreen
                     ? math.min(usableWidth, usableHeight * 0.72)
                     : usableWidth);
-            const double spineWidth = 10.0;
             final double pageContainerWidth = twoPageMode
                 ? (singlePageWidth * 2.0 + spineWidth)
                 : singlePageWidth;
@@ -1573,7 +1577,11 @@ class _MushafViewState extends State<MushafView>
                       physics: const ClampingScrollPhysics(),
                       onPageChanged: _onPageChangedFromScroll,
                       itemBuilder: (context, index) => twoPageMode
-                          ? _buildSpreadItem(context, index)
+                          ? _buildSpreadItem(
+                              context,
+                              index,
+                              spineWidth: spineWidth,
+                            )
                           : _buildPageItem(context, index + 1),
                     ),
                   ),
@@ -1663,6 +1671,8 @@ class _MushafViewState extends State<MushafView>
                         child: _MushafStudyHeaderBar(
                           controller: widget.controller,
                           fallbackPage: _currentPage,
+                          canToggleTwoPage: layout.canToggleTwoPageMushaf,
+                          isTwoPageActive: twoPageMode,
                           onOpenNavigatorTap: widget.onOpenNavigatorTap,
                           onOpenBookmarksTap: widget.onOpenBookmarksTap,
                           onToggleKitabTap: openOrToggleKitabPanel,
@@ -1755,8 +1765,12 @@ class _MushafViewState extends State<MushafView>
     );
   }
 
-  /// Builds a 2-page RTL book spread (Odd page on Right, Even page on Left) with center book spine.
-  Widget _buildSpreadItem(BuildContext context, int spreadIndex) {
+  /// Builds a 2-page RTL book spread (Odd page on Right, Even page on Left) with hinge-aware center book spine.
+  Widget _buildSpreadItem(
+    BuildContext context,
+    int spreadIndex, {
+    double spineWidth = 12.0,
+  }) {
     final int rightPage = (spreadIndex * 2) + 1;
     final int leftPage = (rightPage + 1).clamp(1, QuranMetadata.maxPage);
     final int activeRight = _spreadRightPage(_currentPage);
@@ -1793,16 +1807,16 @@ class _MushafViewState extends State<MushafView>
               isSecondarySlot: false,
             ),
           ),
-          // Center Book Binding / Spine Seam
+          // Center Book Binding / Foldable Hinge-Safe Spine Seam
           Container(
-            width: 10.0,
+            width: spineWidth,
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [
                   Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
-                  Colors.black.withValues(alpha: isDark ? 0.55 : 0.16),
+                  Colors.black.withValues(alpha: isDark ? 0.58 : 0.18),
                   Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
                 ],
               ),
@@ -2254,6 +2268,8 @@ class _PageGutterShadow extends StatelessWidget {
 class _MushafStudyHeaderBar extends StatelessWidget {
   final HighlightingController controller;
   final int fallbackPage;
+  final bool canToggleTwoPage;
+  final bool isTwoPageActive;
   final VoidCallback? onOpenNavigatorTap;
   final VoidCallback? onOpenBookmarksTap;
   final VoidCallback? onToggleKitabTap;
@@ -2261,6 +2277,8 @@ class _MushafStudyHeaderBar extends StatelessWidget {
   const _MushafStudyHeaderBar({
     required this.controller,
     required this.fallbackPage,
+    this.canToggleTwoPage = false,
+    this.isTwoPageActive = false,
     this.onOpenNavigatorTap,
     this.onOpenBookmarksTap,
     this.onToggleKitabTap,
@@ -2516,6 +2534,71 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                     ],
                   ),
                 ),
+
+                if (canToggleTwoPage) ...[
+                  const SizedBox(width: 5),
+                  Tooltip(
+                    message: isId
+                        ? (isTwoPageActive
+                            ? 'Beralih ke 1 Halaman Mushaf'
+                            : 'Beralih ke 2 Halaman Mushaf (Foldable / Buku)')
+                        : (isTwoPageActive
+                            ? 'Switch to 1-Page Mushaf'
+                            : 'Switch to 2-Page Book Spread'),
+                    child: pillChip(
+                      key: const ValueKey('mushaf_header_spread_toggle'),
+                      padding: const EdgeInsets.symmetric(horizontal: 7),
+                      customBg: isTwoPageActive
+                          ? const Color(0xFF0EA5E9)
+                              .withValues(alpha: isDark ? 0.22 : 0.12)
+                          : null,
+                      customBorder: isTwoPageActive
+                          ? const Color(0xFF0EA5E9)
+                              .withValues(alpha: isDark ? 0.55 : 0.42)
+                          : null,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            app.setMushafPageLayoutMode(
+                              isTwoPageActive
+                                  ? MushafPageLayoutMode.singlePage
+                                  : MushafPageLayoutMode.twoPage,
+                            ),
+                          );
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isTwoPageActive
+                                  ? Icons.auto_stories_rounded
+                                  : Icons.description_outlined,
+                              size: 14.0,
+                              color: isTwoPageActive
+                                  ? const Color(0xFF0EA5E9)
+                                  : mutedCol,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isTwoPageActive
+                                  ? (isId ? '2 Hal' : '2P')
+                                  : (isId ? '1 Hal' : '1P'),
+                              style: TextStyle(
+                                color: isTwoPageActive
+                                    ? const Color(0xFF0EA5E9)
+                                    : textCol,
+                                fontSize: 10.8,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
 
                 if (onOpenBookmarksTap != null) ...[
                   const SizedBox(width: 5),
