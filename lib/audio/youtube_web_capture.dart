@@ -54,6 +54,8 @@ void openYouTubeInNewTab(String videoId) =>
 /// Captures tab/system audio (e.g. from the embedded YouTube player or any browser tab)
 /// via `navigator.mediaDevices.getDisplayMedia` and decodes to 16 kHz mono PCM.
 abstract class WebTabAudioCaptureHandle {
+  double get liveLevel;
+  bool get hasSignal;
   Future<bool> start();
   Future<ImportedAudioPcm?> stopAndDecode({
     required String title,

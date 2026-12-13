@@ -13,6 +13,12 @@ void openYouTubeInNewTabImpl(String videoId) {}
 
 class _StubTabAudioCapture implements WebTabAudioCaptureHandle {
   @override
+  double get liveLevel => 0.0;
+
+  @override
+  bool get hasSignal => false;
+
+  @override
   Future<bool> start() async => false;
 
   @override

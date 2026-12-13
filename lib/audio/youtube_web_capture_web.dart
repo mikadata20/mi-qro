@@ -154,6 +154,14 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   double _captureSampleRate = 48000.0;
   final List<Float32List> _pcmChunks = <Float32List>[];
   int _totalCapturedSamples = 0;
+  double _liveLevel = 0.0;
+  bool _hasSignal = false;
+
+  @override
+  double get liveLevel => _liveLevel;
+
+  @override
+  bool get hasSignal => _hasSignal;
 
   @override
   Future<bool> start() async {
@@ -225,6 +233,8 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
       _silentGain = gain;
       _pcmChunks.clear();
       _totalCapturedSamples = 0;
+      _liveLevel = 0.0;
+      _hasSignal = false;
 
       proc.setProperty(
         'onaudioprocess'.toJS,
@@ -240,6 +250,13 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
               .toDart;
           if (ch0.isNotEmpty) {
             final copy = Float32List.fromList(ch0);
+            double peak = 0.0;
+            for (int i = 0; i < copy.length; i += 8) {
+              final av = copy[i].abs();
+              if (av > peak) peak = av;
+            }
+            _liveLevel = (peak * 2.2).clamp(0.0, 1.0);
+            if (peak > 0.008) _hasSignal = true;
             _pcmChunks.add(copy);
             _totalCapturedSamples += copy.length;
           }
@@ -359,6 +376,8 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
     _silentGain = null;
     _pcmChunks.clear();
     _totalCapturedSamples = 0;
+    _liveLevel = 0.0;
+    _hasSignal = false;
   }
 }
 

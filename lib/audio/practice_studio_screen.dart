@@ -6723,6 +6723,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     String? ytVideoId;
     bool isCapturingTab = false;
     int captureSec = 0;
+    int captureTicks = 0;
+    double captureVuLevel = 0.0;
+    bool captureHasSignal = false;
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
     int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
@@ -7157,62 +7160,76 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                               ],
                             ),
                             const SizedBox(height: 8),
-                            if (!isCapturingTab) ...[
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: StudioPalette.cyan,
-                                  foregroundColor: StudioPalette.bgDeep,
-                                ),
-                                onPressed: isImporting
-                                    ? null
-                                    : () async {
-                                        setDlg(() {
-                                          isImporting = true;
-                                          importProgress = 0.12;
-                                          importStatus = _isId
-                                              ? 'Mencoba ekstrak 1-klik YouTube...'
-                                              : 'Trying 1-click YouTube extract...';
-                                        });
-                                        final imported =
-                                            await fetchAndDecodeYouTubeAuto16kHz(
-                                          ytVideoId!,
-                                          onProgress: (p, idT, enT) {
-                                            if (!dlgCtx.mounted) return;
-                                            setDlg(() {
-                                              importProgress =
-                                                  p.clamp(0.05, 0.99);
-                                              importStatus = _isId ? idT : enT;
-                                            });
-                                          },
-                                        );
-                                        if (imported == null) {
-                                          if (dlgCtx.mounted) {
-                                            setDlg(() {
-                                              isImporting = false;
-                                              importProgress = 0.0;
-                                              importStatus = '';
-                                            });
-                                          }
-                                          _showToast(_isId
-                                              ? 'Server YouTube memblokir ekstrak langsung — gunakan tombol merah "Tangkap Audio Tab" (100% berhasil).'
-                                              : 'YouTube blocked direct server fetch — use red "Capture Tab Audio" button.');
-                                          return;
-                                        }
-                                        await ingestImportedPcm(imported);
-                                      },
-                                icon: const Icon(Icons.bolt_rounded, size: 17),
-                                label: Text(
-                                  _isId
-                                      ? '1-Klik Ekstrak Audio YouTube → Studio'
-                                      : '1-Click Extract YouTube Audio → Studio',
-                                  style: const TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
+                            if (isCapturingTab) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: BoxDecoration(
+                                  color: StudioPalette.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: captureHasSignal
+                                        ? StudioPalette.accEmerald
+                                            .withValues(alpha: 0.65)
+                                        : StudioPalette.border,
                                   ),
                                 ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          captureVuLevel > 0.03
+                                              ? Icons.graphic_eq_rounded
+                                              : Icons.hearing_rounded,
+                                          size: 14,
+                                          color: captureVuLevel > 0.03
+                                              ? StudioPalette.accEmerald
+                                              : StudioPalette.goldGlow,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            captureVuLevel > 0.03
+                                                ? (_isId
+                                                    ? 'Audio YouTube tertangkap! ($captureSec dtk)'
+                                                    : 'YouTube audio detected! (${captureSec}s)')
+                                                : (_isId
+                                                    ? 'Menunggu suara — klik Play ▶ pada video YouTube...'
+                                                    : 'Waiting for sound — click Play ▶ on YouTube...'),
+                                            style: TextStyle(
+                                              fontFamily: 'cairo',
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: captureVuLevel > 0.03
+                                                  ? StudioPalette.accEmerald
+                                                  : StudioPalette.goldGlow,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: captureVuLevel.clamp(0.03, 1.0),
+                                        minHeight: 6,
+                                        backgroundColor: StudioPalette.bgDeep,
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                          captureVuLevel > 0.03
+                                              ? StudioPalette.accEmerald
+                                              : StudioPalette.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              const SizedBox(height: 6),
                             ],
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
@@ -7236,11 +7253,25 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                         }
                                         captureTimer?.cancel();
                                         captureSec = 0;
+                                        captureTicks = 0;
+                                        captureVuLevel = 0.0;
+                                        captureHasSignal = false;
                                         captureTimer = Timer.periodic(
-                                          const Duration(seconds: 1),
+                                          const Duration(milliseconds: 120),
                                           (_) {
                                             if (dlgCtx.mounted) {
-                                              setDlg(() => captureSec++);
+                                              captureTicks++;
+                                              setDlg(() {
+                                                captureSec =
+                                                    (captureTicks * 120) ~/
+                                                        1000;
+                                                captureVuLevel =
+                                                    tabCapture?.liveLevel ??
+                                                        0.0;
+                                                captureHasSignal =
+                                                    tabCapture?.hasSignal ??
+                                                        false;
+                                              });
                                             }
                                           },
                                         );
