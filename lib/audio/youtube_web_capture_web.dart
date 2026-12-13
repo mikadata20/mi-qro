@@ -147,8 +147,13 @@ Future<ImportedAudioPcm?> _decodeArrayBufferTo16kHz({
 class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   JSObject? _displayStream;
   JSObject? _audioOnlyStream;
-  JSObject? _mediaRecorder;
-  final List<JSAny> _chunks = <JSAny>[];
+  JSObject? _audioCtx;
+  JSObject? _sourceNode;
+  JSObject? _processorNode;
+  JSObject? _silentGain;
+  double _captureSampleRate = 48000.0;
+  final List<Float32List> _pcmChunks = <Float32List>[];
+  int _totalCapturedSamples = 0;
 
   @override
   Future<bool> start() async {
@@ -185,31 +190,65 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
       }
 
       final msCtor = _window.getProperty<JSFunction>('MediaStream'.toJS);
-      final audioOnly =
-          msCtor.callAsConstructor<JSObject>(audioTracks.toJS);
+      final audioOnly = msCtor.callAsConstructor<JSObject>(audioTracks.toJS);
       _audioOnlyStream = audioOnly;
 
-      final mrCtor = _window.getProperty<JSFunction>('MediaRecorder'.toJS);
-      final recorder = mrCtor.callAsConstructor<JSObject>(audioOnly);
-      _mediaRecorder = recorder;
-      _chunks.clear();
+      final ctorAny = _window.getProperty<JSAny?>('AudioContext'.toJS) ??
+          _window.getProperty<JSAny?>('webkitAudioContext'.toJS);
+      if (ctorAny == null) {
+        dispose();
+        return false;
+      }
+      final audioCtx = (ctorAny as JSFunction).callAsConstructor<JSObject>();
+      _audioCtx = audioCtx;
+      _captureSampleRate =
+          audioCtx.getProperty<JSNumber?>('sampleRate'.toJS)?.toDartDouble ??
+              48000.0;
 
-      recorder.callMethod(
-        'addEventListener'.toJS,
-        'dataavailable'.toJS,
+      // Ensure AudioContext is running
+      try {
+        await audioCtx.callMethod<JSPromise<JSAny?>>('resume'.toJS).toDart;
+      } catch (_) {}
+
+      final src = audioCtx.callMethod<JSObject>(
+          'createMediaStreamSource'.toJS, audioOnly);
+      final proc = audioCtx.callMethod<JSObject>(
+          'createScriptProcessor'.toJS, 4096.toJS, 1.toJS, 1.toJS);
+      final gain = audioCtx.callMethod<JSObject>('createGain'.toJS);
+      gain
+          .getProperty<JSObject>('gain'.toJS)
+          .setProperty('value'.toJS, 0.0.toJS);
+      final dest = audioCtx.getProperty<JSObject>('destination'.toJS);
+
+      _sourceNode = src;
+      _processorNode = proc;
+      _silentGain = gain;
+      _pcmChunks.clear();
+      _totalCapturedSamples = 0;
+
+      proc.setProperty(
+        'onaudioprocess'.toJS,
         ((JSObject evt) {
-          final data = evt.getProperty<JSObject?>('data'.toJS);
-          if (data != null) {
-            final size =
-                data.getProperty<JSNumber?>('size'.toJS)?.toDartInt ?? 0;
-            if (size > 0) {
-              _chunks.add(data);
-            }
+          // Cap at 10 minutes to protect browser RAM
+          if (_totalCapturedSamples >= (_captureSampleRate * 600).round()) {
+            return;
+          }
+          final inputBuf = evt.getProperty<JSObject?>('inputBuffer'.toJS);
+          if (inputBuf == null) return;
+          final ch0 = inputBuf
+              .callMethod<JSFloat32Array>('getChannelData'.toJS, 0.toJS)
+              .toDart;
+          if (ch0.isNotEmpty) {
+            final copy = Float32List.fromList(ch0);
+            _pcmChunks.add(copy);
+            _totalCapturedSamples += copy.length;
           }
         }).toJS,
       );
 
-      recorder.callMethod('start'.toJS, 250.toJS);
+      src.callMethod('connect'.toJS, proc);
+      proc.callMethod('connect'.toJS, gain);
+      gain.callMethod('connect'.toJS, dest);
       return true;
     } catch (_) {
       dispose();
@@ -222,55 +261,82 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
     required String title,
     AudioImportProgressCallback? onProgress,
   }) async {
-    final rec = _mediaRecorder;
-    if (rec == null) return null;
     try {
       onProgress?.call(
-        0.18,
-        'Menyelesaikan tangkapan audio tab...',
-        'Finalizing tab audio capture...',
+        0.30,
+        'Menggabungkan PCM audio YouTube...',
+        'Assembling captured YouTube PCM...',
       );
-      final stopped = Completer<void>();
-      rec.callMethod(
-        'addEventListener'.toJS,
-        'stop'.toJS,
-        ((JSAny? _) {
-          if (!stopped.isCompleted) stopped.complete();
-        }).toJS,
-      );
-      final state = rec.getProperty<JSString?>('state'.toJS)?.toDart ?? '';
-      if (state != 'inactive') {
-        rec.callMethod('stop'.toJS);
-        await stopped.future.timeout(
-          const Duration(seconds: 4),
-          onTimeout: () {},
-        );
+      final chunks = List<Float32List>.from(_pcmChunks);
+      final totalLen = _totalCapturedSamples;
+      final srcRate = _captureSampleRate > 8000 ? _captureSampleRate : 48000.0;
+      dispose();
+
+      if (chunks.isEmpty || totalLen < 1024) return null;
+
+      final combined = Float32List(totalLen);
+      int pos = 0;
+      for (final c in chunks) {
+        combined.setRange(pos, pos + c.length, c);
+        pos += c.length;
       }
 
-      _stopStreamTracks();
-      if (_chunks.isEmpty) return null;
+      onProgress?.call(
+        0.62,
+        'Resampling audio ke 16 kHz mono...',
+        'Resampling audio to 16 kHz mono...',
+      );
 
-      final blobCtor = _window.getProperty<JSFunction>('Blob'.toJS);
-      final blobOpts = JSObject();
-      blobOpts.setProperty('type'.toJS, 'audio/webm'.toJS);
-      final blob =
-          blobCtor.callAsConstructor<JSObject>(_chunks.toJS, blobOpts);
-      final jsBuf = await blob
-          .callMethod<JSPromise<JSArrayBuffer>>('arrayBuffer'.toJS)
-          .toDart;
-      return await _decodeArrayBufferTo16kHz(
-        jsBuf: jsBuf,
+      // Resample cleanly from srcRate (usually 48kHz/44.1kHz) to 16kHz mono
+      final double durSec = (totalLen / srcRate).clamp(0.4, 600.0);
+      final int outLen = (durSec * 16000.0).round().clamp(1024, 9600000);
+      final resampled = Float32List(outLen);
+      final double ratio = srcRate / 16000.0;
+      double peak = 0.0;
+      for (int i = 0; i < outLen; i++) {
+        final double srcIdx = i * ratio;
+        final int i0 = srcIdx.floor().clamp(0, totalLen - 1);
+        final int i1 = (i0 + 1).clamp(0, totalLen - 1);
+        final double frac = srcIdx - i0;
+        final double v = combined[i0] * (1.0 - frac) + combined[i1] * frac;
+        resampled[i] = v;
+        final av = v.abs();
+        if (av > peak) peak = av;
+      }
+
+      // If audio was completely silent (user forgot to check "Share tab audio")
+      if (peak < 0.002) {
+        return null;
+      }
+
+      onProgress?.call(
+        0.82,
+        'Menyiapkan WAV & kurva pitch F0...',
+        'Preparing WAV & F0 pitch curve...',
+      );
+      return ImportedAudioPcm(
         fileName: title,
-        onProgress: onProgress,
+        samples16kHz: resampled,
+        durationSec: durSec,
       );
     } catch (_) {
-      return null;
-    } finally {
       dispose();
+      return null;
     }
   }
 
   void _stopStreamTracks() {
+    for (final node in [_sourceNode, _processorNode, _silentGain]) {
+      if (node == null) continue;
+      try {
+        node.callMethod('disconnect'.toJS);
+      } catch (_) {}
+    }
+    if (_audioCtx != null) {
+      try {
+        _audioCtx!.callMethod('close'.toJS);
+      } catch (_) {}
+    }
     for (final s in [_displayStream, _audioOnlyStream]) {
       if (s == null) continue;
       try {
@@ -287,8 +353,12 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
     _stopStreamTracks();
     _displayStream = null;
     _audioOnlyStream = null;
-    _mediaRecorder = null;
-    _chunks.clear();
+    _audioCtx = null;
+    _sourceNode = null;
+    _processorNode = null;
+    _silentGain = null;
+    _pcmChunks.clear();
+    _totalCapturedSamples = 0;
   }
 }
 
