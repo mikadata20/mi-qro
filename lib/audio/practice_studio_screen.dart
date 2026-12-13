@@ -1601,7 +1601,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                 size: 14, color: Color(0xFF070D14)),
                             SizedBox(width: 4),
                             Text(
-                              'DNA / MTQ',
+                              "Qiro'at",
                               style: TextStyle(
                                 fontFamily: 'cairo',
                                 fontSize: 11,
@@ -2328,8 +2328,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             padding: EdgeInsets.zero,
             tooltip: _isId
-                ? "Qiro'at Viral Studio (DNA Qori & MTQ)"
-                : "Qira'at Viral Studio",
+                ? "Qiro'at Studio (DNA Qori & Tilawah)"
+                : "Qira'at Studio",
             onPressed: () => unawaited(
               QiroatViralStudioScreen.show(context),
             ),

@@ -622,11 +622,11 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icons.auto_awesome_rounded,
           gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
           title: isId
-              ? "Qiro'at Viral Studio (DNA Qori & MTQ)"
-              : "Qira'at Viral Studio (Qari DNA & MTQ)",
+              ? "Qiro'at Studio (DNA Qori & Tilawah)"
+              : "Qira'at Studio (Qari DNA & Recitation)",
           subtitle: isId
-              ? "Cek mirip Qori siapa, Auto-Reel 9:16, Juri MTQ, Qira'at Sab'ah, Makhraj & Tebak Maqam"
-              : "Qari DNA match, 9:16 Reel card, MTQ 4-field judge, 7 Qira'at, Makhraj & Maqam quiz",
+              ? "Cek mirip Qori siapa, Kartu 9:16, Juri Tilawah, Qira'at Sab'ah, Makhraj & Tebak Maqam"
+              : "Qari DNA match, 9:16 Card, Recitation judge, 7 Qira'at, Makhraj & Maqam quiz",
           onTap: () {
             unawaited(QiroatViralStudioScreen.show(context));
           },

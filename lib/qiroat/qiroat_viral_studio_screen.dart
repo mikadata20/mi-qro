@@ -583,7 +583,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _isId ? "Qiro'at Viral Studio" : "Qira'at Viral Studio",
+                    _isId ? "Qiro'at Studio" : "Qira'at Studio",
                     style: const TextStyle(
                       fontFamily: 'cairo',
                       fontSize: 15,
@@ -593,8 +593,8 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                   ),
                   Text(
                     _isId
-                        ? "DNA Qori • Auto-Reel 9:16 • Juri MTQ • Qira'at Sab'ah"
-                        : "Qari DNA • 9:16 Reel • MTQ Judge • 7 Qira'at",
+                        ? "DNA Qori • Kartu 9:16 • Juri Tilawah • Qira'at Sab'ah"
+                        : "Qari DNA • 9:16 Card • Recitation Judge • 7 Qira'at",
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -621,8 +621,8 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
             fontWeight: FontWeight.w800,
           ),
           tabs: [
-            Tab(text: _isId ? '✨ DNA Qori & Reel' : '✨ Qari DNA & Reel'),
-            Tab(text: _isId ? '🏆 Juri MTQ & Nafas' : '🏆 MTQ & Breath'),
+            Tab(text: _isId ? '✨ DNA Qori & Kartu' : '✨ Qari DNA & Card'),
+            Tab(text: _isId ? '🏆 Juri Tilawah & Nafas' : '🏆 Judge & Breath'),
             Tab(text: _isId ? "📖 Qira'at Sab'ah" : "📖 7 Qira'at"),
             Tab(text: _isId ? '🗣️ Makhraj ID' : '🗣️ Makhraj'),
             Tab(text: _isId ? '🎮 Tebak Maqam & Duel' : '🎮 Maqam Quiz'),
@@ -697,7 +697,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                                   ? 'Merekam $_recSeconds dtk · Nafas aktif: ${_liveBreathSec.toStringAsFixed(1)}d'
                                   : 'Recording ${_recSeconds}s · Breath: ${_liveBreathSec.toStringAsFixed(1)}s')
                               : (_isId
-                                  ? 'Rekam 10–20 detik bacaan Al-Qur\'an untuk analisis DNA Qori & Auto-Reel.'
+                                  ? 'Rekam 10–20 detik bacaan Al-Qur\'an untuk analisis DNA Qori & Kartu 9:16.'
                                   : 'Recite 10–20s to compute Qari DNA & 9:16 Share Card.'),
                           style: const TextStyle(
                             fontFamily: 'cairo',
@@ -1149,7 +1149,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                       ),
                       decoration: InputDecoration(
                         labelText:
-                            _isId ? 'Maqam Lomba MTQ' : 'Target MTQ Maqam',
+                            _isId ? 'Maqam Tilawah' : 'Target Maqam',
                         labelStyle: const TextStyle(color: _textMuted),
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 8),
@@ -1192,7 +1192,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                       size: 18,
                     ),
                     label: Text(
-                      _micActive ? 'Nilai!' : 'Mulai MTQ',
+                      _micActive ? 'Nilai!' : 'Mulai Uji',
                       style: const TextStyle(
                         fontFamily: 'cairo',
                         fontWeight: FontWeight.w800,
@@ -1334,7 +1334,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'DEWAN HAKIM AI • SIMULATOR MTQ',
+                            'DEWAN HAKIM AI • EVALUASI TILAWAH',
                             style: TextStyle(
                               fontFamily: 'cairo',
                               fontSize: 10.5,
@@ -1413,9 +1413,9 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
         FilledButton.icon(
           onPressed: () => _shareBoundaryCard(
             key: _mtqCardKey,
-            fileName: 'miqro_mtq_score.png',
+            fileName: 'miqro_tilawah_score.png',
             caption:
-                '🏆 Skor Simulator Juri MTQ AI saya di Mi-Qro: ${report.totalScore100}/100 (${report.predikat}) • Rekor Nafas: ${report.maxBreathSec} detik! Berani tantang? https://mi-qro.vercel.app',
+                '🏆 Skor Evaluasi Tilawah AI saya di Mi-Qro: ${report.totalScore100}/100 (${report.predikat}) • Rekor Nafas: ${report.maxBreathSec} detik! Cek bacaanmu di https://mi-qro.vercel.app',
           ),
           style: FilledButton.styleFrom(
             backgroundColor: _emerald,
@@ -1425,8 +1425,8 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
           icon: const Icon(Icons.emoji_events_rounded, size: 18),
           label: Text(
             _isId
-                ? 'Bagikan Sertifikat Skor MTQ & Rekor Nafas'
-                : 'Share MTQ Judge Scorecard',
+                ? 'Bagikan Sertifikat Tilawah & Rekor Nafas'
+                : 'Share Recitation Scorecard',
             style: const TextStyle(
               fontFamily: 'cairo',
               fontWeight: FontWeight.w800,
@@ -2269,7 +2269,7 @@ class _QiroatViralStudioScreenState extends State<QiroatViralStudioScreen>
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
-                children: ['Semua', 'Juz 30', 'Pilihan', 'MTQ'].map((cat) {
+                children: ['Semua', 'Juz 30', 'Pilihan', 'Tilawah'].map((cat) {
                   final sel = _duelCategory == cat;
                   return ChoiceChip(
                     label: Text(cat),

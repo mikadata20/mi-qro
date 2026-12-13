@@ -573,7 +573,7 @@ abstract final class QiroatViralEngine {
         ? 'Perpanjang tarikan nafas diafragma (target >12 detik) & naikkan nada ke tingkatan Jawab.'
         : (levels.length < 3
             ? 'Nafas sudah bagus (${breath.maxBreathSec.toStringAsFixed(1)}d)! Coba eksplorasi nada Jawab agar skor Nagham menembus 23+/25.'
-            : 'Luar biasa! Kontrol nafas ${breath.maxBreathSec.toStringAsFixed(1)} detik & variasi ${levels.join(" → ")} sangat matang untuk panggung MTQ.');
+            : 'Luar biasa! Kontrol nafas ${breath.maxBreathSec.toStringAsFixed(1)} detik & variasi ${levels.join(" → ")} sangat matang dan mantap.');
 
     final String fbEn = breath.maxBreathSec < 8.0
         ? 'Extend diaphragmatic breath (target >12s) and explore higher Jawab register.'
@@ -1075,7 +1075,7 @@ abstract final class QiroatViralEngine {
     ),
     SambungDuelPrompt(
       id: 'dukhan_16',
-      category: 'MTQ',
+      category: 'Tilawah',
       surah: 44,
       promptAyah: 16,
       answerAyah: 17,
