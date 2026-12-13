@@ -608,7 +608,8 @@ class _OrchestratorState extends State<_Orchestrator>
     _transcriptionSub?.cancel();
     _transcriptionSub = _engine.transcriptionStream.listen((res) {
       if (AppState.instance.isPracticeStudioAsrListening && mounted) {
-        if (res.text.isNotEmpty || res.isFinal) {
+        if (res.text.isNotEmpty || res.tokens.isNotEmpty || res.isFinal) {
+          AppState.instance.onPracticeStudioAsrResult?.call(res);
           AppState.instance.onPracticeStudioAsrTranscript
               ?.call(res.text, res.isFinal);
         }

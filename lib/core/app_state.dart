@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
+import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'highlighting_controller.dart';
 import 'platform_utils.dart';
@@ -735,6 +736,7 @@ class AppState extends ChangeNotifier {
   final ValueNotifier<bool> isPracticeStudioAiReadyNotifier =
       ValueNotifier<bool>(false);
   void Function(String text, bool isFinal)? onPracticeStudioAsrTranscript;
+  void Function(rq.TranscriptionResult result)? onPracticeStudioAsrResult;
   bool Function(Float32List chunk, {bool isFinal})?
       onPracticeStudioAsrFeedChunk;
   VoidCallback? onPracticeStudioAsrReset;

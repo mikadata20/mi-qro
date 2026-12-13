@@ -86,7 +86,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   double _prevVoiceDb = -60.0;
   double _prevVoiceHz = 0.0;
   DateTime? _lastSyllableOnsetAt;
-  final Float32List _studioAsrAccum = Float32List(7680);
+  final Float32List _studioAsrAccum = Float32List(4096);
   int _studioAsrSampleFill = 0;
   int _asrConsumedCompactLen = 0;
   DateTime? _lastAsrMatchAt;
@@ -100,6 +100,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Float32List? _playingPlaybackPcm16k;
   int _playbackAsrCursorSample = 0;
   final Map<String, Float32List> _uploadedPcm16kByPresetId = {};
+  late final rq.DictationSequencer _studioSequencer =
+      rq.DictationSequencer(_onStudioSequencerEvent);
+  final rq.AsrTokenProcessor _studioTokenProcessor = rq.AsrTokenProcessor();
+  List<rq.ContinuousQuranWord> _sequencerSurahWords = const [];
+  int _sequencerConfiguredSurah = 0;
+  bool _sequencerExpectingNewSegment = true;
+  String _sequencerLastAsrText = '';
+
+  bool get _isSequencerPrecisionActive =>
+      _sequencerSurahWords.isNotEmpty &&
+      _sequencerConfiguredSurah == _ayahStripSurah &&
+      (_aiDetectedLock || !_autoAyahDetectEnabled) &&
+      AppState.instance.isPracticeStudioAiReadyNotifier.value;
 
   // DAW canvas & transport settings
   bool _showSemitoneGrid = true;
@@ -206,14 +219,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final synth = MaqamToneSynthesizer.instance;
       if (synth.isPlaying || _micActive) {
         if (_micActive && _ayahStripWords.isNotEmpty) {
-          final now = DateTime.now();
-          final dtSec = _lastVoiceWordTickAt == null
-              ? 0.016
-              : (now.difference(_lastVoiceWordTickAt!).inMilliseconds / 1000.0)
-                  .clamp(0.0, 0.25);
-          _lastVoiceWordTickAt = now;
-          final sample = PitchMaqamAnalyzer.instance.latestSampleNotifier.value;
-          _advanceVoiceWordSync(dtSec, now, sample);
+          if (!_isSequencerPrecisionActive) {
+            final now = DateTime.now();
+            final dtSec = _lastVoiceWordTickAt == null
+                ? 0.016
+                : (now.difference(_lastVoiceWordTickAt!).inMilliseconds /
+                        1000.0)
+                    .clamp(0.0, 0.25);
+            _lastVoiceWordTickAt = now;
+            final sample =
+                PitchMaqamAnalyzer.instance.latestSampleNotifier.value;
+            _advanceVoiceWordSync(dtSec, now, sample);
+          } else {
+            _lastVoiceWordTickAt = null;
+          }
         } else {
           _lastVoiceWordTickAt = null;
           if (synth.isPlaying &&
@@ -226,6 +245,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             if (targetSample + 16000 < _playbackAsrCursorSample) {
               _playbackAsrCursorSample = targetSample;
               _asrConsumedCompactLen = 0;
+              _lastAsrAnchorWordIdx = 0;
+              _voiceWordProgress = 0.0;
+              _studioTokenProcessor.reset();
+              _sequencerExpectingNewSegment = true;
+              _sequencerLastAsrText = '';
+              if (_sequencerSurahWords.isNotEmpty &&
+                  _sequencerConfiguredSurah == _ayahStripSurah) {
+                final int startGlobal = _quranRepo.getAyahStartGlobalIndex(
+                    _ayahStripSurah, _ayahStripStartAyah);
+                _studioSequencer.jumpToWord(
+                  rq.JumpToWordCommand(globalWordIndex: startGlobal),
+                );
+              }
               AppState.instance.onPracticeStudioAsrReset?.call();
             }
             int fedCount = 0;
@@ -248,6 +280,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             }
             if (synth.isPlaying &&
                 _playingPlaybackPcm16k != null &&
+                !_isSequencerPrecisionActive &&
                 (_aiDetectedLock || !_autoAyahDetectEnabled)) {
               _advancePlaybackWordBridge(
                 pcm,
@@ -272,6 +305,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           _playingPlaybackPcm16k = null;
           AppState.instance.isPracticeStudioAsrListening = false;
           AppState.instance.onPracticeStudioAsrTranscript = null;
+          AppState.instance.onPracticeStudioAsrResult = null;
         }
         _playheadTicker?.stop();
       }
@@ -311,6 +345,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _ayahStripScrollCtrl.dispose();
     AppState.instance.isPracticeStudioAsrListening = false;
     AppState.instance.onPracticeStudioAsrTranscript = null;
+    AppState.instance.onPracticeStudioAsrResult = null;
     _recStopwatch.stop();
     MaqamToneSynthesizer.instance.playbackPositionNotifier
         .removeListener(_onSynthPositionTick);
@@ -579,11 +614,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       }
       AppState.instance.onPracticeStudioAsrReset?.call();
       AppState.instance.onPracticeStudioAsrTranscript = _onStudioAsrTranscript;
+      AppState.instance.onPracticeStudioAsrResult = _onStudioAsrResult;
       AppState.instance.isPracticeStudioAsrListening = true;
-      if (_autoAyahDetectEnabled) {
-        unawaited(
-            AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
+      _studioTokenProcessor.reset();
+      _sequencerExpectingNewSegment = true;
+      _sequencerLastAsrText = '';
+      if (!_autoAyahDetectEnabled || _aiDetectedLock) {
+        _configureStudioSequencer(
+          _ayahStripSurah,
+          _ayahStripStartAyah,
+          forceClear: true,
+        );
       }
+      unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
       _recStopwatch
         ..reset()
         ..start();
@@ -694,6 +737,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
     AppState.instance.isPracticeStudioAsrListening = false;
     AppState.instance.onPracticeStudioAsrTranscript = null;
+    AppState.instance.onPracticeStudioAsrResult = null;
     _recStopwatch.stop();
     _recTimer?.cancel();
     _recTimer = null;
@@ -847,7 +891,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           AppState.instance.onPracticeStudioAsrReset?.call();
           AppState.instance.onPracticeStudioAsrTranscript =
               _onStudioAsrTranscript;
+          AppState.instance.onPracticeStudioAsrResult = _onStudioAsrResult;
           AppState.instance.isPracticeStudioAsrListening = true;
+          _studioTokenProcessor.reset();
+          _sequencerExpectingNewSegment = true;
+          _sequencerLastAsrText = '';
+          if (!_autoAyahDetectEnabled || _aiDetectedLock) {
+            _configureStudioSequencer(
+              _ayahStripSurah,
+              _ayahStripStartAyah,
+              forceClear: true,
+            );
+          }
           unawaited(
               AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
         }
@@ -2695,6 +2750,191 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
   }
 
+  void _configureStudioSequencer(
+    int surah,
+    int startAyah, {
+    bool forceClear = true,
+  }) {
+    final words = _quranRepo.getSurahWords(surah);
+    if (words.isEmpty) {
+      _sequencerSurahWords = const [];
+      _sequencerConfiguredSurah = 0;
+      return;
+    }
+    _sequencerSurahWords = words;
+    _sequencerConfiguredSurah = surah;
+
+    final phonemeWords = words.map((w) => w.phoneme).toList(growable: false);
+    final wordRules = words.map((w) => w.rules).toList(growable: false);
+    final boundaries = <int>[0];
+    int acc = 0;
+    for (final ph in phonemeWords) {
+      acc += ph.length;
+      boundaries.add(acc);
+    }
+    final int startGlobalWord =
+        _quranRepo.getAyahStartGlobalIndex(surah, startAyah);
+
+    final baseCfg = AppState.instance.trackerConfigNotifier.value;
+    _studioSequencer.updateConfig(
+      rq.TrackerConfig(
+        recitationSpeed: baseCfg.recitationSpeed,
+        matchingStrictness: baseCfg.matchingStrictness,
+        enableEarlyMatching: true,
+        enableAutoReanchor: true,
+        reanchorStallThreshold: 18,
+      ),
+    );
+    _studioSequencer.setSurahReference(
+      rq.SetSurahReferenceCommand(
+        fullPhonemes: phonemeWords.join(''),
+        boundaries: boundaries,
+        surahNumber: surah,
+        isTajweed: false,
+        forceClear: forceClear,
+        startGlobalWord: startGlobalWord,
+        wordRules: wordRules,
+      ),
+    );
+    _studioTokenProcessor.reset();
+    _sequencerExpectingNewSegment = true;
+    _sequencerLastAsrText = '';
+  }
+
+  int _findStripIndexForContinuousWord(rq.ContinuousQuranWord cw) {
+    final verse = _quranRepo.getVerse(_ayahStripSurah, cw.ayah);
+    int targetUthmaniIdx = cw.wordInAyah;
+    if (verse != null && verse.wordMap.isNotEmpty) {
+      for (int i = 0; i < verse.wordMap.length; i++) {
+        if (verse.wordMap[i] == cw.wordInAyah) {
+          targetUthmaniIdx = i;
+          break;
+        }
+      }
+    }
+    for (int i = 0; i < _ayahStripWords.length; i++) {
+      final item = _ayahStripWords[i];
+      if (item.ayah == cw.ayah &&
+          item.wordIndex == targetUthmaniIdx &&
+          !_isAyahMarkerToken(item.text)) {
+        return i;
+      }
+    }
+    if (cw.ayah > _ayahStripEndAyah) {
+      unawaited(_appendNextAyahsToStrip());
+    }
+    return -1;
+  }
+
+  void _jumpSequencerToStripIndex(int stripIdx) {
+    if (stripIdx < 0 || stripIdx >= _ayahStripWords.length) return;
+    if (_sequencerSurahWords.isEmpty ||
+        _sequencerConfiguredSurah != _ayahStripSurah) {
+      return;
+    }
+    final item = _ayahStripWords[stripIdx];
+    if (_isAyahMarkerToken(item.text)) return;
+    final verse = _quranRepo.getVerse(_ayahStripSurah, item.ayah);
+    final int targetPhWord = (verse != null &&
+            item.wordIndex < verse.wordMap.length)
+        ? verse.wordMap[item.wordIndex]
+        : item.wordIndex;
+    int globalIdx = -1;
+    for (int g = 0; g < _sequencerSurahWords.length; g++) {
+      final cw = _sequencerSurahWords[g];
+      if (cw.ayah == item.ayah && cw.wordInAyah == targetPhWord) {
+        globalIdx = g;
+        break;
+      }
+    }
+    if (globalIdx >= 0) {
+      _studioSequencer.jumpToWord(
+        rq.JumpToWordCommand(globalWordIndex: globalIdx),
+      );
+      _studioTokenProcessor.reset();
+      _sequencerExpectingNewSegment = true;
+      _sequencerLastAsrText = '';
+      AppState.instance.onPracticeStudioAsrReset?.call();
+    }
+  }
+
+  void _onStudioSequencerEvent(Map<String, dynamic> raw) {
+    if (!mounted || raw['event'] != 'highlight') return;
+    final int wordId = raw['word_id'] as int? ?? -1;
+    final bool isRed = raw['is_red'] as bool? ?? false;
+    final bool isNeutral = raw['is_neutral'] as bool? ?? false;
+    if (isRed ||
+        isNeutral ||
+        wordId < 0 ||
+        wordId >= _sequencerSurahWords.length) {
+      return;
+    }
+    final cw = _sequencerSurahWords[wordId];
+    final int stripIdx = _findStripIndexForContinuousWord(cw);
+    if (stripIdx < 0) return;
+
+    _lastAsrAnchorWordIdx = stripIdx;
+    _voiceWordProgress = stripIdx.toDouble();
+    _lastAsrMatchAt = DateTime.now();
+
+    if (_ayahStripWords[stripIdx].ayah >= _ayahStripEndAyah - 1) {
+      unawaited(_appendNextAyahsToStrip());
+    }
+    _playheadFrameNotifier.value++;
+  }
+
+  void _onStudioAsrResult(rq.TranscriptionResult result) {
+    final bool isPlaybackStreaming =
+        MaqamToneSynthesizer.instance.isPlaying &&
+            _playingPlaybackPcm16k != null;
+    if (!mounted || (!_micActive && !isPlaybackStreaming)) return;
+
+    final bool lockedMode = _aiDetectedLock || !_autoAyahDetectEnabled;
+    if (!lockedMode) return;
+
+    if (_sequencerConfiguredSurah != _ayahStripSurah ||
+        _sequencerSurahWords.isEmpty) {
+      _configureStudioSequencer(
+        _ayahStripSurah,
+        _ayahStripStartAyah,
+        forceClear: true,
+      );
+    }
+    if (_sequencerSurahWords.isEmpty) return;
+
+    final stream = _studioTokenProcessor.process(result);
+    if (stream.tokens.length > 8000) {
+      AppState.instance.onPracticeStudioAsrReset?.call();
+      _studioTokenProcessor.reset();
+      _sequencerLastAsrText = '';
+      _sequencerExpectingNewSegment = true;
+      return;
+    }
+    if (stream.tokens.isEmpty) return;
+
+    final String asrText = stream.tokens.join('');
+    final bool isNewSeg = _sequencerExpectingNewSegment;
+    if (isNewSeg) {
+      _sequencerExpectingNewSegment = false;
+    }
+    if (!isNewSeg && asrText == _sequencerLastAsrText) return;
+    _sequencerLastAsrText = asrText;
+
+    final int curAyah = (_lastAsrAnchorWordIdx >= 0 &&
+            _lastAsrAnchorWordIdx < _ayahStripWords.length)
+        ? _ayahStripWords[_lastAsrAnchorWordIdx].ayah
+        : _ayahStripStartAyah;
+
+    _studioSequencer.syncStream(
+      rq.SyncStreamCommand(
+        asrText: asrText,
+        timestamps: stream.charDurations,
+        isNewSegment: isNewSeg,
+        ayahNumber: curAyah,
+      ),
+    );
+  }
+
   void _onStudioAsrTranscript(String text, bool isFinal) {
     final bool isPlaybackStreaming =
         MaqamToneSynthesizer.instance.isPlaying &&
@@ -2707,6 +2947,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           ? trimmed.substring(trimmed.length - 34)
           : trimmed;
       _playheadFrameNotifier.value++;
+    }
+
+    // When DictationSequencer is active (Lock Ayah or locked Auto-AI),
+    // _onStudioAsrResult drives surgical word-by-word matching directly.
+    if (_isSequencerPrecisionActive) {
+      return;
     }
 
     final String compact = _canonicalPhoneme(text);
@@ -2983,7 +3229,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             : _ayahStripStartAyah);
     final int maxAyah = QuranMetadata.getAyahCount(surah);
     final int end = (surahOverride != null || _customTargetSurah != null)
-        ? math.min(maxAyah, start + 2)
+        ? math.min(maxAyah, start + 4)
         : math.min(maxAyah, _ayahStripEndAyah);
 
     final words =
@@ -3080,6 +3326,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         _aiDetectedLock = true;
       }
     });
+    _configureStudioSequencer(surah, start, forceClear: true);
   }
 
   Future<void> _appendNextAyahsToStrip() async {
@@ -3089,7 +3336,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _extendingAyahStrip = true;
     try {
       final int nextStart = _ayahStripEndAyah + 1;
-      final int nextEnd = math.min(maxAyah, nextStart + 1);
+      final int nextEnd = math.min(maxAyah, nextStart + 2);
       await _quranRepo.loadSurahAsync(_ayahStripSurah);
       final addedWords =
           <({int surah, int ayah, int wordIndex, String text, String normPh})>[];
@@ -3287,6 +3534,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         _customTargetAyah = picked.ayah;
         _ayahStripVisible = true;
       });
+      AppState.instance.onPracticeStudioAsrReset?.call();
       await _loadAyahStripVerses();
       if (mounted) {
         unawaited(
@@ -3511,6 +3759,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                         _voiceWordProgress = i.toDouble();
                                         _lastScrolledAyahWordIdx = -1;
                                       });
+                                      _jumpSequencerToStripIndex(i);
                                     },
                                     child: AnimatedContainer(
                                       key: i < _ayahWordKeys.length
