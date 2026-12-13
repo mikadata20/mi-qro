@@ -102,6 +102,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Float32List? _playingPlaybackPcm16k;
   int _playbackAsrCursorSample = 0;
   bool _startingPlayback = false;
+  bool _customAudioNeedsAyahSelection = false;
   final Map<String, Float32List> _uploadedPcm16kByPresetId = {};
   late final rq.DictationSequencer _studioSequencer =
       rq.DictationSequencer(_onStudioSequencerEvent);
@@ -837,6 +838,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       await synth.stop();
       if (mounted) setState(() {});
       return;
+    }
+
+    if (_selectedOfflineClip == null &&
+        _selectedExtraClip == null &&
+        _customAudioNeedsAyahSelection) {
+      _showToast(_isId
+          ? 'Pilih Nama Surah & Ayat terlebih dahulu sebelum memutar.'
+          : 'Please select Surah & Ayah first before playing.');
+      await _openAyahStripPicker();
+      if (!mounted || _customAudioNeedsAyahSelection) return;
     }
 
     await QuranAudioService.instance.stop();
@@ -3661,6 +3672,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   setState(() {
                     _autoAyahDetectEnabled = true;
                     _aiDetectedLock = false;
+                    _customAudioNeedsAyahSelection = false;
                     _customTargetSurah = null;
                     _customTargetAyah = null;
                     _liveAsrSnippet = null;
@@ -3704,6 +3716,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       setState(() {
         _autoAyahDetectEnabled = false;
         _aiDetectedLock = true;
+        _customAudioNeedsAyahSelection = false;
         _customTargetSurah = picked.surah;
         _customTargetAyah = picked.ayah;
         _ayahStripVisible = true;
@@ -6835,6 +6848,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               _selectedOfflineClip = null;
               _customTargetSurah = null;
               _customTargetAyah = null;
+              _customAudioNeedsAyahSelection = true;
               _aiDetectedLock = false;
               _liveAsrSnippet = null;
               _autoAyahDetectEnabled = true;
