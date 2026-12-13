@@ -101,6 +101,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   String _lastAiDetectQuery = '';
   Float32List? _playingPlaybackPcm16k;
   int _playbackAsrCursorSample = 0;
+  bool _startingPlayback = false;
   final Map<String, Float32List> _uploadedPcm16kByPresetId = {};
   late final rq.DictationSequencer _studioSequencer =
       rq.DictationSequencer(_onStudioSequencerEvent);
@@ -293,7 +294,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           }
         }
         _playheadFrameNotifier.value++;
-      } else {
+      } else if (!_startingPlayback) {
         _lastVoiceWordTickAt = null;
         _lastPlaybackBridgeTickAt = null;
         if (_playingPlaybackPcm16k != null) {
@@ -881,6 +882,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               maxSeconds: 600,
             );
         if (pcm != null && pcm.isNotEmpty) {
+          _startingPlayback = true;
           _playingPlaybackPcm16k = pcm;
           _playbackAsrCursorSample = 0;
           _asrConsumedCompactLen = 0;
@@ -909,12 +911,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           unawaited(
               AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
         }
-        await synth.playWavBytes(
-          customWav,
-          speed: _playbackSpeed,
-          volume: vol,
-          onCompleted: onDone,
-        );
+        try {
+          await synth.playWavBytes(
+            customWav,
+            speed: _playbackSpeed,
+            volume: vol,
+            onCompleted: onDone,
+          );
+        } finally {
+          _startingPlayback = false;
+        }
       } else {
         await synth.playPreset(
           preset,
@@ -2865,9 +2871,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final bool isNextSequentialAyah =
           res.surah == _ayahStripSurah && res.ayah == _ayahStripEndAyah + 1;
 
-      final bool wasBasmalah =
-          _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
       final bool isIncomingBasmalah = res.surah == 1 && res.ayah == 1;
+
+      // Phase 1 (Skip Basmalah): Never lock onto Al-Fatihah 1:1 on Basmalah.
+      // Flush Basmalah from Sherpa buffer and wait cleanly for the actual Surah's ayah!
+      if (isIncomingBasmalah && !_aiDetectedLock) {
+        _liveAsrSnippet = _isId
+            ? 'Basmalah terdeteksi — menunggu bacaan ayat...'
+            : 'Basmalah detected — waiting for Surah ayah...';
+        _lastAiDetectQuery = '';
+        AppState.instance.onPracticeStudioAsrReset?.call();
+        _playheadFrameNotifier.value++;
+        return;
+      }
 
       if (alreadyDisplayed) {
         if (!_aiDetectedLock && !isIncomingBasmalah) {
@@ -2876,20 +2892,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         return;
       }
 
-      if (!_aiDetectedLock ||
-          (wasBasmalah && !isIncomingBasmalah) ||
-          isNextSequentialAyah ||
-          (noRecentWordMatch && res.isUnique)) {
+      if (!_aiDetectedLock && !isIncomingBasmalah) {
         await _loadAyahStripVerses(
           surahOverride: res.surah,
           startAyahOverride: res.ayah,
           fromAiDetection: true,
         );
         if (!mounted) return;
-        _lastAsrMatchAt = isIncomingBasmalah ? null : DateTime.now();
+        _lastAsrMatchAt = DateTime.now();
         // Immediately replay latest TranscriptionResult so DictationSequencer
-        // snaps straight to the exact word currently being recited!
-        if (_lastStudioAsrResult != null && !isIncomingBasmalah) {
+        // locks onto the exact word currently being recited and tracks ayah-by-ayah!
+        if (_lastStudioAsrResult != null) {
           _onStudioAsrResult(_lastStudioAsrResult!);
         }
       }
@@ -3059,9 +3072,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _sequencerExpectingNewSegment = true;
       return;
     }
-    if (stream.tokens.isEmpty) return;
 
-    final String asrText = stream.tokens.join('');
+    String asrText = stream.tokens.join('');
+    List<double> charDurations = stream.charDurations;
+    // Web WASM fallback if tokens list is empty but text is present
+    if (asrText.isEmpty && result.text.trim().isNotEmpty) {
+      asrText = result.text.replaceAll(RegExp(r'\s+'), '');
+      charDurations = List<double>.filled(asrText.length, 0.06);
+    }
+    if (asrText.isEmpty) return;
+
     final bool isNewSeg = _sequencerExpectingNewSegment;
     if (isNewSeg) {
       _sequencerExpectingNewSegment = false;
@@ -3077,7 +3097,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _studioSequencer.syncStream(
       rq.SyncStreamCommand(
         asrText: asrText,
-        timestamps: stream.charDurations,
+        timestamps: charDurations,
         isNewSegment: isNewSeg,
         ayahNumber: curAyah,
       ),
@@ -3101,41 +3121,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final String compact = _canonicalPhoneme(text);
     if (compact.isEmpty) return;
 
-    // When DictationSequencer is active (Lock Ayah or locked Auto-AI),
-    // _onStudioAsrResult drives surgical word-by-word matching directly.
-    // However, in Auto-AI mode, if no word matched for >1.8s (e.g. right after
-    // Basmalah 1:1 when the Qori begins the actual Surah, or after scrubbing),
-    // run Auto-AI re-detection on the recent transcript tail!
+    // Phase 3 (Locked & Tracking): Once locked on a real Surah (either via
+    // Lock Ayah or Auto-AI detection), STOP surah-switching completely and let
+    // DictationSequencer track word-by-word & ayah-by-ayah smoothly!
     if (_isSequencerPrecisionActive) {
-      if (!_autoAyahDetectEnabled) return;
-      final bool isBasmalahStart =
-          _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
-      final int stallMs = _lastAsrMatchAt == null
-          ? 9999
-          : DateTime.now().difference(_lastAsrMatchAt!).inMilliseconds;
-      // Once locked on a real (non-Basmalah) Surah, stay locked on it and let
-      // DictationSequencer track ayah-by-ayah! Only re-search another Surah if
-      // currently on Basmalah 1:1 or completely stalled for > 8 seconds.
-      if (!isBasmalahStart && stallMs < 8000) return;
-      if (compact.length < 5) return;
-      final int sinceDetectMs = _lastAiDetectAt == null
-          ? 9999
-          : DateTime.now().difference(_lastAiDetectAt!).inMilliseconds;
-      final String recentTail = compact.length > 26
-          ? compact.substring(compact.length - 26)
-          : compact;
-      final String rawTail = trimmed.length > 42
-          ? trimmed.substring(trimmed.length - 42).trim()
-          : trimmed;
-      if (!_aiDetectInFlight &&
-          (isFinal ||
-              (recentTail != _lastAiDetectQuery && sinceDetectMs >= 700))) {
-        unawaited(_detectAyahWithAi(
-          rawTail,
-          recentTail,
-          isFinal: isFinal,
-        ));
-      }
       return;
     }
 
@@ -6855,6 +6844,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             unawaited(
               AppState.instance.onPracticeStudioEnsureAiReady?.call(context),
             );
+            // Prompt user to confirm Surah & Start Ayah (or choose Auto AI)
+            // right after audio enters Studio for 100% surgical precision!
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                unawaited(_openAyahStripPicker());
+              }
+            });
           }
 
           Widget buildSourceTabBtn(int idx, IconData icon, String label) {
