@@ -249,18 +249,25 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             final double p =
                 synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
             final int targetSample = (p * pcm.length).round().clamp(0, pcm.length);
-            if (targetSample + 16000 < _playbackAsrCursorSample) {
-              _playbackAsrCursorSample = targetSample;
+            if (targetSample + 16000 < _playbackAsrCursorSample ||
+                targetSample - _playbackAsrCursorSample > 32000) {
+              _playbackAsrCursorSample =
+                  targetSample > 16000 ? targetSample - 16000 : 0;
               _asrConsumedCompactLen = 0;
               _lastAsrAnchorWordIdx = 0;
               _voiceWordProgress = 0.0;
               _studioTokenProcessor.reset();
               _sequencerExpectingNewSegment = true;
               _sequencerLastAsrText = '';
+              _sequencerPrefixSkipChars = 0;
               if (_sequencerSurahWords.isNotEmpty &&
                   _sequencerConfiguredSurah == _ayahStripSurah) {
-                final int startGlobal = _quranRepo.getAyahStartGlobalIndex(
-                    _ayahStripSurah, _ayahStripStartAyah);
+                final int startGlobal = _ayahStripStartAyah == 1 &&
+                        _sequencerBasmalahWordCount > 0
+                    ? 0
+                    : (_sequencerBasmalahWordCount +
+                        _quranRepo.getAyahStartGlobalIndex(
+                            _ayahStripSurah, _ayahStripStartAyah));
                 _studioSequencer.jumpToWord(
                   rq.JumpToWordCommand(globalWordIndex: startGlobal),
                 );
@@ -268,9 +275,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               AppState.instance.onPracticeStudioAsrReset?.call();
             }
             int fedCount = 0;
+            final int maxFeedPerFrame = kIsWeb ? 1 : 2;
             while (_playbackAsrCursorSample + _studioAsrAccum.length <=
                     targetSample &&
-                fedCount < 2) {
+                fedCount < maxFeedPerFrame) {
               final slice = Float32List.fromList(
                 Float32List.sublistView(
                   pcm,
@@ -278,6 +286,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   _playbackAsrCursorSample + _studioAsrAccum.length,
                 ),
               );
+              // Auto-gain normalization for quiet tab-captured / uploaded audio
+              // so Sherpa-ONNX always receives clear speech amplitude.
+              double sumSq = 0.0;
+              for (int i = 0; i < slice.length; i++) {
+                final s = slice[i];
+                sumSq += s * s;
+              }
+              final double rms = math.sqrt(sumSq / slice.length);
+              if (rms > 0.002 && rms < 0.08) {
+                final double gain = (0.12 / rms).clamp(1.0, 4.5);
+                for (int i = 0; i < slice.length; i++) {
+                  slice[i] = (slice[i] * gain).clamp(-0.98, 0.98);
+                }
+              }
               final bool accepted =
                   AppState.instance.onPracticeStudioAsrFeedChunk?.call(slice) ??
                       false;
@@ -2833,11 +2855,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final double rms = s1 > s0 ? math.sqrt(sumSq / (s1 - s0)) : 0.0;
     if (rms < 0.014) return;
 
-    // Bridge up to +1.8 words past latest ASR anchor so movement stays silky between chunks
-    final int maxAllowed = math.min(
-      _ayahStripWords.length - 1,
-      _lastAsrAnchorWordIdx + 2,
-    );
+    // Bridge smoothly: when AI is ready, stay bounded (+2 words past anchor);
+    // when AI is not downloaded yet (e.g. Incognito), allow acoustic progression
+    // across the full locked Ayah so the user isn't frozen on Word 0.
+    final bool aiReady =
+        AppState.instance.isPracticeStudioAiReadyNotifier.value;
+    final int maxAllowed = aiReady
+        ? math.min(
+            _ayahStripWords.length - 1,
+            _lastAsrAnchorWordIdx + 2,
+          )
+        : _ayahStripWords.length - 1;
     if (_voiceWordProgress >= maxAllowed.toDouble()) return;
 
     int curIdx = _voiceWordProgress.floor().clamp(0, _ayahStripWords.length - 1);
@@ -2879,10 +2907,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final bool alreadyDisplayed = res.surah == _ayahStripSurah &&
           res.ayah >= _ayahStripStartAyah &&
           res.ayah <= _ayahStripEndAyah;
-      final bool noRecentWordMatch = _lastAsrMatchAt == null ||
-          DateTime.now().difference(_lastAsrMatchAt!).inMilliseconds > 1500;
-      final bool isNextSequentialAyah =
-          res.surah == _ayahStripSurah && res.ayah == _ayahStripEndAyah + 1;
 
       final bool isIncomingBasmalah = res.surah == 1 && res.ayah == 1;
 
@@ -3124,29 +3148,69 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
     if (asrText.isEmpty) return;
 
-    // Skip any leading Ta'awwudz / Basmalah / intro phonemes before Word 0 of
-    // the locked Surah so DictationSequencer anchors cleanly onto Word 0!
+    // Smart Start Anchor: whether the audio begins with Ta'awwudz, Basmalah,
+    // intro silence, OR jumps straight into Ayah 1 without Basmalah, anchor
+    // DictationSequencer cleanly on the very first recognizable word!
     bool forceNewSegForPrefix = false;
     if (_lastAsrMatchAt == null &&
-        _sequencerBasmalahWordCount == 0 &&
         _sequencerPrefixSkipChars == 0 &&
-        _studioSequencer.targetWordCursor >= 0 &&
-        _studioSequencer.targetWordCursor < _sequencerSurahWords.length) {
-      final int cursor = _studioSequencer.targetWordCursor;
-      final String firstWordPh =
-          _sequencerSurahWords[cursor].phoneme.replaceAll(' ', '');
-      if (firstWordPh.length >= 3 && asrText.length >= firstWordPh.length + 3) {
-        final int maxDist = (firstWordPh.length * 0.35).ceil().clamp(1, 3);
-        final matches = rq.findNearMatches(firstWordPh, asrText, maxDist);
+        _sequencerSurahWords.isNotEmpty) {
+      final int targetSurahWordIdx =
+          (_studioSequencer.targetWordCursor - _sequencerBasmalahWordCount)
+              .clamp(0, _sequencerSurahWords.length - 1);
+      final String firstSurahWordPh =
+          _sequencerSurahWords[targetSurahWordIdx].phoneme.replaceAll(' ', '');
+
+      // 1) Check if the target Surah's first word (e.g. الْحَمْدُ) already appeared
+      // in ASR text (handles audio without Basmalah, or after Ta'awwudz/Basmalah!).
+      if (firstSurahWordPh.length >= 3 &&
+          asrText.length >= firstSurahWordPh.length) {
+        final int maxDist = (firstSurahWordPh.length * 0.35).ceil().clamp(1, 3);
+        final matches = rq.findNearMatches(firstSurahWordPh, asrText, maxDist);
         if (matches.isNotEmpty) {
           matches.sort((a, b) {
             final cmp = a.dist.compareTo(b.dist);
             return cmp != 0 ? cmp : a.start.compareTo(b.start);
           });
           final bestStart = matches.first.start;
+          if (_sequencerBasmalahWordCount > 0 &&
+              _studioSequencer.targetWordCursor < _sequencerBasmalahWordCount) {
+            _studioSequencer.jumpToWord(
+              rq.JumpToWordCommand(
+                globalWordIndex: _sequencerBasmalahWordCount,
+              ),
+            );
+            forceNewSegForPrefix = true;
+          }
           if (bestStart > 0 && bestStart < asrText.length) {
             _sequencerPrefixSkipChars = bestStart;
             forceNewSegForPrefix = true;
+          }
+        }
+      }
+
+      // 2) If still before Basmalah (e.g. Ta'awwudz / intro before بِسْمِ), skip
+      // everything prior to Basmalah so DictationSequencer absorbs Basmalah cleanly.
+      if (!forceNewSegForPrefix &&
+          _sequencerBasmalahWordCount > 0 &&
+          _studioSequencer.targetWordCursor == 0) {
+        final s1 = _quranRepo.getSurahWords(1);
+        if (s1.isNotEmpty) {
+          final String bismPh = s1.first.phoneme.replaceAll(' ', '');
+          if (bismPh.length >= 3 && asrText.length >= bismPh.length + 3) {
+            final int maxDist = (bismPh.length * 0.35).ceil().clamp(1, 2);
+            final bMatches = rq.findNearMatches(bismPh, asrText, maxDist);
+            if (bMatches.isNotEmpty) {
+              bMatches.sort((a, b) {
+                final cmp = a.dist.compareTo(b.dist);
+                return cmp != 0 ? cmp : a.start.compareTo(b.start);
+              });
+              final bStart = bMatches.first.start;
+              if (bStart > 0 && bStart < asrText.length) {
+                _sequencerPrefixSkipChars = bStart;
+                forceNewSegForPrefix = true;
+              }
+            }
           }
         }
       }
@@ -4118,6 +4182,79 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     ),
                   ),
                 ),
+                if (!showAiScanningHint &&
+                    (!aiReady ||
+                        ((liveIsPlaying || _micActive) &&
+                            _playingPlaybackPcm16k != null)))
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: !aiReady
+                        ? InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: dl.isDownloading
+                                ? null
+                                : () => unawaited(AppState.instance
+                                    .onPracticeStudioEnsureAiReady
+                                    ?.call(context)),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: StudioPalette.goldGlow
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: StudioPalette.goldGlow
+                                      .withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Text(
+                                dl.isDownloading
+                                    ? (_isId
+                                        ? 'AI ${(dl.progress * 100).round()}%...'
+                                        : 'AI ${(dl.progress * 100).round()}%...')
+                                    : (_isId
+                                        ? 'Aktifkan AI (72MB)'
+                                        : 'Enable AI (72MB)'),
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: StudioPalette.goldGlow,
+                                ),
+                              ),
+                            ),
+                          )
+                        : Container(
+                            constraints: const BoxConstraints(maxWidth: 210),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color:
+                                  StudioPalette.surfaceElevated.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: StudioPalette.cyan.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Text(
+                              _liveAsrSnippet != null &&
+                                      _liveAsrSnippet!.isNotEmpty
+                                  ? 'AI: ${_liveAsrSnippet!.length > 22 ? _liveAsrSnippet!.substring(_liveAsrSnippet!.length - 22) : _liveAsrSnippet!}'
+                                  : (_isId ? 'AI: Mendengarkan...' : 'AI: Listening...'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.rtl,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: StudioPalette.cyan,
+                              ),
+                            ),
+                          ),
+                  ),
               ],
             ),
           );
