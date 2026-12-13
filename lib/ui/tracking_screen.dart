@@ -1830,9 +1830,8 @@ class _TrackingScreenState extends State<TrackingScreen>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.center_focus_strong_rounded,
-                      size: 14,
+                    SujudIcon(
+                      size: 16,
                       color: emerald,
                     ),
                     const SizedBox(width: 5),

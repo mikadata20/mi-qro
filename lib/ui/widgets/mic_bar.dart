@@ -427,9 +427,8 @@ class BottomActionBar extends StatelessWidget {
                                             if (onPrayerViewTap != null) ...[
                                               SizedBox(width: gap),
                                               _buildActionButton(
-                                                child: Icon(
-                                                  Icons.mosque_rounded,
-                                                  size: 20.0,
+                                                child: SujudIcon(
+                                                  size: 21.0,
                                                   color: _btnFg(isDark),
                                                 ),
                                                 tooltip: app.isIndonesian
@@ -1331,7 +1330,8 @@ class BottomActionBar extends StatelessWidget {
 
     Widget buildRecIcon({
       Key? key,
-      required IconData icon,
+      IconData? icon,
+      Widget? customIcon,
       required Color color,
       required String tooltip,
       required bool isActive,
@@ -1364,11 +1364,12 @@ class BottomActionBar extends StatelessWidget {
                     : null,
               ),
               alignment: Alignment.center,
-              child: Icon(
-                icon,
-                size: isNarrow ? 20.0 : 22.0,
-                color: color,
-              ),
+              child: customIcon ??
+                  Icon(
+                    icon,
+                    size: isNarrow ? 20.0 : 22.0,
+                    color: color,
+                  ),
             ),
           ),
         ),
@@ -1528,7 +1529,10 @@ class BottomActionBar extends StatelessWidget {
                           children: [
                             buildRecIcon(
                               key: const ValueKey('recording_prayer_mode_btn'),
-                              icon: Icons.mosque_rounded,
+                              customIcon: SujudIcon(
+                                size: isNarrow ? 22.0 : 24.0,
+                                color: const Color(0xFF0EA5E9),
+                              ),
                               color: const Color(0xFF0EA5E9),
                               tooltip: isId
                                   ? 'Mode Prayer'
@@ -3376,4 +3380,88 @@ class _TapScaleState extends State<_TapScale> {
       ),
     );
   }
+}
+
+/// Crisp vector silhouette icon representing a Muslim in Sujud (prostration)
+/// on a prayer mat, used for the Mode Prayer toggle button.
+class SujudIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const SujudIcon({
+    super.key,
+    this.size = 22.0,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _SujudIconPainter(color: color),
+      ),
+    );
+  }
+}
+
+class _SujudIconPainter extends CustomPainter {
+  final Color color;
+
+  const _SujudIconPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double sx = size.width / 24.0;
+    final double sy = size.height / 24.0;
+    final double s = math.min(sx, sy);
+
+    // 1. Sajadah (prayer mat) baseline
+    final Paint matPaint = Paint()
+      ..color = color.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7 * s
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(2.2 * sx, 20.6 * sy),
+      Offset(21.8 * sx, 20.6 * sy),
+      matPaint,
+    );
+
+    // 2. Head touching the prayer mat (prostration)
+    final Paint fillPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(
+      Offset(18.7 * sx, 16.7 * sy),
+      2.35 * s,
+      fillPaint,
+    );
+
+    // 3. Body in Sujud: palm/arm -> arched back -> folded thigh/knee -> shin/foot
+    final Paint bodyPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.75 * s
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final Path body = Path()
+      ..moveTo(14.6 * sx, 18.0 * sy) // palm/forearm on mat
+      ..lineTo(14.3 * sx, 14.3 * sy) // shoulder
+      ..quadraticBezierTo(
+        11.2 * sx,
+        9.6 * sy, // high curved back
+        7.8 * sx,
+        11.2 * sy, // hip
+      )
+      ..lineTo(7.8 * sx, 17.9 * sy) // knee on mat
+      ..lineTo(3.3 * sx, 17.9 * sy); // shin & foot on mat
+    canvas.drawPath(body, bodyPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SujudIconPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
