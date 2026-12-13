@@ -2875,16 +2875,27 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           res.isUnique ||
           isNextSequentialAyah ||
           noRecentWordMatch) {
+        final bool surahChanged = res.surah != _ayahStripSurah;
         await _loadAyahStripVerses(
           surahOverride: res.surah,
           startAyahOverride: res.ayah,
           fromAiDetection: true,
         );
         if (!mounted) return;
-        final bool matched =
-            _matchWordsInCurrentStrip(compact, resetCursor: true);
-        if (matched) {
-          _playheadFrameNotifier.value++;
+        if (surahChanged) {
+          // Clear cumulative Basmalah/previous-surah ASR buffer so DictationSequencer
+          // tracks the newly detected surah cleanly from word 0.
+          AppState.instance.onPracticeStudioAsrReset?.call();
+          _lastAsrMatchAt = (res.surah == 1 && res.ayah == 1)
+              ? null
+              : DateTime.now();
+        }
+        if (!_isSequencerPrecisionActive) {
+          final bool matched =
+              _matchWordsInCurrentStrip(compact, resetCursor: true);
+          if (matched) {
+            _playheadFrameNotifier.value++;
+          }
         }
       }
     } finally {
@@ -3091,14 +3102,43 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _playheadFrameNotifier.value++;
     }
 
-    // When DictationSequencer is active (Lock Ayah or locked Auto-AI),
-    // _onStudioAsrResult drives surgical word-by-word matching directly.
-    if (_isSequencerPrecisionActive) {
-      return;
-    }
-
     final String compact = _canonicalPhoneme(text);
     if (compact.isEmpty) return;
+
+    // When DictationSequencer is active (Lock Ayah or locked Auto-AI),
+    // _onStudioAsrResult drives surgical word-by-word matching directly.
+    // However, in Auto-AI mode, if no word matched for >1.8s (e.g. right after
+    // Basmalah 1:1 when the Qori begins the actual Surah, or after scrubbing),
+    // run Auto-AI re-detection on the recent transcript tail!
+    if (_isSequencerPrecisionActive) {
+      if (!_autoAyahDetectEnabled) return;
+      final bool isBasmalahStart =
+          _ayahStripSurah == 1 && _ayahStripStartAyah == 1;
+      final int stallMs = _lastAsrMatchAt == null
+          ? 9999
+          : DateTime.now().difference(_lastAsrMatchAt!).inMilliseconds;
+      if (!isBasmalahStart && stallMs < 1800) return;
+      if (compact.length < 5) return;
+      final int sinceDetectMs = _lastAiDetectAt == null
+          ? 9999
+          : DateTime.now().difference(_lastAiDetectAt!).inMilliseconds;
+      final String recentTail = compact.length > 26
+          ? compact.substring(compact.length - 26)
+          : compact;
+      final String rawTail = trimmed.length > 42
+          ? trimmed.substring(trimmed.length - 42).trim()
+          : trimmed;
+      if (!_aiDetectInFlight &&
+          (isFinal ||
+              (recentTail != _lastAiDetectQuery && sinceDetectMs >= 450))) {
+        unawaited(_detectAyahWithAi(
+          rawTail,
+          recentTail,
+          isFinal: isFinal,
+        ));
+      }
+      return;
+    }
 
     final bool canMatchCurrent = _aiDetectedLock ||
         !_autoAyahDetectEnabled ||
