@@ -565,6 +565,9 @@ class _OrchestratorState extends State<_Orchestrator>
       if (trimmed.isEmpty) return null;
       _voiceSearchCtrl.repository ??= _repo;
       await _voiceSearchCtrl.preloadIndex();
+      // Always clear previous search state so Basmalah (1:1) never locks
+      // subsequent tail queries from detecting the real Surah (e.g. Al-Kahfi 18:1).
+      _voiceSearchCtrl.clear();
       var anchor = await _voiceSearchCtrl.processRealtime(
         trimmed,
         minLength: 4,

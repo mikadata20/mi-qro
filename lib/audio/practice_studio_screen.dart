@@ -877,7 +877,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         final pcm = _uploadedPcm16kByPresetId[preset.id] ??
             PitchMaqamAnalyzer.decodeWavTo16kHzMono(
               customWav,
-              maxSeconds: 180,
+              maxSeconds: 600,
             );
         if (pcm != null && pcm.isNotEmpty) {
           _playingPlaybackPcm16k = pcm;
