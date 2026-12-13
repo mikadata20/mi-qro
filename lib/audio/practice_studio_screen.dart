@@ -6726,6 +6726,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     int captureTicks = 0;
     double captureVuLevel = 0.0;
     bool captureHasSignal = false;
+    String? captureError;
     Timer? captureTimer;
     WebTabAudioCaptureHandle? tabCapture;
     int sourceTab = supportsWebYouTubeCapture ? 0 : 1;
@@ -7231,6 +7232,31 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                 ),
                               ),
                             ],
+                            if (captureError != null && !isCapturingTab) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 7),
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEF4444)
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFEF4444)
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
+                                child: Text(
+                                  captureError!,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFFCA5A5),
+                                  ),
+                                ),
+                              ),
+                            ],
                             FilledButton.icon(
                               style: FilledButton.styleFrom(
                                 backgroundColor: isCapturingTab
@@ -7242,13 +7268,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                   ? null
                                   : () async {
                                       if (!isCapturingTab) {
+                                        setDlg(() => captureError = null);
                                         tabCapture?.dispose();
                                         tabCapture = createWebTabAudioCapture();
                                         final ok = await tabCapture!.start();
                                         if (!ok) {
-                                          _showToast(_isId
-                                              ? 'Pastikan memilih tab ini & centang "Bagikan audio tab".'
-                                              : 'Please select this tab and check "Share tab audio".');
+                                          if (dlgCtx.mounted) {
+                                            setDlg(() {
+                                              captureError = tabCapture
+                                                      ?.lastError ??
+                                                  (_isId
+                                                      ? 'Pastikan memilih tab ini & centang "Bagikan audio tab".'
+                                                      : 'Please select this tab and check "Share tab audio".');
+                                            });
+                                          }
                                           return;
                                         }
                                         captureTimer?.cancel();
@@ -7306,11 +7339,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                               isImporting = false;
                                               importProgress = 0.0;
                                               importStatus = '';
+                                              captureError = _isId
+                                                  ? 'Audio tidak tertangkap — pastikan video YouTube diputar (tidak mute) saat merekam.'
+                                                  : 'No audio captured — make sure the YouTube video is playing (unmuted).';
                                             });
                                           }
-                                          _showToast(_isId
-                                              ? 'Audio tidak tertangkap — pastikan video diputar saat merekam.'
-                                              : 'No audio captured — play the video while capturing.');
                                           return;
                                         }
                                         await ingestImportedPcm(imported);

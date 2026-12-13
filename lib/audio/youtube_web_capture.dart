@@ -56,6 +56,7 @@ void openYouTubeInNewTab(String videoId) =>
 abstract class WebTabAudioCaptureHandle {
   double get liveLevel;
   bool get hasSignal;
+  String? get lastError;
   Future<bool> start();
   Future<ImportedAudioPcm?> stopAndDecode({
     required String title,

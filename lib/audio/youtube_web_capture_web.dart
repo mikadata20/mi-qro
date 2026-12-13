@@ -146,7 +146,6 @@ Future<ImportedAudioPcm?> _decodeArrayBufferTo16kHz({
 
 class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   JSObject? _displayStream;
-  JSObject? _audioOnlyStream;
   JSObject? _audioCtx;
   JSObject? _sourceNode;
   JSObject? _processorNode;
@@ -156,6 +155,7 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   int _totalCapturedSamples = 0;
   double _liveLevel = 0.0;
   bool _hasSignal = false;
+  String? _lastError;
 
   @override
   double get liveLevel => _liveLevel;
@@ -164,46 +164,61 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   bool get hasSignal => _hasSignal;
 
   @override
+  String? get lastError => _lastError;
+
+  @override
   Future<bool> start() async {
     dispose();
+    _lastError = null;
     try {
       final mediaDevices =
           _navigator.getProperty<JSObject?>('mediaDevices'.toJS);
-      if (mediaDevices == null) return false;
+      if (mediaDevices == null ||
+          mediaDevices.getProperty<JSAny?>('getDisplayMedia'.toJS) == null) {
+        _lastError =
+            'Browser ini belum mendukung Tangkap Audio Tab (gunakan Chrome/Edge di PC/Laptop).';
+        return false;
+      }
 
-      final constraints = JSObject();
-      constraints.setProperty('video'.toJS, true.toJS);
-      final audioOpt = JSObject();
-      audioOpt.setProperty('echoCancellation'.toJS, false.toJS);
-      audioOpt.setProperty('noiseSuppression'.toJS, false.toJS);
-      audioOpt.setProperty('autoGainControl'.toJS, false.toJS);
-      constraints.setProperty('audio'.toJS, audioOpt);
-      // Allow picking either this tab (embedded YouTube) OR a separate YouTube tab
-      constraints.setProperty('selfBrowserSurface'.toJS, 'include'.toJS);
-      constraints.setProperty('surfaceSwitching'.toJS, 'include'.toJS);
-
-      final stream = await mediaDevices
-          .callMethod<JSPromise<JSObject>>(
-            'getDisplayMedia'.toJS,
-            constraints,
-          )
-          .toDart;
+      JSObject? stream;
+      try {
+        final constraints = JSObject();
+        constraints.setProperty('video'.toJS, true.toJS);
+        constraints.setProperty('audio'.toJS, true.toJS);
+        constraints.setProperty('selfBrowserSurface'.toJS, 'include'.toJS);
+        stream = await mediaDevices
+            .callMethod<JSPromise<JSObject>>(
+              'getDisplayMedia'.toJS,
+              constraints,
+            )
+            .toDart;
+      } catch (_) {
+        // Fallback without Chrome-specific selfBrowserSurface option
+        final basic = JSObject();
+        basic.setProperty('video'.toJS, true.toJS);
+        basic.setProperty('audio'.toJS, true.toJS);
+        stream = await mediaDevices
+            .callMethod<JSPromise<JSObject>>(
+              'getDisplayMedia'.toJS,
+              basic,
+            )
+            .toDart;
+      }
       _displayStream = stream;
 
       final audioTracks =
           stream.callMethod<JSArray<JSObject>>('getAudioTracks'.toJS).toDart;
       if (audioTracks.isEmpty) {
+        _lastError =
+            'Audio tab belum dicentang! Pilih tab browser & aktifkan sakelar "Share tab audio / Bagikan audio tab".';
         dispose();
         return false;
       }
 
-      final msCtor = _window.getProperty<JSFunction>('MediaStream'.toJS);
-      final audioOnly = msCtor.callAsConstructor<JSObject>(audioTracks.toJS);
-      _audioOnlyStream = audioOnly;
-
       final ctorAny = _window.getProperty<JSAny?>('AudioContext'.toJS) ??
           _window.getProperty<JSAny?>('webkitAudioContext'.toJS);
       if (ctorAny == null) {
+        _lastError = 'AudioContext tidak tersedia di browser ini.';
         dispose();
         return false;
       }
@@ -213,13 +228,13 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
           audioCtx.getProperty<JSNumber?>('sampleRate'.toJS)?.toDartDouble ??
               48000.0;
 
-      // Ensure AudioContext is running
       try {
         await audioCtx.callMethod<JSPromise<JSAny?>>('resume'.toJS).toDart;
       } catch (_) {}
 
+      // Feed display stream directly to Web Audio API (no MediaStream reconstruction needed)
       final src = audioCtx.callMethod<JSObject>(
-          'createMediaStreamSource'.toJS, audioOnly);
+          'createMediaStreamSource'.toJS, stream);
       final proc = audioCtx.callMethod<JSObject>(
           'createScriptProcessor'.toJS, 4096.toJS, 1.toJS, 1.toJS);
       final gain = audioCtx.callMethod<JSObject>('createGain'.toJS);
@@ -239,7 +254,6 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
       proc.setProperty(
         'onaudioprocess'.toJS,
         ((JSObject evt) {
-          // Cap at 10 minutes to protect browser RAM
           if (_totalCapturedSamples >= (_captureSampleRate * 600).round()) {
             return;
           }
@@ -267,7 +281,8 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
       proc.callMethod('connect'.toJS, gain);
       gain.callMethod('connect'.toJS, dest);
       return true;
-    } catch (_) {
+    } catch (e) {
+      _lastError = 'Gagal mulai tangkap audio: $e';
       dispose();
       return false;
     }
@@ -354,10 +369,10 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
         _audioCtx!.callMethod('close'.toJS);
       } catch (_) {}
     }
-    for (final s in [_displayStream, _audioOnlyStream]) {
-      if (s == null) continue;
+    if (_displayStream != null) {
       try {
-        final tracks = s.callMethod<JSArray<JSObject>>('getTracks'.toJS).toDart;
+        final tracks =
+            _displayStream!.callMethod<JSArray<JSObject>>('getTracks'.toJS).toDart;
         for (final t in tracks) {
           t.callMethod('stop'.toJS);
         }
@@ -369,7 +384,6 @@ class _WebTabAudioCapture implements WebTabAudioCaptureHandle {
   void dispose() {
     _stopStreamTracks();
     _displayStream = null;
-    _audioOnlyStream = null;
     _audioCtx = null;
     _sourceNode = null;
     _processorNode = null;

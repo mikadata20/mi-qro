@@ -19,6 +19,9 @@ class _StubTabAudioCapture implements WebTabAudioCaptureHandle {
   bool get hasSignal => false;
 
   @override
+  String? get lastError => 'Tab audio capture is only supported on Web.';
+
+  @override
   Future<bool> start() async => false;
 
   @override
