@@ -7080,9 +7080,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                             },
                           ),
                           if (ytVideoId != null) ...[
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 8),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 190),
+                              constraints: BoxConstraints(
+                                maxHeight: isCapturingTab ? 145 : 185,
+                              ),
                               child: buildYouTubeWebPlayer(ytVideoId!),
                             ),
                             const SizedBox(height: 8),
