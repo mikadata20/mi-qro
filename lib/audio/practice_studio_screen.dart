@@ -1162,7 +1162,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
   Future<void> _shareHistoryTake(NaghamTakeRecord take) async {
     final text =
-        'Ngabar PitchLab PRO • Maqam ${PitchMaqamAnalyzer.maqamName(take.maqam)} — ${take.presetTitle}\n'
+        'MI-QRO PitchLab PRO • Maqam ${PitchMaqamAnalyzer.maqamName(take.maqam)} — ${take.presetTitle}\n'
         'Skor: ${(take.overallScorePct / 10.0).toStringAsFixed(1)}/10 (${take.overallScorePct}%)';
     try {
       if (!kIsWeb &&
@@ -1506,21 +1506,25 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             icon: const Icon(Icons.arrow_back_ios_new_rounded,
                 size: 17, color: StudioPalette.textSecondary),
           ),
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: StudioPalette.cyan.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                  color: StudioPalette.cyan.withValues(alpha: 0.5)),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.asset(
+              'assets/icon/app_icon.png',
+              width: 28,
+              height: 28,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                width: 28,
+                height: 28,
+                color: StudioPalette.cyan.withValues(alpha: 0.14),
+                child: const Icon(Icons.graphic_eq_rounded,
+                    size: 17, color: StudioPalette.cyan),
+              ),
             ),
-            child: const Icon(Icons.graphic_eq_rounded,
-                size: 17, color: StudioPalette.cyan),
           ),
           const SizedBox(width: 9),
           const Text(
-            'NGABAR PITCHLAB',
+            'MI-QRO PITCHLAB',
             style: TextStyle(
               fontFamily: 'cairo',
               fontSize: 13.5,
@@ -2288,12 +2292,23 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.graphic_eq_rounded,
-                    size: 16, color: StudioPalette.cyan),
-                const SizedBox(width: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Image.asset(
+                    'assets/icon/app_icon.png',
+                    width: 22,
+                    height: 22,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(
+                        Icons.graphic_eq_rounded,
+                        size: 16,
+                        color: StudioPalette.cyan),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 const Flexible(
                   child: Text(
-                    'Ngabar PitchLab',
+                    'MI-QRO PitchLab',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontFamily: 'cairo',

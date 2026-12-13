@@ -613,7 +613,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     await _showHomeActionSheet(
       p: p,
-      title: isId ? 'Semua Fitur Ngabar' : 'All Ngabar Features',
+      title: isId ? 'Semua Fitur Mi-Qro' : 'All Mi-Qro Features',
       subtitle: isId
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
