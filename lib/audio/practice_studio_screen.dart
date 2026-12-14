@@ -12,6 +12,7 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../maglis/maglis_controller.dart';
 import '../qiroat/qiroat_viral_studio_screen.dart';
+import '../ui/murottal_video_studio_screen.dart';
 import 'maqam_extra_pack_service.dart';
 import 'maqam_tone_synthesizer.dart';
 import 'nagham_audio_import.dart';
@@ -1692,6 +1693,51 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                 fontSize: 11,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF070D14),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        final wav = PitchMaqamAnalyzer.instance
+                            .referenceWavFor(_currentPreset.customWavKey);
+                        unawaited(
+                          MurottalVideoStudioScreen.show(
+                            context,
+                            initialSurah: _ayahStripSurah,
+                            initialAyah: _ayahStripStartAyah,
+                            initialStudioWav: wav,
+                            initialStudioTitle: _currentPreset.title(_isId),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEC4899).withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFFEC4899).withValues(alpha: 0.6),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.movie_creation_rounded,
+                                size: 14, color: Color(0xFFF472B6)),
+                            SizedBox(width: 4),
+                            Text(
+                              'Video 9:16',
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFFF472B6),
                               ),
                             ),
                           ],

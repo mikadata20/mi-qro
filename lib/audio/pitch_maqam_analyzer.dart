@@ -511,12 +511,16 @@ class PitchMaqamAnalyzer {
   double? get vocalMaxHz => vocalMaxHzNotifier.value;
   int get streakDays => streakDaysNotifier.value;
   bool get hasRecordedTakeAudio => _recordedPcm16.length >= 3200;
+  Int16List? get recordedPcm16Snapshot =>
+      hasRecordedTakeAudio ? Int16List.fromList(_recordedPcm16) : null;
   List<NaghamTakeRecord> get practiceHistory => historyNotifier.value;
   List<NaghamClipNote> notesForPreset(String presetId) => notesNotifier.value
       .where((n) => n.presetId == presetId)
       .toList(growable: false);
   Uint8List? referenceWavFor(String? key) =>
       key == null ? null : _referenceWavCache[key];
+  Map<String, Uint8List> get cachedReferenceWavs =>
+      Map<String, Uint8List>.unmodifiable(_referenceWavCache);
   void cacheReferenceWav(String key, Uint8List wavBytes) {
     if (_referenceWavCache.length >= 8) {
       _referenceWavCache.remove(_referenceWavCache.keys.first);

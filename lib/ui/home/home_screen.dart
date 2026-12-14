@@ -19,6 +19,7 @@ import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../../qiroat/qiroat_viral_studio_screen.dart';
+import '../murottal_video_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
@@ -506,6 +507,19 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Check recitation rules with AI or choose 80+ translation/tafsir editions',
       actions: [
         _QuickSheetAction(
+          icon: Icons.movie_creation_rounded,
+          gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+          title: isId
+              ? 'Murottal Video Studio (9:16 TikTok & Shorts)'
+              : 'Murottal Video Studio (9:16 TikTok & Shorts)',
+          subtitle: isId
+              ? 'Upload foto, pilih Qori / audio Practice Studio, backlight ayat & share ke TikTok/Shorts'
+              : 'Upload photo, pick Qari or Practice Studio audio, live ayah backlight & share',
+          onTap: () {
+            unawaited(MurottalVideoStudioScreen.show(context));
+          },
+        ),
+        _QuickSheetAction(
           icon: Icons.headset_mic_rounded,
           gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
           title: isId
@@ -632,6 +646,19 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.movie_creation_rounded,
+          gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+          title: isId
+              ? 'Murottal Video Studio (9:16 TikTok & Shorts)'
+              : 'Murottal Video Studio (9:16 TikTok & Shorts)',
+          subtitle: isId
+              ? 'Upload foto, pilih Qori / audio Practice Studio, backlight ayat & share ke TikTok/Shorts'
+              : 'Upload photo, pick Qari or Practice Studio audio, live ayah backlight & share',
+          onTap: () {
+            unawaited(MurottalVideoStudioScreen.show(context));
+          },
+        ),
         _QuickSheetAction(
           icon: Icons.headset_mic_rounded,
           gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
@@ -1677,6 +1704,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         label: 'AI Voice Guide',
                         onTap: () =>
                             unawaited(VoiceAyatGuideScreen.show(context)),
+                      ),
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.movie_creation_rounded,
+                        accent: const Color(0xFFF59E0B),
+                        label: 'Video 9:16',
+                        onTap: () =>
+                            unawaited(MurottalVideoStudioScreen.show(context)),
                       ),
                     ],
                   ),
