@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:share_plus/share_plus.dart';
 
@@ -132,9 +133,16 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   Uint8List? _studioWavBytes;
   String? _studioAudioLabel;
 
-  // Background customization
+  // Background customization (Preset | Uploaded Photo | Uploaded Video | Direct Live Camera)
   Uint8List? _uploadedBgImage;
   String? _uploadedBgName;
+  String? _uploadedVideoUrl;
+  String? _uploadedVideoName;
+  bool _liveCameraActive = false;
+  bool _liveCameraStarting = false;
+  bool _liveCameraFront = true;
+  rtc.RTCVideoRenderer? _cameraRenderer;
+  rtc.MediaStream? _cameraStream;
   int _presetIdx = 0;
   double _bgDim = 0.52;
   double _bgBlur = 2.0;
@@ -218,9 +226,112 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   void dispose() {
     _animTicker?.dispose();
     _webVideoCapture?.dispose();
+    revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+    unawaited(_stopLiveCamera(fromDispose: true));
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
     super.dispose();
+  }
+
+  Future<void> _startLiveCamera({bool? front}) async {
+    if (_liveCameraStarting) return;
+    final bool useFront = front ?? _liveCameraFront;
+    setState(() => _liveCameraStarting = true);
+    try {
+      await _stopLiveCamera(fromDispose: false, updateUi: false);
+      final renderer = rtc.RTCVideoRenderer();
+      await renderer.initialize();
+      final stream = await rtc.navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': useFront ? 'user' : 'environment',
+          'width': {'ideal': 720},
+          'height': {'ideal': 1280},
+        },
+      });
+      if (!mounted) {
+        for (final t in stream.getTracks()) {
+          await t.stop();
+        }
+        await stream.dispose();
+        await renderer.dispose();
+        return;
+      }
+      renderer.srcObject = stream;
+      revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+      setState(() {
+        _cameraRenderer = renderer;
+        _cameraStream = stream;
+        _liveCameraFront = useFront;
+        _liveCameraActive = true;
+        _liveCameraStarting = false;
+        _uploadedBgImage = null;
+        _uploadedBgName = null;
+        _uploadedVideoUrl = null;
+        _uploadedVideoName = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _liveCameraStarting = false);
+        _showSnack(AppState.instance.isIndonesian
+            ? 'Gagal membuka kamera: $e'
+            : 'Failed to open camera: $e');
+      }
+    }
+  }
+
+  Future<void> _stopLiveCamera({
+    bool fromDispose = false,
+    bool updateUi = true,
+  }) async {
+    final stream = _cameraStream;
+    _cameraStream = null;
+    if (stream != null) {
+      for (final t in stream.getTracks()) {
+        try {
+          await t.stop();
+        } catch (_) {}
+      }
+      try {
+        await stream.dispose();
+      } catch (_) {}
+    }
+    final renderer = _cameraRenderer;
+    _cameraRenderer = null;
+    if (renderer != null) {
+      try {
+        renderer.srcObject = null;
+        await renderer.dispose();
+      } catch (_) {}
+    }
+    if (!fromDispose && updateUi && mounted) {
+      setState(() {
+        _liveCameraActive = false;
+        _liveCameraStarting = false;
+      });
+    }
+  }
+
+  Future<void> _pickVideoBackground() async {
+    final isId = AppState.instance.isIndonesian;
+    if (supportsWebMurottalExport) {
+      final picked = await pickVideoBackgroundInBrowser();
+      if (picked != null && mounted) {
+        await _stopLiveCamera(updateUi: false);
+        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+        setState(() {
+          _uploadedVideoUrl = picked.objectUrl;
+          _uploadedVideoName = picked.name;
+          _uploadedBgImage = null;
+          _uploadedBgName = null;
+          _liveCameraActive = false;
+        });
+      }
+      return;
+    }
+    _showSnack(isId
+        ? 'Upload video latar langsung (.mp4/.webm) tersedia di versi Web. Di Android gunakan Kamera Live!'
+        : 'Direct video upload (.mp4/.webm) is available on Web. On Android use Live Camera!');
   }
 
   void _syncActiveWordFromPlayback() {
@@ -341,21 +452,31 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     }
   }
 
-  Future<void> _pickBackgroundPhoto() async {
+  Future<void> _pickBackgroundPhoto({bool captureCamera = false}) async {
     final isId = AppState.instance.isIndonesian;
     if (supportsWebMurottalExport) {
-      final picked = await pickImageBytesInBrowser();
+      final picked =
+          await pickImageBytesInBrowser(captureCamera: captureCamera);
       if (picked != null && mounted) {
+        await _stopLiveCamera(updateUi: false);
+        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
         setState(() {
           _uploadedBgImage = picked.bytes;
           _uploadedBgName = picked.name;
+          _uploadedVideoUrl = null;
+          _uploadedVideoName = null;
+          _liveCameraActive = false;
         });
       }
       return;
     }
+    if (captureCamera) {
+      await _startLiveCamera();
+      return;
+    }
     _showSnack(isId
-        ? 'Pilih salah satu latar estetik di bawah (Upload foto langsung tersedia di versi Web).'
-        : 'Pick one of the scenic backgrounds below (Direct photo upload is available on Web).');
+        ? 'Pilih latar estetik atau gunakan Kamera Live di bawah.'
+        : 'Pick a scenic background or use Live Camera below.');
   }
 
   Future<void> _exportAndSharePoster9x16() async {
@@ -755,8 +876,17 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 1. Uploaded photo OR curated Islamic gradient
-              if (_uploadedBgImage != null)
+              // 1. Live Camera OR Uploaded Video OR Uploaded Photo OR Curated Gradient
+              if (_liveCameraActive && _cameraRenderer != null)
+                rtc.RTCVideoView(
+                  _cameraRenderer!,
+                  objectFit:
+                      rtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                  mirror: _liveCameraFront,
+                )
+              else if (_uploadedVideoUrl != null)
+                buildWebLoopingVideoBg(_uploadedVideoUrl!)
+              else if (_uploadedBgImage != null)
                 ImageFiltered(
                   imageFilter: ui.ImageFilter.blur(
                     sigmaX: _bgBlur,
@@ -1077,7 +1207,9 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      isId ? '1. Gambar Latar 9:16' : '1. 9:16 Background Image',
+                      isId
+                          ? '1. Latar 9:16 (Foto / Video / Kamera)'
+                          : '1. 9:16 Backdrop (Photo / Video / Camera)',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1087,25 +1219,137 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                       ),
                     ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // 4 Visual Media Sources: Upload Photo | Camera Photo | Upload Video | Direct Live Camera
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                   FilledButton.tonalIcon(
                     key: const ValueKey('murottal_video_upload_img_btn'),
                     style: FilledButton.styleFrom(
-                      backgroundColor: emerald.withValues(alpha: 0.18),
+                      backgroundColor: _uploadedBgImage != null
+                          ? emerald.withValues(alpha: 0.28)
+                          : emerald.withValues(alpha: 0.14),
                       foregroundColor: emerald,
                       visualDensity: VisualDensity.compact,
                     ),
                     onPressed: () => unawaited(_pickBackgroundPhoto()),
-                    icon: const Icon(Icons.upload_rounded, size: 16),
+                    icon: const Icon(Icons.photo_library_rounded, size: 15),
                     label: Text(
-                      _uploadedBgName != null
-                          ? (isId ? 'Ganti Foto' : 'Change Photo')
-                          : (isId ? 'Upload Gambar' : 'Upload Photo'),
+                      isId ? 'Upload Foto' : 'Photo',
                       style: const TextStyle(
-                          fontSize: 11.5, fontWeight: FontWeight.w800),
+                          fontSize: 11, fontWeight: FontWeight.w800),
                     ),
                   ),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('murottal_video_upload_vid_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _uploadedVideoUrl != null
+                          ? cyan.withValues(alpha: 0.28)
+                          : cyan.withValues(alpha: 0.14),
+                      foregroundColor: cyan,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => unawaited(_pickVideoBackground()),
+                    icon: const Icon(Icons.video_library_rounded, size: 15),
+                    label: Text(
+                      isId ? 'Upload Video' : 'Video',
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('murottal_video_live_cam_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _liveCameraActive
+                          ? const Color(0xFFEF4444).withValues(alpha: 0.24)
+                          : gold.withValues(alpha: 0.16),
+                      foregroundColor: _liveCameraActive
+                          ? const Color(0xFFFCA5A5)
+                          : gold,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _liveCameraStarting
+                        ? null
+                        : () {
+                            if (_liveCameraActive) {
+                              unawaited(_stopLiveCamera());
+                            } else {
+                              unawaited(_startLiveCamera());
+                            }
+                          },
+                    icon: Icon(
+                      _liveCameraActive
+                          ? Icons.videocam_off_rounded
+                          : Icons.videocam_rounded,
+                      size: 15,
+                    ),
+                    label: Text(
+                      _liveCameraActive
+                          ? (isId ? 'Matikan Cam' : 'Stop Cam')
+                          : (isId ? 'Kamera Live' : 'Live Cam'),
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  if (_liveCameraActive)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.25)),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _liveCameraStarting
+                          ? null
+                          : () => unawaited(
+                              _startLiveCamera(front: !_liveCameraFront)),
+                      icon: const Icon(Icons.cameraswitch_rounded, size: 15),
+                      label: Text(
+                        _liveCameraFront
+                            ? (isId ? 'Belakang' : 'Rear')
+                            : (isId ? 'Depan' : 'Front'),
+                        style: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFCBD5E1),
+                        side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.18)),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () =>
+                          unawaited(_pickBackgroundPhoto(captureCamera: true)),
+                      icon: const Icon(Icons.camera_alt_rounded, size: 15),
+                      label: Text(
+                        isId ? 'Foto Kamera' : 'Camera Shot',
+                        style: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                    ),
                 ],
               ),
+              if (_uploadedVideoName != null || _uploadedBgName != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _uploadedVideoName != null
+                      ? '🎞️ $_uploadedVideoName'
+                      : '🖼️ $_uploadedBgName',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: cyan.withValues(alpha: 0.85),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
@@ -1113,11 +1357,18 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 children: [
                   for (int i = 0; i < _presets.length; i++)
                     GestureDetector(
-                      onTap: () => setState(() {
-                        _uploadedBgImage = null;
-                        _uploadedBgName = null;
-                        _presetIdx = i;
-                      }),
+                      onTap: () {
+                        unawaited(_stopLiveCamera(updateUi: false));
+                        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+                        setState(() {
+                          _uploadedBgImage = null;
+                          _uploadedBgName = null;
+                          _uploadedVideoUrl = null;
+                          _uploadedVideoName = null;
+                          _liveCameraActive = false;
+                          _presetIdx = i;
+                        });
+                      },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 6),
@@ -1125,10 +1376,16 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                           gradient: LinearGradient(colors: _presets[i].colors),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: (_uploadedBgImage == null && _presetIdx == i)
+                            color: (_uploadedBgImage == null &&
+                                    _uploadedVideoUrl == null &&
+                                    !_liveCameraActive &&
+                                    _presetIdx == i)
                                 ? emerald
                                 : Colors.white.withValues(alpha: 0.15),
-                            width: (_uploadedBgImage == null && _presetIdx == i)
+                            width: (_uploadedBgImage == null &&
+                                    _uploadedVideoUrl == null &&
+                                    !_liveCameraActive &&
+                                    _presetIdx == i)
                                 ? 1.8
                                 : 1.0,
                           ),

@@ -1,10 +1,21 @@
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+
 import 'murottal_video_export.dart';
 
 bool get supportsWebMurottalExportImpl => false;
 
-Future<PickedImageBytes?> pickImageBytesInBrowserImpl() async => null;
+Future<PickedImageBytes?> pickImageBytesInBrowserImpl({
+  bool captureCamera = false,
+}) async =>
+    null;
+
+Future<PickedVideoBg?> pickVideoBackgroundInBrowserImpl() async => null;
+
+Widget buildWebLoopingVideoBgImpl(String objectUrl) => const SizedBox.shrink();
+
+void revokeMediaObjectUrlInBrowserImpl(String? objectUrl) {}
 
 bool downloadMediaBytesInBrowserImpl(
   Uint8List bytes,
