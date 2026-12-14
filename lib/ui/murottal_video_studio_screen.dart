@@ -802,26 +802,31 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.42),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: gold.withValues(alpha: 0.55),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.42),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: gold.withValues(alpha: 0.55),
+                              ),
                             ),
-                          ),
-                          child: Text(
-                            '$surahName • $_surah:$_activeAyah',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
+                            child: Text(
+                              '$surahName • $_surah:$_activeAyah',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                         ),
-                        if (_showWatermark)
+                        if (_showWatermark) ...[
+                          const SizedBox(width: 6),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 3),
@@ -839,6 +844,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                               ),
                             ),
                           ),
+                        ],
                       ],
                     ),
 
@@ -925,7 +931,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.end,
-                          children: List.generate(18, (i) {
+                          children: List.generate(14, (i) {
                             final double amp = _isPreviewPlaying
                                 ? (0.25 +
                                     0.75 *
@@ -1072,6 +1078,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   Expanded(
                     child: Text(
                       isId ? '1. Gambar Latar 9:16' : '1. 9:16 Background Image',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13,
@@ -1196,6 +1204,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   Expanded(
                     child: Text(
                       isId ? '2. Ayat & Sumber Audio' : '2. Ayah & Audio Source',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 13,
