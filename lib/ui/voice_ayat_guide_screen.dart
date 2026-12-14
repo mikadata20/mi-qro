@@ -76,7 +76,21 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   bool _blindHafalanMode = false;
   bool _loopRange = false;
   bool _pocketOledMode = false;
+  bool _driveMode = false;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
+
+  void _toggleDriveMode() {
+    setState(() {
+      _driveMode = !_driveMode;
+      if (_driveMode) {
+        _pocketOledMode = true;
+        _chimeEnabled = true;
+        _autoCorrectRedWord = true;
+        if (_whisperDelaySec == 0) _whisperDelaySec = 3;
+      }
+    });
+    unawaited(HapticFeedback.mediumImpact());
+  }
 
   _VoiceGuidePhase _phase = _VoiceGuidePhase.idle;
   bool _sessionActive = false;
@@ -1118,6 +1132,37 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: TextButton.icon(
+              key: const ValueKey('voice_guide_drive_mode_btn'),
+              style: TextButton.styleFrom(
+                backgroundColor: _driveMode
+                    ? emerald.withValues(alpha: 0.22)
+                    : Colors.white.withValues(alpha: 0.06),
+                foregroundColor: _driveMode ? emerald : const Color(0xFFCBD5E1),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(
+                    color: _driveMode
+                        ? emerald.withValues(alpha: 0.7)
+                        : Colors.white.withValues(alpha: 0.1),
+                  ),
+                ),
+              ),
+              onPressed: _toggleDriveMode,
+              icon: const Icon(Icons.directions_car_rounded, size: 16),
+              label: Text(
+                _driveMode ? 'Drive ON' : 'Drive',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: isId ? 'Mode Layar Redup (OLED)' : 'Pocket OLED Dim Mode',
             onPressed: () => setState(() => _pocketOledMode = !_pocketOledMode),
@@ -1131,7 +1176,16 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         ],
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: _driveMode
+            ? _buildDriveModeBody(
+                isId: isId,
+                surahName: surahName,
+                maxAyah: maxAyah,
+                emerald: emerald,
+                cyan: cyan,
+                gold: gold,
+              )
+            : SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1742,6 +1796,199 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildDriveModeBody({
+    required bool isId,
+    required String surahName,
+    required int maxAyah,
+    required Color emerald,
+    required Color cyan,
+    required Color gold,
+  }) {
+    final int rangeEnd = _endAyah.clamp(_startAyah, maxAyah);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Safety reminder pill
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: gold.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: gold.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.shield_rounded, color: gold, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isId
+                        ? 'Fokus ke jalan — gunakan Bluetooth mobil/headset tanpa menatap layar.'
+                        : 'Keep eyes on the road — use car Bluetooth/headset eyes-free.',
+                    style: TextStyle(
+                      color: gold,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Minimal high-contrast status + Surah/Ayah header
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0A120F),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: _phase == _VoiceGuidePhase.aiGuiding
+                      ? cyan.withValues(alpha: 0.75)
+                      : (_phase == _VoiceGuidePhase.userReciting
+                          ? emerald.withValues(alpha: 0.75)
+                          : Colors.white.withValues(alpha: 0.12)),
+                  width: 1.8,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    _phase == _VoiceGuidePhase.aiGuiding
+                        ? Icons.volume_up_rounded
+                        : (_phase == _VoiceGuidePhase.userReciting
+                            ? Icons.mic_rounded
+                            : Icons.directions_car_rounded),
+                    size: 46,
+                    color: _phase == _VoiceGuidePhase.aiGuiding
+                        ? cyan
+                        : (_phase == _VoiceGuidePhase.userReciting
+                            ? emerald
+                            : gold),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '$surahName • ${isId ? 'Ayat' : 'Ayah'} $_ayah / $rangeEnd',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _statusMessage ??
+                        (isId
+                            ? 'Siap Menuntun — Ketuk Tombol Besar di Bawah'
+                            : 'Ready — Tap Large Button Below'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: _phase == _VoiceGuidePhase.aiGuiding
+                          ? cyan
+                          : emerald,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (_sessionActive) ...[
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: 220,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(5),
+                        child: LinearProgressIndicator(
+                          value: _phase == _VoiceGuidePhase.aiGuiding
+                              ? null
+                              : _liveMicLevel.clamp(0.06, 1.0),
+                          minHeight: 7,
+                          backgroundColor:
+                              Colors.white.withValues(alpha: 0.08),
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            _phase == _VoiceGuidePhase.aiGuiding
+                                ? cyan
+                                : emerald,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Giant Eyes-Free Primary Button (Start / Stop)
+          SizedBox(
+            height: 76,
+            child: FilledButton.icon(
+              key: const ValueKey('voice_guide_drive_primary_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor:
+                    _sessionActive ? const Color(0xFFEF4444) : emerald,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              onPressed: _startingSession
+                  ? null
+                  : () => unawaited(_toggleSession()),
+              icon: Icon(
+                _sessionActive ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                size: 32,
+              ),
+              label: Text(
+                _sessionActive
+                    ? (isId ? 'BERHENTI' : 'STOP')
+                    : (isId ? 'MULAI TUNTUNAN' : 'START GUIDANCE'),
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Giant Secondary Button (Whisper Next Word)
+          SizedBox(
+            height: 64,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: cyan,
+                side: BorderSide(color: cyan.withValues(alpha: 0.6), width: 1.6),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              onPressed: (!_sessionActive || _promptInFlight)
+                  ? null
+                  : () => unawaited(_triggerManualWhisper()),
+              icon: const Icon(Icons.volume_up_rounded, size: 24),
+              label: Text(
+                isId ? 'BISIKKAN KATA BERIKUTNYA' : 'WHISPER NEXT WORDS',
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
