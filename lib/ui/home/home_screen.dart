@@ -1669,6 +1669,15 @@ class _HomeScreenState extends State<HomeScreen> {
                         label: isId ? 'Sync QR' : 'Sync',
                         onTap: () => DialogService.showStudySync(context),
                       ),
+                      const SizedBox(width: 7),
+                      _HomeStudyChip(
+                        p: p,
+                        icon: Icons.headset_mic_rounded,
+                        accent: const Color(0xFF10B981),
+                        label: 'AI Voice Guide',
+                        onTap: () =>
+                            unawaited(VoiceAyatGuideScreen.show(context)),
+                      ),
                     ],
                   ),
                 ),
@@ -1732,14 +1741,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
               SizedBox(height: wideLandscape ? 14 : 8),
 
-              // Feature Grid (6 cols in PC/TV Landscape, 3x2 compact on Portrait/Mobile)
+              // Feature Grid (8 cols in PC/TV Landscape, 4x2 compact on Portrait/Mobile)
               GridView.count(
-                crossAxisCount: wideLandscape ? 6 : 3,
+                crossAxisCount: wideLandscape ? 8 : 4,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: wideLandscape ? 10 : 7,
-                mainAxisSpacing: wideLandscape ? 10 : 7,
-                childAspectRatio: wideLandscape ? 1.08 : 1.55,
+                crossAxisSpacing: wideLandscape ? 8 : 6,
+                mainAxisSpacing: wideLandscape ? 8 : 6,
+                childAspectRatio: wideLandscape ? 0.96 : 1.18,
                 children: [
                   _AlQuranGridTile(
                     p: p,
@@ -1772,6 +1781,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   _AlQuranGridTile(
                     p: p,
+                    icon: Icons.headset_mic_rounded,
+                    gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+                    label: 'Voice\nGuide',
+                    onTap: () => unawaited(VoiceAyatGuideScreen.show(context)),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
                     icon: Icons.auto_stories_rounded,
                     gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
                     label: isId ? 'Tajwid &\nTafsir' : 'Tajweed &\nTafsir',
@@ -1783,6 +1799,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
                     label: isId ? 'Ngaji Bersama' : 'Live Majlis',
                     onTap: () => unawaited(_openMaglis()),
+                  ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.emoji_events_rounded,
+                    gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
+                    label: "Qiro'at\nStudio",
+                    onTap: () =>
+                        unawaited(QiroatViralStudioScreen.show(context)),
                   ),
                 ],
               ),
