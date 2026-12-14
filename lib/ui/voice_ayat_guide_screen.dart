@@ -73,11 +73,17 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   int _whisperDelaySec = 3; // 2, 3, 5, or 0 (off)
   bool _chimeEnabled = true;
   bool _autoCorrectRedWord = true;
+  bool _autoVoiceJumpEnabled = true;
   bool _blindHafalanMode = false;
   bool _loopRange = false;
   bool _pocketOledMode = false;
   bool _driveMode = false;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
+
+  // Voice Surah/Ayah Auto-Jump state (detects when user recites another ayah/surah)
+  bool _voiceJumpInFlight = false;
+  DateTime? _lastVoiceJumpCheckAt;
+  String _lastVoiceJumpQuery = '';
 
   void _toggleDriveMode() {
     setState(() {
@@ -373,6 +379,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     if (!_ctrlListenerAttached) {
       ctrl.globalRevision.addListener(_onPrayerControllerTick);
       ctrl.activeAyah.addListener(_onPrayerControllerTick);
+      ctrl.debugRecognizedText.addListener(_onPrayerAsrTextChanged);
       _ctrlListenerAttached = true;
     }
   }
@@ -382,6 +389,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     if (ctrl != null && _ctrlListenerAttached) {
       ctrl.globalRevision.removeListener(_onPrayerControllerTick);
       ctrl.activeAyah.removeListener(_onPrayerControllerTick);
+      ctrl.debugRecognizedText.removeListener(_onPrayerAsrTextChanged);
       _ctrlListenerAttached = false;
     }
     if (ctrl != null) {
@@ -536,9 +544,14 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 220));
       if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
 
-      // Reset Sherpa acoustic buffer cleanly & hand microphone to user
-      AppState.instance.onPracticeStudioAsrReset?.call();
+      // IMPORTANT: Never call raw onPracticeStudioAsrReset() behind HighlightingController's
+      // back — that increments Sherpa's streamEpoch and desyncs HighlightingController!
+      // Instead, sync cleanly through HighlightingController when starting a fresh ayah.
       _asrChunkFill = 0;
+      if (_lastObservedMatchedWord < 0 && _ctrl != null) {
+        _ctrl!.setManualAyah(_surah, _ayah);
+        _ctrl!.startRecordingSession();
+      }
       if (!isWhisper) {
         await _playYourTurnChime();
         await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -549,6 +562,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         _micMutedForAiPrompt = false;
         _phase = _VoiceGuidePhase.userReciting;
         _lastWordProgressAt = DateTime.now();
+        _lastVoiceJumpQuery = '';
         _statusMessage = isId
             ? 'Giliran Anda — ucapkan perlahan...'
             : 'Your turn — recite clearly...';
@@ -586,12 +600,14 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
 
     final int activeAyahVal = ctrl.activeAyah.value ?? _ayah;
     final bool ayahPassed = activeAyahVal > _ayah;
+    final bool ayahCompleted =
+        ayahPassed || highestMatched >= wordCount - 1;
 
     // 1. Check if current Talqin phrase or full Ayah is completed!
     if (_mode == VoiceGuideMode.phraseTalqin) {
-      if (ayahPassed || highestMatched >= _chunkEndWord) {
+      if (ayahCompleted || highestMatched >= _chunkEndWord) {
         if (_chunkEndWord < wordCount - 1 && !ayahPassed) {
-          // Advance to next 3-word phrase in same Ayah
+          // Advance to next phrase in same Ayah
           _chunkStartWord = _chunkEndWord + 1;
           unawaited(HapticFeedback.lightImpact());
           unawaited(_beginCurrentStep(_sessionEpoch));
@@ -601,7 +617,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         return;
       }
     } else {
-      if (ayahPassed || highestMatched >= wordCount - 1) {
+      if (ayahCompleted) {
         unawaited(_handleAyahCompleted(_sessionEpoch));
         return;
       }
@@ -655,6 +671,143 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     );
   }
 
+  /// Auto-Jump via Voice: when the user recites a different Ayah or Surah
+  /// hands-free (e.g. jumps to Al-Ikhlas or next Surah without touching screen),
+  /// detect it via the 6,236-verse search index and smoothly follow the user!
+  void _onPrayerAsrTextChanged() {
+    if (!mounted ||
+        !_sessionActive ||
+        !_autoVoiceJumpEnabled ||
+        _phase != _VoiceGuidePhase.userReciting ||
+        _micMutedForAiPrompt ||
+        _promptInFlight ||
+        _voiceJumpInFlight) {
+      return;
+    }
+    final ctrl = _ctrl;
+    final detector = AppState.instance.onPracticeStudioDetectAyah;
+    if (ctrl == null || detector == null) return;
+
+    final String raw = ctrl.debugRecognizedText.value.trim();
+    final String compact = raw.replaceAll(RegExp(r'\s+'), '');
+    if (compact.length < 8) return;
+
+    // Only attempt cross-ayah/surah voice jump if no word matched on current
+    // ayah for >= 1.6 seconds (so normal recitation on current ayah is never disturbed).
+    final int sinceProgressMs =
+        DateTime.now().difference(_lastWordProgressAt).inMilliseconds;
+    if (sinceProgressMs < 1600) return;
+
+    final int sinceCheckMs = _lastVoiceJumpCheckAt == null
+        ? 9999
+        : DateTime.now().difference(_lastVoiceJumpCheckAt!).inMilliseconds;
+    if (sinceCheckMs < 650) return;
+
+    final String tail =
+        raw.length > 44 ? raw.substring(raw.length - 44).trim() : raw;
+    if (tail == _lastVoiceJumpQuery) return;
+    _lastVoiceJumpCheckAt = DateTime.now();
+    _lastVoiceJumpQuery = tail;
+    _voiceJumpInFlight = true;
+
+    final int myEpoch = _sessionEpoch;
+    unawaited(() async {
+      try {
+        final res = await detector(tail, isFinal: false);
+        if (!mounted || !_sessionActive || myEpoch != _sessionEpoch) return;
+        if (res == null) return;
+        // Ignore Basmalah (1:1) unless user is already in Surah 1
+        if (res.surah == 1 && res.ayah == 1 && _surah != 1) return;
+        final bool isDifferent = res.surah != _surah || res.ayah != _ayah;
+        if (!isDifferent) return;
+        // Require either unique match or next sequential ayah/surah
+        final bool isNextSeq =
+            (res.surah == _surah && res.ayah == _ayah + 1) ||
+                (res.surah == _surah + 1 && res.ayah == 1);
+        if (!res.isUnique && !isNextSeq) return;
+
+        await _jumpToSurahAyahByVoice(res.surah, res.ayah, myEpoch);
+      } finally {
+        _voiceJumpInFlight = false;
+      }
+    }());
+  }
+
+  Future<void> _jumpToSurahAyahByVoice(
+      int targetSurah, int targetAyah, int epoch) async {
+    if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
+    final isId = AppState.instance.isIndonesian;
+    final int maxA = QuranMetadata.getAyahCount(targetSurah);
+    final int safeAyah = targetAyah.clamp(1, maxA);
+    final String sName = QuranMetadata.getSurahNameArabic(targetSurah);
+
+    _promptInFlight = true;
+    try {
+      setState(() {
+        _surah = targetSurah;
+        _ayah = safeAyah;
+        _startAyah = safeAyah;
+        _endAyah = maxA;
+        _currentRepeat = 0;
+        _chunkStartWord = 0;
+        _lastObservedMatchedWord = -1;
+        _lastWordProgressAt = DateTime.now();
+        _statusMessage = isId
+            ? 'Berpindah ke $sName Ayat $safeAyah...'
+            : 'Switched to $sName Ayah $safeAyah...';
+      });
+      await _preloadSurah(targetSurah);
+      await _bindPrayerController(targetSurah, safeAyah);
+      unawaited(HapticFeedback.mediumImpact());
+      await _playYourTurnChime();
+    } finally {
+      _promptInFlight = false;
+    }
+    if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
+    // Stay in userReciting so user can continue reciting smoothly without interruption!
+    setState(() {
+      _micMutedForAiPrompt = false;
+      _phase = _VoiceGuidePhase.userReciting;
+      _lastWordProgressAt = DateTime.now();
+      _statusMessage = isId
+          ? 'Melanjutkan $sName Ayat $safeAyah...'
+          : 'Following $sName Ayah $safeAyah...';
+    });
+  }
+
+  Future<void> _skipToNextAyah() async {
+    if (!_sessionActive || _promptInFlight) return;
+    final int maxAyah = QuranMetadata.getAyahCount(_surah);
+    final int rangeEnd = _endAyah.clamp(_startAyah, maxAyah);
+    int nextSurah = _surah;
+    int nextAyah = _ayah + 1;
+    if (nextAyah > rangeEnd) {
+      if (_loopRange) {
+        nextAyah = _startAyah;
+      } else if (_surah < 114) {
+        nextSurah = _surah + 1;
+        nextAyah = 1;
+      } else {
+        return;
+      }
+    }
+    final int nextMax = QuranMetadata.getAyahCount(nextSurah);
+    setState(() {
+      _surah = nextSurah;
+      _ayah = nextAyah;
+      if (nextSurah != _surah || nextAyah == 1) {
+        _startAyah = 1;
+        _endAyah = nextMax;
+      }
+      _currentRepeat = 0;
+      _chunkStartWord = 0;
+      _lastObservedMatchedWord = -1;
+    });
+    await _preloadSurah(nextSurah);
+    await _bindPrayerController(nextSurah, nextAyah);
+    await _beginCurrentStep(_sessionEpoch);
+  }
+
   Future<void> _handleAyahCompleted(int epoch) async {
     if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
     _promptInFlight = true;
@@ -705,6 +858,23 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         _lastObservedMatchedWord = -1;
       });
       await _bindPrayerController(_surah, _ayah);
+      _promptInFlight = false;
+      await _beginCurrentStep(epoch);
+    } else if (rangeEnd == maxAyah && _surah < 114) {
+      // Automatically continue to next Surah Ayah 1 when full Surah finishes!
+      final int nextSurah = _surah + 1;
+      final int nextMax = QuranMetadata.getAyahCount(nextSurah);
+      setState(() {
+        _surah = nextSurah;
+        _startAyah = 1;
+        _endAyah = nextMax;
+        _ayah = 1;
+        _currentRepeat = 0;
+        _chunkStartWord = 0;
+        _lastObservedMatchedWord = -1;
+      });
+      await _preloadSurah(nextSurah);
+      await _bindPrayerController(nextSurah, 1);
       _promptInFlight = false;
       await _beginCurrentStep(epoch);
     } else {
@@ -1571,7 +1741,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
-                        if (_sessionActive)
+                        if (_sessionActive) ...[
                           OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
                               foregroundColor: cyan,
@@ -1585,6 +1755,19 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                             label: Text(
                                 isId ? 'Bisikkan Kata' : 'Whisper Next'),
                           ),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: emerald,
+                              side: BorderSide(
+                                  color: emerald.withValues(alpha: 0.5)),
+                            ),
+                            onPressed: _promptInFlight
+                                ? null
+                                : () => unawaited(_skipToNextAyah()),
+                            icon: const Icon(Icons.skip_next_rounded, size: 17),
+                            label: Text(isId ? 'Ayat Berikut' : 'Next Ayah'),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -1787,6 +1970,14 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                           accent: emerald,
                           onTap: () =>
                               setState(() => _loopRange = !_loopRange),
+                        ),
+                        _proTogglePill(
+                          icon: Icons.auto_awesome_rounded,
+                          label: isId ? 'Auto-Pindah Surah' : 'Voice Jump',
+                          active: _autoVoiceJumpEnabled,
+                          accent: cyan,
+                          onTap: () => setState(() =>
+                              _autoVoiceJumpEnabled = !_autoVoiceJumpEnabled),
                         ),
                       ],
                     ),
