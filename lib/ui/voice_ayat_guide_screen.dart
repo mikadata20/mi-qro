@@ -722,6 +722,200 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     );
   }
 
+  Future<void> _pickQariSheet() async {
+    final isId = AppState.instance.isIndonesian;
+    const Color emerald = Color(0xFF10B981);
+    const Color cyan = Color(0xFF38BDF8);
+    String? previewingId;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0B1813),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Icon(Icons.record_voice_over_rounded,
+                        color: cyan, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isId ? 'Pilih Qori Penuntun' : 'Select Guide Qari',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () {
+                        unawaited(QuranAudioService.instance.stop());
+                        Navigator.pop(sheetCtx);
+                      },
+                      icon: const Icon(Icons.close_rounded,
+                          color: Color(0xFF94A3B8), size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: QariCatalog.all.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final q = QariCatalog.all[idx];
+                      final bool selected = q.id == _selectedQari.id;
+                      final bool isPreviewing = previewingId == q.id;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          unawaited(QuranAudioService.instance.stop());
+                          setState(() => _selectedQari = q);
+                          unawaited(QuranAudioService.instance.setQari(q));
+                          Navigator.pop(sheetCtx);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? emerald.withValues(alpha: 0.16)
+                                : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: selected
+                                  ? emerald.withValues(alpha: 0.75)
+                                  : Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: (selected ? emerald : cyan)
+                                      .withValues(alpha: 0.16),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  selected
+                                      ? Icons.check_rounded
+                                      : Icons.person_rounded,
+                                  color: selected ? emerald : cyan,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      q.name,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13.5,
+                                        fontWeight: selected
+                                            ? FontWeight.w800
+                                            : FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (q.supportsWordTiming)
+                                      Text(
+                                        isId
+                                            ? 'Direkomendasikan • Presisi Per-Kata ✨'
+                                            : 'Recommended • Word-Level Precision ✨',
+                                        style: const TextStyle(
+                                          color: emerald,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor:
+                                      isPreviewing ? emerald : cyan,
+                                  side: BorderSide(
+                                    color: (isPreviewing ? emerald : cyan)
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () async {
+                                  final audio = QuranAudioService.instance;
+                                  if (isPreviewing) {
+                                    await audio.stop();
+                                    setSheet(() => previewingId = null);
+                                  } else {
+                                    setSheet(() => previewingId = q.id);
+                                    await audio.setQari(q);
+                                    await audio.setPlaybackSpeed(_guideSpeed);
+                                    await audio.play(
+                                      surah: _surah,
+                                      ayah: _ayah,
+                                      continuous: false,
+                                    );
+                                  }
+                                },
+                                icon: Icon(
+                                  isPreviewing
+                                      ? Icons.stop_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  isPreviewing
+                                      ? (isId ? 'Stop' : 'Stop')
+                                      : (isId ? 'Cek' : 'Test'),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickSurahAyah() async {
     final isId = AppState.instance.isIndonesian;
     int tempSurah = _surah;
@@ -1357,64 +1551,88 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Row 1: Qori Penuntun selector
-                    Row(
-                      children: [
-                        Icon(Icons.record_voice_over_rounded,
-                            size: 16, color: cyan.withValues(alpha: 0.9)),
-                        const SizedBox(width: 8),
-                        Text(
-                          isId ? 'Qori Penuntun' : 'Guide Qari',
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                    // Row 1: PRO Qori Penuntun Picker Tile (opens sheet with live audio preview)
+                    InkWell(
+                      key: const ValueKey('voice_guide_qari_selector'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => unawaited(_pickQariSheet()),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: cyan.withValues(alpha: 0.30),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.09),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: cyan.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: const Icon(
+                                Icons.record_voice_over_rounded,
+                                size: 17,
+                                color: cyan,
                               ),
                             ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<QariReciter>(
-                                isExpanded: true,
-                                value: QariCatalog.all.contains(_selectedQari)
-                                    ? _selectedQari
-                                    : QariCatalog.all.first,
-                                dropdownColor: const Color(0xFF10221B),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                items: QariCatalog.all
-                                    .map((q) => DropdownMenuItem(
-                                          value: q,
-                                          child: Text(
-                                            q.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ))
-                                    .toList(),
-                                onChanged: (q) {
-                                  if (q == null) return;
-                                  setState(() => _selectedQari = q);
-                                  unawaited(
-                                      QuranAudioService.instance.setQari(q));
-                                },
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isId ? 'Qori Penuntun' : 'Guide Qari',
+                                    style: const TextStyle(
+                                      color: Color(0xFF94A3B8),
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    _selectedQari.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: cyan.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    isId ? 'Pilih Qori' : 'Change',
+                                    style: const TextStyle(
+                                      color: cyan,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  const Icon(Icons.keyboard_arrow_down_rounded,
+                                      size: 16, color: cyan),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
 
                     const SizedBox(height: 12),
