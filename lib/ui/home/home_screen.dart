@@ -1784,20 +1784,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 physics: const NeverScrollableScrollPhysics(),
                 crossAxisSpacing: wideLandscape ? 8 : 6,
                 mainAxisSpacing: wideLandscape ? 8 : 6,
-                childAspectRatio: wideLandscape ? 0.96 : 1.18,
+                childAspectRatio: wideLandscape ? 0.98 : 0.94,
                 children: [
                   _AlQuranGridTile(
                     p: p,
                     icon: Icons.headphones_rounded,
                     gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
-                    label: isId ? 'Murottal' : 'Murottal',
+                    label: 'Murottal',
                     onTap: () => unawaited(_showMurottalQuickSheet(p)),
                   ),
                   _AlQuranGridTile(
                     p: p,
                     icon: Icons.menu_book_rounded,
                     gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                    label: isId ? 'Terjemahan' : 'Translation',
+                    label: isId ? 'Terjemah' : 'Translate',
                     onTap: () =>
                         unawaited(_openQuranReading(mushafMode: false)),
                   ),
@@ -1805,14 +1805,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     p: p,
                     icon: Icons.star_rounded,
                     gradient: const [Color(0xFFFDE047), Color(0xFFEAB308)],
-                    label: isId ? 'Hafalan /\nMurojaah' : 'Hafalan /\nReview',
+                    label: 'Hafalan',
                     onTap: () => unawaited(_showHafalanQuickSheet(p)),
                   ),
                   _AlQuranGridTile(
                     p: p,
                     icon: Icons.mosque_rounded,
                     gradient: const [Color(0xFF4ADE80), Color(0xFF15803D)],
-                    label: isId ? 'Imam' : 'Imam',
+                    label: 'Imam',
                     onTap: () => unawaited(_openImamSetup()),
                   ),
                   _AlQuranGridTile(
@@ -1833,7 +1833,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     p: p,
                     icon: Icons.groups_rounded,
                     gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
-                    label: isId ? 'Ngaji Bersama' : 'Live Majlis',
+                    label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
                     onTap: () => unawaited(_openMaglis()),
                   ),
                   _AlQuranGridTile(
@@ -1977,16 +1977,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 10),
 
-        // Compact Quick Tools Row (Opsi A Real Features)
+        // Compact Quick Tools Row (Video 9:16 + Practice Studio + Voice Search + Live + Setting)
         Row(
           children: [
             Expanded(
               child: _MiniToolTile(
                 p: p,
-                icon: Icons.headset_mic_rounded,
-                gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
-                label: isId ? 'Voice\nGuide' : 'Voice\nGuide',
-                onTap: () => unawaited(VoiceAyatGuideScreen.show(context)),
+                icon: Icons.movie_creation_rounded,
+                gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+                label: 'Video\n9:16',
+                onTap: () => unawaited(MurottalVideoStudioScreen.show(context)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.graphic_eq_rounded,
+                gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                label: 'Practice\nStudio',
+                onTap: () => PitchMaqamSheet.show(context),
               ),
             ),
             const SizedBox(width: 6),
@@ -1997,16 +2007,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
                 label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
                 onTap: () => unawaited(_openVoiceSearch()),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.library_music_rounded,
-                gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                label: isId ? 'Maqam\nLibrary' : 'Maqam\nLibrary',
-                onTap: () => PitchMaqamSheet.show(context),
               ),
             ),
             const SizedBox(width: 6),
@@ -2025,7 +2025,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 p: p,
                 icon: Icons.settings_rounded,
                 gradient: const [Color(0xFF94A3B8), Color(0xFF475569)],
-                label: isId ? 'Pengaturan' : 'Settings',
+                label: isId ? 'Setting' : 'Settings',
                 onTap: () => DialogService.showSettings(
                   context,
                   controller: widget.controller,
@@ -3032,10 +3032,10 @@ class _AlQuranGridTile extends StatelessWidget {
     return HomeTapScale(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         decoration: BoxDecoration(
           color: p.tileBg,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: p.cardBorder, width: 0.9),
         ),
         child: Column(
@@ -3044,10 +3044,10 @@ class _AlQuranGridTile extends StatelessWidget {
             Home3DIconBadge(
               icon: icon,
               gradientColors: gradient,
-              size: 40,
-              iconSize: 22,
+              size: 32,
+              iconSize: 18,
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: 5),
             Text(
               label,
               textAlign: TextAlign.center,
@@ -3055,7 +3055,7 @@ class _AlQuranGridTile extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: p.textPrimary,
-                fontSize: 11.2,
+                fontSize: 10.2,
                 fontWeight: FontWeight.w700,
                 height: 1.15,
               ),
