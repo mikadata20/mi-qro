@@ -22,6 +22,7 @@ import '../../qiroat/qiroat_viral_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
+import '../voice_ayat_guide_screen.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
@@ -505,6 +506,19 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Check recitation rules with AI or choose 80+ translation/tafsir editions',
       actions: [
         _QuickSheetAction(
+          icon: Icons.headset_mic_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+          title: isId
+              ? 'AI Voice Guide (Tuntunan Headset)'
+              : 'AI Voice Guide (Headset Guidance)',
+          subtitle: isId
+              ? 'Dituntun perlahan per-kata / per-ayat / bisik hafalan via headset dengan AI Mode Prayer'
+              : 'Guided slowly phrase-by-phrase, ayah-by-ayah, or whisper prompt via headset',
+          onTap: () {
+            unawaited(VoiceAyatGuideScreen.show(context));
+          },
+        ),
+        _QuickSheetAction(
           icon: Icons.auto_awesome_rounded,
           gradient: const [Color(0xFF34D399), Color(0xFF059669)],
           title: isId ? 'Mode Tajwid AI' : 'AI Tajweed Mode',
@@ -618,6 +632,19 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.headset_mic_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+          title: isId
+              ? 'AI Voice Guide (Tuntunan Headset)'
+              : 'AI Voice Guide (Headset Guidance)',
+          subtitle: isId
+              ? 'Dituntun perlahan per-kata / per-ayat / bisik hafalan via headset dengan AI Mode Prayer'
+              : 'Guided slowly phrase-by-phrase, ayah-by-ayah, or whisper prompt via headset',
+          onTap: () {
+            unawaited(VoiceAyatGuideScreen.show(context));
+          },
+        ),
         _QuickSheetAction(
           icon: Icons.auto_awesome_rounded,
           gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
@@ -1896,13 +1923,23 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: _MiniToolTile(
                 p: p,
+                icon: Icons.headset_mic_rounded,
+                gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+                label: isId ? 'Voice\nGuide' : 'Voice\nGuide',
+                onTap: () => unawaited(VoiceAyatGuideScreen.show(context)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
                 icon: Icons.mic_rounded,
                 gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
                 label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
                 onTap: () => unawaited(_openVoiceSearch()),
               ),
             ),
-            const SizedBox(width: 7),
+            const SizedBox(width: 6),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -1912,7 +1949,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => PitchMaqamSheet.show(context),
               ),
             ),
-            const SizedBox(width: 7),
+            const SizedBox(width: 6),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -1922,7 +1959,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
               ),
             ),
-            const SizedBox(width: 7),
+            const SizedBox(width: 6),
             Expanded(
               child: _MiniToolTile(
                 p: p,
