@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -7,8 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
+import 'package:image_picker/image_picker.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
 import '../audio/pitch_maqam_analyzer.dart';
@@ -20,6 +23,10 @@ import '../core/highlighting_controller.dart';
 import 'murottal_video_export.dart';
 
 enum _ReelAudioSource { qori, practiceStudio }
+
+enum _ReelDrawerTab { backdrop, effects, audio, text }
+
+enum _AyahVerticalAlign { top, center, bottom }
 
 class _BackdropPreset {
   final String id;
@@ -37,12 +44,22 @@ class _BackdropPreset {
   });
 }
 
-/// **Murottal Video Studio (9:16)** — Create TikTok, YouTube Shorts, Instagram Reels,
-/// and WhatsApp Status Quran videos with:
-/// - Uploaded photo background (or curated Islamic gradients) + blur & dim controls
+class _IgColorFilter {
+  final String id;
+  final String label;
+  final List<double>? matrix;
+
+  const _IgColorFilter({required this.id, required this.label, this.matrix});
+}
+
+/// **Murottal Video Studio (9:16 — Instagram Reels Style)**
+/// Full-screen vertical Quran Reels / TikTok / YouTube Shorts creator for Web & Android:
+/// - Full-bleed 9:16 canvas with floating right-side frosted-glass Instagram action rail
+/// - Upload Photo & Looping Video from Web OR Android Gallery (`image_picker` + `video_player`)
+/// - Direct Live Camera (Front/Rear via `flutter_webrtc`) & Native Camera Photo Shot
+/// - Instagram Color Filters, Blur, Dim, Text Size/Alignment, Backlight Color, Countdown 3s/5s
 /// - Qori recitation (`QariCatalog`) OR audio processed in **Practice Studio**
-/// - Real-time animated word-by-word Gold Backlight + Arabic `HafsSmart` calligraphy
-/// - 1-click 9:16 video capture / HD poster export & direct social share.
+/// - Auto-hides all UI overlays while recording for clean 9:16 export & social sharing.
 class MurottalVideoStudioScreen extends StatefulWidget {
   final int initialSurah;
   final int initialAyah;
@@ -116,40 +133,109 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     ),
   ];
 
+  static const List<_IgColorFilter> _filters = [
+    _IgColorFilter(id: 'normal', label: 'Original'),
+    _IgColorFilter(
+      id: 'emerald',
+      label: 'Emerald',
+      matrix: [
+        0.88, 0, 0, 0, 0,
+        0, 1.08, 0.04, 0, 4,
+        0, 0.05, 0.96, 0, 2,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _IgColorFilter(
+      id: 'golden',
+      label: 'Golden',
+      matrix: [
+        1.14, 0.06, 0, 0, 8,
+        0.04, 1.04, 0, 0, 4,
+        0, 0, 0.82, 0, 0,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _IgColorFilter(
+      id: 'warm',
+      label: 'Senja',
+      matrix: [
+        1.16, 0.04, 0, 0, 10,
+        0, 0.96, 0.02, 0, 0,
+        0, 0, 0.88, 0, 0,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _IgColorFilter(
+      id: 'noir',
+      label: 'Noir',
+      matrix: [
+        0.33, 0.59, 0.11, 0, -10,
+        0.33, 0.59, 0.11, 0, -10,
+        0.33, 0.59, 0.11, 0, -10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    _IgColorFilter(
+      id: 'blue',
+      label: 'Fajar',
+      matrix: [
+        0.85, 0, 0, 0, 0,
+        0, 0.98, 0.06, 0, 4,
+        0, 0.05, 1.18, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+  ];
+
+  static const List<({String label, Color color})> _backlightColors = [
+    (label: 'Emas', color: Color(0xFFF59E0B)),
+    (label: 'Emerald', color: Color(0xFF10B981)),
+    (label: 'Cyan', color: Color(0xFF38BDF8)),
+    (label: 'Putih', color: Color(0xFFF8FAFC)),
+  ];
+
   final GlobalKey _canvasBoundaryKey = GlobalKey();
+  final ImagePicker _imagePicker = ImagePicker();
   late final rq.QuranRepository _fallbackRepo =
       rq.QuranRepository(rq.QuranMetadataService());
 
+  // Quran & Playback state
   int _surah = 1;
   int _startAyah = 1;
   int _endAyah = 3;
   int _activeAyah = 1;
   int _activeWordIdx = 0;
-
   _ReelAudioSource _audioSource = _ReelAudioSource.qori;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
-
-  // Practice Studio audio selection
   Uint8List? _studioWavBytes;
   String? _studioAudioLabel;
 
-  // Background customization (Preset | Uploaded Photo | Uploaded Video | Direct Live Camera)
+  // Visual Backdrop state (Preset | Photo | Video Web/Android | Live Camera)
   Uint8List? _uploadedBgImage;
-  String? _uploadedBgName;
   String? _uploadedVideoUrl;
-  String? _uploadedVideoName;
+  VideoPlayerController? _nativeVideoCtrl;
   bool _liveCameraActive = false;
   bool _liveCameraStarting = false;
   bool _liveCameraFront = true;
   rtc.RTCVideoRenderer? _cameraRenderer;
   rtc.MediaStream? _cameraStream;
+
+  // Instagram-style Creative Controls
   int _presetIdx = 0;
+  int _filterIdx = 0;
   double _bgDim = 0.52;
-  double _bgBlur = 2.0;
+  double _bgBlur = 0.0;
+  double _arabicFontSize = 25.0;
+  _AyahVerticalAlign _textAlign = _AyahVerticalAlign.center;
+  int _backlightColorIdx = 0;
   bool _showWatermark = true;
   bool _showVisualizer = true;
+  int _countdownSec = 0; // 0, 3, or 5 seconds before record
+  int _activeCountdown = 0;
 
-  // Playback & Export state
+  // Drawer & Recording state
+  _ReelDrawerTab _drawerTab = _ReelDrawerTab.backdrop;
+  bool _drawerOpen = true;
   bool _isPreviewPlaying = false;
   bool _isRecordingVideo = false;
   bool _isExportingImage = false;
@@ -161,6 +247,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
   rq.QuranRepository get _repo =>
       AppState.instance.highlightingController?.repository ?? _fallbackRepo;
+
+  Color get _activeBacklightColor => _backlightColors[_backlightColorIdx].color;
 
   @override
   void initState() {
@@ -227,10 +315,99 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     _animTicker?.dispose();
     _webVideoCapture?.dispose();
     revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+    unawaited(_disposeNativeVideo());
     unawaited(_stopLiveCamera(fromDispose: true));
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
     super.dispose();
+  }
+
+  Future<void> _disposeNativeVideo() async {
+    final ctrl = _nativeVideoCtrl;
+    _nativeVideoCtrl = null;
+    if (ctrl != null) {
+      try {
+        await ctrl.pause();
+        await ctrl.dispose();
+      } catch (_) {}
+    }
+  }
+
+  // ── Visual Media Pickers (Full Feature on BOTH Web & Android!) ──
+
+  Future<void> _pickBackgroundPhoto({bool captureCamera = false}) async {
+    final isId = AppState.instance.isIndonesian;
+    if (kIsWeb) {
+      final picked =
+          await pickImageBytesInBrowser(captureCamera: captureCamera);
+      if (picked != null && mounted) {
+        await _stopLiveCamera(updateUi: false);
+        await _disposeNativeVideo();
+        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+        setState(() {
+          _uploadedBgImage = picked.bytes;
+          _uploadedVideoUrl = null;
+          _liveCameraActive = false;
+        });
+      }
+      return;
+    }
+    try {
+      final xfile = await _imagePicker.pickImage(
+        source: captureCamera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 92,
+      );
+      if (xfile == null || !mounted) return;
+      final bytes = await xfile.readAsBytes();
+      await _stopLiveCamera(updateUi: false);
+      await _disposeNativeVideo();
+      setState(() {
+        _uploadedBgImage = bytes;
+        _uploadedVideoUrl = null;
+        _liveCameraActive = false;
+      });
+    } catch (e) {
+      _showSnack(isId ? 'Gagal memilih foto: $e' : 'Failed to pick photo: $e');
+    }
+  }
+
+  Future<void> _pickVideoBackground() async {
+    final isId = AppState.instance.isIndonesian;
+    if (kIsWeb) {
+      final picked = await pickVideoBackgroundInBrowser();
+      if (picked != null && mounted) {
+        await _stopLiveCamera(updateUi: false);
+        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+        setState(() {
+          _uploadedVideoUrl = picked.objectUrl;
+          _uploadedBgImage = null;
+          _liveCameraActive = false;
+        });
+      }
+      return;
+    }
+    try {
+      final xfile = await _imagePicker.pickVideo(source: ImageSource.gallery);
+      if (xfile == null || !mounted) return;
+      await _stopLiveCamera(updateUi: false);
+      await _disposeNativeVideo();
+      final vCtrl = VideoPlayerController.file(io.File(xfile.path));
+      await vCtrl.initialize();
+      await vCtrl.setLooping(true);
+      await vCtrl.setVolume(0.0);
+      await vCtrl.play();
+      if (!mounted) {
+        await vCtrl.dispose();
+        return;
+      }
+      setState(() {
+        _nativeVideoCtrl = vCtrl;
+        _uploadedBgImage = null;
+        _liveCameraActive = false;
+      });
+    } catch (e) {
+      _showSnack(isId ? 'Gagal memuat video: $e' : 'Failed to load video: $e');
+    }
   }
 
   Future<void> _startLiveCamera({bool? front}) async {
@@ -239,6 +416,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     setState(() => _liveCameraStarting = true);
     try {
       await _stopLiveCamera(fromDispose: false, updateUi: false);
+      await _disposeNativeVideo();
       final renderer = rtc.RTCVideoRenderer();
       await renderer.initialize();
       final stream = await rtc.navigator.mediaDevices.getUserMedia({
@@ -266,9 +444,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         _liveCameraActive = true;
         _liveCameraStarting = false;
         _uploadedBgImage = null;
-        _uploadedBgName = null;
         _uploadedVideoUrl = null;
-        _uploadedVideoName = null;
       });
     } catch (e) {
       if (mounted) {
@@ -312,27 +488,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     }
   }
 
-  Future<void> _pickVideoBackground() async {
-    final isId = AppState.instance.isIndonesian;
-    if (supportsWebMurottalExport) {
-      final picked = await pickVideoBackgroundInBrowser();
-      if (picked != null && mounted) {
-        await _stopLiveCamera(updateUi: false);
-        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
-        setState(() {
-          _uploadedVideoUrl = picked.objectUrl;
-          _uploadedVideoName = picked.name;
-          _uploadedBgImage = null;
-          _uploadedBgName = null;
-          _liveCameraActive = false;
-        });
-      }
-      return;
-    }
-    _showSnack(isId
-        ? 'Upload video latar langsung (.mp4/.webm) tersedia di versi Web. Di Android gunakan Kamera Live!'
-        : 'Direct video upload (.mp4/.webm) is available on Web. On Android use Live Camera!');
-  }
+  // ── Audio Playback & Word Backlight Sync ──
 
   void _syncActiveWordFromPlayback() {
     if (!_isPreviewPlaying) return;
@@ -359,8 +515,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       final verse = _repo.getVerse(_surah, _activeAyah);
       if (verse == null || verse.uthmaniWords.isEmpty) return;
       final int posMs = _qoriAyahStopwatch.elapsedMilliseconds;
-      final timing = QuranTimingService.instance
-          .getCachedAyahTiming(_surah, _activeAyah);
+      final timing =
+          QuranTimingService.instance.getCachedAyahTiming(_surah, _activeAyah);
       if (timing != null && timing.words.isNotEmpty) {
         int matched = 0;
         for (int i = 0; i < timing.words.length; i++) {
@@ -381,9 +537,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         return;
       }
       _playbackFrac = synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
-      final ayahs = [for (int a = _startAyah; a <= _endAyah; a++) a];
       final allWords = <({int ayah, int wordIdx})>[];
-      for (final a in ayahs) {
+      for (int a = _startAyah; a <= _endAyah; a++) {
         final v = _repo.getVerse(_surah, a);
         if (v == null) continue;
         for (int w = 0; w < v.uthmaniWords.length; w++) {
@@ -418,23 +573,17 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       _qoriAyahStopwatch
         ..reset()
         ..start();
-      await audio.play(
-        surah: _surah,
-        ayah: _activeAyah,
-        continuous: false,
-      );
+      await audio.play(surah: _surah, ayah: _activeAyah, continuous: false);
     } else {
       if (_studioWavBytes == null || _studioWavBytes!.isEmpty) {
         _showSnack(AppState.instance.isIndonesian
-            ? 'Belum ada audio Practice Studio. Rekam atau import audio dulu di Practice Studio.'
-            : 'No Practice Studio audio found yet. Record or import audio in Practice Studio first.');
+            ? 'Belum ada audio Practice Studio. Rekam/upload dulu di Practice Studio.'
+            : 'No Practice Studio audio yet. Record or upload in Practice Studio first.');
         setState(() => _isPreviewPlaying = false);
         return;
       }
-      await MaqamToneSynthesizer.instance.playWavBytes(
-        _studioWavBytes!,
-        volume: 0.95,
-      );
+      await MaqamToneSynthesizer.instance
+          .playWavBytes(_studioWavBytes!, volume: 0.95);
     }
 
     if (_animTicker != null && !_animTicker!.isActive) {
@@ -447,36 +596,85 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     _qoriAyahStopwatch.stop();
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
-    if (mounted) {
-      setState(() => _isPreviewPlaying = false);
-    }
+    if (mounted) setState(() => _isPreviewPlaying = false);
   }
 
-  Future<void> _pickBackgroundPhoto({bool captureCamera = false}) async {
+  // ── Recording (with IG 3..2..1 Countdown & Clean UI Hide) & Share ──
+
+  Future<void> _toggleRecordVideo9x16() async {
     final isId = AppState.instance.isIndonesian;
-    if (supportsWebMurottalExport) {
-      final picked =
-          await pickImageBytesInBrowser(captureCamera: captureCamera);
-      if (picked != null && mounted) {
-        await _stopLiveCamera(updateUi: false);
-        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
-        setState(() {
-          _uploadedBgImage = picked.bytes;
-          _uploadedBgName = picked.name;
-          _uploadedVideoUrl = null;
-          _uploadedVideoName = null;
-          _liveCameraActive = false;
-        });
+    if (_isRecordingVideo) {
+      setState(() {
+        _isRecordingVideo = false;
+        _drawerOpen = true;
+      });
+      _stopPreview();
+      if (kIsWeb) {
+        final bytes = await _webVideoCapture?.stop();
+        if (bytes != null && bytes.isNotEmpty) {
+          final fileName = 'MI-QRO_Reels_${_surah}_$_startAyah.webm';
+          downloadMediaBytesInBrowser(bytes, fileName, mimeType: 'video/webm');
+          _showSnack(isId
+              ? 'Video 9:16 tersimpan ($fileName) — siap upload ke Reels / TikTok / Shorts!'
+              : '9:16 video saved ($fileName) — ready for Reels / TikTok / Shorts!');
+        }
+      } else {
+        await ScreenRecordingService.instance.stopRecording();
+        _showSnack(isId
+            ? 'Video 9:16 tersimpan! Buka Rekam/Live untuk bagikan ke Instagram / TikTok / Shorts.'
+            : '9:16 video saved! Open Record/Live to share to Instagram / TikTok / Shorts.');
       }
       return;
     }
-    if (captureCamera) {
-      await _startLiveCamera();
-      return;
+
+    // Optional Instagram-style countdown (3s / 5s)
+    if (_countdownSec > 0) {
+      setState(() => _drawerOpen = false);
+      for (int c = _countdownSec; c >= 1; c--) {
+        if (!mounted) return;
+        setState(() => _activeCountdown = c);
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      if (!mounted) return;
+      setState(() => _activeCountdown = 0);
     }
-    _showSnack(isId
-        ? 'Pilih latar estetik atau gunakan Kamera Live di bawah.'
-        : 'Pick a scenic background or use Live Camera below.');
+
+    if (kIsWeb) {
+      _webVideoCapture?.dispose();
+      _webVideoCapture = createWebVideoCaptureHandle();
+      final ok = await _webVideoCapture!.start();
+      if (!ok) {
+        _showSnack(_webVideoCapture?.lastError ??
+            (isId
+                ? 'Pilih tab ini & centang "Share tab audio" untuk merekam Reels 9:16.'
+                : 'Select this tab & check "Share tab audio" to record 9:16 Reels.'));
+        return;
+      }
+      setState(() {
+        _isRecordingVideo = true;
+        _drawerOpen = false;
+      });
+      await _startPreview();
+    } else {
+      final ok = await ScreenRecordingService.instance.startRecording(
+        surah: _surah,
+        ayah: _startAyah,
+        surahName: QuranMetadata.getSurahNameArabic(_surah),
+        isExternalMicActive: false,
+        isMaglis: false,
+      );
+      if (!ok) {
+        _showSnack(isId
+            ? 'Izin rekam layar diperlukan untuk merekam video 9:16.'
+            : 'Screen recording permission is required for 9:16 video.');
+        return;
+      }
+      setState(() {
+        _isRecordingVideo = true;
+        _drawerOpen = false;
+      });
+      await _startPreview();
+    }
   }
 
   Future<void> _exportAndSharePoster9x16() async {
@@ -492,82 +690,26 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       if (byteData == null) return;
       final bytes = byteData.buffer.asUint8List();
       final String surahName = QuranMetadata.getSurahNameArabic(_surah);
-      final String fileName = 'MI-QRO_Murottal_${_surah}_${_startAyah}.png';
+      final String fileName = 'MI-QRO_Reels_${_surah}_$_startAyah.png';
 
       if (kIsWeb) {
         downloadMediaBytesInBrowser(bytes, fileName, mimeType: 'image/png');
         _showSnack(isId
-            ? 'Poster 9:16 berhasil diunduh ($fileName) — siap upload ke TikTok / Shorts!'
-            : '9:16 Poster downloaded ($fileName) — ready for TikTok / Shorts!');
+            ? 'Poster 9:16 diunduh ($fileName) — siap upload ke IG / TikTok / Shorts!'
+            : '9:16 Poster downloaded ($fileName)!');
       } else {
         await SharePlus.instance.share(
           ShareParams(
             files: [XFile.fromData(bytes, name: fileName, mimeType: 'image/png')],
             text:
-                'MI-QRO Murottal • $surahName ($_surah:$_startAyah–$_endAyah) #MIQRO #AlQuran #Tilawah',
+                'MI-QRO Murottal • $surahName ($_surah:$_startAyah–$_endAyah) #MIQRO #AlQuran #Reels',
           ),
         );
       }
     } catch (e) {
-      _showSnack(isId ? 'Gagal mengekspor poster: $e' : 'Export failed: $e');
+      _showSnack(isId ? 'Gagal ekspor poster: $e' : 'Export failed: $e');
     } finally {
       if (mounted) setState(() => _isExportingImage = false);
-    }
-  }
-
-  Future<void> _toggleRecordVideo9x16() async {
-    final isId = AppState.instance.isIndonesian;
-    if (_isRecordingVideo) {
-      setState(() => _isRecordingVideo = false);
-      _stopPreview();
-      if (kIsWeb) {
-        final bytes = await _webVideoCapture?.stop();
-        if (bytes != null && bytes.isNotEmpty) {
-          final fileName = 'MI-QRO_Shorts_${_surah}_$_startAyah.webm';
-          downloadMediaBytesInBrowser(bytes, fileName, mimeType: 'video/webm');
-          _showSnack(isId
-              ? 'Video 9:16 berhasil disimpan ($fileName) — siap upload ke TikTok & YouTube Shorts!'
-              : '9:16 video saved ($fileName) — ready for TikTok & YouTube Shorts!');
-        }
-      } else {
-        await ScreenRecordingService.instance.stopRecording();
-        _showSnack(isId
-            ? 'Rekaman video tersimpan! Buka menu Rekam/Live untuk bagikan ke TikTok / Shorts.'
-            : 'Video saved! Open Record/Live to share directly to TikTok / Shorts.');
-      }
-      return;
-    }
-
-    // Start recording
-    if (kIsWeb) {
-      _webVideoCapture?.dispose();
-      _webVideoCapture = createWebVideoCaptureHandle();
-      final ok = await _webVideoCapture!.start();
-      if (!ok) {
-        _showSnack(_webVideoCapture?.lastError ??
-            (isId
-                ? 'Pilih tab ini & centang "Share tab audio" untuk merekam video 9:16.'
-                : 'Select this tab & check "Share tab audio" to record 9:16 video.'));
-        return;
-      }
-      setState(() => _isRecordingVideo = true);
-      await _startPreview();
-    } else {
-      final ok = await ScreenRecordingService.instance.startRecording(
-        surah: _surah,
-        ayah: _startAyah,
-        surahName: QuranMetadata.getSurahNameArabic(_surah),
-        isExternalMicActive: false,
-        isMaglis: false,
-      );
-      if (!ok) {
-        _showSnack(isId
-            ? 'Izin rekam layar diperlukan untuk membuat video 9:16.'
-            : 'Screen recording permission is required to create 9:16 video.');
-        return;
-      }
-      setState(() => _isRecordingVideo = true);
-      await _startPreview();
     }
   }
 
@@ -576,8 +718,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     int tempSurah = _surah;
     int tempStart = _startAyah;
     int tempEnd = _endAyah;
-    final picked =
-        await showDialog<({int surah, int start, int end})>(
+    final picked = await showDialog<({int surah, int start, int end})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
@@ -588,7 +729,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           return AlertDialog(
             backgroundColor: const Color(0xFF0E1B16),
             title: Text(
-              isId ? 'Pilih Surah & Ayat Video' : 'Select Surah & Ayah Range',
+              isId ? 'Pilih Surah & Ayat Reels' : 'Select Surah & Ayah Range',
               style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15.5,
@@ -729,391 +870,933 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   @override
   Widget build(BuildContext context) {
     final isId = AppState.instance.isIndonesian;
-    const Color bg = Color(0xFF07110E);
-    const Color surface = Color(0xFF0E1D18);
-    const Color emerald = Color(0xFF10B981);
-    const Color cyan = Color(0xFF38BDF8);
-    const Color gold = Color(0xFFF59E0B);
+    final size = MediaQuery.sizeOf(context);
+    final bool isDesktopWide = size.width >= 760;
 
-    final bool wide = MediaQuery.sizeOf(context).width >= 820;
+    final Widget reelsStage = _buildInstagramReelsStage(isId: isId);
 
     return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
-        backgroundColor: bg,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Murottal Video Studio',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
-            ),
-            Text(
-              isId
-                  ? 'Buat Video 9:16 TikTok & YouTube Shorts • Backlight Ayat'
-                  : 'Create 9:16 TikTok & YouTube Shorts • Ayah Backlight',
-              style: const TextStyle(
-                fontSize: 10.5,
-                color: Color(0xFF94A3B8),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: FilledButton.icon(
-              key: const ValueKey('murottal_video_record_btn'),
-              style: FilledButton.styleFrom(
-                backgroundColor:
-                    _isRecordingVideo ? const Color(0xFFEF4444) : emerald,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onPressed: () => unawaited(_toggleRecordVideo9x16()),
-              icon: Icon(
-                _isRecordingVideo
-                    ? Icons.stop_rounded
-                    : Icons.fiber_manual_record_rounded,
-                size: 16,
-              ),
-              label: Text(
-                _isRecordingVideo
-                    ? (isId ? 'Stop & Simpan' : 'Stop & Save')
-                    : (isId ? 'Rekam 9:16' : 'Record 9:16'),
-                style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: wide
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: _build9x16PreviewStage(
-                          isId: isId,
-                          emerald: emerald,
-                          gold: gold,
-                          cyan: cyan,
-                        ),
-                      ),
-                    ),
+      backgroundColor: Colors.black,
+      body: isDesktopWide
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: AspectRatio(
+                  aspectRatio: 9 / 16,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(26),
+                    child: reelsStage,
                   ),
-                  Expanded(
-                    flex: 6,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(8, 12, 18, 24),
-                      child: _buildControlsPanel(
-                        isId: isId,
-                        surface: surface,
-                        emerald: emerald,
-                        cyan: cyan,
-                        gold: gold,
-                      ),
-                    ),
-                  ),
-                ],
-              )
-            : SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: SizedBox(
-                        height: 410,
-                        child: _build9x16PreviewStage(
-                          isId: isId,
-                          emerald: emerald,
-                          gold: gold,
-                          cyan: cyan,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    _buildControlsPanel(
-                      isId: isId,
-                      surface: surface,
-                      emerald: emerald,
-                      cyan: cyan,
-                      gold: gold,
-                    ),
-                  ],
                 ),
               ),
-      ),
+            )
+          : reelsStage,
     );
   }
 
-  Widget _build9x16PreviewStage({
-    required bool isId,
-    required Color emerald,
-    required Color gold,
-    required Color cyan,
-  }) {
+  Widget _buildInstagramReelsStage({required bool isId}) {
+    const Color emerald = Color(0xFF10B981);
+    const Color teal = Color(0xFF14B8A6);
+    const Color cyan = Color(0xFF38BDF8);
+    const Color gold = Color(0xFFF59E0B);
+
     final preset = _presets[_presetIdx];
+    final filter = _filters[_filterIdx];
     final rq.QuranVerse? verse = _repo.getVerse(_surah, _activeAyah);
     final String surahName = QuranMetadata.getSurahNameArabic(_surah);
 
-    return AspectRatio(
-      aspectRatio: 9 / 16,
-      child: RepaintBoundary(
-        key: _canvasBoundaryKey,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(22),
+    Widget rawBackdrop;
+    if (_liveCameraActive && _cameraRenderer != null) {
+      rawBackdrop = rtc.RTCVideoView(
+        _cameraRenderer!,
+        objectFit: rtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+        mirror: _liveCameraFront,
+      );
+    } else if (_nativeVideoCtrl != null &&
+        _nativeVideoCtrl!.value.isInitialized) {
+      rawBackdrop = FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: _nativeVideoCtrl!.value.size.width,
+          height: _nativeVideoCtrl!.value.size.height,
+          child: VideoPlayer(_nativeVideoCtrl!),
+        ),
+      );
+    } else if (_uploadedVideoUrl != null) {
+      rawBackdrop = buildWebLoopingVideoBg(_uploadedVideoUrl!);
+    } else if (_uploadedBgImage != null) {
+      rawBackdrop = Image.memory(_uploadedBgImage!, fit: BoxFit.cover);
+    } else {
+      rawBackdrop = Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: preset.colors,
+          ),
+        ),
+      );
+    }
+
+    if (filter.matrix != null) {
+      rawBackdrop = ColorFiltered(
+        colorFilter: ColorFilter.matrix(filter.matrix!),
+        child: rawBackdrop,
+      );
+    }
+    if (_bgBlur > 0.2 && !_liveCameraActive && _uploadedVideoUrl == null) {
+      rawBackdrop = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: _bgBlur, sigmaY: _bgBlur),
+        child: rawBackdrop,
+      );
+    }
+
+    final MainAxisAlignment verticalAlign = switch (_textAlign) {
+      _AyahVerticalAlign.top => MainAxisAlignment.start,
+      _AyahVerticalAlign.center => MainAxisAlignment.center,
+      _AyahVerticalAlign.bottom => MainAxisAlignment.end,
+    };
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // 1. Clean 9:16 Captureable Canvas (Backdrop + Vignette + Backlight Ayah + Visualizer)
+        RepaintBoundary(
+          key: _canvasBoundaryKey,
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 1. Live Camera OR Uploaded Video OR Uploaded Photo OR Curated Gradient
-              if (_liveCameraActive && _cameraRenderer != null)
-                rtc.RTCVideoView(
-                  _cameraRenderer!,
-                  objectFit:
-                      rtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                  mirror: _liveCameraFront,
-                )
-              else if (_uploadedVideoUrl != null)
-                buildWebLoopingVideoBg(_uploadedVideoUrl!)
-              else if (_uploadedBgImage != null)
-                ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: _bgBlur,
-                    sigmaY: _bgBlur,
-                  ),
-                  child: Image.memory(
-                    _uploadedBgImage!,
-                    fit: BoxFit.cover,
-                  ),
-                )
-              else
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: preset.colors,
-                    ),
-                  ),
-                ),
-
-              // 2. Cinematic dark vignette overlay for crisp Arabic legibility
+              rawBackdrop,
+              // Cinematic dark gradient vignette
               Container(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Colors.black.withValues(alpha: (_bgDim * 0.85).clamp(0.1, 0.9)),
+                      Colors.black
+                          .withValues(alpha: (_bgDim * 0.9).clamp(0.15, 0.9)),
                       Colors.black.withValues(alpha: _bgDim.clamp(0.15, 0.9)),
-                      Colors.black.withValues(alpha: (_bgDim * 1.15).clamp(0.2, 0.95)),
+                      Colors.black
+                          .withValues(alpha: (_bgDim * 1.15).clamp(0.25, 0.95)),
                     ],
                   ),
                 ),
               ),
-
-              // 3. Foreground Content (Top Surah badge + Center Backlight Ayah + Bottom Visualizer)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
-                child: Column(
-                  children: [
-                    // Top Surah & Watermark header
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.42),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: gold.withValues(alpha: 0.55),
-                              ),
+              // Center Quran Calligraphy & Backlight + Equalizer + Credit
+              SafeArea(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    22,
+                    _isRecordingVideo ? 36 : 78,
+                    _isRecordingVideo ? 22 : 66,
+                    _drawerOpen && !_isRecordingVideo ? 245 : 38,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: verticalAlign,
+                    children: [
+                      if (_showWatermark)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.36),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color:
+                                  _activeBacklightColor.withValues(alpha: 0.55),
                             ),
-                            child: Text(
-                              '$surahName • $_surah:$_activeAyah',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                              ),
+                          ),
+                          child: Text(
+                            '$surahName • $_surah:$_activeAyah  |  MI-QRO',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.3,
                             ),
                           ),
                         ),
-                        if (_showWatermark) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: emerald.withValues(alpha: 0.24),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: const Text(
-                              'MI-QRO',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-
-                    const Spacer(),
-
-                    // Center Quran Ayah with Live Word-by-Word Gold Backlight
-                    if (verse != null)
-                      Directionality(
-                        textDirection: TextDirection.rtl,
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 5,
-                          runSpacing: 7,
-                          children: [
-                            for (int w = 0; w < verse.uthmaniWords.length; w++)
-                              AnimatedContainer(
-                                duration: const Duration(milliseconds: 140),
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: w == _activeWordIdx ? 9 : 3,
-                                  vertical: 3,
-                                ),
-                                decoration: w == _activeWordIdx
-                                    ? BoxDecoration(
-                                        color: gold.withValues(alpha: 0.30),
-                                        borderRadius: BorderRadius.circular(9),
-                                        border: Border.all(
-                                          color: gold.withValues(alpha: 0.92),
-                                          width: 1.3,
-                                        ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: gold.withValues(alpha: 0.42),
-                                            blurRadius: 12,
+                      if (verse != null)
+                        Directionality(
+                          textDirection: TextDirection.rtl,
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 9,
+                            children: [
+                              for (int w = 0;
+                                  w < verse.uthmaniWords.length;
+                                  w++)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: w == _activeWordIdx ? 11 : 3,
+                                    vertical: 4,
+                                  ),
+                                  decoration: w == _activeWordIdx
+                                      ? BoxDecoration(
+                                          color: _activeBacklightColor
+                                              .withValues(alpha: 0.28),
+                                          borderRadius:
+                                              BorderRadius.circular(11),
+                                          border: Border.all(
+                                            color: _activeBacklightColor
+                                                .withValues(alpha: 0.92),
+                                            width: 1.4,
                                           ),
-                                        ],
-                                      )
-                                    : const BoxDecoration(
-                                        color: Colors.transparent),
-                                child: Text(
-                                  verse.uthmaniWords[w],
-                                  style: TextStyle(
-                                    fontFamily: 'HafsSmart',
-                                    fontSize: w == _activeWordIdx ? 25 : 22,
-                                    height: 1.5,
-                                    color: w == _activeWordIdx
-                                        ? Colors.white
-                                        : (w < _activeWordIdx
-                                            ? const Color(0xFF6EE7B7)
-                                            : Colors.white
-                                                .withValues(alpha: 0.92)),
-                                    shadows: const [
-                                      Shadow(
-                                        color: Colors.black87,
-                                        blurRadius: 6,
-                                      ),
-                                    ],
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: _activeBacklightColor
+                                                  .withValues(alpha: 0.45),
+                                              blurRadius: 14,
+                                            ),
+                                          ],
+                                        )
+                                      : const BoxDecoration(
+                                          color: Colors.transparent),
+                                  child: Text(
+                                    verse.uthmaniWords[w],
+                                    style: TextStyle(
+                                      fontFamily: 'HafsSmart',
+                                      fontSize: w == _activeWordIdx
+                                          ? _arabicFontSize + 2
+                                          : _arabicFontSize,
+                                      height: 1.5,
+                                      color: w == _activeWordIdx
+                                          ? Colors.white
+                                          : (w < _activeWordIdx
+                                              ? const Color(0xFF6EE7B7)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.94)),
+                                      shadows: const [
+                                        Shadow(
+                                          color: Colors.black87,
+                                          blurRadius: 8,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
+                              Text(
+                                '﴿$_activeAyah﴾',
+                                style: TextStyle(
+                                  fontFamily: 'HafsSmart',
+                                  fontSize: _arabicFontSize - 2,
+                                  color: _activeBacklightColor,
+                                ),
                               ),
-                            Text(
-                              '﴿$_activeAyah﴾',
-                              style: TextStyle(
-                                fontFamily: 'HafsSmart',
-                                fontSize: 19,
-                                color: gold,
-                              ),
-                            ),
+                            ],
+                          ),
+                        )
+                      else
+                        Text(
+                          isId ? 'Memuat ayat...' : 'Loading ayah...',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      if (_showVisualizer) ...[
+                        const SizedBox(height: 18),
+                        SizedBox(
+                          height: 24,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: List.generate(14, (i) {
+                              final double amp = _isPreviewPlaying
+                                  ? (0.25 +
+                                      0.75 *
+                                          ((math.sin(_wavePhase + i * 0.55) +
+                                                  1) /
+                                              2))
+                                  : (0.24 + 0.22 * math.sin(i * 0.7).abs());
+                              return Container(
+                                width: 3.5,
+                                height: 22 * amp,
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                decoration: BoxDecoration(
+                                  color: (i.isEven ? gold : teal)
+                                      .withValues(alpha: 0.9),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              );
+                            }),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        _audioSource == _ReelAudioSource.qori
+                            ? '🎙️ ${_selectedQari.name}'
+                            : '🎵 ${_studioAudioLabel ?? "Practice Studio"}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.88),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          shadows: const [
+                            Shadow(color: Colors.black87, blurRadius: 6),
                           ],
                         ),
-                      )
-                    else
-                      Text(
-                        isId ? 'Memuat ayat...' : 'Loading ayah...',
-                        style: const TextStyle(color: Colors.white70),
                       ),
-
-                    const Spacer(),
-
-                    // Animated Audio Equalizer Visualizer
-                    if (_showVisualizer) ...[
-                      SizedBox(
-                        height: 26,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: List.generate(14, (i) {
-                            final double amp = _isPreviewPlaying
-                                ? (0.25 +
-                                    0.75 *
-                                        ((math.sin(_wavePhase + i * 0.55) + 1) /
-                                            2))
-                                : (0.22 + 0.18 * math.sin(i * 0.7).abs());
-                            return Container(
-                              width: 3.5,
-                              height: 24 * amp,
-                              margin: const EdgeInsets.symmetric(horizontal: 2),
-                              decoration: BoxDecoration(
-                                color: (i.isEven ? gold : emerald)
-                                    .withValues(alpha: 0.85),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            );
-                          }),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
                     ],
-
-                    // Bottom Qori / Practice Studio Credit
-                    Text(
-                      _audioSource == _ReelAudioSource.qori
-                          ? '🎙️ ${_selectedQari.name}'
-                          : '🎵 ${_studioAudioLabel ?? "Practice Studio"}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.82),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
+          ),
+        ),
+
+        // 2. Big Instagram-style Countdown Overlay (3..2..1)
+        if (_activeCountdown > 0)
+          Container(
+            color: Colors.black.withValues(alpha: 0.45),
+            alignment: Alignment.center,
+            child: Text(
+              '$_activeCountdown',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 88,
+                fontWeight: FontWeight.w900,
+                shadows: [Shadow(color: Color(0xFF10B981), blurRadius: 24)],
+              ),
+            ),
+          ),
+
+        // 3. Floating Top Bar (Auto-hidden to tiny Stop pill while recording!)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+              child: _isRecordingVideo
+                  ? Align(
+                      alignment: Alignment.topRight,
+                      child: GestureDetector(
+                        key: const ValueKey('murottal_video_record_btn'),
+                        onTap: () => unawaited(_toggleRecordVideo9x16()),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444)
+                                .withValues(alpha: 0.88),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.stop_rounded,
+                                  color: Colors.white, size: 15),
+                              const SizedBox(width: 4),
+                              Text(
+                                isId ? 'Stop Rekam' : 'Stop',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.arrow_back_rounded,
+                              color: Colors.white, size: 24),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Murottal Video Studio',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  shadows: [
+                                    Shadow(color: Colors.black54, blurRadius: 6)
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                isId
+                                    ? 'Buat Video 9:16 Reels, TikTok & Shorts'
+                                    : 'Create 9:16 Reels, TikTok & Shorts',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.72),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          key: const ValueKey('murottal_video_record_btn'),
+                          onTap: () => unawaited(_toggleRecordVideo9x16()),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF10B981), Color(0xFF06B6D4)],
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: teal.withValues(alpha: 0.55),
+                                  blurRadius: 14,
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.fiber_manual_record_rounded,
+                                    color: Colors.white, size: 13),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isId ? 'Rekam 9:16' : 'Record 9:16',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+
+        // 4. Floating Right-Side Instagram Action Rail (Hidden while recording!)
+        if (!_isRecordingVideo)
+          Positioned(
+            right: 10,
+            top: 0,
+            bottom: _drawerOpen ? 225 : 40,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _igRailButton(
+                    key: const ValueKey('murottal_video_preview_btn'),
+                    icon: _isPreviewPlaying
+                        ? Icons.stop_rounded
+                        : Icons.play_arrow_rounded,
+                    label: _isPreviewPlaying
+                        ? 'Stop'
+                        : (isId ? 'Putar' : 'Play'),
+                    active: _isPreviewPlaying,
+                    accent: emerald,
+                    onTap: () {
+                      if (_isPreviewPlaying) {
+                        _stopPreview();
+                      } else {
+                        unawaited(_startPreview());
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
+                    key: const ValueKey('murottal_video_poster_btn'),
+                    icon: Icons.share_rounded,
+                    label: isId ? 'Share' : 'Share',
+                    active: _isExportingImage,
+                    accent: gold,
+                    onTap: () => unawaited(_exportAndSharePoster9x16()),
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
+                    icon: Icons.auto_fix_high_rounded,
+                    label: isId ? 'Efek' : 'Effects',
+                    active: _drawerOpen && _drawerTab == _ReelDrawerTab.effects,
+                    accent: cyan,
+                    onTap: () => setState(() {
+                      _drawerOpen = true;
+                      _drawerTab = _ReelDrawerTab.effects;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
+                    icon: Icons.music_note_rounded,
+                    label: 'Audio',
+                    active: _drawerOpen && _drawerTab == _ReelDrawerTab.audio,
+                    accent: emerald,
+                    onTap: () => setState(() {
+                      _drawerOpen = true;
+                      _drawerTab = _ReelDrawerTab.audio;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
+                    icon: Icons.text_fields_rounded,
+                    label: isId ? 'Teks' : 'Text',
+                    active: _drawerOpen && _drawerTab == _ReelDrawerTab.text,
+                    accent: gold,
+                    onTap: () => setState(() {
+                      _drawerOpen = true;
+                      _drawerTab = _ReelDrawerTab.text;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
+                    icon: Icons.timer_rounded,
+                    label: _countdownSec == 0 ? 'Timer' : '${_countdownSec}s',
+                    active: _countdownSec > 0,
+                    accent: cyan,
+                    onTap: () => setState(() {
+                      _countdownSec = _countdownSec == 0
+                          ? 3
+                          : (_countdownSec == 3 ? 5 : 0);
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+        // 5. Collapsible Frosted-Glass Instagram Bottom Drawer (Hidden while recording!)
+        if (!_isRecordingVideo)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _buildGlassBottomDrawer(
+              isId: isId,
+              emerald: emerald,
+              cyan: cyan,
+              gold: gold,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _igRailButton({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      key: key,
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active
+                  ? accent.withValues(alpha: 0.34)
+                  : Colors.black.withValues(alpha: 0.42),
+              border: Border.all(
+                color: active
+                    ? accent.withValues(alpha: 0.9)
+                    : Colors.white.withValues(alpha: 0.25),
+              ),
+            ),
+            child: Icon(icon, color: Colors.white, size: 20),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              shadows: [Shadow(color: Colors.black87, blurRadius: 5)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGlassBottomDrawer({
+    required bool isId,
+    required Color emerald,
+    required Color cyan,
+    required Color gold,
+  }) {
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(14, 8, 14, _drawerOpen ? 12 : 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A1411).withValues(alpha: 0.80),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Handle bar (tap to collapse/expand for full-screen preview!)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _drawerOpen = !_drawerOpen),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.32),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      // Tab row: Latar 9:16 | Efek | Audio | Teks
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _drawerTabChip(
+                              tab: _ReelDrawerTab.backdrop,
+                              icon: Icons.photo_library_rounded,
+                              label: isId ? 'Latar 9:16' : 'Backdrop',
+                              accent: emerald,
+                            ),
+                            const SizedBox(width: 8),
+                            _drawerTabChip(
+                              tab: _ReelDrawerTab.effects,
+                              icon: Icons.auto_fix_high_rounded,
+                              label: isId ? 'Efek' : 'Effects',
+                              accent: cyan,
+                            ),
+                            const SizedBox(width: 8),
+                            _drawerTabChip(
+                              tab: _ReelDrawerTab.audio,
+                              icon: Icons.music_note_rounded,
+                              label: isId ? 'Audio & Qari' : 'Audio & Qari',
+                              accent: gold,
+                            ),
+                            const SizedBox(width: 8),
+                            _drawerTabChip(
+                              tab: _ReelDrawerTab.text,
+                              icon: Icons.text_fields_rounded,
+                              label: isId ? 'Teks' : 'Text',
+                              accent: emerald,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_drawerOpen) ...[
+                  const SizedBox(height: 10),
+                  if (_drawerTab == _ReelDrawerTab.backdrop)
+                    _buildBackdropDrawerTab(isId, emerald, cyan, gold)
+                  else if (_drawerTab == _ReelDrawerTab.effects)
+                    _buildEffectsDrawerTab(isId, emerald, cyan)
+                  else if (_drawerTab == _ReelDrawerTab.audio)
+                    _buildAudioDrawerTab(isId, emerald, cyan, gold)
+                  else
+                    _buildTextDrawerTab(isId, emerald, cyan, gold),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildControlsPanel({
-    required bool isId,
-    required Color surface,
-    required Color emerald,
-    required Color cyan,
-    required Color gold,
+  Widget _drawerTabChip({
+    required _ReelDrawerTab tab,
+    required IconData icon,
+    required String label,
+    required Color accent,
   }) {
+    final bool sel = _drawerOpen && _drawerTab == tab;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _drawerOpen = true;
+        _drawerTab = tab;
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: sel ? accent.withValues(alpha: 0.22) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: sel
+                ? accent.withValues(alpha: 0.7)
+                : Colors.white.withValues(alpha: 0.1),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: sel ? accent : const Color(0xFFCBD5E1)),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: sel ? Colors.white : const Color(0xFFCBD5E1),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBackdropDrawerTab(
+      bool isId, Color emerald, Color cyan, Color gold) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Media Source Pills (Upload Foto | Upload Video | Kamera Live | Foto Kamera)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _actionPill(
+                key: const ValueKey('murottal_video_upload_img_btn'),
+                icon: Icons.photo_library_rounded,
+                label: isId ? 'Upload Foto' : 'Photo',
+                color: emerald,
+                active: _uploadedBgImage != null,
+                onTap: () => unawaited(_pickBackgroundPhoto()),
+              ),
+              const SizedBox(width: 7),
+              _actionPill(
+                key: const ValueKey('murottal_video_upload_vid_btn'),
+                icon: Icons.video_library_rounded,
+                label: isId ? 'Upload Video' : 'Video',
+                color: cyan,
+                active: _uploadedVideoUrl != null || _nativeVideoCtrl != null,
+                onTap: () => unawaited(_pickVideoBackground()),
+              ),
+              const SizedBox(width: 7),
+              _actionPill(
+                key: const ValueKey('murottal_video_live_cam_btn'),
+                icon: _liveCameraActive
+                    ? Icons.videocam_off_rounded
+                    : Icons.videocam_rounded,
+                label: _liveCameraActive
+                    ? (isId ? 'Stop Cam' : 'Stop Cam')
+                    : (isId ? 'Kamera Live' : 'Live Cam'),
+                color: _liveCameraActive ? const Color(0xFFEF4444) : gold,
+                active: _liveCameraActive,
+                onTap: () {
+                  if (_liveCameraActive) {
+                    unawaited(_stopLiveCamera());
+                  } else {
+                    unawaited(_startLiveCamera());
+                  }
+                },
+              ),
+              const SizedBox(width: 7),
+              if (_liveCameraActive)
+                _actionPill(
+                  icon: Icons.cameraswitch_rounded,
+                  label: _liveCameraFront
+                      ? (isId ? 'Belakang' : 'Rear')
+                      : (isId ? 'Depan' : 'Front'),
+                  color: Colors.white,
+                  active: false,
+                  onTap: () =>
+                      unawaited(_startLiveCamera(front: !_liveCameraFront)),
+                )
+              else
+                _actionPill(
+                  icon: Icons.camera_alt_rounded,
+                  label: isId ? 'Foto Kamera' : 'Camera',
+                  color: const Color(0xFFCBD5E1),
+                  active: false,
+                  onTap: () =>
+                      unawaited(_pickBackgroundPhoto(captureCamera: true)),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // Scenic Gradient Presets
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (int i = 0; i < _presets.length; i++) ...[
+                GestureDetector(
+                  onTap: () {
+                    unawaited(_stopLiveCamera(updateUi: false));
+                    unawaited(_disposeNativeVideo());
+                    revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+                    setState(() {
+                      _uploadedBgImage = null;
+                      _uploadedVideoUrl = null;
+                      _liveCameraActive = false;
+                      _presetIdx = i;
+                    });
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: _presets[i].colors),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: (_uploadedBgImage == null &&
+                                _uploadedVideoUrl == null &&
+                                _nativeVideoCtrl == null &&
+                                !_liveCameraActive &&
+                                _presetIdx == i)
+                            ? emerald
+                            : Colors.white.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: Text(
+                      isId ? _presets[i].labelId : _presets[i].labelEn,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        // Dim Slider
+        Row(
+          children: [
+            Text(
+              isId ? 'Gelap:' : 'Dim:',
+              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            ),
+            Expanded(
+              child: Slider(
+                value: _bgDim,
+                min: 0.18,
+                max: 0.88,
+                activeColor: Colors.white,
+                inactiveColor: Colors.white.withValues(alpha: 0.2),
+                onChanged: (v) => setState(() => _bgDim = v),
+              ),
+            ),
+            Text(
+              '${(_bgDim * 100).round()}%',
+              style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEffectsDrawerTab(bool isId, Color emerald, Color cyan) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (int i = 0; i < _filters.length; i++) ...[
+                GestureDetector(
+                  onTap: () => setState(() => _filterIdx = i),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: _filterIdx == i
+                          ? cyan.withValues(alpha: 0.24)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _filterIdx == i
+                            ? cyan
+                            : Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    child: Text(
+                      _filters[i].label,
+                      style: TextStyle(
+                        color: _filterIdx == i ? cyan : Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Text('Blur:',
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+            Expanded(
+              child: Slider(
+                value: _bgBlur,
+                min: 0.0,
+                max: 10.0,
+                activeColor: cyan,
+                onChanged: (v) => setState(() => _bgBlur = v),
+              ),
+            ),
+            Text('${_bgBlur.toStringAsFixed(1)}px',
+                style: const TextStyle(color: Colors.white70, fontSize: 11)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAudioDrawerTab(
+      bool isId, Color emerald, Color cyan, Color gold) {
     final analyzer = PitchMaqamAnalyzer.instance;
     final studioSources = <({String label, Uint8List wav})>[];
     final recordedPcm = analyzer.recordedPcm16Snapshot;
@@ -1138,517 +1821,234 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Preview & Share Actions
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        Row(
           children: [
-            FilledButton.icon(
-              key: const ValueKey('murottal_video_preview_btn'),
-              style: FilledButton.styleFrom(
-                backgroundColor:
-                    _isPreviewPlaying ? const Color(0xFFEF4444) : cyan,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                if (_isPreviewPlaying) {
-                  _stopPreview();
-                } else {
-                  unawaited(_startPreview());
-                }
-              },
-              icon: Icon(
-                _isPreviewPlaying
-                    ? Icons.stop_rounded
-                    : Icons.play_arrow_rounded,
-                size: 19,
-              ),
-              label: Text(
-                _isPreviewPlaying
-                    ? (isId ? 'Stop Preview' : 'Stop Preview')
-                    : (isId ? 'Putar Preview' : 'Play Preview'),
-                style: const TextStyle(fontWeight: FontWeight.w800),
+            Expanded(
+              child: _actionPill(
+                icon: Icons.menu_book_rounded,
+                label:
+                    '${QuranMetadata.getSurahNameArabic(_surah)} ($_startAyah–$_endAyah) ▾',
+                color: emerald,
+                active: true,
+                onTap: _pickSurahRangeDialog,
               ),
             ),
-            OutlinedButton.icon(
-              key: const ValueKey('murottal_video_poster_btn'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: gold,
-                side: BorderSide(color: gold.withValues(alpha: 0.55)),
-              ),
-              onPressed: _isExportingImage
-                  ? null
-                  : () => unawaited(_exportAndSharePoster9x16()),
-              icon: const Icon(Icons.share_rounded, size: 17),
-              label: Text(
-                isId ? 'Share Poster 9:16' : 'Share 9:16 Poster',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
+            const SizedBox(width: 7),
+            _actionPill(
+              icon: Icons.record_voice_over_rounded,
+              label: 'Qori',
+              color: cyan,
+              active: _audioSource == _ReelAudioSource.qori,
+              onTap: () {
+                _stopPreview();
+                setState(() => _audioSource = _ReelAudioSource.qori);
+              },
+            ),
+            const SizedBox(width: 6),
+            _actionPill(
+              icon: Icons.graphic_eq_rounded,
+              label: 'Studio',
+              color: gold,
+              active: _audioSource == _ReelAudioSource.practiceStudio,
+              onTap: () {
+                _stopPreview();
+                setState(() => _audioSource = _ReelAudioSource.practiceStudio);
+              },
             ),
           ],
         ),
-
-        const SizedBox(height: 12),
-
-        // 2. Background Image Upload & Presets Card
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        const SizedBox(height: 8),
+        if (_audioSource == _ReelAudioSource.qori)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: QariCatalog.all.map((q) {
+                final sel = q.id == _selectedQari.id;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _actionPill(
+                    icon: Icons.person_rounded,
+                    label: q.shortName,
+                    color: cyan,
+                    active: sel,
+                    onTap: () {
+                      setState(() => _selectedQari = q);
+                      unawaited(QuranAudioService.instance.setQari(q));
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          )
+        else if (studioSources.isEmpty && _studioWavBytes == null)
+          Text(
+            isId
+                ? 'Belum ada audio Practice Studio. Rekam/upload dulu di Practice Studio.'
+                : 'No Practice Studio audio yet.',
+            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+          )
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: studioSources.map((src) {
+                final sel = identical(_studioWavBytes, src.wav);
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _actionPill(
+                    icon: Icons.audiotrack_rounded,
+                    label: src.label,
+                    color: gold,
+                    active: sel,
+                    onTap: () => setState(() {
+                      _studioWavBytes = src.wav;
+                      _studioAudioLabel = src.label;
+                    }),
+                  ),
+                );
+              }).toList(),
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.image_rounded, size: 17, color: Color(0xFF10B981)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isId
-                          ? '1. Latar 9:16 (Foto / Video / Kamera)'
-                          : '1. 9:16 Backdrop (Photo / Video / Camera)',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
+      ],
+    );
+  }
+
+  Widget _buildTextDrawerTab(bool isId, Color emerald, Color cyan, Color gold) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              isId ? 'Ukuran:' : 'Size:',
+              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            ),
+            Expanded(
+              child: Slider(
+                value: _arabicFontSize,
+                min: 19.0,
+                max: 34.0,
+                activeColor: emerald,
+                onChanged: (v) => setState(() => _arabicFontSize = v),
               ),
-              const SizedBox(height: 10),
-              // 4 Visual Media Sources: Upload Photo | Camera Photo | Upload Video | Direct Live Camera
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('murottal_video_upload_img_btn'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _uploadedBgImage != null
-                          ? emerald.withValues(alpha: 0.28)
-                          : emerald.withValues(alpha: 0.14),
-                      foregroundColor: emerald,
-                      visualDensity: VisualDensity.compact,
+            ),
+            for (int i = 0; i < _backlightColors.length; i++)
+              GestureDetector(
+                onTap: () => setState(() => _backlightColorIdx = i),
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  margin: const EdgeInsets.only(left: 6),
+                  decoration: BoxDecoration(
+                    color: _backlightColors[i].color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _backlightColorIdx == i
+                          ? Colors.white
+                          : Colors.transparent,
+                      width: 2.2,
                     ),
-                    onPressed: () => unawaited(_pickBackgroundPhoto()),
-                    icon: const Icon(Icons.photo_library_rounded, size: 15),
-                    label: Text(
-                      isId ? 'Upload Foto' : 'Photo',
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('murottal_video_upload_vid_btn'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _uploadedVideoUrl != null
-                          ? cyan.withValues(alpha: 0.28)
-                          : cyan.withValues(alpha: 0.14),
-                      foregroundColor: cyan,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => unawaited(_pickVideoBackground()),
-                    icon: const Icon(Icons.video_library_rounded, size: 15),
-                    label: Text(
-                      isId ? 'Upload Video' : 'Video',
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('murottal_video_live_cam_btn'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _liveCameraActive
-                          ? const Color(0xFFEF4444).withValues(alpha: 0.24)
-                          : gold.withValues(alpha: 0.16),
-                      foregroundColor: _liveCameraActive
-                          ? const Color(0xFFFCA5A5)
-                          : gold,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: _liveCameraStarting
-                        ? null
-                        : () {
-                            if (_liveCameraActive) {
-                              unawaited(_stopLiveCamera());
-                            } else {
-                              unawaited(_startLiveCamera());
-                            }
-                          },
-                    icon: Icon(
-                      _liveCameraActive
-                          ? Icons.videocam_off_rounded
-                          : Icons.videocam_rounded,
-                      size: 15,
-                    ),
-                    label: Text(
-                      _liveCameraActive
-                          ? (isId ? 'Matikan Cam' : 'Stop Cam')
-                          : (isId ? 'Kamera Live' : 'Live Cam'),
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  if (_liveCameraActive)
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.25)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _liveCameraStarting
-                          ? null
-                          : () => unawaited(
-                              _startLiveCamera(front: !_liveCameraFront)),
-                      icon: const Icon(Icons.cameraswitch_rounded, size: 15),
-                      label: Text(
-                        _liveCameraFront
-                            ? (isId ? 'Belakang' : 'Rear')
-                            : (isId ? 'Depan' : 'Front'),
-                        style: const TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                    )
-                  else
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFFCBD5E1),
-                        side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.18)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: () =>
-                          unawaited(_pickBackgroundPhoto(captureCamera: true)),
-                      icon: const Icon(Icons.camera_alt_rounded, size: 15),
-                      label: Text(
-                        isId ? 'Foto Kamera' : 'Camera Shot',
-                        style: const TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                ],
-              ),
-              if (_uploadedVideoName != null || _uploadedBgName != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  _uploadedVideoName != null
-                      ? '🎞️ $_uploadedVideoName'
-                      : '🖼️ $_uploadedBgName',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: cyan.withValues(alpha: 0.85),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (int i = 0; i < _presets.length; i++)
-                    GestureDetector(
-                      onTap: () {
-                        unawaited(_stopLiveCamera(updateUi: false));
-                        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
-                        setState(() {
-                          _uploadedBgImage = null;
-                          _uploadedBgName = null;
-                          _uploadedVideoUrl = null;
-                          _uploadedVideoName = null;
-                          _liveCameraActive = false;
-                          _presetIdx = i;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(colors: _presets[i].colors),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: (_uploadedBgImage == null &&
-                                    _uploadedVideoUrl == null &&
-                                    !_liveCameraActive &&
-                                    _presetIdx == i)
-                                ? emerald
-                                : Colors.white.withValues(alpha: 0.15),
-                            width: (_uploadedBgImage == null &&
-                                    _uploadedVideoUrl == null &&
-                                    !_liveCameraActive &&
-                                    _presetIdx == i)
-                                ? 1.8
-                                : 1.0,
-                          ),
-                        ),
-                        child: Text(
-                          isId ? _presets[i].labelId : _presets[i].labelEn,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Text(
-                    isId ? 'Gelap:' : 'Dim:',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                  ),
-                  Expanded(
-                    child: Slider(
-                      value: _bgDim,
-                      min: 0.20,
-                      max: 0.85,
-                      activeColor: emerald,
-                      onChanged: (v) => setState(() => _bgDim = v),
-                    ),
-                  ),
-                  if (_uploadedBgImage != null) ...[
-                    Text(
-                      'Blur:',
-                      style:
-                          const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                    ),
-                    SizedBox(
-                      width: 90,
-                      child: Slider(
-                        value: _bgBlur,
-                        min: 0.0,
-                        max: 10.0,
-                        activeColor: cyan,
-                        onChanged: (v) => setState(() => _bgBlur = v),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
-
-        const SizedBox(height: 12),
-
-        // 3. Surah/Ayah & Audio Source (Qori OR Practice Studio Audio)
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.audiotrack_rounded, size: 17, color: Color(0xFF38BDF8)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isId ? '2. Ayat & Sumber Audio' : '2. Ayah & Audio Source',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _pickSurahRangeDialog,
-                    child: Text(
-                      '${QuranMetadata.getSurahNameArabic(_surah)} ($_startAyah–$_endAyah) ▾',
-                      style: TextStyle(
-                        color: emerald,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
+              _actionPill(
+                icon: Icons.vertical_align_top_rounded,
+                label: isId ? 'Atas' : 'Top',
+                color: cyan,
+                active: _textAlign == _AyahVerticalAlign.top,
+                onTap: () =>
+                    setState(() => _textAlign = _AyahVerticalAlign.top),
               ),
-              const SizedBox(height: 8),
-              // Audio source switch: Qori vs Practice Studio
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          _stopPreview();
-                          setState(() => _audioSource = _ReelAudioSource.qori);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          decoration: BoxDecoration(
-                            color: _audioSource == _ReelAudioSource.qori
-                                ? cyan.withValues(alpha: 0.22)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Text(
-                            isId ? '🎙️ Pilih Qori' : '🎙️ Select Qari',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: _audioSource == _ReelAudioSource.qori
-                                  ? cyan
-                                  : const Color(0xFF94A3B8),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          _stopPreview();
-                          setState(() =>
-                              _audioSource = _ReelAudioSource.practiceStudio);
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          decoration: BoxDecoration(
-                            color:
-                                _audioSource == _ReelAudioSource.practiceStudio
-                                    ? gold.withValues(alpha: 0.22)
-                                    : Colors.transparent,
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Text(
-                            isId ? '🎵 Audio Studio' : '🎵 Practice Studio',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: _audioSource ==
-                                      _ReelAudioSource.practiceStudio
-                                  ? gold
-                                  : const Color(0xFF94A3B8),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.vertical_align_center_rounded,
+                label: isId ? 'Tengah' : 'Center',
+                color: cyan,
+                active: _textAlign == _AyahVerticalAlign.center,
+                onTap: () =>
+                    setState(() => _textAlign = _AyahVerticalAlign.center),
               ),
-              const SizedBox(height: 10),
-              if (_audioSource == _ReelAudioSource.qori)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: QariCatalog.all.map((q) {
-                    final sel = q.id == _selectedQari.id;
-                    return ChoiceChip(
-                      label: Text(q.shortName),
-                      selected: sel,
-                      selectedColor: cyan.withValues(alpha: 0.22),
-                      backgroundColor: Colors.white.withValues(alpha: 0.04),
-                      labelStyle: TextStyle(
-                        color: sel ? cyan : const Color(0xFFCBD5E1),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        setState(() => _selectedQari = q);
-                        unawaited(QuranAudioService.instance.setQari(q));
-                      },
-                    );
-                  }).toList(),
-                )
-              else if (studioSources.isEmpty && _studioWavBytes == null)
-                Text(
-                  isId
-                      ? 'Belum ada rekaman / audio custom di Practice Studio. Rekam suara atau upload MP3/YouTube di Practice Studio terlebih dahulu.'
-                      : 'No saved Practice Studio takes or custom audio yet. Record or upload in Practice Studio first.',
-                  style:
-                      const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                )
-              else
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: studioSources.map((src) {
-                    final sel = identical(_studioWavBytes, src.wav);
-                    return ChoiceChip(
-                      label: Text(src.label),
-                      selected: sel,
-                      selectedColor: gold.withValues(alpha: 0.22),
-                      backgroundColor: Colors.white.withValues(alpha: 0.04),
-                      labelStyle: TextStyle(
-                        color: sel ? gold : const Color(0xFFCBD5E1),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() {
-                        _studioWavBytes = src.wav;
-                        _studioAudioLabel = src.label;
-                      }),
-                    );
-                  }).toList(),
-                ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 12,
-                children: [
-                  FilterChip(
-                    label: Text(isId ? 'Visualizer Suara' : 'Audio Wave'),
-                    selected: _showVisualizer,
-                    selectedColor: emerald.withValues(alpha: 0.2),
-                    checkmarkColor: emerald,
-                    labelStyle: TextStyle(
-                      color: _showVisualizer ? emerald : const Color(0xFF94A3B8),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (v) => setState(() => _showVisualizer = v),
-                  ),
-                  FilterChip(
-                    label: const Text('Badge MI-QRO'),
-                    selected: _showWatermark,
-                    selectedColor: emerald.withValues(alpha: 0.2),
-                    checkmarkColor: emerald,
-                    labelStyle: TextStyle(
-                      color: _showWatermark ? emerald : const Color(0xFF94A3B8),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (v) => setState(() => _showWatermark = v),
-                  ),
-                ],
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.vertical_align_bottom_rounded,
+                label: isId ? 'Bawah' : 'Bottom',
+                color: cyan,
+                active: _textAlign == _AyahVerticalAlign.bottom,
+                onTap: () =>
+                    setState(() => _textAlign = _AyahVerticalAlign.bottom),
+              ),
+              const SizedBox(width: 8),
+              _actionPill(
+                icon: Icons.equalizer_rounded,
+                label: 'Wave',
+                color: emerald,
+                active: _showVisualizer,
+                onTap: () => setState(() => _showVisualizer = !_showVisualizer),
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.verified_rounded,
+                label: 'MI-QRO',
+                color: gold,
+                active: _showWatermark,
+                onTap: () => setState(() => _showWatermark = !_showWatermark),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _actionPill({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required Color color,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      key: key,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active
+              ? color.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? color.withValues(alpha: 0.78)
+                : Colors.white.withValues(alpha: 0.14),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: active ? color : Colors.white70),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: active ? Colors.white : Colors.white70,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
