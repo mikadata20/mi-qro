@@ -63,12 +63,20 @@ class VoiceAyatGuideScreen extends StatefulWidget {
 class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   int _surah = 1;
   int _ayah = 1;
+  int _startAyah = 1;
+  int _endAyah = 7;
   VoiceGuideMode _mode = VoiceGuideMode.phraseTalqin;
   double _guideSpeed = 0.85;
   int _repeatTarget = 1;
   int _currentRepeat = 0;
-  int _phraseWordsCount = 3; // 3 words per Talqin chunk
+  int _phraseWordsCount = 3; // 2..5 words per Talqin chunk
+  int _whisperDelaySec = 3; // 2, 3, 5, or 0 (off)
+  bool _chimeEnabled = true;
+  bool _autoCorrectRedWord = true;
+  bool _blindHafalanMode = false;
+  bool _loopRange = false;
   bool _pocketOledMode = false;
+  QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
 
   _VoiceGuidePhase _phase = _VoiceGuidePhase.idle;
   bool _sessionActive = false;
@@ -102,6 +110,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     super.initState();
     _surah = widget.initialSurah;
     _ayah = widget.initialAyah;
+    _startAyah = _ayah;
+    _endAyah = QuranMetadata.getAyahCount(_surah);
     unawaited(_preloadSurah(_surah));
   }
 
@@ -156,6 +166,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   }
 
   Future<void> _playYourTurnChime() async {
+    if (!_chimeEnabled) return;
     try {
       final wav = _buildCueWav(notes: const [(hz: 659.25, ms: 130)], amp: 0.48);
       await MaqamToneSynthesizer.instance.playWavBytes(wav, volume: 0.72);
@@ -163,6 +174,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   }
 
   Future<void> _playSuccessChime() async {
+    if (!_chimeEnabled) return;
     try {
       final wav = _buildCueWav(
         notes: const [(hz: 880.0, ms: 130), (hz: 1174.66, ms: 210)],
@@ -173,6 +185,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   }
 
   Future<void> _playPromptNudgeTone() async {
+    if (!_chimeEnabled) return;
     try {
       final wav = _buildCueWav(notes: const [(hz: 523.25, ms: 110)], amp: 0.42);
       await MaqamToneSynthesizer.instance.playWavBytes(wav, volume: 0.65);
@@ -581,7 +594,9 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     }
 
     // 2. If user made a red mistake on a word, gently whisper that word + next word!
-    if (firstRedWord >= 0 && firstRedWord > highestMatched) {
+    if (_autoCorrectRedWord &&
+        firstRedWord >= 0 &&
+        firstRedWord > highestMatched) {
       final int endW = math.min(wordCount - 1, firstRedWord + 1);
       unawaited(
         _playGuidedPrompt(
@@ -598,13 +613,13 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   void _checkAutoWhisperStall() {
     if (!mounted ||
         !_sessionActive ||
+        _whisperDelaySec <= 0 ||
         _phase != _VoiceGuidePhase.userReciting ||
         _micMutedForAiPrompt ||
         _promptInFlight) {
       return;
     }
-    final int stallThresholdMs =
-        _mode == VoiceGuideMode.whisperHafalan ? 2600 : 4200;
+    final int stallThresholdMs = _whisperDelaySec * 1000;
     final int elapsedMs =
         DateTime.now().difference(_lastWordProgressAt).inMilliseconds;
     if (elapsedMs < stallThresholdMs) return;
@@ -651,15 +666,26 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
 
     final int maxAyah = QuranMetadata.getAyahCount(_surah);
+    final int rangeEnd = _endAyah.clamp(_startAyah, maxAyah);
     if (nextRepeat < _repeatTarget) {
       _chunkStartWord = 0;
       _lastObservedMatchedWord = -1;
       await _bindPrayerController(_surah, _ayah);
       _promptInFlight = false;
       await _beginCurrentStep(epoch);
-    } else if (_ayah < maxAyah) {
+    } else if (_ayah < rangeEnd) {
       setState(() {
         _ayah++;
+        _currentRepeat = 0;
+        _chunkStartWord = 0;
+        _lastObservedMatchedWord = -1;
+      });
+      await _bindPrayerController(_surah, _ayah);
+      _promptInFlight = false;
+      await _beginCurrentStep(epoch);
+    } else if (_loopRange) {
+      setState(() {
+        _ayah = _startAyah.clamp(1, maxAyah);
         _currentRepeat = 0;
         _chunkStartWord = 0;
         _lastObservedMatchedWord = -1;
@@ -673,8 +699,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       if (mounted) {
         setState(() {
           _statusMessage = isId
-              ? 'MasyaAllah! Surah selesai dituntun.'
-              : 'MashaAllah! Surah guidance completed.';
+              ? 'MasyaAllah! Target ayat selesai dituntun.'
+              : 'MashaAllah! Target ayahs completed.';
         });
       }
     }
@@ -699,20 +725,24 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   Future<void> _pickSurahAyah() async {
     final isId = AppState.instance.isIndonesian;
     int tempSurah = _surah;
-    int tempAyah = _ayah;
-    final picked = await showDialog<({int surah, int ayah})>(
+    int tempStart = _startAyah;
+    int tempEnd = _endAyah;
+    final picked =
+        await showDialog<({int surah, int startAyah, int endAyah})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final maxAyah = QuranMetadata.getAyahCount(tempSurah);
-          if (tempAyah > maxAyah) tempAyah = 1;
+          if (tempStart > maxAyah) tempStart = 1;
+          if (tempEnd > maxAyah) tempEnd = maxAyah;
+          if (tempEnd < tempStart) tempEnd = tempStart;
           return AlertDialog(
             backgroundColor: const Color(0xFF0E1B16),
             title: Text(
-              isId ? 'Pilih Surah & Ayat' : 'Select Surah & Ayah',
+              isId ? 'Pilih Surah & Rentang Ayat' : 'Select Surah & Ayah Range',
               style: const TextStyle(
                 color: Colors.white,
-                fontSize: 16,
+                fontSize: 15.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -742,31 +772,72 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                     if (v != null) {
                       setLocal(() {
                         tempSurah = v;
-                        tempAyah = 1;
+                        tempStart = 1;
+                        tempEnd = QuranMetadata.getAyahCount(v);
                       });
                     }
                   },
                 ),
                 const SizedBox(height: 10),
-                DropdownButtonFormField<int>(
-                  initialValue: tempAyah,
-                  dropdownColor: const Color(0xFF13261F),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: isId ? 'Mulai Ayat' : 'Start Ayah',
-                    labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: const BorderSide(color: Color(0xFF234136)),
-                      borderRadius: BorderRadius.circular(10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: tempStart,
+                        dropdownColor: const Color(0xFF13261F),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: isId ? 'Dari Ayat' : 'From Ayah',
+                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide:
+                                const BorderSide(color: Color(0xFF234136)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        items: List.generate(maxAyah, (i) {
+                          final a = i + 1;
+                          return DropdownMenuItem(
+                              value: a, child: Text('Ayat $a'));
+                        }),
+                        onChanged: (v) {
+                          if (v != null) {
+                            setLocal(() {
+                              tempStart = v;
+                              if (tempEnd < tempStart) tempEnd = tempStart;
+                            });
+                          }
+                        },
+                      ),
                     ),
-                  ),
-                  items: List.generate(maxAyah, (i) {
-                    final a = i + 1;
-                    return DropdownMenuItem(value: a, child: Text('Ayat $a'));
-                  }),
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => tempAyah = v);
-                  },
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: tempEnd,
+                        dropdownColor: const Color(0xFF13261F),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: isId ? 'Sampai' : 'To Ayah',
+                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                          enabledBorder: OutlineInputBorder(
+                            borderSide:
+                                const BorderSide(color: Color(0xFF234136)),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        items: List.generate(maxAyah - tempStart + 1, (i) {
+                          final a = tempStart + i;
+                          return DropdownMenuItem(
+                              value: a, child: Text('Ayat $a'));
+                        }),
+                        onChanged: (v) {
+                          if (v != null) setLocal(() => tempEnd = v);
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -779,8 +850,10 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF10B981),
                 ),
-                onPressed: () =>
-                    Navigator.pop(ctx, (surah: tempSurah, ayah: tempAyah)),
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  (surah: tempSurah, startAyah: tempStart, endAyah: tempEnd),
+                ),
                 child: Text(isId ? 'Pilih' : 'Select'),
               ),
             ],
@@ -794,7 +867,9 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       if (wasActive) await _stopSession();
       setState(() {
         _surah = picked.surah;
-        _ayah = picked.ayah;
+        _startAyah = picked.startAyah;
+        _endAyah = picked.endAyah;
+        _ayah = picked.startAyah;
         _chunkStartWord = 0;
         _currentRepeat = 0;
         _lastObservedMatchedWord = -1;
@@ -892,7 +967,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '$surahName • ${isId ? 'Ayat' : 'Ayah'} $_ayah / $maxAyah',
+                            '$surahName • ${isId ? 'Ayat' : 'Ayah'} $_ayah (${_startAyah}–${_endAyah.clamp(_startAyah, maxAyah)})',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 14,
@@ -1098,6 +1173,11 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                                                   lastGreen + 1)
                                               : _chunkStartWord);
 
+                                  final bool hideForBlindTest =
+                                      _blindHafalanMode &&
+                                          !isGreen &&
+                                          !(_phase == _VoiceGuidePhase.aiGuiding &&
+                                              isCurrentFocus);
                                   return AnimatedContainer(
                                     duration:
                                         const Duration(milliseconds: 160),
@@ -1134,19 +1214,24 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                                             : const BoxDecoration(
                                                 color: Colors.transparent)),
                                     child: Text(
-                                      verse.uthmaniWords[w],
+                                      hideForBlindTest
+                                          ? '••••'
+                                          : verse.uthmaniWords[w],
                                       style: TextStyle(
                                         fontFamily: 'HafsSmart',
                                         fontSize: isCurrentFocus ? 28 : 25,
                                         height: 1.55,
-                                        color: isRed
-                                            ? const Color(0xFFFF6B6B)
-                                            : (isGreen
-                                                ? emerald
-                                                : Colors.white.withValues(
-                                                    alpha: _pocketOledMode
-                                                        ? 0.72
-                                                        : 0.95)),
+                                        color: hideForBlindTest
+                                            ? Colors.white
+                                                .withValues(alpha: 0.18)
+                                            : (isRed
+                                                ? const Color(0xFFFF6B6B)
+                                                : (isGreen
+                                                    ? emerald
+                                                    : Colors.white.withValues(
+                                                        alpha: _pocketOledMode
+                                                            ? 0.72
+                                                            : 0.95))),
                                       ),
                                     ),
                                   );
@@ -1260,89 +1345,176 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
 
               const SizedBox(height: 12),
 
-              // Compact Speed & Repeat Settings Card
+              // Clean, Minimalist PRO Settings Panel
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: surface,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   border:
                       Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // Row 1: Qori Penuntun selector
                     Row(
                       children: [
+                        Icon(Icons.record_voice_over_rounded,
+                            size: 16, color: cyan.withValues(alpha: 0.9)),
+                        const SizedBox(width: 8),
                         Text(
-                          isId ? 'Kecepatan Tuntunan:' : 'Guide Speed:',
+                          isId ? 'Qori Penuntun' : 'Guide Qari',
                           style: const TextStyle(
                             color: Color(0xFF94A3B8),
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 12),
                         Expanded(
-                          child: Wrap(
-                            spacing: 6,
-                            children: [
-                              for (final sp in const [0.75, 0.85, 1.0])
-                                ChoiceChip(
-                                  label: Text('${sp}×'),
-                                  selected: (_guideSpeed - sp).abs() < 0.01,
-                                  selectedColor: cyan.withValues(alpha: 0.22),
-                                  labelStyle: TextStyle(
-                                    color: (_guideSpeed - sp).abs() < 0.01
-                                        ? cyan
-                                        : const Color(0xFF94A3B8),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onSelected: (_) =>
-                                      setState(() => _guideSpeed = sp),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.09),
+                              ),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<QariReciter>(
+                                isExpanded: true,
+                                value: QariCatalog.all.contains(_selectedQari)
+                                    ? _selectedQari
+                                    : QariCatalog.all.first,
+                                dropdownColor: const Color(0xFF10221B),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                            ],
+                                items: QariCatalog.all
+                                    .map((q) => DropdownMenuItem(
+                                          value: q,
+                                          child: Text(
+                                            q.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ))
+                                    .toList(),
+                                onChanged: (q) {
+                                  if (q == null) return;
+                                  setState(() => _selectedQari = q);
+                                  unawaited(
+                                      QuranAudioService.instance.setQari(q));
+                                },
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Row(
+
+                    const SizedBox(height: 12),
+
+                    // Row 2: Speed & Repeat (sleek segmented bars)
+                    _settingPillRow<double>(
+                      label: isId ? 'Kecepatan' : 'Speed',
+                      accent: cyan,
+                      selected: _guideSpeed,
+                      options: const [
+                        (value: 0.75, text: '0.75×'),
+                        (value: 0.85, text: '0.85×'),
+                        (value: 1.0, text: '1.0×'),
+                      ],
+                      onSelect: (v) => setState(() => _guideSpeed = v),
+                    ),
+                    const SizedBox(height: 9),
+                    _settingPillRow<int>(
+                      label: isId ? 'Ulangi Ayat' : 'Repeat',
+                      accent: emerald,
+                      selected: _repeatTarget,
+                      options: const [
+                        (value: 1, text: '1×'),
+                        (value: 2, text: '2×'),
+                        (value: 3, text: '3×'),
+                      ],
+                      onSelect: (v) => setState(() => _repeatTarget = v),
+                    ),
+                    if (_mode == VoiceGuideMode.phraseTalqin) ...[
+                      const SizedBox(height: 9),
+                      _settingPillRow<int>(
+                        label: isId ? 'Penggalan' : 'Chunk Size',
+                        accent: emerald,
+                        selected: _phraseWordsCount,
+                        options: [
+                          (value: 2, text: isId ? '2 Kata' : '2w'),
+                          (value: 3, text: isId ? '3 Kata' : '3w'),
+                          (value: 4, text: isId ? '4 Kata' : '4w'),
+                          (value: 5, text: isId ? '5 Kata' : '5w'),
+                        ],
+                        onSelect: (v) => setState(() => _phraseWordsCount = v),
+                      ),
+                    ],
+                    const SizedBox(height: 9),
+                    _settingPillRow<int>(
+                      label: isId ? 'Jeda Bisikan' : 'Whisper Wait',
+                      accent: gold,
+                      selected: _whisperDelaySec,
+                      options: [
+                        (value: 2, text: '2s'),
+                        (value: 3, text: '3s'),
+                        (value: 5, text: '5s'),
+                        (value: 0, text: isId ? 'Mati' : 'Off'),
+                      ],
+                      onSelect: (v) => setState(() => _whisperDelaySec = v),
+                    ),
+
+                    const SizedBox(height: 12),
+                    Divider(
+                      height: 1,
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Row 3: Compact Pro Feature Toggles
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        Text(
-                          isId ? 'Ulangi Per-Ayat:' : 'Repeat Ayah:',
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        _proTogglePill(
+                          icon: Icons.visibility_off_rounded,
+                          label: isId ? 'Uji Hafalan' : 'Blind Test',
+                          active: _blindHafalanMode,
+                          accent: gold,
+                          onTap: () => setState(
+                              () => _blindHafalanMode = !_blindHafalanMode),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Wrap(
-                            spacing: 6,
-                            children: [
-                              for (final rep in const [1, 2, 3])
-                                ChoiceChip(
-                                  label: Text('$rep×'),
-                                  selected: _repeatTarget == rep,
-                                  selectedColor:
-                                      emerald.withValues(alpha: 0.22),
-                                  labelStyle: TextStyle(
-                                    color: _repeatTarget == rep
-                                        ? emerald
-                                        : const Color(0xFF94A3B8),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onSelected: (_) =>
-                                      setState(() => _repeatTarget = rep),
-                                ),
-                            ],
-                          ),
+                        _proTogglePill(
+                          icon: Icons.notifications_active_rounded,
+                          label: isId ? 'Nada Chime' : 'Chime',
+                          active: _chimeEnabled,
+                          accent: cyan,
+                          onTap: () =>
+                              setState(() => _chimeEnabled = !_chimeEnabled),
+                        ),
+                        _proTogglePill(
+                          icon: Icons.spellcheck_rounded,
+                          label: isId ? 'Koreksi Salah' : 'Auto-Correct',
+                          active: _autoCorrectRedWord,
+                          accent: emerald,
+                          onTap: () => setState(
+                              () => _autoCorrectRedWord = !_autoCorrectRedWord),
+                        ),
+                        _proTogglePill(
+                          icon: Icons.repeat_rounded,
+                          label: isId ? 'Loop Rentang' : 'Loop Range',
+                          active: _loopRange,
+                          accent: emerald,
+                          onTap: () =>
+                              setState(() => _loopRange = !_loopRange),
                         ),
                       ],
                     ),
@@ -1351,6 +1523,118 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _settingPillRow<T>({
+    required String label,
+    required Color accent,
+    required T selected,
+    required List<({T value, String text})> options,
+    required ValueChanged<T> onSelect,
+  }) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 96,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFF94A3B8),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+            ),
+            child: Row(
+              children: options.map((opt) {
+                final bool active = opt.value == selected;
+                return Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelect(opt.value),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? accent.withValues(alpha: 0.22)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Text(
+                        opt.text,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? accent : const Color(0xFF94A3B8),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _proTogglePill({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active
+              ? accent.withValues(alpha: 0.18)
+              : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? accent.withValues(alpha: 0.65)
+                : Colors.white.withValues(alpha: 0.08),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: active ? accent : const Color(0xFF64748B),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? Colors.white : const Color(0xFF94A3B8),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
         ),
       ),
     );
