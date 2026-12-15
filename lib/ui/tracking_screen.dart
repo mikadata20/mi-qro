@@ -14,7 +14,9 @@ import '../audio/camcorder_sound_helper.dart';
 import '../audio/mad_duration_meter.dart';
 import '../audio/screen_recording_service.dart';
 import '../core/platform_utils.dart';
+import '../core/quran_translation_service.dart';
 import '../core/subscription_service.dart';
+import 'widgets/dialogs/ayah_detail_sheet.dart';
 import 'widgets/dialogs/dialog_service.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
 import '../core/app_state.dart';
@@ -1105,6 +1107,38 @@ class _TrackingScreenState extends State<TrackingScreen>
                           left: 20,
                           right: 20,
                           child: const MadMeterPill(),
+                        ),
+
+                      // Live Translation Subtitle Bar in Mushaf Mode (follows AI voice & Qori automatically — 0 clicks!)
+                      if (app.isMushafMode &&
+                          !app.isIqroMode &&
+                          !app.isPrayerMode &&
+                          !widget.isVoiceSearching)
+                        Positioned(
+                          bottom: useSideRail
+                              ? (widget.isRecording ? bottom + 68 : bottom + 20)
+                              : (widget.isRecording ? bottom + 130 : bottom + 78),
+                          left: 14,
+                          right: 14,
+                          child: _MushafLiveTranslationSubtitle(
+                            controller: widget.controller,
+                            isRecording: widget.isRecording,
+                            c: c,
+                            app: app,
+                          ),
+                        ),
+
+                      // Quick 1-Tap Inline Translation Toggle in Terjemahan (Verse List) Mode
+                      if (!app.isMushafMode &&
+                          !app.isIqroMode &&
+                          !app.isPrayerMode &&
+                          !widget.isRecording &&
+                          !widget.isVoiceSearching &&
+                          !isAutoScrolling)
+                        Positioned(
+                          right: MediaQuery.of(context).padding.right + 14.0,
+                          bottom: useSideRail ? (bottom + 14.0) : (bottom + 56.0),
+                          child: _InlineTranslationTogglePill(c: c, app: app),
                         ),
 
                       // Bottom Action Bar (Portrait / Phone / Tablet only)
@@ -2324,6 +2358,273 @@ class _TrackingScreenState extends State<TrackingScreen>
           _isAutoScrolling.value = scrolling;
         },
       ),
+    );
+  }
+}
+
+/// Floating Live Translation Subtitle for Mushaf Mode.
+/// Automatically tracks the active ayah during AI voice recitation or Qori Murottal
+/// playback so the user understands every verse in real time with 0 clicks.
+class _MushafLiveTranslationSubtitle extends StatefulWidget {
+  final HighlightingController controller;
+  final bool isRecording;
+  final ThemeColors c;
+  final AppState app;
+
+  const _MushafLiveTranslationSubtitle({
+    required this.controller,
+    required this.isRecording,
+    required this.c,
+    required this.app,
+  });
+
+  @override
+  State<_MushafLiveTranslationSubtitle> createState() =>
+      _MushafLiveTranslationSubtitleState();
+}
+
+class _MushafLiveTranslationSubtitleState
+    extends State<_MushafLiveTranslationSubtitle> {
+  String? _lastReqKey;
+
+  void _ensureLoaded(int surah, int ayah) {
+    final svc = QuranTranslationService.instance;
+    final key = '${svc.currentEdition.id}:$surah:$ayah';
+    if (svc.getCachedTranslation(surah, ayah) != null) return;
+    if (_lastReqKey == key) return;
+    _lastReqKey = key;
+    unawaited(svc.getTranslation(surah, ayah));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final svc = QuranTranslationService.instance;
+    final audio = QuranAudioService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        widget.app.mushafLiveSubtitleNotifier,
+        widget.controller.activeAyah,
+        widget.controller.globalRevision,
+        audio.isPlayingNotifier,
+        svc.currentEditionNotifier,
+        svc.translationCacheRevision,
+      ]),
+      builder: (context, _) {
+        final bool isAudioPlaying = audio.isPlaying || audio.isPlayingNotifier.value;
+        if (!widget.isRecording && !isAudioPlaying) {
+          return const SizedBox.shrink();
+        }
+        if (!widget.app.mushafLiveSubtitleNotifier.value) {
+          return Align(
+            alignment: Alignment.centerRight,
+            child: GestureDetector(
+              onTap: () => unawaited(widget.app.toggleMushafLiveSubtitle()),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: widget.c.surface.withValues(alpha: 0.90),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: widget.c.gold.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.subtitles_rounded,
+                        size: 14, color: widget.c.gold),
+                    const SizedBox(width: 5),
+                    Text(
+                      widget.app.isIndonesian ? 'Subtitle Arti' : 'Translation',
+                      style: TextStyle(
+                        color: widget.c.text,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final int surah = isAudioPlaying
+            ? (audio.activeSurah ?? widget.controller.targetSurah)
+            : (widget.controller.targetSurah > 0
+                ? widget.controller.targetSurah
+                : widget.app.lastSurah);
+        final int ayah = isAudioPlaying
+            ? (audio.activeAyah ?? widget.controller.activeAyah.value ?? 1)
+            : (widget.controller.activeAyah.value ?? widget.app.lastAyah);
+        if (surah < 1 || ayah < 1) return const SizedBox.shrink();
+
+        final text = svc.getCachedTranslation(surah, ayah);
+        if (text == null) {
+          _ensureLoaded(surah, ayah);
+        }
+        final ed = svc.currentEdition;
+        final isRtl = ed.languageCode == 'ar' ||
+            ed.languageCode == 'ur' ||
+            ed.languageCode == 'fa';
+        final surahName = QuranMetadata.getSurahNameArabic(surah);
+        final verse = widget.controller.repository.getVerse(surah, ayah);
+
+        return Directionality(
+          textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+          child: GestureDetector(
+            onTap: () {
+              AyahDetailSheet.show(
+                context,
+                surah: surah,
+                ayah: ayah,
+                arabicText: verse?.uthmaniWords.join(' ') ?? '',
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 7, 10, 8),
+              decoration: BoxDecoration(
+                color: widget.app.isDarkMode
+                    ? const Color(0xFF0A1713).withValues(alpha: 0.92)
+                    : Colors.white.withValues(alpha: 0.94),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: widget.c.gold.withValues(alpha: 0.45),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.subtitles_rounded,
+                          size: 13, color: widget.c.gold),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          '${ed.flag} $surahName • $surah:$ayah',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: widget.c.gold,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () =>
+                            unawaited(widget.app.toggleMushafLiveSubtitle()),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 15,
+                            color: widget.c.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: Text(
+                      text ??
+                          (widget.app.isIndonesian
+                              ? 'Memuat terjemahan...'
+                              : 'Loading translation...'),
+                      key: ValueKey('sub_${ed.id}_${surah}_$ayah'),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.c.text,
+                        fontSize: 12.2,
+                        height: 1.38,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Compact 1-tap toggle pill in Terjemahan (Verse List) mode to show/hide inline translations.
+class _InlineTranslationTogglePill extends StatelessWidget {
+  final ThemeColors c;
+  final AppState app;
+
+  const _InlineTranslationTogglePill({
+    required this.c,
+    required this.app,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.showInlineTranslationNotifier,
+      builder: (context, shown, _) {
+        return GestureDetector(
+          onTap: () => unawaited(app.toggleInlineTranslation()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: shown
+                  ? c.gold.withValues(alpha: 0.18)
+                  : c.surface.withValues(alpha: 0.90),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: shown
+                    ? c.gold.withValues(alpha: 0.65)
+                    : c.textSecondary.withValues(alpha: 0.3),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.16),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  shown ? Icons.translate_rounded : Icons.subtitles_off_rounded,
+                  size: 14,
+                  color: shown ? c.gold : c.textSecondary,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  app.isIndonesian
+                      ? (shown ? 'Arti: ON' : 'Arti: OFF')
+                      : (shown ? 'Trans: ON' : 'Trans: OFF'),
+                  style: TextStyle(
+                    color: shown ? c.gold : c.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

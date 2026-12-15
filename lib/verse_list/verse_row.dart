@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/quran_study_service.dart';
+import '../core/quran_translation_service.dart';
 import '../mushaf/mushaf_provider.dart';
 import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
 import 'verse_span_builder.dart';
@@ -683,8 +684,12 @@ class _VerseRowState extends State<VerseRow> {
               app: app,
               borderRadius: 16,
             ),
-            child: Stack(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
+                Stack(
+                  children: [
                 Padding(
                   padding: const EdgeInsets.only(
                     right: 8,
@@ -862,9 +867,175 @@ class _VerseRowState extends State<VerseRow> {
                 ),
               ],
             ),
+            _InlineVerseTranslation(
+              surah: widget.verse.surah,
+              ayah: widget.verse.ayah,
+              arabicText: widget.verse.uthmaniWords.join(' '),
+              c: c,
+              isActive: isActive,
+            ),
+          ],
+        ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Renders the verse's translation directly below the Arabic text in Terjemahan
+/// (Verse List) mode — zero clicks required, automatically updates on language switch.
+class _InlineVerseTranslation extends StatefulWidget {
+  final int surah;
+  final int ayah;
+  final String arabicText;
+  final ThemeColors c;
+  final bool isActive;
+
+  const _InlineVerseTranslation({
+    required this.surah,
+    required this.ayah,
+    required this.arabicText,
+    required this.c,
+    required this.isActive,
+  });
+
+  @override
+  State<_InlineVerseTranslation> createState() =>
+      _InlineVerseTranslationState();
+}
+
+class _InlineVerseTranslationState extends State<_InlineVerseTranslation> {
+  String? _lastRequestedKey;
+
+  void _ensureLoaded() {
+    if (!AppState.instance.showInlineTranslationNotifier.value) return;
+    final svc = QuranTranslationService.instance;
+    final ed = svc.currentEdition;
+    final key = '${ed.id}:${widget.surah}:${widget.ayah}';
+    if (svc.getCachedTranslation(widget.surah, widget.ayah) != null) return;
+    if (_lastRequestedKey == key) return;
+    _lastRequestedKey = key;
+    unawaited(svc.getTranslation(widget.surah, widget.ayah));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureLoaded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineVerseTranslation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.surah != widget.surah || oldWidget.ayah != widget.ayah) {
+      _lastRequestedKey = null;
+      _ensureLoaded();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final svc = QuranTranslationService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AppState.instance.showInlineTranslationNotifier,
+        svc.currentEditionNotifier,
+        svc.translationCacheRevision,
+      ]),
+      builder: (context, _) {
+        if (!AppState.instance.showInlineTranslationNotifier.value) {
+          return const SizedBox.shrink();
+        }
+        final text = svc.getCachedTranslation(widget.surah, widget.ayah);
+        if (text == null) {
+          _ensureLoaded();
+        }
+        final ed = svc.currentEdition;
+        final isRtlTrans = ed.languageCode == 'ar' ||
+            ed.languageCode == 'ur' ||
+            ed.languageCode == 'fa';
+        final c = widget.c;
+        return Directionality(
+          textDirection: isRtlTrans ? TextDirection.rtl : TextDirection.ltr,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              AyahDetailSheet.show(
+                context,
+                surah: widget.surah,
+                ayah: widget.ayah,
+                arabicText: widget.arabicText,
+              );
+            },
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: widget.isActive
+                    ? c.gold.withValues(alpha: 0.09)
+                    : c.text.withValues(alpha: 0.035),
+                borderRadius: BorderRadius.circular(10),
+                border: Border(
+                  left: isRtlTrans
+                      ? BorderSide.none
+                      : BorderSide(
+                          color: widget.isActive
+                              ? c.gold.withValues(alpha: 0.7)
+                              : c.textSecondary.withValues(alpha: 0.28),
+                          width: 2.5,
+                        ),
+                  right: isRtlTrans
+                      ? BorderSide(
+                          color: widget.isActive
+                              ? c.gold.withValues(alpha: 0.7)
+                              : c.textSecondary.withValues(alpha: 0.28),
+                          width: 2.5,
+                        )
+                      : BorderSide.none,
+                ),
+              ),
+              child: text == null
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: c.textSecondary.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          AppState.instance.isIndonesian
+                              ? 'Memuat terjemahan...'
+                              : 'Loading translation...',
+                          style: TextStyle(
+                            color: c.textSecondary.withValues(alpha: 0.65),
+                            fontSize: 11.5,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      text,
+                      style: TextStyle(
+                        color: widget.isActive
+                            ? c.text
+                            : c.text.withValues(alpha: 0.84),
+                        fontSize: 13.0,
+                        height: 1.48,
+                        fontWeight:
+                            widget.isActive ? FontWeight.w500 : FontWeight.w400,
+                      ),
+                    ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

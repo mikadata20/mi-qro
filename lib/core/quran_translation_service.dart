@@ -339,6 +339,20 @@ class QuranTranslationService {
 
   // In-memory caches: key = "$editionId:$surah" -> Map<ayahNumber, text>
   final Map<String, Map<int, String>> _translationSurahCache = {};
+  final Map<String, Future<Map<int, String>>> _inFlightSurahFetches = {};
+
+  /// Increments whenever a Surah's translations finish loading into memory.
+  final ValueNotifier<int> translationCacheRevision = ValueNotifier<int>(0);
+
+  /// Fast O(1) synchronous lookup if this Surah's translation is already in memory.
+  String? getCachedTranslation(
+    int surah,
+    int ayah, {
+    TranslationEdition? edition,
+  }) {
+    final ed = edition ?? currentEdition;
+    return _translationSurahCache['${ed.id}:$surah']?[ayah];
+  }
 
   // In-memory tafsir cache: key = "$tafsirId:$surah" -> Map<ayahNumber, text>
   final Map<String, Map<int, String>> _tafsirSurahCache = {};
@@ -427,6 +441,7 @@ class QuranTranslationService {
             }
           }
           _translationSurahCache[cacheKey] = map;
+          translationCacheRevision.value++;
           if (map.containsKey(ayah)) {
             return map[ayah];
           }
@@ -436,11 +451,21 @@ class QuranTranslationService {
       }
     }
 
-    // 3. Network fetch (Full Surah for instant subsequent offline access)
+    // 3. Network fetch (deduplicated per Surah for instant subsequent offline access)
     try {
-      final Map<int, String> fetched = await _fetchSurahTranslationOnline(surah, ed);
+      final Future<Map<int, String>> pending = _inFlightSurahFetches.putIfAbsent(
+        cacheKey,
+        () => _fetchSurahTranslationOnline(surah, ed),
+      );
+      final Map<int, String> fetched;
+      try {
+        fetched = await pending;
+      } finally {
+        _inFlightSurahFetches.remove(cacheKey);
+      }
       if (fetched.isNotEmpty) {
         _translationSurahCache[cacheKey] = fetched;
+        translationCacheRevision.value++;
 
         // Save to disk asynchronously
         _saveSurahToDisk('trans_${ed.id}_$surah.json', fetched);

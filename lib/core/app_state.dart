@@ -592,6 +592,10 @@ class AppState extends ChangeNotifier {
   // ── Maglis Layout & Continuity Persistence (WhatsApp-style Rejoin) ────────
   bool isMushafMode = true;
   final ValueNotifier<bool> mushafModeNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> showInlineTranslationNotifier =
+      ValueNotifier<bool>(true);
+  final ValueNotifier<bool> mushafLiveSubtitleNotifier =
+      ValueNotifier<bool>(true);
   final ValueNotifier<int> currentMushafPage = ValueNotifier<int>(1);
   bool wasInVerseListBeforeMaglis = false;
   bool hasSeenMaglisExplanation = false;
@@ -951,6 +955,22 @@ class AppState extends ChangeNotifier {
     if (isMushafMode && !hasClickedMushafAudioAyah) {
       showMushafAudioBanner();
     }
+  }
+
+  Future<void> toggleInlineTranslation() async {
+    final next = !showInlineTranslationNotifier.value;
+    showInlineTranslationNotifier.value = next;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('showInlineTranslation', next);
+  }
+
+  Future<void> toggleMushafLiveSubtitle() async {
+    final next = !mushafLiveSubtitleNotifier.value;
+    mushafLiveSubtitleNotifier.value = next;
+    notifyListeners();
+    final prefs = await _getPrefs();
+    await prefs.setBool('mushafLiveSubtitle', next);
   }
 
   void setMushafMode(bool value) async {
@@ -1664,6 +1684,10 @@ class AppState extends ChangeNotifier {
 
       isMushafMode = prefs.getBool('mushafMode') ?? true;
       mushafModeNotifier.value = isMushafMode;
+      showInlineTranslationNotifier.value =
+          prefs.getBool('showInlineTranslation') ?? true;
+      mushafLiveSubtitleNotifier.value =
+          prefs.getBool('mushafLiveSubtitle') ?? true;
       isIqroMode = prefs.getBool('iqroMode') ?? false;
       iqroModeNotifier.value = isIqroMode;
       iqroJilid = (prefs.getInt('iqroJilid') ?? 1).clamp(1, 6);
