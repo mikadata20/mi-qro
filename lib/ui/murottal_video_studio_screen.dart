@@ -515,6 +515,28 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             ..reset()
             ..start();
         }
+        // Gapless auto-next sync: follow VerseAudioPlayer's live Surah & Ayah!
+        final int? pSurah = audio.activeSurah;
+        final int? pAyah = audio.activeAyah;
+        if (pSurah != null && pSurah != _surah) {
+          // Player moved past the end of the selected Surah.
+          _stopPreview();
+          return;
+        }
+        if (pSurah == _surah && pAyah != null) {
+          if (pAyah > _endAyah) {
+            // Reached past the requested end ayah cleanly.
+            _stopPreview();
+            return;
+          }
+          if (pAyah != _activeAyah) {
+            _activeAyah = pAyah;
+            _activeWordIdx = audio.activeWordIndex ?? 0;
+            _qoriAyahStopwatch
+              ..reset()
+              ..start();
+          }
+        }
       } else if (isLoading) {
         // Still downloading/buffering MP3 — never stop or skip early.
         return;
@@ -528,6 +550,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             !_qoriHasStartedPlaying && _qoriWaitStopwatch.elapsedMilliseconds > 15000;
         if (finishedNormally || loadTimedOut) {
           if (_activeAyah < _endAyah && finishedNormally) {
+            // Fallback manual advance in case platform player didn't auto-advance.
             _activeAyah++;
             _activeWordIdx = 0;
             _qoriHasStartedPlaying = false;
@@ -540,7 +563,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             unawaited(audio.play(
               surah: _surah,
               ayah: _activeAyah,
-              continuous: false,
+              continuous: true,
+              modeOverride: QuranAudioPlaybackMode.arabicOnly,
             ));
           } else {
             _stopPreview();
@@ -635,9 +659,17 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
     if (_audioSource == _ReelAudioSource.qori) {
       final audio = QuranAudioService.instance;
+      if (audio.loopConfig.enabled) {
+        audio.clearLoop();
+      }
       await audio.setQari(_selectedQari);
       await audio.setPlaybackSpeed(1.0);
-      await audio.play(surah: _surah, ayah: _activeAyah, continuous: false);
+      await audio.play(
+        surah: _surah,
+        ayah: _activeAyah,
+        continuous: true,
+        modeOverride: QuranAudioPlaybackMode.arabicOnly,
+      );
     } else {
       if (_studioWavBytes == null || _studioWavBytes!.isEmpty) {
         _showSnack(AppState.instance.isIndonesian
@@ -781,10 +813,12 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       context,
       onSelectVerse: (surah, ayah) {
         _stopPreview();
+        final int maxA = QuranMetadata.getAyahCount(surah);
+        final int autoEnd = math.min(maxA, ayah + 2);
         setState(() {
           _surah = surah;
           _startAyah = ayah;
-          _endAyah = ayah;
+          _endAyah = autoEnd;
           _activeAyah = ayah;
           _activeWordIdx = 0;
           _drawerOpen = true;
