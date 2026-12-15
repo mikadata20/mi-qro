@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' as io;
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
+import '../audio/nagham_audio_import.dart';
 import '../audio/pitch_maqam_analyzer.dart';
 import '../audio/quran_audio_service.dart';
 import '../audio/quran_timing_service.dart';
@@ -21,6 +23,7 @@ import '../audio/screen_recording_service.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import 'murottal_video_export.dart';
+import 'widgets/dialogs/dialog_service.dart';
 
 enum _ReelAudioSource { qori, practiceStudio }
 
@@ -246,6 +249,9 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   final Stopwatch _qoriWaitStopwatch = Stopwatch();
   bool _qoriHasStartedPlaying = false;
   bool _studioHasStartedPlaying = false;
+  bool _isImportingAudioFile = false;
+  double _audioImportProgress = 0.0;
+  String _audioImportStatus = '';
   WebVideoCaptureHandle? _webVideoCapture;
 
   rq.QuranRepository get _repo =>
@@ -767,6 +773,88 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       _showSnack(isId ? 'Gagal ekspor poster: $e' : 'Export failed: $e');
     } finally {
       if (mounted) setState(() => _isExportingImage = false);
+    }
+  }
+
+  Future<void> _openThemeSearch() async {
+    await DialogService.showTranslationSearch(
+      context,
+      onSelectVerse: (surah, ayah) {
+        _stopPreview();
+        setState(() {
+          _surah = surah;
+          _startAyah = ayah;
+          _endAyah = ayah;
+          _activeAyah = ayah;
+          _activeWordIdx = 0;
+          _drawerOpen = true;
+          _drawerTab = _ReelDrawerTab.backdrop;
+        });
+        unawaited(_loadSurahAndTiming(surah));
+        final isId = AppState.instance.isIndonesian;
+        final name = QuranMetadata.getSurahNameArabic(surah);
+        _showSnack(isId
+            ? 'Ayat tema dipilih: $name ($surah:$ayah) — silakan atur latar 9:16!'
+            : 'Theme ayah selected: $name ($surah:$ayah) — customize your 9:16 backdrop!');
+      },
+    );
+  }
+
+  Future<void> _pickLocalAudioFile() async {
+    if (_isImportingAudioFile) return;
+    final isId = AppState.instance.isIndonesian;
+    setState(() {
+      _isImportingAudioFile = true;
+      _audioImportProgress = 0.12;
+      _audioImportStatus = isId
+          ? 'Memilih file audio (MP3 / WAV / M4A)...'
+          : 'Picking audio file (MP3 / WAV / M4A)...';
+    });
+    try {
+      final imported = await pickAndDecodeAudioFile16kHz(
+        onProgress: (p, statusId, statusEn) {
+          if (!mounted) return;
+          setState(() {
+            _audioImportProgress = p.clamp(0.05, 0.95);
+            _audioImportStatus = isId ? statusId : statusEn;
+          });
+        },
+      );
+      if (!mounted) return;
+      if (imported == null || imported.samples16kHz.isEmpty) {
+        setState(() => _isImportingAudioFile = false);
+        return;
+      }
+      final pcm16 = Int16List(imported.samples16kHz.length);
+      for (int i = 0; i < imported.samples16kHz.length; i++) {
+        pcm16[i] =
+            (imported.samples16kHz[i].clamp(-1.0, 1.0) * 32767.0).round();
+      }
+      final wav = MaqamToneSynthesizer.encodeWavMono16(
+        pcm16,
+        sampleRate: 16000,
+      );
+      if (wav.isEmpty) {
+        setState(() => _isImportingAudioFile = false);
+        return;
+      }
+      _stopPreview();
+      setState(() {
+        _studioWavBytes = wav;
+        _studioAudioLabel = imported.fileName;
+        _audioSource = _ReelAudioSource.practiceStudio;
+        _isImportingAudioFile = false;
+        _audioImportProgress = 1.0;
+      });
+      _showSnack(isId
+          ? 'Audio dimuat: ${imported.fileName} (${imported.durationSec.toStringAsFixed(1)}d) — siap diputar & direkam!'
+          : 'Audio loaded: ${imported.fileName} (${imported.durationSec.toStringAsFixed(1)}s) — ready!');
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isImportingAudioFile = false);
+        _showSnack(
+            isId ? 'Gagal memuat file audio: $e' : 'Failed to load audio: $e');
+      }
     }
   }
 
@@ -1355,12 +1443,13 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         if (!_isRecordingVideo)
           Positioned(
             right: 10,
-            top: 0,
+            top: 68,
             bottom: _drawerOpen ? 225 : 40,
             child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                   _igRailButton(
                     key: const ValueKey('murottal_video_preview_btn'),
                     icon: _isPreviewPlaying
@@ -1423,6 +1512,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   ),
                   const SizedBox(height: 12),
                   _igRailButton(
+                    key: const ValueKey('murottal_video_theme_search_btn'),
+                    icon: Icons.search_rounded,
+                    label: isId ? 'Tema' : 'Theme',
+                    active: false,
+                    accent: emerald,
+                    onTap: () => unawaited(_openThemeSearch()),
+                  ),
+                  const SizedBox(height: 12),
+                  _igRailButton(
                     icon: Icons.timer_rounded,
                     label: _countdownSec == 0 ? 'Timer' : '${_countdownSec}s',
                     active: _countdownSec > 0,
@@ -1434,6 +1532,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     }),
                   ),
                 ],
+                ),
               ),
             ),
           ),
@@ -1878,10 +1977,11 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _actionPill(
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _actionPill(
                 icon: Icons.menu_book_rounded,
                 label:
                     '${QuranMetadata.getSurahNameArabic(_surah)} ($_startAyah–$_endAyah) ▾',
@@ -1889,33 +1989,74 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 active: true,
                 onTap: _pickSurahRangeDialog,
               ),
-            ),
-            const SizedBox(width: 7),
-            _actionPill(
-              icon: Icons.record_voice_over_rounded,
-              label: 'Qori',
-              color: cyan,
-              active: _audioSource == _ReelAudioSource.qori,
-              onTap: () {
-                _stopPreview();
-                setState(() => _audioSource = _ReelAudioSource.qori);
-              },
-            ),
-            const SizedBox(width: 6),
-            _actionPill(
-              icon: Icons.graphic_eq_rounded,
-              label: 'Studio',
-              color: gold,
-              active: _audioSource == _ReelAudioSource.practiceStudio,
-              onTap: () {
-                _stopPreview();
-                setState(() => _audioSource = _ReelAudioSource.practiceStudio);
-              },
-            ),
-          ],
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.search_rounded,
+                label: isId ? 'Cari Tema' : 'Theme',
+                color: emerald,
+                active: false,
+                onTap: () => unawaited(_openThemeSearch()),
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.record_voice_over_rounded,
+                label: 'Qori',
+                color: cyan,
+                active: _audioSource == _ReelAudioSource.qori,
+                onTap: () {
+                  _stopPreview();
+                  setState(() => _audioSource = _ReelAudioSource.qori);
+                },
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                key: const ValueKey('murottal_video_upload_audio_btn'),
+                icon: Icons.audio_file_rounded,
+                label: isId ? 'Upload MP3' : 'Upload MP3',
+                color: const Color(0xFFEC4899),
+                active: _audioSource == _ReelAudioSource.practiceStudio &&
+                    _studioWavBytes != null,
+                onTap: () => unawaited(_pickLocalAudioFile()),
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.graphic_eq_rounded,
+                label: 'Studio',
+                color: gold,
+                active: _audioSource == _ReelAudioSource.practiceStudio,
+                onTap: () {
+                  _stopPreview();
+                  setState(() => _audioSource = _ReelAudioSource.practiceStudio);
+                },
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
-        if (_audioSource == _ReelAudioSource.qori)
+        if (_isImportingAudioFile)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: _audioImportProgress,
+                  minHeight: 5,
+                  backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  valueColor:
+                      const AlwaysStoppedAnimation<Color>(Color(0xFFEC4899)),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _audioImportStatus,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11),
+              ),
+            ],
+          )
+        else if (_audioSource == _ReelAudioSource.qori)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -1938,32 +2079,61 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             ),
           )
         else if (studioSources.isEmpty && _studioWavBytes == null)
-          Text(
-            isId
-                ? 'Belum ada audio Practice Studio. Rekam/upload dulu di Practice Studio.'
-                : 'No Practice Studio audio yet.',
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  isId
+                      ? 'Upload file MP3/WAV/M4A atau gunakan rekaman Practice Studio.'
+                      : 'Upload an MP3/WAV/M4A file or use a Practice Studio take.',
+                  style:
+                      const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _actionPill(
+                icon: Icons.upload_file_rounded,
+                label: isId ? 'Pilih Audio' : 'Pick Audio',
+                color: const Color(0xFFEC4899),
+                active: true,
+                onTap: () => unawaited(_pickLocalAudioFile()),
+              ),
+            ],
           )
         else
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: studioSources.map((src) {
-                final sel = identical(_studioWavBytes, src.wav);
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: _actionPill(
-                    icon: Icons.audiotrack_rounded,
-                    label: src.label,
-                    color: gold,
-                    active: sel,
-                    onTap: () => setState(() {
-                      _studioWavBytes = src.wav;
-                      _studioAudioLabel = src.label;
-                    }),
+              children: [
+                if (_studioWavBytes != null &&
+                    !studioSources.any((s) => identical(s.wav, _studioWavBytes)))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: _actionPill(
+                      icon: Icons.audio_file_rounded,
+                      label: _studioAudioLabel ?? 'Audio Upload',
+                      color: const Color(0xFFEC4899),
+                      active: true,
+                      onTap: () => unawaited(_pickLocalAudioFile()),
+                    ),
                   ),
-                );
-              }).toList(),
+                ...studioSources.map((src) {
+                  final sel = identical(_studioWavBytes, src.wav);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: _actionPill(
+                      icon: Icons.audiotrack_rounded,
+                      label: src.label,
+                      color: gold,
+                      active: sel,
+                      onTap: () => setState(() {
+                        _studioWavBytes = src.wav;
+                        _studioAudioLabel = src.label;
+                      }),
+                    ),
+                  );
+                }),
+              ],
             ),
           ),
       ],
