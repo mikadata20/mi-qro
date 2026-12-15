@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
 import '../audio/quran_audio_service.dart';
@@ -78,7 +79,12 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   bool _loopRange = false;
   bool _pocketOledMode = false;
   bool _driveMode = false;
+  bool _accessibilityBlindMode = false;
+  bool _readTranslationAfterAyah = false;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
+
+  static const String _prefBlindModeKey = 'voice_guide_blind_mode_v1';
+  static const String _prefReadTransKey = 'voice_guide_read_trans_v1';
 
   // Voice Surah/Ayah Auto-Jump state (detects when user recites another ayah/surah)
   bool _voiceJumpInFlight = false;
@@ -89,6 +95,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     setState(() {
       _driveMode = !_driveMode;
       if (_driveMode) {
+        _accessibilityBlindMode = false;
         _pocketOledMode = true;
         _chimeEnabled = true;
         _autoCorrectRedWord = true;
@@ -96,6 +103,60 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       }
     });
     unawaited(HapticFeedback.mediumImpact());
+  }
+
+  Future<void> _toggleAccessibilityBlindMode() async {
+    final bool next = !_accessibilityBlindMode;
+    setState(() {
+      _accessibilityBlindMode = next;
+      if (next) {
+        _driveMode = false;
+        _pocketOledMode = true;
+        _chimeEnabled = true;
+        _autoCorrectRedWord = true;
+        _autoVoiceJumpEnabled = true;
+        if (_whisperDelaySec == 0) _whisperDelaySec = 3;
+      }
+    });
+    unawaited(HapticFeedback.heavyImpact());
+    if (next) {
+      unawaited(_playYourTurnChime());
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefBlindModeKey, next);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleReadTranslationAfterAyah() async {
+    final bool next = !_readTranslationAfterAyah;
+    setState(() => _readTranslationAfterAyah = next);
+    unawaited(HapticFeedback.selectionClick());
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefReadTransKey, next);
+    } catch (_) {}
+  }
+
+  Future<void> _loadAccessibilityPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final blind = prefs.getBool(_prefBlindModeKey) ?? false;
+      final readTrans = prefs.getBool(_prefReadTransKey) ?? false;
+      if (!mounted) return;
+      if (blind || readTrans) {
+        setState(() {
+          _accessibilityBlindMode = blind;
+          _readTranslationAfterAyah = readTrans;
+          if (blind) {
+            _pocketOledMode = true;
+            _chimeEnabled = true;
+            _autoCorrectRedWord = true;
+            _autoVoiceJumpEnabled = true;
+          }
+        });
+      }
+    } catch (_) {}
   }
 
   _VoiceGuidePhase _phase = _VoiceGuidePhase.idle;
@@ -133,6 +194,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     _startAyah = _ayah;
     _endAyah = QuranMetadata.getAyahCount(_surah);
     unawaited(_preloadSurah(_surah));
+    unawaited(_loadAccessibilityPrefs());
   }
 
   Future<void> _preloadSurah(int surah) async {
@@ -827,7 +889,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   }
 
   Future<void> _skipToNextAyah() async {
-    if (!_sessionActive || _promptInFlight) return;
+    if (_promptInFlight) return;
     final int maxAyah = QuranMetadata.getAyahCount(_surah);
     final int rangeEnd = _endAyah.clamp(_startAyah, maxAyah);
     int nextSurah = _surah;
@@ -843,10 +905,11 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       }
     }
     final int nextMax = QuranMetadata.getAyahCount(nextSurah);
+    final bool surahChanged = nextSurah != _surah;
     setState(() {
       _surah = nextSurah;
       _ayah = nextAyah;
-      if (nextSurah != _surah || nextAyah == 1) {
+      if (surahChanged || nextAyah == 1) {
         _startAyah = 1;
         _endAyah = nextMax;
       }
@@ -854,9 +917,75 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       _chunkStartWord = 0;
       _lastObservedMatchedWord = -1;
     });
+    unawaited(HapticFeedback.mediumImpact());
     await _preloadSurah(nextSurah);
-    await _bindPrayerController(nextSurah, nextAyah);
-    await _beginCurrentStep(_sessionEpoch);
+    if (_sessionActive) {
+      await _bindPrayerController(nextSurah, nextAyah);
+      await _beginCurrentStep(_sessionEpoch);
+    } else {
+      await _playYourTurnChime();
+    }
+  }
+
+  Future<void> _skipToPrevAyah() async {
+    if (_promptInFlight) return;
+    int prevSurah = _surah;
+    int prevAyah = _ayah - 1;
+    if (prevAyah < 1) {
+      if (_surah > 1) {
+        prevSurah = _surah - 1;
+        prevAyah = QuranMetadata.getAyahCount(prevSurah);
+      } else {
+        return;
+      }
+    }
+    final int prevMax = QuranMetadata.getAyahCount(prevSurah);
+    final bool surahChanged = prevSurah != _surah;
+    setState(() {
+      _surah = prevSurah;
+      _ayah = prevAyah;
+      if (surahChanged) {
+        _startAyah = 1;
+        _endAyah = prevMax;
+      } else if (prevAyah < _startAyah) {
+        _startAyah = prevAyah;
+      }
+      _currentRepeat = 0;
+      _chunkStartWord = 0;
+      _lastObservedMatchedWord = -1;
+    });
+    unawaited(HapticFeedback.mediumImpact());
+    await _preloadSurah(prevSurah);
+    if (_sessionActive) {
+      await _bindPrayerController(prevSurah, prevAyah);
+      await _beginCurrentStep(_sessionEpoch);
+    } else {
+      await _playPromptNudgeTone();
+    }
+  }
+
+  void _cycleGuideMode({bool forward = true}) {
+    const modes = VoiceGuideMode.values;
+    final int idx = modes.indexOf(_mode);
+    final int nextIdx =
+        forward ? (idx + 1) % modes.length : (idx - 1 + modes.length) % modes.length;
+    final isId = AppState.instance.isIndonesian;
+    final nextMode = modes[nextIdx];
+    final String label = switch (nextMode) {
+      VoiceGuideMode.phraseTalqin =>
+        isId ? 'Mode: Talqin $_phraseWordsCount Kata' : 'Mode: $_phraseWordsCount-Word Talqin',
+      VoiceGuideMode.ayahRepeat =>
+        isId ? 'Mode: Tuntun 1 Ayat' : 'Mode: Full Ayah Guide',
+      VoiceGuideMode.whisperHafalan =>
+        isId ? 'Mode: Bisik Hafalan' : 'Mode: Memory Whisper',
+    };
+    setState(() {
+      _mode = nextMode;
+      _chunkStartWord = 0;
+      _statusMessage = label;
+    });
+    unawaited(HapticFeedback.mediumImpact());
+    unawaited(_playPromptNudgeTone());
   }
 
   Future<void> _handleAyahCompleted(int epoch) async {
@@ -880,8 +1009,45 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
 
     unawaited(HapticFeedback.heavyImpact());
     await _playSuccessChime();
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    await Future<void>.delayed(const Duration(milliseconds: 650));
     if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
+
+    // Optional Indonesian translation audio read-aloud for eyes-free understanding
+    if (_readTranslationAfterAyah && nextRepeat >= _repeatTarget) {
+      setState(() {
+        _statusMessage = isId
+            ? 'Membacakan arti ayat $_ayah...'
+            : 'Reading Indonesian translation for ayah $_ayah...';
+      });
+      final audio = QuranAudioService.instance;
+      try {
+        await audio.playTranslationOnly(surah: _surah, ayah: _ayah);
+        final startWait = DateTime.now().add(const Duration(seconds: 4));
+        while (mounted &&
+            _sessionActive &&
+            epoch == _sessionEpoch &&
+            !audio.isPlaying &&
+            !audio.isPlayingNotifier.value &&
+            (audio.isBuffering || audio.isPreparingNewTrack) &&
+            DateTime.now().isBefore(startWait)) {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        }
+        final transDeadline = DateTime.now().add(const Duration(seconds: 25));
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        while (mounted &&
+            _sessionActive &&
+            epoch == _sessionEpoch &&
+            (audio.isPlaying ||
+                audio.isPlayingNotifier.value ||
+                audio.isBuffering ||
+                audio.isPreparingNewTrack) &&
+            DateTime.now().isBefore(transDeadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 90));
+        }
+      } catch (_) {}
+      if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
 
     final int maxAyah = QuranMetadata.getAyahCount(_surah);
     final int rangeEnd = _endAyah.clamp(_startAyah, maxAyah);
@@ -1355,6 +1521,47 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 4),
+            child: Semantics(
+              button: true,
+              toggled: _accessibilityBlindMode,
+              label: isId
+                  ? 'Mode Tunanetra tanpa lihat layar'
+                  : 'Blind-friendly eyes-free mode',
+              child: TextButton.icon(
+                key: const ValueKey('voice_guide_blind_mode_btn'),
+                style: TextButton.styleFrom(
+                  backgroundColor: _accessibilityBlindMode
+                      ? gold.withValues(alpha: 0.24)
+                      : Colors.white.withValues(alpha: 0.06),
+                  foregroundColor: _accessibilityBlindMode
+                      ? gold
+                      : const Color(0xFFCBD5E1),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: _accessibilityBlindMode
+                          ? gold.withValues(alpha: 0.75)
+                          : Colors.white.withValues(alpha: 0.1),
+                    ),
+                  ),
+                ),
+                onPressed: () => unawaited(_toggleAccessibilityBlindMode()),
+                icon: const Icon(Icons.accessibility_new_rounded, size: 16),
+                label: Text(
+                  isId ? 'Tunanetra' : 'Eyes-Free',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
             child: TextButton.icon(
               key: const ValueKey('voice_guide_drive_mode_btn'),
               style: TextButton.styleFrom(
@@ -1363,7 +1570,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                     : Colors.white.withValues(alpha: 0.06),
                 foregroundColor: _driveMode ? emerald : const Color(0xFFCBD5E1),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                minimumSize: const Size(0, 34),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                   side: BorderSide(
@@ -1378,27 +1586,17 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
               label: Text(
                 _driveMode ? 'Drive ON' : 'Drive',
                 style: const TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w800,
                 ),
               ),
             ),
           ),
-          IconButton(
-            tooltip: isId ? 'Mode Layar Redup (OLED)' : 'Pocket OLED Dim Mode',
-            onPressed: () => setState(() => _pocketOledMode = !_pocketOledMode),
-            icon: Icon(
-              _pocketOledMode
-                  ? Icons.brightness_high_rounded
-                  : Icons.dark_mode_rounded,
-              color: _pocketOledMode ? gold : const Color(0xFF94A3B8),
-            ),
-          ),
         ],
       ),
       body: SafeArea(
-        child: _driveMode
-            ? _buildDriveModeBody(
+        child: _accessibilityBlindMode
+            ? _buildBlindCompanionBody(
                 isId: isId,
                 surahName: surahName,
                 maxAyah: maxAyah,
@@ -1406,7 +1604,16 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                 cyan: cyan,
                 gold: gold,
               )
-            : SingleChildScrollView(
+            : _driveMode
+                ? _buildDriveModeBody(
+                    isId: isId,
+                    surahName: surahName,
+                    maxAyah: maxAyah,
+                    emerald: emerald,
+                    cyan: cyan,
+                    gold: gold,
+                  )
+                : SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2037,6 +2244,336 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlindCompanionBody({
+    required bool isId,
+    required String surahName,
+    required int maxAyah,
+    required Color emerald,
+    required Color cyan,
+    required Color gold,
+  }) {
+    final String modeLabel = switch (_mode) {
+      VoiceGuideMode.phraseTalqin =>
+        isId ? 'Talqin $_phraseWordsCount Kata' : '$_phraseWordsCount-Word Talqin',
+      VoiceGuideMode.ayahRepeat => isId ? 'Tuntun 1 Ayat' : 'Full Ayah Guide',
+      VoiceGuideMode.whisperHafalan => isId ? 'Bisik Hafalan' : 'Memory Whisper',
+    };
+    final Color phaseColor = switch (_phase) {
+      _VoiceGuidePhase.aiGuiding => cyan,
+      _VoiceGuidePhase.userReciting => emerald,
+      _VoiceGuidePhase.ayahCompleted => gold,
+      _VoiceGuidePhase.idle => gold,
+    };
+    final String phaseLabel = switch (_phase) {
+      _VoiceGuidePhase.aiGuiding =>
+        isId ? 'DENGARKAN QORI' : 'LISTEN TO QARI',
+      _VoiceGuidePhase.userReciting =>
+        isId ? 'GILIRAN ANDA' : 'YOUR TURN',
+      _VoiceGuidePhase.ayahCompleted =>
+        isId ? 'AYAT SELESAI' : 'AYAH COMPLETED',
+      _VoiceGuidePhase.idle =>
+        isId ? 'KETUK 2× MULAI' : 'DOUBLE TAP START',
+    };
+    final String spokenSummary = isId
+        ? 'Mode Tunanetra aktif. Surah $surahName ayat $_ayah dari $maxAyah. $modeLabel. ${_statusMessage ?? phaseLabel}. Ketuk dua kali untuk mulai atau jeda, tekan lama untuk bisik kata, geser kiri atau kanan untuk pindah ayat, geser atas atau bawah untuk ganti mode.'
+        : 'Eyes-Free mode active. Surah $surahName ayah $_ayah of $maxAyah. $modeLabel. ${_statusMessage ?? phaseLabel}. Double tap to start or pause, long press to whisper next words, swipe left or right to change ayah, swipe up or down to change mode.';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Semantics(
+            label: spokenSummary,
+            liveRegion: true,
+            button: true,
+            child: GestureDetector(
+              key: const ValueKey('voice_guide_blind_gesture_pad'),
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: () {
+                unawaited(HapticFeedback.heavyImpact());
+                unawaited(_toggleSession());
+              },
+              onLongPress: () {
+                unawaited(HapticFeedback.heavyImpact());
+                if (_sessionActive) {
+                  unawaited(_triggerManualWhisper());
+                } else {
+                  unawaited(_toggleSession());
+                }
+              },
+              onHorizontalDragEnd: (details) {
+                final v = details.primaryVelocity ?? 0.0;
+                if (v.abs() < 180) return;
+                if (v < 0) {
+                  unawaited(_skipToNextAyah());
+                } else {
+                  unawaited(_skipToPrevAyah());
+                }
+              },
+              onVerticalDragEnd: (details) {
+                final v = details.primaryVelocity ?? 0.0;
+                if (v.abs() < 180) return;
+                _cycleGuideMode(forward: v < 0);
+              },
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF050A08),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: phaseColor.withValues(alpha: 0.7),
+                    width: 2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: phaseColor.withValues(alpha: 0.16),
+                      blurRadius: 24,
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Top status + Surah / Ayah (high contrast for low vision)
+                    Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: gold.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: gold.withValues(alpha: 0.6)),
+                          ),
+                          child: Text(
+                            '♿ ${isId ? 'MODE TUNANETRA (EYES-FREE)' : 'BLIND-FRIENDLY (EYES-FREE)'} • $modeLabel',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: gold,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '$surahName • ${isId ? 'Ayat' : 'Ayah'} $_ayah / $maxAyah',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Huge center tactile ring
+                    Column(
+                      children: [
+                        Container(
+                          width: 146,
+                          height: 146,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: phaseColor.withValues(alpha: 0.18),
+                            border: Border.all(color: phaseColor, width: 3.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: phaseColor.withValues(alpha: 0.35),
+                                blurRadius: 28,
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                _sessionActive
+                                    ? (_phase == _VoiceGuidePhase.aiGuiding
+                                        ? Icons.volume_up_rounded
+                                        : Icons.mic_rounded)
+                                    : Icons.touch_app_rounded,
+                                size: 46,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                child: Text(
+                                  phaseLabel,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 2,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _statusMessage ??
+                              (isId
+                                  ? 'Ketuk 2× di mana saja untuk mulai tuntunan suara'
+                                  : 'Double tap anywhere to start voice guidance'),
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFFE2E8F0),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Tactile Gesture Legend
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        _blindHintChip(
+                          isId ? 'Ketuk 2×: Mulai/Stop' : '2× Tap: Start/Stop',
+                          emerald,
+                        ),
+                        _blindHintChip(
+                          isId ? 'Tahan: Bisik Kata' : 'Hold: Whisper',
+                          cyan,
+                        ),
+                        _blindHintChip(
+                          isId ? 'Geser ◀ ▶: Ayat' : 'Swipe ◀ ▶: Ayah',
+                          gold,
+                        ),
+                        _blindHintChip(
+                          isId ? 'Geser ▲ ▼: Mode' : 'Swipe ▲ ▼: Mode',
+                          const Color(0xFFA78BFA),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        // Accessible Bottom Quick Controls (Bacakan Arti ID + Pilih Qori + Pilih Surah)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: Semantics(
+                  button: true,
+                  toggled: _readTranslationAfterAyah,
+                  label: isId
+                      ? 'Bacakan arti bahasa Indonesia setelah ayat selesai'
+                      : 'Read Indonesian translation aloud after ayah',
+                  child: SizedBox(
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('voice_guide_read_trans_btn'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _readTranslationAfterAyah
+                            ? emerald
+                            : const Color(0xFF13261F),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: _readTranslationAfterAyah
+                                ? emerald
+                                : Colors.white.withValues(alpha: 0.16),
+                          ),
+                        ),
+                      ),
+                      onPressed: () =>
+                          unawaited(_toggleReadTranslationAfterAyah()),
+                      icon: Icon(
+                        _readTranslationAfterAyah
+                            ? Icons.record_voice_over_rounded
+                            : Icons.translate_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        _readTranslationAfterAyah
+                            ? (isId ? 'Arti ID: ON' : 'Trans ID: ON')
+                            : (isId ? 'Bacakan Arti' : 'Read Trans'),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: Semantics(
+                  button: true,
+                  label: isId ? 'Pilih Qori penuntun' : 'Choose guiding Qari',
+                  child: SizedBox(
+                    height: 52,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: cyan.withValues(alpha: 0.5)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: _pickQariSheet,
+                      icon: const Icon(Icons.person_rounded, size: 18),
+                      label: Text(
+                        _selectedQari.shortName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _blindHintChip(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
         ),
       ),
     );
