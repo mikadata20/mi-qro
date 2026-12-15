@@ -22,6 +22,7 @@ import '../audio/quran_timing_service.dart';
 import '../audio/screen_recording_service.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/quran_translation_service.dart';
 import 'murottal_video_export.dart';
 import 'widgets/dialogs/dialog_service.dart';
 
@@ -30,6 +31,30 @@ enum _ReelAudioSource { qori, practiceStudio }
 enum _ReelDrawerTab { backdrop, effects, audio, text }
 
 enum _AyahVerticalAlign { top, center, bottom }
+
+enum _PhotoTransitionType { kenBurns, fade, slide, zoom }
+
+enum _CustomTextStyle { classic, glassPill, neonGlow, boldBox }
+
+class _ReelCustomText {
+  final String id;
+  String text;
+  double normX; // 0.05..0.95
+  double normY; // 0.08..0.90
+  double fontSize;
+  Color color;
+  _CustomTextStyle style;
+
+  _ReelCustomText({
+    required this.id,
+    required this.text,
+    this.normX = 0.5,
+    this.normY = 0.22,
+    this.fontSize = 18.0,
+    this.color = Colors.white,
+    this.style = _CustomTextStyle.glassPill,
+  });
+}
 
 class _BackdropPreset {
   final String id;
@@ -213,8 +238,12 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   Uint8List? _studioWavBytes;
   String? _studioAudioLabel;
 
-  // Visual Backdrop state (Preset | Photo | Video Web/Android | Live Camera)
-  Uint8List? _uploadedBgImage;
+  // Visual Backdrop state (Preset | Multi-Photo Slideshow | Video Web/Android | Live Camera)
+  final List<Uint8List> _bgPhotos = [];
+  int _activePhotoIdx = 0;
+  _PhotoTransitionType _photoTransition = _PhotoTransitionType.kenBurns;
+  int _slideIntervalSec = 0; // 0 = Sync Ayah, 3, 5, or 8 seconds
+  final Stopwatch _slideStopwatch = Stopwatch();
   String? _uploadedVideoUrl;
   VideoPlayerController? _nativeVideoCtrl;
   bool _liveCameraActive = false;
@@ -228,6 +257,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   int _filterIdx = 0;
   double _bgDim = 0.52;
   double _bgBlur = 0.0;
+  bool _showSparkles = false;
+  bool _showTranslationSubtitle = false;
   double _arabicFontSize = 25.0;
   _AyahVerticalAlign _textAlign = _AyahVerticalAlign.center;
   int _backlightColorIdx = 0;
@@ -235,6 +266,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   bool _showVisualizer = true;
   int _countdownSec = 0; // 0, 3, or 5 seconds before record
   int _activeCountdown = 0;
+  final List<_ReelCustomText> _customTexts = [];
+  bool _autoStopInFlight = false;
 
   // Drawer & Recording state
   _ReelDrawerTab _drawerTab = _ReelDrawerTab.backdrop;
@@ -344,37 +377,82 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
   // ── Visual Media Pickers (Full Feature on BOTH Web & Android!) ──
 
-  Future<void> _pickBackgroundPhoto({bool captureCamera = false}) async {
+  Future<void> _pickBackgroundPhoto({
+    bool captureCamera = false,
+    bool append = false,
+  }) async {
     final isId = AppState.instance.isIndonesian;
     if (kIsWeb) {
-      final picked =
-          await pickImageBytesInBrowser(captureCamera: captureCamera);
-      if (picked != null && mounted) {
-        await _stopLiveCamera(updateUi: false);
-        await _disposeNativeVideo();
-        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
-        setState(() {
-          _uploadedBgImage = picked.bytes;
-          _uploadedVideoUrl = null;
-          _liveCameraActive = false;
-        });
+      if (captureCamera) {
+        final picked = await pickImageBytesInBrowser(captureCamera: true);
+        if (picked != null && mounted) {
+          await _stopLiveCamera(updateUi: false);
+          await _disposeNativeVideo();
+          revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+          setState(() {
+            if (!append) _bgPhotos.clear();
+            _bgPhotos.add(picked.bytes);
+            _activePhotoIdx = _bgPhotos.length - 1;
+            _uploadedVideoUrl = null;
+            _liveCameraActive = false;
+          });
+        }
+      } else {
+        final pickedList = await pickMultipleImagesInBrowser();
+        if (pickedList.isNotEmpty && mounted) {
+          await _stopLiveCamera(updateUi: false);
+          await _disposeNativeVideo();
+          revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+          setState(() {
+            if (!append) _bgPhotos.clear();
+            for (final p in pickedList) {
+              if (_bgPhotos.length < 12) _bgPhotos.add(p.bytes);
+            }
+            _activePhotoIdx = 0;
+            _uploadedVideoUrl = null;
+            _liveCameraActive = false;
+          });
+        }
       }
       return;
     }
     try {
-      final xfile = await _imagePicker.pickImage(
-        source: captureCamera ? ImageSource.camera : ImageSource.gallery,
-        imageQuality: 92,
-      );
-      if (xfile == null || !mounted) return;
-      final bytes = await xfile.readAsBytes();
-      await _stopLiveCamera(updateUi: false);
-      await _disposeNativeVideo();
-      setState(() {
-        _uploadedBgImage = bytes;
-        _uploadedVideoUrl = null;
-        _liveCameraActive = false;
-      });
+      if (captureCamera) {
+        final xfile = await _imagePicker.pickImage(
+          source: ImageSource.camera,
+          imageQuality: 92,
+        );
+        if (xfile == null || !mounted) return;
+        final bytes = await xfile.readAsBytes();
+        await _stopLiveCamera(updateUi: false);
+        await _disposeNativeVideo();
+        setState(() {
+          if (!append) _bgPhotos.clear();
+          _bgPhotos.add(bytes);
+          _activePhotoIdx = _bgPhotos.length - 1;
+          _uploadedVideoUrl = null;
+          _liveCameraActive = false;
+        });
+      } else {
+        final xfiles = await _imagePicker.pickMultiImage(imageQuality: 92);
+        if (xfiles.isEmpty || !mounted) return;
+        final loaded = <Uint8List>[];
+        for (final xf in xfiles.take(12)) {
+          loaded.add(await xf.readAsBytes());
+        }
+        if (!mounted || loaded.isEmpty) return;
+        await _stopLiveCamera(updateUi: false);
+        await _disposeNativeVideo();
+        setState(() {
+          if (!append) _bgPhotos.clear();
+          for (final b in loaded) {
+            if (_bgPhotos.length < 12) _bgPhotos.add(b);
+          }
+          _activePhotoIdx = 0;
+          _uploadedVideoUrl = null;
+          _liveCameraActive = false;
+        });
+      }
     } catch (e) {
       _showSnack(isId ? 'Gagal memilih foto: $e' : 'Failed to pick photo: $e');
     }
@@ -389,7 +467,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
         setState(() {
           _uploadedVideoUrl = picked.objectUrl;
-          _uploadedBgImage = null;
+          _bgPhotos.clear();
+          _activePhotoIdx = 0;
           _liveCameraActive = false;
         });
       }
@@ -411,7 +490,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       }
       setState(() {
         _nativeVideoCtrl = vCtrl;
-        _uploadedBgImage = null;
+        _bgPhotos.clear();
+        _activePhotoIdx = 0;
         _liveCameraActive = false;
       });
     } catch (e) {
@@ -452,7 +532,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         _liveCameraFront = useFront;
         _liveCameraActive = true;
         _liveCameraStarting = false;
-        _uploadedBgImage = null;
+        _bgPhotos.clear();
+        _activePhotoIdx = 0;
         _uploadedVideoUrl = null;
       });
     } catch (e) {
@@ -499,8 +580,27 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
   // ── Audio Playback & Word Backlight Sync ──
 
+  void _advancePhotoSlideIfNeeded({bool ayahChanged = false}) {
+    if (_bgPhotos.length <= 1) return;
+    if (_slideIntervalSec == 0) {
+      if (ayahChanged) {
+        _activePhotoIdx = (_activePhotoIdx + 1) % _bgPhotos.length;
+        _slideStopwatch
+          ..reset()
+          ..start();
+      }
+    } else if (_slideStopwatch.elapsedMilliseconds >=
+        _slideIntervalSec * 1000) {
+      _activePhotoIdx = (_activePhotoIdx + 1) % _bgPhotos.length;
+      _slideStopwatch
+        ..reset()
+        ..start();
+    }
+  }
+
   void _syncActiveWordFromPlayback() {
     if (!_isPreviewPlaying) return;
+    _advancePhotoSlideIfNeeded();
     if (_audioSource == _ReelAudioSource.qori) {
       final audio = QuranAudioService.instance;
       final bool isLoading = audio.isBuffering || audio.isPreparingNewTrack;
@@ -535,6 +635,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             _qoriAyahStopwatch
               ..reset()
               ..start();
+            _advancePhotoSlideIfNeeded(ayahChanged: true);
           }
         }
       } else if (isLoading) {
@@ -623,12 +724,16 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           allWords.add((ayah: a, wordIdx: w));
         }
       }
-      if (allWords.isNotEmpty) {
+        if (allWords.isNotEmpty) {
         final idx = (_playbackFrac * allWords.length)
             .floor()
             .clamp(0, allWords.length - 1);
+        final int prevA = _activeAyah;
         _activeAyah = allWords[idx].ayah;
         _activeWordIdx = allWords[idx].wordIdx;
+        if (_activeAyah != prevA) {
+          _advancePhotoSlideIfNeeded(ayahChanged: true);
+        }
       }
     }
   }
@@ -645,10 +750,14 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     _qoriWaitStopwatch
       ..reset()
       ..start();
+    _slideStopwatch
+      ..reset()
+      ..start();
 
     setState(() {
       _activeAyah = _startAyah;
       _activeWordIdx = 0;
+      _activePhotoIdx = 0;
       _playbackFrac = 0.0;
       _isPreviewPlaying = true;
     });
@@ -683,18 +792,141 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     }
   }
 
-  void _stopPreview() {
+  void _stopPreview({bool allowAutoFinishRecord = true}) {
     _animTicker?.stop();
     _qoriAyahStopwatch.stop();
     _qoriWaitStopwatch.stop();
+    _slideStopwatch.stop();
     _qoriHasStartedPlaying = false;
     _studioHasStartedPlaying = false;
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
     if (mounted) setState(() => _isPreviewPlaying = false);
+    if (allowAutoFinishRecord && _isRecordingVideo && !_autoStopInFlight) {
+      _autoStopInFlight = true;
+      Future<void>.delayed(const Duration(milliseconds: 650), () {
+        if (mounted && _isRecordingVideo) {
+          unawaited(_toggleRecordVideo9x16());
+        }
+        _autoStopInFlight = false;
+      });
+    }
   }
 
-  // ── Recording (with IG 3..2..1 Countdown & Clean UI Hide) & Share ──
+  // ── Recording (with IG 3..2..1 Countdown, Auto-Stop & MP4 Export) ──
+
+  Future<void> _showSavedMp4Dialog(SavedScreenRecording saved) async {
+    if (!mounted) return;
+    final isId = AppState.instance.isIndonesian;
+    final String surahName = QuranMetadata.getSurahNameArabic(_surah);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0E1B16),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.check_circle_rounded,
+                        color: Color(0xFF10B981), size: 26),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isId
+                              ? 'Video MP4 9:16 Selesai!'
+                              : '9:16 MP4 Video Ready!',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          saved.fileName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF10B981),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  try {
+                    await SharePlus.instance.share(
+                      ShareParams(
+                        files: [
+                          XFile(saved.filePath, mimeType: 'video/mp4'),
+                        ],
+                        text:
+                            'MI-QRO Murottal • $surahName ($_surah:$_startAyah–$_endAyah) #MIQRO #AlQuran',
+                      ),
+                    );
+                  } catch (e) {
+                    _showSnack(isId
+                        ? 'Gagal membagikan video: $e'
+                        : 'Share failed: $e');
+                  }
+                },
+                icon: const Icon(Icons.share_rounded, size: 18),
+                label: Text(
+                  isId
+                      ? 'Bagikan Video .MP4 (TikTok / Reels / Shorts / WA)'
+                      : 'Share .MP4 Video (TikTok / Reels / Shorts)',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(isId ? 'Tutup' : 'Close'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _toggleRecordVideo9x16() async {
     final isId = AppState.instance.isIndonesian;
@@ -703,21 +935,31 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         _isRecordingVideo = false;
         _drawerOpen = true;
       });
-      _stopPreview();
+      _stopPreview(allowAutoFinishRecord: false);
       if (kIsWeb) {
-        final bytes = await _webVideoCapture?.stop();
+        final handle = _webVideoCapture;
+        final bytes = await handle?.stop();
         if (bytes != null && bytes.isNotEmpty) {
-          final fileName = 'MI-QRO_Reels_${_surah}_$_startAyah.webm';
-          downloadMediaBytesInBrowser(bytes, fileName, mimeType: 'video/webm');
+          final ext = handle?.fileExtension ?? 'mp4';
+          final mime = handle?.mimeType ?? 'video/mp4';
+          final fileName = 'MI-QRO_Reels_${_surah}_$_startAyah.$ext';
+          downloadMediaBytesInBrowser(bytes, fileName, mimeType: mime);
           _showSnack(isId
               ? 'Video 9:16 tersimpan ($fileName) — siap upload ke Reels / TikTok / Shorts!'
               : '9:16 video saved ($fileName) — ready for Reels / TikTok / Shorts!');
         }
       } else {
         await ScreenRecordingService.instance.stopRecording();
-        _showSnack(isId
-            ? 'Video 9:16 tersimpan! Buka Rekam/Live untuk bagikan ke Instagram / TikTok / Shorts.'
-            : '9:16 video saved! Open Record/Live to share to Instagram / TikTok / Shorts.');
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        final saved =
+            ScreenRecordingService.instance.latestCompletedNotifier.value;
+        if (saved != null && saved.filePath.isNotEmpty) {
+          unawaited(_showSavedMp4Dialog(saved));
+        } else {
+          _showSnack(isId
+              ? 'Video .MP4 9:16 tersimpan! Buka Rekam/Live untuk bagikan.'
+              : '9:16 .MP4 video saved! Open Record/Live to share.');
+        }
       }
       return;
     }
@@ -890,6 +1132,264 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             isId ? 'Gagal memuat file audio: $e' : 'Failed to load audio: $e');
       }
     }
+  }
+
+  Future<void> _showCustomTextDialog({_ReelCustomText? existing}) async {
+    final isId = AppState.instance.isIndonesian;
+    final textCtrl = TextEditingController(text: existing?.text ?? '');
+    _CustomTextStyle style = existing?.style ?? _CustomTextStyle.glassPill;
+    Color color = existing?.color ?? Colors.white;
+    double fontSize = existing?.fontSize ?? 18.0;
+    const palette = <Color>[
+      Colors.white,
+      Color(0xFFF59E0B),
+      Color(0xFF10B981),
+      Color(0xFF38BDF8),
+      Color(0xFFEC4899),
+    ];
+
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: const Color(0xFF0E1B16),
+          title: Text(
+            existing == null
+                ? (isId ? 'Tambah Teks di Foto' : 'Add Text Overlay')
+                : (isId ? 'Edit Teks & Gaya' : 'Edit Text & Style'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: textCtrl,
+                  autofocus: true,
+                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: isId
+                        ? 'Contoh: Obat Hati Gelisah • @akun_anda'
+                        : 'e.g. Peace for the Heart • @your_handle',
+                    hintStyle: const TextStyle(color: Color(0xFF64748B)),
+                    filled: true,
+                    fillColor: const Color(0xFF13261F),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF234136)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  isId ? 'Gaya Teks:' : 'Text Style:',
+                  style:
+                      const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final s in _CustomTextStyle.values)
+                      ChoiceChip(
+                        label: Text(
+                          switch (s) {
+                            _CustomTextStyle.classic =>
+                              isId ? 'Klasik' : 'Classic',
+                            _CustomTextStyle.glassPill => 'Glass Pill',
+                            _CustomTextStyle.neonGlow => 'Neon Glow',
+                            _CustomTextStyle.boldBox => 'Bold Box',
+                          },
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        selected: style == s,
+                        selectedColor: const Color(0xFF10B981),
+                        onSelected: (_) => setLocal(() => style = s),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text(
+                      isId ? 'Warna:' : 'Color:',
+                      style: const TextStyle(
+                          color: Color(0xFF94A3B8), fontSize: 11.5),
+                    ),
+                    const SizedBox(width: 8),
+                    for (final c in palette)
+                      GestureDetector(
+                        onTap: () => setLocal(() => color = c),
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: color == c
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 2.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      isId ? 'Ukuran:' : 'Size:',
+                      style: const TextStyle(
+                          color: Color(0xFF94A3B8), fontSize: 11.5),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: fontSize,
+                        min: 12,
+                        max: 32,
+                        activeColor: const Color(0xFF10B981),
+                        onChanged: (v) => setLocal(() => fontSize = v),
+                      ),
+                    ),
+                    Text('${fontSize.round()}',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 11)),
+                  ],
+                ),
+                Text(
+                  isId
+                      ? 'Tip: Geser teks langsung di atas foto untuk atur posisinya.'
+                      : 'Tip: Drag the text directly on the photo to position it.',
+                  style:
+                      const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'delete'),
+                child: Text(
+                  isId ? 'Hapus' : 'Delete',
+                  style: const TextStyle(color: Color(0xFFEF4444)),
+                ),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(isId ? 'Batal' : 'Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+              ),
+              onPressed: () => Navigator.pop(ctx, 'save'),
+              child: Text(isId ? 'Simpan' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    if (res == 'delete' && existing != null) {
+      setState(() => _customTexts.removeWhere((t) => t.id == existing.id));
+    } else if (res == 'save') {
+      final clean = textCtrl.text.trim();
+      if (clean.isEmpty) return;
+      setState(() {
+        if (existing != null) {
+          existing.text = clean;
+          existing.style = style;
+          existing.color = color;
+          existing.fontSize = fontSize;
+        } else {
+          _customTexts.add(
+            _ReelCustomText(
+              id: 'txt_${DateTime.now().microsecondsSinceEpoch}',
+              text: clean,
+              normX: 0.5,
+              normY: (0.18 + (_customTexts.length * 0.08)).clamp(0.14, 0.78),
+              fontSize: fontSize,
+              color: color,
+              style: style,
+            ),
+          );
+        }
+      });
+    }
+    textCtrl.dispose();
+  }
+
+  Widget _buildStyledCustomTextWidget(_ReelCustomText item) {
+    final baseStyle = TextStyle(
+      color: item.style == _CustomTextStyle.boldBox ? Colors.black : item.color,
+      fontSize: item.fontSize,
+      fontWeight: FontWeight.w800,
+      height: 1.25,
+      shadows: item.style == _CustomTextStyle.neonGlow
+          ? [
+              Shadow(color: item.color, blurRadius: 16),
+              Shadow(color: item.color.withValues(alpha: 0.8), blurRadius: 6),
+            ]
+          : item.style == _CustomTextStyle.classic
+              ? const [
+                  Shadow(
+                      color: Colors.black87,
+                      blurRadius: 10,
+                      offset: Offset(0, 2)),
+                ]
+              : null,
+    );
+
+    final BoxDecoration? deco = switch (item.style) {
+      _CustomTextStyle.classic => null,
+      _CustomTextStyle.glassPill => BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: item.color.withValues(alpha: 0.6)),
+        ),
+      _CustomTextStyle.neonGlow => BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: item.color.withValues(alpha: 0.85)),
+          boxShadow: [
+            BoxShadow(
+                color: item.color.withValues(alpha: 0.45), blurRadius: 16),
+          ],
+        ),
+      _CustomTextStyle.boldBox => BoxDecoration(
+          color: item.color,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: 0.35), blurRadius: 10),
+          ],
+        ),
+    };
+
+    return Container(
+      padding: deco != null
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 6)
+          : const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: deco,
+      child: Text(
+        item.text,
+        textAlign: TextAlign.center,
+        style: baseStyle,
+      ),
+    );
   }
 
   Future<void> _pickSurahRangeDialog() async {
@@ -1104,8 +1604,47 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       );
     } else if (_uploadedVideoUrl != null) {
       rawBackdrop = buildWebLoopingVideoBg(_uploadedVideoUrl!);
-    } else if (_uploadedBgImage != null) {
-      rawBackdrop = Image.memory(_uploadedBgImage!, fit: BoxFit.cover);
+    } else if (_bgPhotos.isNotEmpty) {
+      final int safeIdx = _activePhotoIdx.clamp(0, _bgPhotos.length - 1);
+      final double kbScale = _photoTransition == _PhotoTransitionType.kenBurns
+          ? (1.0 +
+              0.10 *
+                  ((math.sin(_wavePhase * 0.12 + safeIdx) + 1.0) / 2.0))
+          : 1.0;
+      rawBackdrop = AnimatedSwitcher(
+        duration: const Duration(milliseconds: 650),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, anim) {
+          return switch (_photoTransition) {
+            _PhotoTransitionType.slide => SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0.25, 0),
+                  end: Offset.zero,
+                ).animate(anim),
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+            _PhotoTransitionType.zoom => ScaleTransition(
+                scale: Tween<double>(begin: 1.08, end: 1.0).animate(anim),
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+            _PhotoTransitionType.fade ||
+            _PhotoTransitionType.kenBurns =>
+              FadeTransition(opacity: anim, child: child),
+          };
+        },
+        child: Transform.scale(
+          key: ValueKey('bg_photo_$safeIdx'),
+          scale: kbScale,
+          child: SizedBox.expand(
+            child: Image.memory(
+              _bgPhotos[safeIdx],
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+      );
     } else {
       rawBackdrop = Container(
         decoration: BoxDecoration(
@@ -1163,6 +1702,13 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   ),
                 ),
               ),
+              // Optional Golden Sparkles / Bokeh Particles overlay
+              if (_showSparkles)
+                IgnorePointer(
+                  child: CustomPaint(
+                    painter: _GoldenSparklesPainter(phase: _wavePhase),
+                  ),
+                ),
               // Center Quran Calligraphy & Backlight + Equalizer + Credit
               SafeArea(
                 child: Padding(
@@ -1278,6 +1824,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                           isId ? 'Memuat ayat...' : 'Loading ayah...',
                           style: const TextStyle(color: Colors.white70),
                         ),
+                      if (_showTranslationSubtitle)
+                        _buildCanvasTranslationSubtitle(),
                       if (_showVisualizer) ...[
                         const SizedBox(height: 18),
                         SizedBox(
@@ -1328,6 +1876,44 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   ),
                 ),
               ),
+              // Draggable Custom Text Overlays on Photo/Canvas
+              if (_customTexts.isNotEmpty)
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final double w = box.maxWidth;
+                    final double h = box.maxHeight;
+                    return Stack(
+                      children: [
+                        for (final item in _customTexts)
+                          Positioned(
+                            left: (item.normX * w - 120).clamp(8.0, math.max(8.0, w - 248.0)),
+                            top: (item.normY * h - 24).clamp(16.0, math.max(16.0, h - 64.0)),
+                            width: math.min(240.0, w - 16.0),
+                            child: GestureDetector(
+                              onTap: _isRecordingVideo
+                                  ? null
+                                  : () => unawaited(
+                                        _showCustomTextDialog(existing: item),
+                                      ),
+                              onPanUpdate: _isRecordingVideo
+                                  ? null
+                                  : (d) {
+                                      setState(() {
+                                        item.normX = (item.normX + d.delta.dx / w)
+                                            .clamp(0.12, 0.88);
+                                        item.normY = (item.normY + d.delta.dy / h)
+                                            .clamp(0.08, 0.88);
+                                      });
+                                    },
+                              child: Center(
+                                child: _buildStyledCustomTextWidget(item),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
             ],
           ),
         ),
@@ -1785,9 +2371,13 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
               _actionPill(
                 key: const ValueKey('murottal_video_upload_img_btn'),
                 icon: Icons.photo_library_rounded,
-                label: isId ? 'Upload Foto' : 'Photo',
+                label: _bgPhotos.isEmpty
+                    ? (isId ? 'Upload Foto' : 'Photos')
+                    : (isId
+                        ? 'Foto (${_bgPhotos.length})'
+                        : 'Photos (${_bgPhotos.length})'),
                 color: emerald,
-                active: _uploadedBgImage != null,
+                active: _bgPhotos.isNotEmpty,
                 onTap: () => unawaited(_pickBackgroundPhoto()),
               ),
               const SizedBox(width: 7),
@@ -1843,6 +2433,89 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           ),
         ),
         const SizedBox(height: 8),
+        // Multi-Photo Slideshow Thumbnail Strip (when 1+ photos uploaded)
+        if (_bgPhotos.isNotEmpty) ...[
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _bgPhotos.length + 1,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (ctx, i) {
+                if (i == _bgPhotos.length) {
+                  return GestureDetector(
+                    onTap: () => unawaited(_pickBackgroundPhoto(append: true)),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: emerald.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(10),
+                        border:
+                            Border.all(color: emerald.withValues(alpha: 0.6)),
+                      ),
+                      child: Icon(Icons.add_photo_alternate_rounded,
+                          color: emerald, size: 20),
+                    ),
+                  );
+                }
+                final bool sel = i == _activePhotoIdx;
+                return GestureDetector(
+                  onTap: () => setState(() => _activePhotoIdx = i),
+                  child: Stack(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: sel ? emerald : Colors.white24,
+                            width: sel ? 2 : 1,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.memory(
+                            _bgPhotos[i],
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 1,
+                        right: 1,
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _bgPhotos.removeAt(i);
+                              if (_bgPhotos.isEmpty) {
+                                _activePhotoIdx = 0;
+                              } else {
+                                _activePhotoIdx = _activePhotoIdx.clamp(
+                                    0, _bgPhotos.length - 1);
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: const BoxDecoration(
+                              color: Colors.black87,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.close_rounded,
+                                size: 10, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
         // Scenic Gradient Presets
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -1855,7 +2528,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     unawaited(_disposeNativeVideo());
                     revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
                     setState(() {
-                      _uploadedBgImage = null;
+                      _bgPhotos.clear();
+                      _activePhotoIdx = 0;
                       _uploadedVideoUrl = null;
                       _liveCameraActive = false;
                       _presetIdx = i;
@@ -1868,7 +2542,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                       gradient: LinearGradient(colors: _presets[i].colors),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: (_uploadedBgImage == null &&
+                        color: (_bgPhotos.isEmpty &&
                                 _uploadedVideoUrl == null &&
                                 _nativeVideoCtrl == null &&
                                 !_liveCameraActive &&
@@ -1964,6 +2638,54 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           ),
         ),
         const SizedBox(height: 6),
+        // Slideshow Transition & Particle Effects Row
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _actionPill(
+                icon: Icons.auto_awesome_rounded,
+                label: isId ? 'Partikel' : 'Sparkles',
+                color: const Color(0xFFF59E0B),
+                active: _showSparkles,
+                onTap: () => setState(() => _showSparkles = !_showSparkles),
+              ),
+              const SizedBox(width: 6),
+              for (final t in _PhotoTransitionType.values) ...[
+                _actionPill(
+                  icon: Icons.animation_rounded,
+                  label: switch (t) {
+                    _PhotoTransitionType.kenBurns => 'Ken Burns',
+                    _PhotoTransitionType.fade => 'Fade',
+                    _PhotoTransitionType.slide => 'Slide',
+                    _PhotoTransitionType.zoom => 'Zoom',
+                  },
+                  color: emerald,
+                  active: _photoTransition == t,
+                  onTap: () => setState(() => _photoTransition = t),
+                ),
+                const SizedBox(width: 6),
+              ],
+              _actionPill(
+                icon: Icons.av_timer_rounded,
+                label: _slideIntervalSec == 0
+                    ? (isId ? 'Ganti: Ayat' : 'Sync Ayah')
+                    : '${_slideIntervalSec}s',
+                color: cyan,
+                active: _bgPhotos.length > 1,
+                onTap: () => setState(() {
+                  _slideIntervalSec = switch (_slideIntervalSec) {
+                    0 => 3,
+                    3 => 5,
+                    5 => 8,
+                    _ => 0,
+                  };
+                }),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
         Row(
           children: [
             const Text('Blur:',
@@ -2220,6 +2942,32 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           child: Row(
             children: [
               _actionPill(
+                key: const ValueKey('murottal_video_add_text_btn'),
+                icon: Icons.add_comment_rounded,
+                label: isId
+                    ? '+ Teks (${_customTexts.length})'
+                    : '+ Text (${_customTexts.length})',
+                color: const Color(0xFFEC4899),
+                active: _customTexts.isNotEmpty,
+                onTap: () => unawaited(_showCustomTextDialog()),
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.translate_rounded,
+                label: isId ? 'Arti' : 'Trans',
+                color: emerald,
+                active: _showTranslationSubtitle,
+                onTap: () {
+                  setState(() =>
+                      _showTranslationSubtitle = !_showTranslationSubtitle);
+                  if (_showTranslationSubtitle) {
+                    unawaited(QuranTranslationService.instance
+                        .getTranslation(_surah, _activeAyah));
+                  }
+                },
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
                 icon: Icons.vertical_align_top_rounded,
                 label: isId ? 'Atas' : 'Top',
                 color: cyan,
@@ -2268,6 +3016,32 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     );
   }
 
+  Widget _buildCanvasTranslationSubtitle() {
+    final svc = QuranTranslationService.instance;
+    final text = svc.getCachedTranslation(_surah, _activeAyah);
+    if (text == null) {
+      unawaited(svc.getTranslation(_surah, _activeAyah));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Text(
+        text ?? '',
+        textAlign: TextAlign.center,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.90),
+          fontSize: 12.5,
+          height: 1.4,
+          fontWeight: FontWeight.w500,
+          shadows: const [
+            Shadow(color: Colors.black87, blurRadius: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _actionPill({
     Key? key,
     required IconData icon,
@@ -2312,4 +3086,36 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       ),
     );
   }
+}
+
+class _GoldenSparklesPainter extends CustomPainter {
+  final double phase;
+  const _GoldenSparklesPainter({required this.phase});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (int i = 0; i < 22; i++) {
+      final double seed = (i * 37.13) % 100.0;
+      final double x = ((seed * 1.73 + math.sin(phase * 0.25 + i) * 14) %
+                  size.width)
+              .abs();
+      final double yNorm =
+          (1.0 - (((seed / 100.0) + phase * (0.012 + (i % 5) * 0.003)) % 1.0));
+      final double y = yNorm * size.height;
+      final double radius = 1.6 + (i % 4) * 1.15;
+      final double alpha =
+          (0.18 + 0.45 * ((math.sin(phase * 0.9 + i * 1.4) + 1) / 2))
+              .clamp(0.08, 0.72);
+      paint.color = (i.isEven
+              ? const Color(0xFFF59E0B)
+              : const Color(0xFF6EE7B7))
+          .withValues(alpha: alpha);
+      canvas.drawCircle(Offset(x, y), radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GoldenSparklesPainter old) =>
+      old.phase != phase;
 }

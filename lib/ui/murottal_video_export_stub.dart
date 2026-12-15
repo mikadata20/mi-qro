@@ -11,6 +11,9 @@ Future<PickedImageBytes?> pickImageBytesInBrowserImpl({
 }) async =>
     null;
 
+Future<List<PickedImageBytes>> pickMultipleImagesInBrowserImpl() async =>
+    const [];
+
 Future<PickedVideoBg?> pickVideoBackgroundInBrowserImpl() async => null;
 
 Widget buildWebLoopingVideoBgImpl(String objectUrl) => const SizedBox.shrink();
@@ -27,6 +30,12 @@ bool downloadMediaBytesInBrowserImpl(
 class _StubWebVideoCapture implements WebVideoCaptureHandle {
   @override
   String? get lastError => null;
+
+  @override
+  String get mimeType => 'video/mp4';
+
+  @override
+  String get fileExtension => 'mp4';
 
   @override
   Future<bool> start() async => false;

@@ -22,12 +22,17 @@ abstract class WebVideoCaptureHandle {
   Future<Uint8List?> stop();
   void dispose();
   String? get lastError;
+  String get mimeType;
+  String get fileExtension;
 }
 
 bool get supportsWebMurottalExport => supportsWebMurottalExportImpl;
 
 Future<PickedImageBytes?> pickImageBytesInBrowser({bool captureCamera = false}) =>
     pickImageBytesInBrowserImpl(captureCamera: captureCamera);
+
+Future<List<PickedImageBytes>> pickMultipleImagesInBrowser() =>
+    pickMultipleImagesInBrowserImpl();
 
 Future<PickedVideoBg?> pickVideoBackgroundInBrowser() =>
     pickVideoBackgroundInBrowserImpl();

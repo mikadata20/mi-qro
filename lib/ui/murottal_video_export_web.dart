@@ -74,6 +74,62 @@ Future<PickedImageBytes?> pickImageBytesInBrowserImpl({
   return completer.future;
 }
 
+Future<List<PickedImageBytes>> pickMultipleImagesInBrowserImpl() {
+  final completer = Completer<List<PickedImageBytes>>();
+  try {
+    final input =
+        _document.callMethod<JSObject>('createElement'.toJS, 'input'.toJS);
+    input.setProperty('type'.toJS, 'file'.toJS);
+    input.setProperty('accept'.toJS, 'image/*'.toJS);
+    input.setProperty('multiple'.toJS, true.toJS);
+
+    void finish(List<PickedImageBytes> res) {
+      if (!completer.isCompleted) completer.complete(res);
+    }
+
+    input.setProperty(
+      'onchange'.toJS,
+      ((JSObject _) async {
+        try {
+          final files = input.getProperty<JSObject?>('files'.toJS);
+          final len =
+              files?.getProperty<JSNumber?>('length'.toJS)?.toDartInt ?? 0;
+          if (files == null || len == 0) {
+            finish(const []);
+            return;
+          }
+          final results = <PickedImageBytes>[];
+          final int count = len > 12 ? 12 : len;
+          for (int i = 0; i < count; i++) {
+            final file = files.callMethod<JSObject>('item'.toJS, i.toJS);
+            final name = file.getProperty<JSString?>('name'.toJS)?.toDart ??
+                'photo_${i + 1}.jpg';
+            final buf = await file
+                .callMethod<JSPromise<JSArrayBuffer>>('arrayBuffer'.toJS)
+                .toDart;
+            final bytes = Uint8List.view(buf.toDart);
+            results.add(
+                PickedImageBytes(name: name, bytes: Uint8List.fromList(bytes)));
+          }
+          finish(results);
+        } catch (_) {
+          finish(const []);
+        }
+      }).toJS,
+    );
+
+    input.setProperty(
+      'oncancel'.toJS,
+      ((JSObject _) => finish(const [])).toJS,
+    );
+
+    input.callMethod('click'.toJS);
+  } catch (_) {
+    if (!completer.isCompleted) completer.complete(const []);
+  }
+  return completer.future;
+}
+
 Future<PickedVideoBg?> pickVideoBackgroundInBrowserImpl() {
   final completer = Completer<PickedVideoBg?>();
   try {
@@ -194,9 +250,35 @@ class _BrowserTabVideoCapture implements WebVideoCaptureHandle {
   JSObject? _recorder;
   final List<JSObject> _chunks = [];
   String? _lastError;
+  String _selectedMimeType = 'video/mp4';
+  String _selectedExt = 'mp4';
 
   @override
   String? get lastError => _lastError;
+
+  @override
+  String get mimeType => _selectedMimeType;
+
+  @override
+  String get fileExtension => _selectedExt;
+
+  (String mime, String ext) _pickBestVideoMime(JSFunction recCtor) {
+    const candidates = <(String, String)>[
+      ('video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'mp4'),
+      ('video/mp4', 'mp4'),
+      ('video/webm;codecs=vp9,opus', 'webm'),
+      ('video/webm', 'webm'),
+    ];
+    for (final (mime, ext) in candidates) {
+      try {
+        final supported = recCtor
+            .callMethod<JSBoolean>('isTypeSupported'.toJS, mime.toJS)
+            .toDart;
+        if (supported) return (mime, ext);
+      } catch (_) {}
+    }
+    return ('video/webm', 'webm');
+  }
 
   @override
   Future<bool> start() async {
@@ -217,12 +299,17 @@ class _BrowserTabVideoCapture implements WebVideoCaptureHandle {
       _chunks.clear();
 
       final recCtor = _window.getProperty<JSFunction>('MediaRecorder'.toJS);
+      final (bestMime, bestExt) = _pickBestVideoMime(recCtor);
+      _selectedMimeType = bestMime;
+      _selectedExt = bestExt;
       final opts = JSObject();
-      opts.setProperty('mimeType'.toJS, 'video/webm'.toJS);
+      opts.setProperty('mimeType'.toJS, bestMime.toJS);
       JSObject rec;
       try {
         rec = recCtor.callAsConstructor<JSObject>(stream, opts);
       } catch (_) {
+        _selectedMimeType = 'video/webm';
+        _selectedExt = 'webm';
         rec = recCtor.callAsConstructor<JSObject>(stream);
       }
       _recorder = rec;
@@ -260,7 +347,7 @@ class _BrowserTabVideoCapture implements WebVideoCaptureHandle {
           }
           final blobCtor = _window.getProperty<JSFunction>('Blob'.toJS);
           final opts = JSObject();
-          opts.setProperty('type'.toJS, 'video/webm'.toJS);
+          opts.setProperty('type'.toJS, _selectedMimeType.toJS);
           final blob =
               blobCtor.callAsConstructor<JSObject>(_chunks.toJS, opts);
           final buf = await blob
