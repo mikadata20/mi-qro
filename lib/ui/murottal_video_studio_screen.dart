@@ -25,6 +25,7 @@ import '../core/highlighting_controller.dart';
 import '../core/quran_translation_service.dart';
 import 'murottal_video_export.dart';
 import 'widgets/dialogs/dialog_service.dart';
+import 'widgets/dialogs/translation_language_sheet.dart';
 
 enum _ReelAudioSource { qori, practiceStudio }
 
@@ -234,6 +235,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   int _activeAyah = 1;
   int _activeWordIdx = 0;
   _ReelAudioSource _audioSource = _ReelAudioSource.qori;
+  QuranAudioPlaybackMode _qoriPlaybackMode = QuranAudioPlaybackMode.arabicOnly;
+  bool _isPlayingTranslationNow = false;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
   Uint8List? _studioWavBytes;
   String? _studioAudioLabel;
@@ -665,12 +668,19 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
               surah: _surah,
               ayah: _activeAyah,
               continuous: true,
-              modeOverride: QuranAudioPlaybackMode.arabicOnly,
+              modeOverride: _qoriPlaybackMode,
             ));
           } else {
             _stopPreview();
           }
         }
+        return;
+      }
+
+      _isPlayingTranslationNow =
+          audio.isPlayingTranslationSegmentNotifier.value;
+      if (_isPlayingTranslationNow) {
+        // Spotlight stays on the translation subtitle while Indonesian audio plays
         return;
       }
 
@@ -744,6 +754,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
     _qoriHasStartedPlaying = false;
     _studioHasStartedPlaying = false;
+    _isPlayingTranslationNow = false;
     _qoriAyahStopwatch
       ..stop()
       ..reset();
@@ -771,13 +782,17 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       if (audio.loopConfig.enabled) {
         audio.clearLoop();
       }
+      if (_qoriPlaybackMode != QuranAudioPlaybackMode.arabicOnly &&
+          !_showTranslationSubtitle) {
+        setState(() => _showTranslationSubtitle = true);
+      }
       await audio.setQari(_selectedQari);
       await audio.setPlaybackSpeed(1.0);
       await audio.play(
         surah: _surah,
         ayah: _activeAyah,
         continuous: true,
-        modeOverride: QuranAudioPlaybackMode.arabicOnly,
+        modeOverride: _qoriPlaybackMode,
       );
     } else {
       if (_studioWavBytes == null || _studioWavBytes!.isEmpty) {
@@ -799,6 +814,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     _slideStopwatch.stop();
     _qoriHasStartedPlaying = false;
     _studioHasStartedPlaying = false;
+    _isPlayingTranslationNow = false;
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
     if (mounted) setState(() => _isPreviewPlaying = false);
@@ -1747,7 +1763,10 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                           ),
                         ),
                       if (verse != null)
-                        Directionality(
+                        AnimatedOpacity(
+                          duration: const Duration(milliseconds: 240),
+                          opacity: _isPlayingTranslationNow ? 0.58 : 1.0,
+                          child: Directionality(
                           textDirection: TextDirection.rtl,
                           child: Wrap(
                             alignment: WrapAlignment.center,
@@ -1818,6 +1837,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                               ),
                             ],
                           ),
+                        ),
                         )
                       else
                         Text(
@@ -1859,7 +1879,11 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                       const SizedBox(height: 8),
                       Text(
                         _audioSource == _ReelAudioSource.qori
-                            ? '🎙️ ${_selectedQari.name}'
+                            ? (_isPlayingTranslationNow
+                                ? (isId
+                                    ? '🔊 Arti Indonesia (Kemenag)'
+                                    : '🔊 Indonesian Translation Audio')
+                                : '🎙️ ${_selectedQari.name}')
                             : '🎵 ${_studioAudioLabel ?? "Practice Studio"}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -2816,22 +2840,59 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: QariCatalog.all.map((q) {
-                final sel = q.id == _selectedQari.id;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: _actionPill(
-                    icon: Icons.person_rounded,
-                    label: q.shortName,
-                    color: cyan,
-                    active: sel,
-                    onTap: () {
-                      setState(() => _selectedQari = q);
-                      unawaited(QuranAudioService.instance.setQari(q));
-                    },
-                  ),
-                );
-              }).toList(),
+              children: [
+                _actionPill(
+                  key: const ValueKey('murottal_video_trans_audio_btn'),
+                  icon: Icons.record_voice_over_rounded,
+                  label: switch (_qoriPlaybackMode) {
+                    QuranAudioPlaybackMode.arabicOnly =>
+                      isId ? 'Audio: Arab' : 'Audio: Arabic',
+                    QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
+                      isId ? 'Arab + Arti ID' : 'Arab + ID Voice',
+                    QuranAudioPlaybackMode.indonesianTranslationOnly =>
+                      isId ? 'Suara Arti ID' : 'ID Voice Only',
+                  },
+                  color: emerald,
+                  active: _qoriPlaybackMode != QuranAudioPlaybackMode.arabicOnly,
+                  onTap: () {
+                    _stopPreview(allowAutoFinishRecord: false);
+                    setState(() {
+                      _qoriPlaybackMode = switch (_qoriPlaybackMode) {
+                        QuranAudioPlaybackMode.arabicOnly =>
+                          QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
+                        QuranAudioPlaybackMode
+                              .arabicThenIndonesianTranslation =>
+                          QuranAudioPlaybackMode.indonesianTranslationOnly,
+                        QuranAudioPlaybackMode.indonesianTranslationOnly =>
+                          QuranAudioPlaybackMode.arabicOnly,
+                      };
+                      if (_qoriPlaybackMode !=
+                          QuranAudioPlaybackMode.arabicOnly) {
+                        _showTranslationSubtitle = true;
+                        unawaited(QuranTranslationService.instance
+                            .getTranslation(_surah, _activeAyah));
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(width: 6),
+                ...QariCatalog.all.map((q) {
+                  final sel = q.id == _selectedQari.id;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: _actionPill(
+                      icon: Icons.person_rounded,
+                      label: q.shortName,
+                      color: cyan,
+                      active: sel,
+                      onTap: () {
+                        setState(() => _selectedQari = q);
+                        unawaited(QuranAudioService.instance.setQari(q));
+                      },
+                    ),
+                  );
+                }),
+              ],
             ),
           )
         else if (studioSources.isEmpty && _studioWavBytes == null)
@@ -2968,6 +3029,22 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
               ),
               const SizedBox(width: 6),
               _actionPill(
+                key: const ValueKey('murottal_video_trans_lang_btn'),
+                icon: Icons.language_rounded,
+                label:
+                    '${QuranTranslationService.instance.currentEdition.flag} ${isId ? 'Bahasa' : 'Lang'}',
+                color: gold,
+                active: _showTranslationSubtitle,
+                onTap: () async {
+                  await TranslationLanguageSheet.show(context);
+                  if (!mounted) return;
+                  setState(() => _showTranslationSubtitle = true);
+                  unawaited(QuranTranslationService.instance
+                      .getTranslation(_surah, _activeAyah));
+                },
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
                 icon: Icons.vertical_align_top_rounded,
                 label: isId ? 'Atas' : 'Top',
                 color: cyan,
@@ -3018,27 +3095,76 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
   Widget _buildCanvasTranslationSubtitle() {
     final svc = QuranTranslationService.instance;
-    final text = svc.getCachedTranslation(_surah, _activeAyah);
-    if (text == null) {
-      unawaited(svc.getTranslation(_surah, _activeAyah));
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Text(
-        text ?? '',
-        textAlign: TextAlign.center,
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.90),
-          fontSize: 12.5,
-          height: 1.4,
-          fontWeight: FontWeight.w500,
-          shadows: const [
-            Shadow(color: Colors.black87, blurRadius: 8),
-          ],
-        ),
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        svc.currentEditionNotifier,
+        svc.translationCacheRevision,
+      ]),
+      builder: (context, _) {
+        final text = svc.getCachedTranslation(_surah, _activeAyah);
+        if (text == null) {
+          unawaited(svc.getTranslation(_surah, _activeAyah));
+        }
+        final ed = svc.currentEdition;
+        final isRtl = ed.languageCode == 'ar' ||
+            ed.languageCode == 'ur' ||
+            ed.languageCode == 'fa';
+        final bool spotlight = _isPlayingTranslationNow;
+        return Directionality(
+          textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            margin: const EdgeInsets.only(top: 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: spotlight ? 14 : 10,
+              vertical: spotlight ? 9 : 5,
+            ),
+            decoration: spotlight
+                ? BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.56),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _activeBacklightColor.withValues(alpha: 0.9),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: _activeBacklightColor.withValues(alpha: 0.35),
+                        blurRadius: 16,
+                      ),
+                    ],
+                  )
+                : BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: Text(
+                text ??
+                    (AppState.instance.isIndonesian
+                        ? 'Memuat terjemahan...'
+                        : 'Loading translation...'),
+                key: ValueKey('vid_sub_${ed.id}_${_surah}_$_activeAyah'),
+                textAlign: TextAlign.center,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: spotlight
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.90),
+                  fontSize: spotlight ? 13.5 : 12.2,
+                  height: 1.42,
+                  fontWeight: spotlight ? FontWeight.w700 : FontWeight.w500,
+                  shadows: const [
+                    Shadow(color: Colors.black87, blurRadius: 8),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
