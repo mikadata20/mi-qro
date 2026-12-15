@@ -373,7 +373,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       clearTargetSurah: true,
     );
     if (!mounted) return;
-    AppState.instance.onPracticeStudioAsrReset?.call();
+    // IMPORTANT: Never call raw onPracticeStudioAsrReset() behind HighlightingController's
+    // back — that increments Sherpa's streamEpoch and desyncs HighlightingController!
     ctrl.setManualAyah(surah, ayah);
     ctrl.startRecordingSession();
     if (!_ctrlListenerAttached) {
@@ -517,7 +518,12 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
 
       if (fullAyah) {
-        await audio.play(surah: _surah, ayah: _ayah, continuous: false);
+        await audio.play(
+          surah: _surah,
+          ayah: _ayah,
+          continuous: false,
+          modeOverride: QuranAudioPlaybackMode.arabicOnly,
+        );
       } else {
         await audio.playWord(
           surah: _surah,
@@ -527,15 +533,30 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         );
       }
 
-      // Wait until Qori playback completes (with safe max timeout)
-      final deadline = DateTime.now()
-          .add(Duration(seconds: fullAyah ? 28 : 9));
-      await Future<void>.delayed(const Duration(milliseconds: 280));
+      // Wait for Qori audio to finish buffering AND complete playback
+      // (never exit early while audio.isBuffering / isPreparingNewTrack is true!)
+      final startDeadline = DateTime.now().add(const Duration(seconds: 4));
       while (mounted &&
           _sessionActive &&
           epoch == _sessionEpoch &&
-          audio.isPlayingNotifier.value &&
-          DateTime.now().isBefore(deadline)) {
+          !audio.isPlaying &&
+          !audio.isPlayingNotifier.value &&
+          (audio.isBuffering || audio.isPreparingNewTrack) &&
+          DateTime.now().isBefore(startDeadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+
+      final playDeadline = DateTime.now()
+          .add(Duration(seconds: fullAyah ? 30 : 12));
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      while (mounted &&
+          _sessionActive &&
+          epoch == _sessionEpoch &&
+          (audio.isPlaying ||
+              audio.isPlayingNotifier.value ||
+              audio.isBuffering ||
+              audio.isPreparingNewTrack) &&
+          DateTime.now().isBefore(playDeadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 90));
       }
       if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
@@ -544,14 +565,9 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 220));
       if (!mounted || !_sessionActive || epoch != _sessionEpoch) return;
 
-      // IMPORTANT: Never call raw onPracticeStudioAsrReset() behind HighlightingController's
-      // back — that increments Sherpa's streamEpoch and desyncs HighlightingController!
-      // Instead, sync cleanly through HighlightingController when starting a fresh ayah.
+      // Clear mic buffer only — NEVER reset HighlightingController mid-ayah,
+      // otherwise word progress resets to 0 and repeats from the beginning!
       _asrChunkFill = 0;
-      if (_lastObservedMatchedWord < 0 && _ctrl != null) {
-        _ctrl!.setManualAyah(_surah, _ayah);
-        _ctrl!.startRecordingSession();
-      }
       if (!isWhisper) {
         await _playYourTurnChime();
         await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -572,6 +588,26 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     }
   }
 
+  /// Mirrors Mushaf Auto-Talqin: finds the first unread word index in the active ayah,
+  /// or returns null if every word in the ayah has already been read.
+  int? _resolveFirstUnreadWord(HighlightingController ctrl, int wordCount) {
+    final lead = ctrl.getLeadWordIndex(
+      surah: _surah,
+      ayah: _ayah,
+      totalWords: wordCount,
+      isRecording: true,
+    );
+    if (lead != null && lead < wordCount && !ctrl.isWordRead(_ayah, lead, surah: _surah)) {
+      return lead;
+    }
+    for (int w = 0; w < wordCount; w++) {
+      if (!ctrl.isWordRead(_ayah, w, surah: _surah)) {
+        return w;
+      }
+    }
+    return null;
+  }
+
   void _onPrayerControllerTick() {
     if (!mounted || !_sessionActive || _micMutedForAiPrompt || _promptInFlight) {
       return;
@@ -582,33 +618,40 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     if (verse == null || verse.uthmaniWords.isEmpty) return;
 
     final int wordCount = verse.uthmaniWords.length;
-    int highestMatched = -1;
+    int highestRead = -1;
     int firstRedWord = -1;
     for (int w = 0; w < wordCount; w++) {
-      if (ctrl.isWordGreen(_ayah, w, surah: _surah) ||
-          ctrl.isWordYellow(_ayah, w, surah: _surah)) {
-        highestMatched = w;
-      } else if (firstRedWord < 0 && ctrl.isWordRed(_ayah, w, surah: _surah)) {
+      if (ctrl.isWordRead(_ayah, w, surah: _surah)) {
+        highestRead = w;
+      }
+      if (firstRedWord < 0 && ctrl.isWordRed(_ayah, w, surah: _surah)) {
         firstRedWord = w;
       }
     }
 
-    if (highestMatched > _lastObservedMatchedWord) {
-      _lastObservedMatchedWord = highestMatched;
+    if (highestRead > _lastObservedMatchedWord) {
+      _lastObservedMatchedWord = highestRead;
       _lastWordProgressAt = DateTime.now();
     }
 
+    final int? firstUnread = _resolveFirstUnreadWord(ctrl, wordCount);
     final int activeAyahVal = ctrl.activeAyah.value ?? _ayah;
     final bool ayahPassed = activeAyahVal > _ayah;
+    final bool ayahMarkedDone =
+        ctrl.completedAyahsFor(_surah).contains(_ayah);
     final bool ayahCompleted =
-        ayahPassed || highestMatched >= wordCount - 1;
+        ayahPassed || ayahMarkedDone || firstUnread == null || highestRead >= wordCount - 1;
 
     // 1. Check if current Talqin phrase or full Ayah is completed!
     if (_mode == VoiceGuideMode.phraseTalqin) {
-      if (ayahCompleted || highestMatched >= _chunkEndWord) {
-        if (_chunkEndWord < wordCount - 1 && !ayahPassed) {
-          // Advance to next phrase in same Ayah
-          _chunkStartWord = _chunkEndWord + 1;
+      final bool chunkDone = ayahCompleted ||
+          highestRead >= _chunkEndWord ||
+          firstUnread > _chunkEndWord;
+      if (chunkDone) {
+        if (_chunkEndWord < wordCount - 1 && !ayahCompleted) {
+          // Advance to next phrase in same Ayah (never repeat previous phrase!)
+          _chunkStartWord = math.max(_chunkEndWord + 1, firstUnread);
+          _lastWordProgressAt = DateTime.now();
           unawaited(HapticFeedback.lightImpact());
           unawaited(_beginCurrentStep(_sessionEpoch));
         } else {
@@ -626,7 +669,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     // 2. If user made a red mistake on a word, gently whisper that word + next word!
     if (_autoCorrectRedWord &&
         firstRedWord >= 0 &&
-        firstRedWord > highestMatched) {
+        firstRedWord >= _chunkStartWord &&
+        firstRedWord > highestRead) {
       final int endW = math.min(wordCount - 1, firstRedWord + 1);
       unawaited(
         _playGuidedPrompt(
@@ -654,10 +698,17 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         DateTime.now().difference(_lastWordProgressAt).inMilliseconds;
     if (elapsedMs < stallThresholdMs) return;
 
-    final verse = _ctrl?.repository.getVerse(_surah, _ayah);
-    if (verse == null || verse.uthmaniWords.isEmpty) return;
-    final int nextW = (_lastObservedMatchedWord + 1)
-        .clamp(_chunkStartWord, verse.uthmaniWords.length - 1);
+    final ctrl = _ctrl;
+    final verse = ctrl?.repository.getVerse(_surah, _ayah);
+    if (ctrl == null || verse == null || verse.uthmaniWords.isEmpty) return;
+
+    // Use Mushaf Auto-Talqin's exact unread-word lookup instead of repeating word 0!
+    final int? unread = _resolveFirstUnreadWord(ctrl, verse.uthmaniWords.length);
+    if (unread == null) {
+      unawaited(_handleAyahCompleted(_sessionEpoch));
+      return;
+    }
+    final int nextW = unread.clamp(_chunkStartWord, verse.uthmaniWords.length - 1);
     final int endW = math.min(verse.uthmaniWords.length - 1, nextW + 1);
     _lastWordProgressAt = DateTime.now();
     unawaited(
