@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:image_picker/image_picker.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
@@ -35,6 +36,8 @@ enum _AyahVerticalAlign { top, center, bottom }
 
 enum _PhotoTransitionType { kenBurns, fade, slide, zoom }
 
+enum _ReelFrameTemplate { clean, cinema, goldFrame, glassCard }
+
 enum _CustomTextStyle { classic, glassPill, neonGlow, boldBox }
 
 class _ReelCustomText {
@@ -43,6 +46,7 @@ class _ReelCustomText {
   double normX; // 0.05..0.95
   double normY; // 0.08..0.90
   double fontSize;
+  double rotationDeg; // -30..30
   Color color;
   _CustomTextStyle style;
 
@@ -52,6 +56,7 @@ class _ReelCustomText {
     this.normX = 0.5,
     this.normY = 0.22,
     this.fontSize = 18.0,
+    this.rotationDeg = 0.0,
     this.color = Colors.white,
     this.style = _CustomTextStyle.glassPill,
   });
@@ -236,6 +241,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   int _activeWordIdx = 0;
   _ReelAudioSource _audioSource = _ReelAudioSource.qori;
   QuranAudioPlaybackMode _qoriPlaybackMode = QuranAudioPlaybackMode.arabicOnly;
+  double _qoriSpeed = 1.0;
   bool _isPlayingTranslationNow = false;
   QariReciter _selectedQari = QuranAudioService.instance.selectedQari;
   Uint8List? _studioWavBytes;
@@ -261,6 +267,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   double _bgDim = 0.52;
   double _bgBlur = 0.0;
   bool _showSparkles = false;
+  bool _showSafeZoneGuide = false;
+  _ReelFrameTemplate _frameTemplate = _ReelFrameTemplate.clean;
   bool _showTranslationSubtitle = false;
   double _arabicFontSize = 25.0;
   _AyahVerticalAlign _textAlign = _AyahVerticalAlign.center;
@@ -787,7 +795,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         setState(() => _showTranslationSubtitle = true);
       }
       await audio.setQari(_selectedQari);
-      await audio.setPlaybackSpeed(1.0);
+      await audio.setPlaybackSpeed(_qoriSpeed);
       await audio.play(
         surah: _surah,
         ayah: _activeAyah,
@@ -831,10 +839,23 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
 
   // ── Recording (with IG 3..2..1 Countdown, Auto-Stop & MP4 Export) ──
 
+  String _buildAutoCaption() {
+    final surahName = QuranMetadata.getSurahNameArabic(_surah);
+    final trans = QuranTranslationService.instance
+        .getCachedTranslation(_surah, _startAyah);
+    final quote = (trans != null && trans.isNotEmpty)
+        ? '\n"${trans.length > 140 ? '${trans.substring(0, 140)}...' : trans}"'
+        : '';
+    final qari = _audioSource == _ReelAudioSource.qori
+        ? '\n🎙️ ${_selectedQari.name}'
+        : '';
+    return '📖 $surahName ($_surah:$_startAyah–$_endAyah)$quote$qari\n\n#MIQRO #AlQuran #Murottal #Tilawah #Tadabbur #Reels #Shorts';
+  }
+
   Future<void> _showSavedMp4Dialog(SavedScreenRecording saved) async {
     if (!mounted) return;
     final isId = AppState.instance.isIndonesian;
-    final String surahName = QuranMetadata.getSurahNameArabic(_surah);
+    final caption = _buildAutoCaption();
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF0E1B16),
@@ -888,7 +909,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF10B981),
@@ -905,8 +926,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                         files: [
                           XFile(saved.filePath, mimeType: 'video/mp4'),
                         ],
-                        text:
-                            'MI-QRO Murottal • $surahName ($_surah:$_startAyah–$_endAyah) #MIQRO #AlQuran',
+                        text: caption,
                       ),
                     );
                   } catch (e) {
@@ -925,17 +945,39 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 ),
               ),
               const SizedBox(height: 8),
-              OutlinedButton(
+              OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white70,
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                  foregroundColor: const Color(0xFFF59E0B),
+                  side: BorderSide(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
                   padding: const EdgeInsets.symmetric(vertical: 11),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: caption));
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _showSnack(isId
+                      ? 'Caption & Hashtag disalin! Siap tempel di TikTok / IG Reels.'
+                      : 'Caption & Hashtags copied! Ready to paste.');
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(
+                  isId
+                      ? 'Salin Caption & Hashtag Otomatis'
+                      : 'Copy Auto Caption & Hashtags',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 12.5),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: Text(isId ? 'Tutup' : 'Close'),
+                child: Text(
+                  isId ? 'Tutup' : 'Close',
+                  style: const TextStyle(color: Colors.white60),
+                ),
               ),
             ],
           ),
@@ -1156,6 +1198,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     _CustomTextStyle style = existing?.style ?? _CustomTextStyle.glassPill;
     Color color = existing?.color ?? Colors.white;
     double fontSize = existing?.fontSize ?? 18.0;
+    double rotationDeg = existing?.rotationDeg ?? 0.0;
     const palette = <Color>[
       Colors.white,
       Color(0xFFF59E0B),
@@ -1283,6 +1326,27 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                             color: Colors.white70, fontSize: 11)),
                   ],
                 ),
+                Row(
+                  children: [
+                    Text(
+                      isId ? 'Putar:' : 'Rotate:',
+                      style: const TextStyle(
+                          color: Color(0xFF94A3B8), fontSize: 11.5),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: rotationDeg,
+                        min: -30,
+                        max: 30,
+                        activeColor: const Color(0xFF38BDF8),
+                        onChanged: (v) => setLocal(() => rotationDeg = v),
+                      ),
+                    ),
+                    Text('${rotationDeg.round()}°',
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 11)),
+                  ],
+                ),
                 Text(
                   isId
                       ? 'Tip: Geser teks langsung di atas foto untuk atur posisinya.'
@@ -1330,6 +1394,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           existing.style = style;
           existing.color = color;
           existing.fontSize = fontSize;
+          existing.rotationDeg = rotationDeg;
         } else {
           _customTexts.add(
             _ReelCustomText(
@@ -1338,6 +1403,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
               normX: 0.5,
               normY: (0.18 + (_customTexts.length * 0.08)).clamp(0.14, 0.78),
               fontSize: fontSize,
+              rotationDeg: rotationDeg,
               color: color,
               style: style,
             ),
@@ -1346,6 +1412,103 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       });
     }
     textCtrl.dispose();
+  }
+
+  Future<void> _showStickerPickerSheet() async {
+    final isId = AppState.instance.isIndonesian;
+    final now = DateTime.now();
+    const monthsId = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    final dateBadge = '📅 ${now.day} ${monthsId[now.month - 1]} ${now.year}';
+    final stickers = <({String text, Color color, _CustomTextStyle style, double size})>[
+      (text: 'بِسْمِ اللَّهِ', color: const Color(0xFFF59E0B), style: _CustomTextStyle.neonGlow, size: 22),
+      (text: 'مَا شَاءَ اللَّهُ', color: const Color(0xFF10B981), style: _CustomTextStyle.glassPill, size: 20),
+      (text: 'سُبْحَانَ اللَّهِ', color: const Color(0xFF38BDF8), style: _CustomTextStyle.glassPill, size: 20),
+      (text: 'الْحَمْدُ لِلَّهِ', color: const Color(0xFFF59E0B), style: _CustomTextStyle.glassPill, size: 20),
+      (text: 'اللَّهُ أَكْبَرُ', color: Colors.white, style: _CustomTextStyle.neonGlow, size: 20),
+      (text: '🌙 Jum\'at Berkah', color: const Color(0xFFF59E0B), style: _CustomTextStyle.glassPill, size: 15),
+      (text: '🌅 Refleksi Subuh', color: const Color(0xFF38BDF8), style: _CustomTextStyle.glassPill, size: 15),
+      (text: '📍 Makkah', color: Colors.white, style: _CustomTextStyle.glassPill, size: 14),
+      (text: '📍 Masjid Nabawi', color: const Color(0xFF10B981), style: _CustomTextStyle.glassPill, size: 14),
+      (text: '🤲 Doa Harian', color: const Color(0xFFEC4899), style: _CustomTextStyle.glassPill, size: 14),
+      (text: '🕌 Malam Tenang', color: Colors.white, style: _CustomTextStyle.glassPill, size: 14),
+      (text: dateBadge, color: Colors.white, style: _CustomTextStyle.boldBox, size: 13),
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0E1B16),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isId
+                    ? '✨ Stiker Islami & Tanggal (Geser di Foto)'
+                    : '✨ Islamic Stickers & Date (Drag on Photo)',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: stickers.map((s) {
+                  return GestureDetector(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      setState(() {
+                        _customTexts.add(
+                          _ReelCustomText(
+                            id: 'stk_${DateTime.now().microsecondsSinceEpoch}',
+                            text: s.text,
+                            normX: 0.5,
+                            normY: (0.16 + (_customTexts.length * 0.08))
+                                .clamp(0.14, 0.78),
+                            fontSize: s.size,
+                            color: s.color,
+                            style: s.style,
+                          ),
+                        );
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: s.color.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                        border:
+                            Border.all(color: s.color.withValues(alpha: 0.5)),
+                      ),
+                      child: Text(
+                        s.text,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildStyledCustomTextWidget(_ReelCustomText item) {
@@ -1725,6 +1888,58 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     painter: _GoldenSparklesPainter(phase: _wavePhase),
                   ),
                 ),
+              // 1-Click Reels Frame Templates (Cinema Letterbox / Gold Frame)
+              if (_frameTemplate == _ReelFrameTemplate.cinema) ...[
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: 54,
+                  child: Container(color: Colors.black),
+                ),
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: 54,
+                  child: Container(color: Colors.black),
+                ),
+              ] else if (_frameTemplate == _ReelFrameTemplate.goldFrame)
+                IgnorePointer(
+                  child: Container(
+                    margin: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: gold.withValues(alpha: 0.65),
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                )
+              else if (_frameTemplate == _ReelFrameTemplate.glassCard)
+                IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 120),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.22),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            blurRadius: 24,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               // Center Quran Calligraphy & Backlight + Equalizer + Credit
               SafeArea(
                 child: Padding(
@@ -1930,7 +2145,10 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                                       });
                                     },
                               child: Center(
-                                child: _buildStyledCustomTextWidget(item),
+                                child: Transform.rotate(
+                                  angle: item.rotationDeg * math.pi / 180.0,
+                                  child: _buildStyledCustomTextWidget(item),
+                                ),
                               ),
                             ),
                           ),
@@ -1941,6 +2159,71 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             ],
           ),
         ),
+
+        // 1b. TikTok / Reels Safe-Zone Preview Guide (NEVER recorded or exported!)
+        if (_showSafeZoneGuide && !_isRecordingVideo && !_isExportingImage)
+          IgnorePointer(
+            child: Stack(
+              children: [
+                Positioned(
+                  right: 0,
+                  top: 120,
+                  bottom: 140,
+                  width: 68,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                      border: Border(
+                        left: BorderSide(
+                          color: const Color(0xFFEF4444).withValues(alpha: 0.6),
+                        ),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: const RotatedBox(
+                      quarterTurns: 3,
+                      child: Text(
+                        'REELS / TIKTOK UI',
+                        style: TextStyle(
+                          color: Color(0xFFFCA5A5),
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 140,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                      border: Border(
+                        top: BorderSide(
+                          color: const Color(0xFFEF4444).withValues(alpha: 0.6),
+                        ),
+                      ),
+                    ),
+                    alignment: Alignment.topCenter,
+                    padding: const EdgeInsets.only(top: 6),
+                    child: const Text(
+                      'CAPTION SAFE-ZONE',
+                      style: TextStyle(
+                        color: Color(0xFFFCA5A5),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
 
         // 2. Big Instagram-style Countdown Overlay (3..2..1)
         if (_activeCountdown > 0)
@@ -2675,6 +2958,32 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 onTap: () => setState(() => _showSparkles = !_showSparkles),
               ),
               const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.crop_free_rounded,
+                label: switch (_frameTemplate) {
+                  _ReelFrameTemplate.clean => isId ? 'Frame: Off' : 'Frame: Off',
+                  _ReelFrameTemplate.cinema => 'Cinema',
+                  _ReelFrameTemplate.goldFrame => 'Gold Frame',
+                  _ReelFrameTemplate.glassCard => 'Glass Card',
+                },
+                color: const Color(0xFFEC4899),
+                active: _frameTemplate != _ReelFrameTemplate.clean,
+                onTap: () => setState(() {
+                  const all = _ReelFrameTemplate.values;
+                  _frameTemplate =
+                      all[(all.indexOf(_frameTemplate) + 1) % all.length];
+                }),
+              ),
+              const SizedBox(width: 6),
+              _actionPill(
+                icon: Icons.grid_on_rounded,
+                label: 'Safe-Zone',
+                color: const Color(0xFFEF4444),
+                active: _showSafeZoneGuide,
+                onTap: () =>
+                    setState(() => _showSafeZoneGuide = !_showSafeZoneGuide),
+              ),
+              const SizedBox(width: 6),
               for (final t in _PhotoTransitionType.values) ...[
                 _actionPill(
                   icon: Icons.animation_rounded,
@@ -2876,6 +3185,22 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   },
                 ),
                 const SizedBox(width: 6),
+                _actionPill(
+                  icon: Icons.speed_rounded,
+                  label: '${_qoriSpeed}×',
+                  color: gold,
+                  active: _qoriSpeed != 1.0,
+                  onTap: () {
+                    setState(() {
+                      _qoriSpeed = _qoriSpeed == 1.0
+                          ? 0.85
+                          : (_qoriSpeed == 0.85 ? 1.15 : 1.0);
+                    });
+                    unawaited(
+                        QuranAudioService.instance.setPlaybackSpeed(_qoriSpeed));
+                  },
+                ),
+                const SizedBox(width: 6),
                 ...QariCatalog.all.map((q) {
                   final sel = q.id == _selectedQari.id;
                   return Padding(
@@ -3012,6 +3337,25 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 active: _customTexts.isNotEmpty,
                 onTap: () => unawaited(_showCustomTextDialog()),
               ),
+              const SizedBox(width: 6),
+              _actionPill(
+                key: const ValueKey('murottal_video_sticker_btn'),
+                icon: Icons.emoji_emotions_rounded,
+                label: isId ? 'Stiker' : 'Stickers',
+                color: gold,
+                active: false,
+                onTap: () => unawaited(_showStickerPickerSheet()),
+              ),
+              if (_customTexts.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _actionPill(
+                  icon: Icons.delete_sweep_rounded,
+                  label: 'Reset',
+                  color: const Color(0xFFEF4444),
+                  active: false,
+                  onTap: () => setState(() => _customTexts.clear()),
+                ),
+              ],
               const SizedBox(width: 6),
               _actionPill(
                 icon: Icons.translate_rounded,
