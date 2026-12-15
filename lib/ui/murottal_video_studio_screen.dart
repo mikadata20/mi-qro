@@ -243,6 +243,9 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   Ticker? _animTicker;
   double _wavePhase = 0.0;
   final Stopwatch _qoriAyahStopwatch = Stopwatch();
+  final Stopwatch _qoriWaitStopwatch = Stopwatch();
+  bool _qoriHasStartedPlaying = false;
+  bool _studioHasStartedPlaying = false;
   WebVideoCaptureHandle? _webVideoCapture;
 
   rq.QuranRepository get _repo =>
@@ -494,46 +497,91 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     if (!_isPreviewPlaying) return;
     if (_audioSource == _ReelAudioSource.qori) {
       final audio = QuranAudioService.instance;
-      if (!audio.isPlayingNotifier.value &&
-          _qoriAyahStopwatch.elapsedMilliseconds > 900) {
-        if (_activeAyah < _endAyah) {
-          _activeAyah++;
-          _activeWordIdx = 0;
+      final bool isLoading = audio.isBuffering || audio.isPreparingNewTrack;
+      final bool isActuallyPlaying =
+          audio.isPlaying || audio.isPlayingNotifier.value;
+
+      if (isActuallyPlaying) {
+        if (!_qoriHasStartedPlaying) {
+          _qoriHasStartedPlaying = true;
+          _qoriWaitStopwatch.stop();
           _qoriAyahStopwatch
             ..reset()
             ..start();
-          unawaited(audio.play(
-            surah: _surah,
-            ayah: _activeAyah,
-            continuous: false,
-          ));
-        } else {
-          _stopPreview();
+        }
+      } else if (isLoading) {
+        // Still downloading/buffering MP3 — never stop or skip early.
+        return;
+      } else {
+        // Audio is neither playing nor buffering.
+        // Only advance/stop if this ayah actually played and finished,
+        // OR if loading timed out after 15 seconds.
+        final bool finishedNormally =
+            _qoriHasStartedPlaying && _qoriAyahStopwatch.elapsedMilliseconds > 250;
+        final bool loadTimedOut =
+            !_qoriHasStartedPlaying && _qoriWaitStopwatch.elapsedMilliseconds > 15000;
+        if (finishedNormally || loadTimedOut) {
+          if (_activeAyah < _endAyah && finishedNormally) {
+            _activeAyah++;
+            _activeWordIdx = 0;
+            _qoriHasStartedPlaying = false;
+            _qoriAyahStopwatch
+              ..stop()
+              ..reset();
+            _qoriWaitStopwatch
+              ..reset()
+              ..start();
+            unawaited(audio.play(
+              surah: _surah,
+              ayah: _activeAyah,
+              continuous: false,
+            ));
+          } else {
+            _stopPreview();
+          }
         }
         return;
       }
+
       final verse = _repo.getVerse(_surah, _activeAyah);
       if (verse == null || verse.uthmaniWords.isEmpty) return;
+      final int maxWordIdx = verse.uthmaniWords.length - 1;
+
+      // Primary sync: use VerseAudioPlayer's real playback word cursor directly.
+      final int? playerWord =
+          (audio.activeSurah == _surah && audio.activeAyah == _activeAyah)
+              ? audio.activeWordIndex
+              : null;
       final int posMs = _qoriAyahStopwatch.elapsedMilliseconds;
+
+      if (playerWord != null && (playerWord > 0 || posMs < 1400)) {
+        _activeWordIdx = playerWord.clamp(0, maxWordIdx);
+        return;
+      }
+
+      // Fallback sync if activeWordIndex is unavailable or stuck at 0 while playing:
       final timing =
           QuranTimingService.instance.getCachedAyahTiming(_surah, _activeAyah);
       if (timing != null && timing.words.isNotEmpty) {
-        int matched = 0;
-        for (int i = 0; i < timing.words.length; i++) {
-          if (posMs >= timing.words[i].startMs) matched = i;
+        final int? timedIdx = timing.getWordIndexAtMs(posMs);
+        if (timedIdx != null) {
+          _activeWordIdx = timedIdx.clamp(0, maxWordIdx);
+          return;
         }
-        _activeWordIdx = matched.clamp(0, verse.uthmaniWords.length - 1);
-      } else {
-        final estDurMs = math.max(2500, verse.uthmaniWords.length * 750);
-        final frac = (posMs / estDurMs).clamp(0.0, 0.999);
-        _activeWordIdx = (frac * verse.uthmaniWords.length)
-            .floor()
-            .clamp(0, verse.uthmaniWords.length - 1);
       }
+      final estDurMs = math.max(2500, verse.uthmaniWords.length * 750);
+      final frac = (posMs / estDurMs).clamp(0.0, 0.999);
+      _activeWordIdx =
+          (frac * verse.uthmaniWords.length).floor().clamp(0, maxWordIdx);
     } else {
       final synth = MaqamToneSynthesizer.instance;
-      if (!synth.isPlaying) {
-        _stopPreview();
+      if (synth.isPlaying) {
+        _studioHasStartedPlaying = true;
+      } else {
+        if (_studioHasStartedPlaying ||
+            _qoriWaitStopwatch.elapsedMilliseconds > 4000) {
+          _stopPreview();
+        }
         return;
       }
       _playbackFrac = synth.playbackProgressNotifier.value.clamp(0.0, 1.0);
@@ -559,6 +607,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     await QuranAudioService.instance.stop();
     await MaqamToneSynthesizer.instance.stop();
 
+    _qoriHasStartedPlaying = false;
+    _studioHasStartedPlaying = false;
+    _qoriAyahStopwatch
+      ..stop()
+      ..reset();
+    _qoriWaitStopwatch
+      ..reset()
+      ..start();
+
     setState(() {
       _activeAyah = _startAyah;
       _activeWordIdx = 0;
@@ -566,34 +623,34 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       _isPreviewPlaying = true;
     });
 
+    if (_animTicker != null && !_animTicker!.isActive) {
+      _animTicker!.start();
+    }
+
     if (_audioSource == _ReelAudioSource.qori) {
       final audio = QuranAudioService.instance;
       await audio.setQari(_selectedQari);
       await audio.setPlaybackSpeed(1.0);
-      _qoriAyahStopwatch
-        ..reset()
-        ..start();
       await audio.play(surah: _surah, ayah: _activeAyah, continuous: false);
     } else {
       if (_studioWavBytes == null || _studioWavBytes!.isEmpty) {
         _showSnack(AppState.instance.isIndonesian
             ? 'Belum ada audio Practice Studio. Rekam/upload dulu di Practice Studio.'
             : 'No Practice Studio audio yet. Record or upload in Practice Studio first.');
-        setState(() => _isPreviewPlaying = false);
+        _stopPreview();
         return;
       }
       await MaqamToneSynthesizer.instance
           .playWavBytes(_studioWavBytes!, volume: 0.95);
-    }
-
-    if (_animTicker != null && !_animTicker!.isActive) {
-      _animTicker!.start();
     }
   }
 
   void _stopPreview() {
     _animTicker?.stop();
     _qoriAyahStopwatch.stop();
+    _qoriWaitStopwatch.stop();
+    _qoriHasStartedPlaying = false;
+    _studioHasStartedPlaying = false;
     unawaited(QuranAudioService.instance.stop());
     unawaited(MaqamToneSynthesizer.instance.stop());
     if (mounted) setState(() => _isPreviewPlaying = false);
