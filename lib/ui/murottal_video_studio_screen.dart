@@ -424,6 +424,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     double downloadProgress = 0.0;
     String downloadStatus = '';
     bool generating = false;
+    String genStatusText = '';
+    double? genProgress;
     String? errorMsg;
 
     Future<void> runGenerate(
@@ -436,6 +438,14 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       if (prompt.isEmpty) return;
       setLocal(() {
         generating = true;
+        genStatusText = engine == AiBackdropEngine.cloudInstant
+            ? (isId
+                ? '⚡ AI sedang menyiapkan latar 9:16...'
+                : '⚡ Preparing 9:16 backdrop...')
+            : (isId
+                ? '📱 Memulai AI Offline (SD 1.5)...'
+                : '📱 Starting Offline AI (SD 1.5)...');
+        genProgress = null;
         errorMsg = null;
       });
       if (engine == AiBackdropEngine.offlineLocalDiffusion) {
@@ -446,6 +456,14 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           prompt: prompt,
           engine: engine,
           style: style,
+          onProgress: (status, prog) {
+            if (sheetCtx.mounted) {
+              setLocal(() {
+                genStatusText = '📱 $status';
+                genProgress = prog;
+              });
+            }
+          },
         );
         if (!mounted) return;
         await _stopLiveCamera(updateUi: false);
@@ -468,11 +486,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
             : '✨ AI backdrop generated (${result.engineLabel})!');
       } catch (e) {
         if (sheetCtx.mounted) {
+          final cancelled = e.toString().contains('CANCELLED');
           setLocal(() {
             generating = false;
-            errorMsg = isId
-                ? 'Gagal generate via Cloud ($e). Coba ganti ke mode Offline / ulangi.'
-                : 'Cloud generation failed ($e). Try Offline mode or retry.';
+            genProgress = null;
+            errorMsg = cancelled
+                ? (isId ? 'Proses generate dibatalkan.' : 'Generation cancelled.')
+                : (isId
+                    ? 'Gagal generate ($e). Coba ulangi.'
+                    : 'Generation failed ($e). Please retry.');
           });
         }
       }
@@ -948,23 +970,54 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 ],
                 if (generating) ...[
                   const SizedBox(height: 12),
-                  const LinearProgressIndicator(
-                    minHeight: 5,
-                    color: Color(0xFFF59E0B),
-                    backgroundColor: Color(0xFF1E3A30),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: LinearProgressIndicator(
+                      value: genProgress,
+                      minHeight: 7,
+                      color: const Color(0xFFF59E0B),
+                      backgroundColor: const Color(0xFF1E3A30),
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    engine == AiBackdropEngine.cloudInstant
-                        ? (isId
-                            ? '⚡ AI sedang melukis latar 9:16 (±3–6 detik)...'
-                            : '⚡ AI is painting your 9:16 backdrop (~3–6s)...')
-                        : (isId
-                            ? '📱 Memproses latar Offline / Local-Diffusion...'
-                            : '📱 Generating Offline / Local-Diffusion backdrop...'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: Color(0xFFFDE68A), fontSize: 11.5),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          genStatusText.isNotEmpty
+                              ? genStatusText
+                              : (isId
+                                  ? '📱 Memproses AI Offline...'
+                                  : '📱 Processing Offline AI...'),
+                          style: const TextStyle(
+                              color: Color(0xFFFDE68A), fontSize: 11.5),
+                        ),
+                      ),
+                      if (engine == AiBackdropEngine.offlineLocalDiffusion)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFFFCA5A5),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () {
+                            gen.cancelNativeGeneration();
+                            setLocal(() {
+                              genStatusText = isId
+                                  ? 'Membatalkan proses AI...'
+                                  : 'Cancelling AI...';
+                            });
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 15),
+                          label: Text(
+                            isId ? 'Batal' : 'Cancel',
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                    ],
                   ),
                 ] else ...[
                   const SizedBox(height: 12),

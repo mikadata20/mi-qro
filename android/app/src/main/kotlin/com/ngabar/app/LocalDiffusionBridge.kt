@@ -33,6 +33,12 @@ object LocalDiffusionBridge {
     private external fun nativeGetLastError(): String
 
     @JvmStatic
+    private external fun nativeGetProgress(): String
+
+    @JvmStatic
+    private external fun nativeCancel()
+
+    @JvmStatic
     private external fun nativeGenerateRgb(
         modelPath: String,
         prompt: String,
@@ -50,6 +56,23 @@ object LocalDiffusionBridge {
             nativeIsSupported()
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    fun getProgress(): String {
+        if (!libLoaded) return "idle|0|0"
+        return try {
+            nativeGetProgress()
+        } catch (_: Throwable) {
+            "idle|0|0"
+        }
+    }
+
+    fun cancel() {
+        if (!libLoaded) return
+        try {
+            nativeCancel()
+        } catch (_: Throwable) {
         }
     }
 
@@ -93,7 +116,11 @@ object LocalDiffusionBridge {
                         "Generation failed"
                     }
                     mainHandler.post {
-                        result.error("GEN_FAILED", err.ifEmpty { "Native SD generation failed" }, null)
+                        result.error(
+                            if (err == "CANCELLED") "CANCELLED" else "GEN_FAILED",
+                            err.ifEmpty { "Native SD generation failed" },
+                            null
+                        )
                     }
                     return@execute
                 }

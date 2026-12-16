@@ -85,6 +85,13 @@ class AiBackdropGeneratorService {
     }
   }
 
+  Future<void> cancelNativeGeneration() async {
+    if (kIsWeb || !io.Platform.isAndroid) return;
+    try {
+      await _nativeChannel.invokeMethod<bool>('cancelGeneration');
+    } catch (_) {}
+  }
+
   Future<String?> getFirstDownloadedModelPath() async {
     if (kIsWeb) return null;
     final dir = await _getModelsDir();
@@ -442,10 +449,12 @@ class AiBackdropGeneratorService {
     required AiBackdropEngine engine,
     required AiBackdropStyle style,
     int? seed,
+    void Function(String status, double? progress)? onProgress,
   }) async {
     final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
 
     if (engine == AiBackdropEngine.cloudInstant) {
+      onProgress?.call('Mencari foto HD 9:16...', null);
       final photoBytes = await _tryOpenverseTallPhoto(prompt, useSeed);
       if (photoBytes != null) {
         return AiBackdropResult(
@@ -472,10 +481,48 @@ class AiBackdropGeneratorService {
     if (!kIsWeb && io.Platform.isAndroid) {
       final modelPath = await getFirstDownloadedModelPath();
       if (modelPath != null && await isNativeLocalDiffusionSupported()) {
+        final startedAt = DateTime.now();
+        onProgress?.call('Memuat model AI Offline (.GGUF)...', 0.05);
+        Timer? pollTimer;
+        if (onProgress != null) {
+          pollTimer = Timer.periodic(const Duration(milliseconds: 450), (_) async {
+            try {
+              final raw =
+                  await _nativeChannel.invokeMethod<String>('getProgress') ??
+                      'idle|0|0';
+              final parts = raw.split('|');
+              final stage = parts.isNotEmpty ? parts[0] : 'working';
+              final completed =
+                  parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+              final total =
+                  parts.length > 2 ? (int.tryParse(parts[2]) ?? 0) : 0;
+              final secs = DateTime.now().difference(startedAt).inSeconds;
+
+              if (stage == 'sampling' && total > 0) {
+                final frac = (completed / total).clamp(0.0, 1.0);
+                final pct = (frac * 100).round();
+                onProgress(
+                  'AI Melukis: Langkah $completed/$total ($pct%) • ${secs}dtk',
+                  0.15 + frac * 0.78,
+                );
+              } else if (stage == 'loading') {
+                final frac = total > 0 ? (completed / total).clamp(0.0, 1.0) : 0.0;
+                onProgress(
+                  'Memuat model SD 1.5 ke RAM... • ${secs}dtk',
+                  total > 0 ? 0.05 + frac * 0.10 : null,
+                );
+              } else if (stage == 'encoding' || stage == 'decoding') {
+                onProgress('Menyelesaikan gambar 9:16... • ${secs}dtk', 0.95);
+              } else {
+                onProgress('AI Offline memproses... • ${secs}dtk', null);
+              }
+            } catch (_) {}
+          });
+        }
         try {
           final enPrompt = _extractEnglishSearchQuery(prompt);
           final sdPrompt =
-              '$enPrompt, $prompt, ultra detailed, cinematic lighting, 9:16 vertical wallpaper, no people, no faces, no text';
+              '$enPrompt, ultra detailed, cinematic lighting, 9:16 vertical wallpaper, no people, no faces, no text';
           final nativeBytes = await _nativeChannel.invokeMethod<Uint8List>(
             'generateImage',
             <String, dynamic>{
@@ -483,22 +530,29 @@ class AiBackdropGeneratorService {
               'prompt': sdPrompt,
               'negativePrompt':
                   'people, person, human, face, portrait, animal, text, watermark, blurry, distorted, ugly',
-              'width': 384,
-              'height': 640,
-              'steps': 12,
-              'cfgScale': 6.0,
+              'width': 256,
+              'height': 448,
+              'steps': 6,
+              'cfgScale': 5.0,
               'seed': useSeed,
             },
           );
           if (nativeBytes != null && _isValidImageBytes(nativeBytes)) {
             return AiBackdropResult(
               bytes: nativeBytes,
-              engineLabel: 'AI Offline Native (stable-diffusion.cpp)',
+              engineLabel: 'AI Offline Native (SD 1.5)',
               usedPrompt: prompt,
             );
           }
+        } on PlatformException catch (e) {
+          if (e.code == 'CANCELLED') {
+            throw Exception('CANCELLED');
+          }
+          debugPrint('[AiBackdropGenerator] Native SD PlatformException: ${e.code} ${e.message}');
         } catch (e) {
           debugPrint('[AiBackdropGenerator] Native SD error: $e');
+        } finally {
+          pollTimer?.cancel();
         }
       }
     }

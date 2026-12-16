@@ -203,14 +203,21 @@ class MainActivity : FlutterActivity() {
                 "isNativeSupported" -> {
                     result.success(LocalDiffusionBridge.isSupported())
                 }
+                "getProgress" -> {
+                    result.success(LocalDiffusionBridge.getProgress())
+                }
+                "cancelGeneration" -> {
+                    LocalDiffusionBridge.cancel()
+                    result.success(true)
+                }
                 "generateImage" -> {
                     val modelPath = call.argument<String>("modelPath") ?: ""
                     val prompt = call.argument<String>("prompt") ?: ""
                     val negativePrompt = call.argument<String>("negativePrompt") ?: ""
-                    val width = call.argument<Int>("width") ?: 384
-                    val height = call.argument<Int>("height") ?: 640
-                    val steps = call.argument<Int>("steps") ?: 12
-                    val cfgScale = (call.argument<Double>("cfgScale") ?: 6.0).toFloat()
+                    val width = call.argument<Int>("width") ?: 256
+                    val height = call.argument<Int>("height") ?: 448
+                    val steps = call.argument<Int>("steps") ?: 6
+                    val cfgScale = (call.argument<Double>("cfgScale") ?: 5.0).toFloat()
                     val seed = (call.argument<Number>("seed")?.toLong()) ?: 42L
                     LocalDiffusionBridge.generateAsync(
                         modelPath = modelPath,
