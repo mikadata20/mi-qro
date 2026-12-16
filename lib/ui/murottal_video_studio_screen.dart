@@ -2158,7 +2158,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           };
         },
         child: Transform.scale(
-          key: ValueKey('bg_photo_$safeIdx'),
+          key: ValueKey(
+              'bg_photo_${safeIdx}_${identityHashCode(_bgPhotos[safeIdx])}'),
           scale: kbScale,
           child: SizedBox.expand(
             child: Image.memory(
@@ -2911,40 +2912,45 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
-                      // Tab row: Latar 9:16 | Efek | Audio | Teks
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            _drawerTabChip(
+                      // Compact Pro 4-Tab Bar (fits 100% width — zero horizontal clipping!)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _drawerTabChip(
                               tab: _ReelDrawerTab.backdrop,
                               icon: Icons.photo_library_rounded,
-                              label: isId ? 'Latar 9:16' : 'Backdrop',
+                              label: isId ? 'Latar' : 'Bg',
                               accent: emerald,
                             ),
-                            const SizedBox(width: 8),
-                            _drawerTabChip(
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _drawerTabChip(
                               tab: _ReelDrawerTab.effects,
                               icon: Icons.auto_fix_high_rounded,
-                              label: isId ? 'Efek' : 'Effects',
+                              label: isId ? 'Efek' : 'FX',
                               accent: cyan,
                             ),
-                            const SizedBox(width: 8),
-                            _drawerTabChip(
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _drawerTabChip(
                               tab: _ReelDrawerTab.audio,
                               icon: Icons.music_note_rounded,
-                              label: isId ? 'Audio & Qari' : 'Audio & Qari',
+                              label: 'Audio',
                               accent: gold,
                             ),
-                            const SizedBox(width: 8),
-                            _drawerTabChip(
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: _drawerTabChip(
                               tab: _ReelDrawerTab.text,
                               icon: Icons.text_fields_rounded,
                               label: isId ? 'Teks' : 'Text',
                               accent: emerald,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -2981,30 +2987,82 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         _drawerTab = tab;
       }),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         decoration: BoxDecoration(
-          color: sel ? accent.withValues(alpha: 0.22) : Colors.transparent,
+          color: sel ? accent.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: sel
-                ? accent.withValues(alpha: 0.7)
-                : Colors.white.withValues(alpha: 0.1),
+                ? accent.withValues(alpha: 0.75)
+                : Colors.white.withValues(alpha: 0.08),
           ),
         ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: sel ? accent : const Color(0xFFCBD5E1)),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                color: sel ? Colors.white : const Color(0xFFCBD5E1),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
+            Icon(icon, size: 15, color: sel ? accent : const Color(0xFFCBD5E1)),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: sel ? Colors.white : const Color(0xFFCBD5E1),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _proIconTile({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required Color color,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        key: key,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          decoration: BoxDecoration(
+            color: active
+                ? color.withValues(alpha: 0.22)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: active
+                  ? color.withValues(alpha: 0.8)
+                  : Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: active ? color : Colors.white70),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: active ? Colors.white : Colors.white70,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -3015,89 +3073,78 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Media Source Pills (Upload Foto | Upload Video | Kamera Live | Foto Kamera)
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _actionPill(
-                key: const ValueKey('murottal_video_ai_bg_btn'),
-                icon: Icons.auto_awesome_rounded,
-                label: isId ? 'AI Latar' : 'AI Bg',
-                color: const Color(0xFFEC4899),
-                active: true,
-                onTap: () => unawaited(_showAiBackdropSheet()),
+        // 5 Compact Pro Icon Tiles (all visible at once, zero cut-off!)
+        Row(
+          children: [
+            _proIconTile(
+              key: const ValueKey('murottal_video_ai_bg_btn'),
+              icon: Icons.auto_awesome_rounded,
+              label: 'AI',
+              color: const Color(0xFFEC4899),
+              active: true,
+              onTap: () => unawaited(_showAiBackdropSheet()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_upload_img_btn'),
+              icon: Icons.photo_library_rounded,
+              label: _bgPhotos.isEmpty ? 'Foto' : 'Foto(${_bgPhotos.length})',
+              color: emerald,
+              active: _bgPhotos.isNotEmpty,
+              onTap: () => unawaited(_pickBackgroundPhoto()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_upload_vid_btn'),
+              icon: Icons.video_library_rounded,
+              label: 'Video',
+              color: cyan,
+              active: _uploadedVideoUrl != null || _nativeVideoCtrl != null,
+              onTap: () => unawaited(_pickVideoBackground()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_live_cam_btn'),
+              icon: _liveCameraActive
+                  ? Icons.videocam_off_rounded
+                  : Icons.videocam_rounded,
+              label: _liveCameraActive ? 'Stop' : 'Live',
+              color: _liveCameraActive ? const Color(0xFFEF4444) : gold,
+              active: _liveCameraActive,
+              onTap: () {
+                if (_liveCameraActive) {
+                  unawaited(_stopLiveCamera());
+                } else {
+                  unawaited(_startLiveCamera());
+                }
+              },
+            ),
+            const SizedBox(width: 6),
+            if (_liveCameraActive)
+              _proIconTile(
+                icon: Icons.cameraswitch_rounded,
+                label: _liveCameraFront ? 'Flip' : 'Flip',
+                color: Colors.white,
+                active: false,
+                onTap: () =>
+                    unawaited(_startLiveCamera(front: !_liveCameraFront)),
+              )
+            else
+              _proIconTile(
+                icon: Icons.camera_alt_rounded,
+                label: isId ? 'Kam' : 'Cam',
+                color: const Color(0xFFCBD5E1),
+                active: false,
+                onTap: () =>
+                    unawaited(_pickBackgroundPhoto(captureCamera: true)),
               ),
-              const SizedBox(width: 7),
-              _actionPill(
-                key: const ValueKey('murottal_video_upload_img_btn'),
-                icon: Icons.photo_library_rounded,
-                label: _bgPhotos.isEmpty
-                    ? (isId ? 'Upload Foto' : 'Photos')
-                    : (isId
-                        ? 'Foto (${_bgPhotos.length})'
-                        : 'Photos (${_bgPhotos.length})'),
-                color: emerald,
-                active: _bgPhotos.isNotEmpty,
-                onTap: () => unawaited(_pickBackgroundPhoto()),
-              ),
-              const SizedBox(width: 7),
-              _actionPill(
-                key: const ValueKey('murottal_video_upload_vid_btn'),
-                icon: Icons.video_library_rounded,
-                label: isId ? 'Upload Video' : 'Video',
-                color: cyan,
-                active: _uploadedVideoUrl != null || _nativeVideoCtrl != null,
-                onTap: () => unawaited(_pickVideoBackground()),
-              ),
-              const SizedBox(width: 7),
-              _actionPill(
-                key: const ValueKey('murottal_video_live_cam_btn'),
-                icon: _liveCameraActive
-                    ? Icons.videocam_off_rounded
-                    : Icons.videocam_rounded,
-                label: _liveCameraActive
-                    ? (isId ? 'Stop Cam' : 'Stop Cam')
-                    : (isId ? 'Kamera Live' : 'Live Cam'),
-                color: _liveCameraActive ? const Color(0xFFEF4444) : gold,
-                active: _liveCameraActive,
-                onTap: () {
-                  if (_liveCameraActive) {
-                    unawaited(_stopLiveCamera());
-                  } else {
-                    unawaited(_startLiveCamera());
-                  }
-                },
-              ),
-              const SizedBox(width: 7),
-              if (_liveCameraActive)
-                _actionPill(
-                  icon: Icons.cameraswitch_rounded,
-                  label: _liveCameraFront
-                      ? (isId ? 'Belakang' : 'Rear')
-                      : (isId ? 'Depan' : 'Front'),
-                  color: Colors.white,
-                  active: false,
-                  onTap: () =>
-                      unawaited(_startLiveCamera(front: !_liveCameraFront)),
-                )
-              else
-                _actionPill(
-                  icon: Icons.camera_alt_rounded,
-                  label: isId ? 'Foto Kamera' : 'Camera',
-                  color: const Color(0xFFCBD5E1),
-                  active: false,
-                  onTap: () =>
-                      unawaited(_pickBackgroundPhoto(captureCamera: true)),
-                ),
-            ],
-          ),
+          ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         // Multi-Photo Slideshow Thumbnail Strip (when 1+ photos uploaded)
         if (_bgPhotos.isNotEmpty) ...[
           SizedBox(
-            height: 44,
+            height: 40,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _bgPhotos.length + 1,
@@ -3107,8 +3154,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   return GestureDetector(
                     onTap: () => unawaited(_pickBackgroundPhoto(append: true)),
                     child: Container(
-                      width: 44,
-                      height: 44,
+                      width: 40,
+                      height: 40,
                       decoration: BoxDecoration(
                         color: emerald.withValues(alpha: 0.18),
                         borderRadius: BorderRadius.circular(10),
@@ -3116,7 +3163,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                             Border.all(color: emerald.withValues(alpha: 0.6)),
                       ),
                       child: Icon(Icons.add_photo_alternate_rounded,
-                          color: emerald, size: 20),
+                          color: emerald, size: 18),
                     ),
                   );
                 }
@@ -3126,8 +3173,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   child: Stack(
                     children: [
                       Container(
-                        width: 44,
-                        height: 44,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
@@ -3165,7 +3212,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(Icons.close_rounded,
-                                size: 10, color: Colors.white),
+                                size: 9, color: Colors.white),
                           ),
                         ),
                       ),
@@ -3175,15 +3222,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
               },
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
         ],
-        // Scenic Gradient Presets
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (int i = 0; i < _presets.length; i++) ...[
-                GestureDetector(
+        // Compact 1-Line Preset Gradient Swatches + Dim Slider (saves ~55px!)
+        Row(
+          children: [
+            for (int i = 0; i < _presets.length; i++) ...[
+              Tooltip(
+                message: isId ? _presets[i].labelId : _presets[i].labelEn,
+                child: GestureDetector(
                   onTap: () {
                     unawaited(_stopLiveCamera(updateUi: false));
                     unawaited(_disposeNativeVideo());
@@ -3197,11 +3244,12 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     });
                   },
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    width: 24,
+                    height: 24,
+                    margin: const EdgeInsets.only(right: 6),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(colors: _presets[i].colors),
-                      borderRadius: BorderRadius.circular(10),
+                      shape: BoxShape.circle,
                       border: Border.all(
                         color: (_bgPhotos.isEmpty &&
                                 _uploadedVideoUrl == null &&
@@ -3209,47 +3257,47 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                                 !_liveCameraActive &&
                                 _presetIdx == i)
                             ? emerald
-                            : Colors.white.withValues(alpha: 0.16),
-                      ),
-                    ),
-                    child: Text(
-                      isId ? _presets[i].labelId : _presets[i].labelEn,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+                            : Colors.white38,
+                        width: (_bgPhotos.isEmpty &&
+                                _uploadedVideoUrl == null &&
+                                _nativeVideoCtrl == null &&
+                                !_liveCameraActive &&
+                                _presetIdx == i)
+                            ? 2.2
+                            : 1.0,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 7),
-              ],
+              ),
             ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        // Dim Slider
-        Row(
-          children: [
-            Text(
-              isId ? 'Gelap:' : 'Dim:',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.brightness_6_rounded,
+                size: 15, color: Color(0xFF94A3B8)),
             Expanded(
-              child: Slider(
-                value: _bgDim,
-                min: 0.18,
-                max: 0.88,
-                activeColor: Colors.white,
-                inactiveColor: Colors.white.withValues(alpha: 0.2),
-                onChanged: (v) => setState(() => _bgDim = v),
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2.5,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                ),
+                child: Slider(
+                  value: _bgDim,
+                  min: 0.18,
+                  max: 0.88,
+                  activeColor: Colors.white,
+                  inactiveColor: Colors.white.withValues(alpha: 0.2),
+                  onChanged: (v) => setState(() => _bgDim = v),
+                ),
               ),
             ),
             Text(
               '${(_bgDim * 100).round()}%',
               style: const TextStyle(
                   color: Colors.white70,
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w700),
             ),
           ],

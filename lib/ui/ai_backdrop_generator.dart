@@ -154,6 +154,30 @@ class AiBackdropGeneratorService {
     return '$scene, $styleClause, vertical 9:16 portrait wallpaper, dark subtle center for text readability, strictly no people, no human figures, no faces, no animals, no text, no watermark';
   }
 
+  bool _isValidImageBytes(Uint8List b) {
+    if (b.length < 16) return false;
+    // PNG: 89 50 4E 47
+    if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+      return true;
+    }
+    // JPEG: FF D8 FF
+    if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+      return true;
+    }
+    // WEBP: RIFF....WEBP
+    if (b[0] == 0x52 &&
+        b[1] == 0x49 &&
+        b[2] == 0x46 &&
+        b[3] == 0x46 &&
+        b[8] == 0x57 &&
+        b[9] == 0x45 &&
+        b[10] == 0x42 &&
+        b[11] == 0x50) {
+      return true;
+    }
+    return false;
+  }
+
   /// Generates a 9:16 backdrop image using the selected engine.
   Future<AiBackdropResult> generate({
     required String prompt,
@@ -164,10 +188,24 @@ class AiBackdropGeneratorService {
     final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
 
     if (engine == AiBackdropEngine.cloudInstant) {
-      final bytes = await _generateCloudInstant(prompt, useSeed);
+      final cloudBytes = await _tryCloudInstant(prompt, useSeed);
+      if (cloudBytes != null) {
+        return AiBackdropResult(
+          bytes: cloudBytes,
+          engineLabel: 'AI Instan (Cloud)',
+          usedPrompt: prompt,
+        );
+      }
+      // Graceful fallback if free cloud AI returns 503/rate-limit:
+      // render crisp 720×1280 Islamic scenic artwork locally so screen is NEVER blank!
+      final fallbackBytes = await _renderOfflineIslamicScene(
+        prompt: prompt,
+        style: style,
+        seed: useSeed,
+      );
       return AiBackdropResult(
-        bytes: bytes,
-        engineLabel: 'AI Instan (Cloud)',
+        bytes: fallbackBytes,
+        engineLabel: 'AI Scenic Offline (Cloud sibuk)',
         usedPrompt: prompt,
       );
     }
@@ -175,7 +213,7 @@ class AiBackdropGeneratorService {
     // Offline / Local-Diffusion mode:
     // 1. Try user's local stable-diffusion.cpp / Local-Diffusion server first.
     final localBytes = await _tryLocalDiffusionServer(prompt, useSeed);
-    if (localBytes != null && localBytes.isNotEmpty) {
+    if (localBytes != null && _isValidImageBytes(localBytes)) {
       return AiBackdropResult(
         bytes: localBytes,
         engineLabel: 'Local-Diffusion (Offline)',
@@ -196,27 +234,23 @@ class AiBackdropGeneratorService {
     );
   }
 
-  Future<Uint8List> _generateCloudInstant(String prompt, int seed) async {
+  Future<Uint8List?> _tryCloudInstant(String prompt, int seed) async {
     final encoded = Uri.encodeComponent(prompt);
     final urls = <String>[
       'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=flux',
       'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=turbo',
     ];
-    Object? lastErr;
     for (final rawUrl in urls) {
       try {
         final res = await http
             .get(Uri.parse(rawUrl))
-            .timeout(const Duration(seconds: 22));
-        if (res.statusCode == 200 && res.bodyBytes.length > 4096) {
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200 && _isValidImageBytes(res.bodyBytes)) {
           return res.bodyBytes;
         }
-        lastErr = 'HTTP ${res.statusCode}';
-      } catch (e) {
-        lastErr = e;
-      }
+      } catch (_) {}
     }
-    throw Exception('Cloud AI unavailable ($lastErr)');
+    return null;
   }
 
   Future<Uint8List?> _tryLocalDiffusionServer(String prompt, int seed) async {
