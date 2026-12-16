@@ -1,0 +1,401 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum AiBackdropEngine {
+  cloudInstant,
+  offlineLocalDiffusion,
+}
+
+enum AiBackdropStyle {
+  cinematicNature,
+  islamicArchitecture,
+  starryNight,
+  softWatercolor,
+}
+
+class AiBackdropResult {
+  final Uint8List bytes;
+  final String engineLabel;
+  final String usedPrompt;
+
+  const AiBackdropResult({
+    required this.bytes,
+    required this.engineLabel,
+    required this.usedPrompt,
+  });
+}
+
+/// Generates adab-safe 9:16 Islamic scenic backdrops from a Quran ayah's meaning.
+///
+/// Supports two engines:
+/// 1. [AiBackdropEngine.cloudInstant] — Free HTTPS diffusion (Pollinations Flux/Turbo),
+///    works on Web (Vercel) and all Android phones in ~3–6s without API keys.
+/// 2. [AiBackdropEngine.offlineLocalDiffusion] — Connects to a local `Local-Diffusion` /
+///    `stable-diffusion.cpp` HTTP endpoint (`sdapi/v1/txt2img`, e.g. `http://127.0.0.1:7860`)
+///    on high-spec Android devices, with a built-in 100% offline 720×1280 Islamic scenic
+///    procedural renderer fallback when no local server is running.
+class AiBackdropGeneratorService {
+  AiBackdropGeneratorService._();
+  static final AiBackdropGeneratorService instance =
+      AiBackdropGeneratorService._();
+
+  static const String _prefLocalUrlKey = 'miqro_local_diffusion_url_v1';
+  static const String defaultLocalDiffusionUrl = 'http://127.0.0.1:7860';
+
+  String _localEndpointUrl = defaultLocalDiffusionUrl;
+  String get localEndpointUrl => _localEndpointUrl;
+
+  Future<void> loadPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_prefLocalUrlKey);
+      if (saved != null && saved.trim().isNotEmpty) {
+        _localEndpointUrl = saved.trim();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setLocalEndpointUrl(String url) async {
+    final clean = url.trim().isEmpty ? defaultLocalDiffusionUrl : url.trim();
+    _localEndpointUrl = clean;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefLocalUrlKey, clean);
+    } catch (_) {}
+  }
+
+  /// Builds an adab-safe (strictly aniconic: no faces/people/text) 9:16 visual prompt
+  /// tailored to the Quran ayah's translation keywords and selected visual style.
+  String buildIslamicPromptFromAyah({
+    required String surahName,
+    required int surah,
+    required int ayah,
+    String? translationText,
+    AiBackdropStyle style = AiBackdropStyle.cinematicNature,
+  }) {
+    final t = (translationText ?? '').toLowerCase();
+    String scene;
+
+    if (t.contains('salat') ||
+        t.contains('shalat') ||
+        t.contains('sholat') ||
+        t.contains('prayer') ||
+        t.contains('masjid') ||
+        t.contains('sujud') ||
+        t.contains('mosque')) {
+      scene =
+          'serene grand mosque courtyard at golden dawn, warm sunlight rays through ornate Islamic arches, peaceful marble reflection';
+    } else if (t.contains('surga') ||
+        t.contains('taman') ||
+        t.contains('sungai') ||
+        t.contains('garden') ||
+        t.contains('paradise') ||
+        t.contains('river')) {
+      scene =
+          'lush tranquil emerald valley garden with crystal clear flowing stream, soft golden mist, blooming white flowers';
+    } else if (t.contains('laut') ||
+        t.contains('air') ||
+        t.contains('bahtera') ||
+        t.contains('sea') ||
+        t.contains('ocean') ||
+        t.contains('water')) {
+      scene =
+          'calm majestic twilight ocean horizon reflecting soft golden and turquoise sky, gentle waves, tranquil atmosphere';
+    } else if (t.contains('gunung') ||
+        t.contains('bumi') ||
+        t.contains('mountain') ||
+        t.contains('earth')) {
+      scene =
+          'majestic misty mountain peaks at sunrise, soft golden clouds, serene epic nature landscape';
+    } else if (t.contains('hujan') ||
+        t.contains('awan') ||
+        t.contains('rain') ||
+        t.contains('cloud')) {
+      scene =
+          'gentle golden rain over peaceful green hills, dramatic soft clouds parting with warm sunbeams';
+    } else if (t.contains('malam') ||
+        t.contains('bintang') ||
+        t.contains('bulan') ||
+        t.contains('night') ||
+        t.contains('star') ||
+        t.contains('moon')) {
+      scene =
+          'deep indigo starry night sky with glowing crescent moon over quiet desert dunes and distant mosque domes';
+    } else if (t.contains('cahaya') ||
+        t.contains('fajar') ||
+        t.contains('subuh') ||
+        t.contains('light') ||
+        t.contains('dawn')) {
+      scene =
+          'radiant golden dawn light breaking through tranquil clouds over Islamic domes, warm spiritual glow';
+    } else {
+      scene =
+          'peaceful Islamic sanctuary domes at twilight with soft golden lantern glow, serene sky and calm nature';
+    }
+
+    final String styleClause = switch (style) {
+      AiBackdropStyle.cinematicNature =>
+        'cinematic 8k landscape photography, atmospheric volumetric lighting, ultra sharp',
+      AiBackdropStyle.islamicArchitecture =>
+        'fine architectural photography, intricate Islamic geometric arches, warm emerald and gold palette',
+      AiBackdropStyle.starryNight =>
+        'dreamy astrophotography, glowing crescent moon, deep emerald-midnight sky, soft golden bokeh',
+      AiBackdropStyle.softWatercolor =>
+        'fine art soft watercolor and gold leaf illustration, tranquil ethereal lighting',
+    };
+
+    return '$scene, $styleClause, vertical 9:16 portrait wallpaper, dark subtle center for text readability, strictly no people, no human figures, no faces, no animals, no text, no watermark';
+  }
+
+  /// Generates a 9:16 backdrop image using the selected engine.
+  Future<AiBackdropResult> generate({
+    required String prompt,
+    required AiBackdropEngine engine,
+    required AiBackdropStyle style,
+    int? seed,
+  }) async {
+    final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
+
+    if (engine == AiBackdropEngine.cloudInstant) {
+      final bytes = await _generateCloudInstant(prompt, useSeed);
+      return AiBackdropResult(
+        bytes: bytes,
+        engineLabel: 'AI Instan (Cloud)',
+        usedPrompt: prompt,
+      );
+    }
+
+    // Offline / Local-Diffusion mode:
+    // 1. Try user's local stable-diffusion.cpp / Local-Diffusion server first.
+    final localBytes = await _tryLocalDiffusionServer(prompt, useSeed);
+    if (localBytes != null && localBytes.isNotEmpty) {
+      return AiBackdropResult(
+        bytes: localBytes,
+        engineLabel: 'Local-Diffusion (Offline)',
+        usedPrompt: prompt,
+      );
+    }
+
+    // 2. Seamless 100% offline procedural Islamic scenic art fallback (zero bytes download!).
+    final proceduralBytes = await _renderOfflineIslamicScene(
+      prompt: prompt,
+      style: style,
+      seed: useSeed,
+    );
+    return AiBackdropResult(
+      bytes: proceduralBytes,
+      engineLabel: 'Offline Scenic Art',
+      usedPrompt: prompt,
+    );
+  }
+
+  Future<Uint8List> _generateCloudInstant(String prompt, int seed) async {
+    final encoded = Uri.encodeComponent(prompt);
+    final urls = <String>[
+      'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=flux',
+      'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=turbo',
+    ];
+    Object? lastErr;
+    for (final rawUrl in urls) {
+      try {
+        final res = await http
+            .get(Uri.parse(rawUrl))
+            .timeout(const Duration(seconds: 22));
+        if (res.statusCode == 200 && res.bodyBytes.length > 4096) {
+          return res.bodyBytes;
+        }
+        lastErr = 'HTTP ${res.statusCode}';
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw Exception('Cloud AI unavailable ($lastErr)');
+  }
+
+  Future<Uint8List?> _tryLocalDiffusionServer(String prompt, int seed) async {
+    try {
+      final base = _localEndpointUrl.endsWith('/')
+          ? _localEndpointUrl.substring(0, _localEndpointUrl.length - 1)
+          : _localEndpointUrl;
+      final uri = Uri.parse('$base/sdapi/v1/txt2img');
+      final res = await http
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'prompt': prompt,
+              'negative_prompt':
+                  'people, person, face, portrait, human, animal, text, watermark, signature, blurry, ugly',
+              'width': 512,
+              'height': 896,
+              'steps': 12,
+              'cfg_scale': 5.5,
+              'seed': seed,
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map &&
+            decoded['images'] is List &&
+            (decoded['images'] as List).isNotEmpty) {
+          final String b64 = (decoded['images'] as List).first.toString();
+          final clean = b64.contains(',') ? b64.split(',').last : b64;
+          final bytes = base64Decode(clean);
+          if (bytes.length > 2048) return bytes;
+        }
+      }
+    } catch (_) {
+      // Local-Diffusion daemon not running — caller falls back to built-in offline art.
+    }
+    return null;
+  }
+
+  /// 100% offline 720×1280 9:16 Islamic scenic backdrop generator using `dart:ui`.
+  Future<Uint8List> _renderOfflineIslamicScene({
+    required String prompt,
+    required AiBackdropStyle style,
+    required int seed,
+  }) async {
+    const double w = 720;
+    const double h = 1280;
+    final rng = math.Random(seed);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, w, h));
+
+    final pLower = prompt.toLowerCase();
+    final List<Color> skyColors = switch (style) {
+      AiBackdropStyle.cinematicNature => pLower.contains('dawn') ||
+              pLower.contains('fajar') ||
+              pLower.contains('sunrise')
+          ? const [Color(0xFF1E1B4B), Color(0xFF7C2D12), Color(0xFFD97706)]
+          : const [Color(0xFF062019), Color(0xFF0D4A3A), Color(0xFF134E4A)],
+      AiBackdropStyle.islamicArchitecture => const [
+          Color(0xFF041712),
+          Color(0xFF0A3A2E),
+          Color(0xFF1E4D3B),
+        ],
+      AiBackdropStyle.starryNight => const [
+          Color(0xFF020617),
+          Color(0xFF0F172A),
+          Color(0xFF1E293B),
+        ],
+      AiBackdropStyle.softWatercolor => const [
+          Color(0xFF172554),
+          Color(0xFF312E81),
+          Color(0xFF78350F),
+        ],
+    };
+
+    // 1. Sky gradient
+    final skyPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        const Offset(0, 0),
+        const Offset(0, h),
+        skyColors,
+        const [0.0, 0.55, 1.0],
+      );
+    canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), skyPaint);
+
+    // 2. Soft celestial glow (moon / dawn sun)
+    final double moonX = w * (0.24 + rng.nextDouble() * 0.52);
+    final double moonY = h * (0.16 + rng.nextDouble() * 0.14);
+    final glowPaint = Paint()
+      ..shader = ui.Gradient.radial(
+        Offset(moonX, moonY),
+        260,
+        [
+          const Color(0xFFFDE68A).withValues(alpha: 0.42),
+          const Color(0xFFF59E0B).withValues(alpha: 0.12),
+          Colors.transparent,
+        ],
+        const [0.0, 0.45, 1.0],
+      );
+    canvas.drawCircle(Offset(moonX, moonY), 260, glowPaint);
+
+    // Crescent moon
+    final moonPaint = Paint()..color = const Color(0xFFFEF3C7);
+    canvas.drawCircle(Offset(moonX, moonY), 32, moonPaint);
+    final cutPaint = Paint()..color = skyColors.first;
+    canvas.drawCircle(Offset(moonX + 12, moonY - 6), 28, cutPaint);
+
+    // 3. Stars & golden bokeh
+    final starPaint = Paint();
+    for (int i = 0; i < 85; i++) {
+      final sx = rng.nextDouble() * w;
+      final sy = rng.nextDouble() * (h * 0.65);
+      final r = 0.8 + rng.nextDouble() * 2.2;
+      starPaint.color = const Color(0xFFFEF9C3)
+          .withValues(alpha: 0.25 + rng.nextDouble() * 0.65);
+      canvas.drawCircle(Offset(sx, sy), r, starPaint);
+    }
+
+    // 4. Layered distant mountains / dunes silhouette
+    final hill1 = Path()
+      ..moveTo(0, h * 0.72)
+      ..quadraticBezierTo(w * 0.28, h * 0.62, w * 0.55, h * 0.70)
+      ..quadraticBezierTo(w * 0.82, h * 0.76, w, h * 0.67)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(
+      hill1,
+      Paint()..color = const Color(0xFF041410).withValues(alpha: 0.72),
+    );
+
+    // 5. Mosque dome & twin minarets silhouette at bottom horizon
+    final silPaint = Paint()..color = const Color(0xFF020A08);
+    final double baseY = h * 0.84;
+    canvas.drawRect(Rect.fromLTWH(0, baseY, w, h - baseY), silPaint);
+    // Central grand dome
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(w * 0.5, baseY), width: 250, height: 195),
+      silPaint,
+    );
+    // Side domes
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: Offset(w * 0.26, baseY + 12), width: 120, height: 98),
+      silPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: Offset(w * 0.74, baseY + 12), width: 120, height: 98),
+      silPaint,
+    );
+    // Twin minarets
+    for (final mx in [w * 0.14, w * 0.86]) {
+      canvas.drawRect(Rect.fromLTWH(mx - 14, baseY - 190, 28, 200), silPaint);
+      final spire = Path()
+        ..moveTo(mx - 16, baseY - 190)
+        ..lineTo(mx, baseY - 245)
+        ..lineTo(mx + 16, baseY - 190)
+        ..close();
+      canvas.drawPath(spire, silPaint);
+    }
+
+    // 6. Warm lantern light reflections along base
+    final lanternPaint = Paint()
+      ..shader = ui.Gradient.radial(
+        Offset(w * 0.5, baseY + 30),
+        220,
+        [
+          const Color(0xFFF59E0B).withValues(alpha: 0.28),
+          Colors.transparent,
+        ],
+      );
+    canvas.drawCircle(Offset(w * 0.5, baseY + 30), 220, lanternPaint);
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w.toInt(), h.toInt());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
+  }
+}

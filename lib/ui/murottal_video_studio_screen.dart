@@ -24,6 +24,7 @@ import '../audio/screen_recording_service.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/quran_translation_service.dart';
+import 'ai_backdrop_generator.dart';
 import 'murottal_video_export.dart';
 import 'widgets/dialogs/dialog_service.dart';
 import 'widgets/dialogs/translation_language_sheet.dart';
@@ -278,6 +279,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   int _countdownSec = 0; // 0, 3, or 5 seconds before record
   int _activeCountdown = 0;
   final List<_ReelCustomText> _customTexts = [];
+  AiBackdropEngine _aiBgEngine = AiBackdropEngine.cloudInstant;
+  AiBackdropStyle _aiBgStyle = AiBackdropStyle.cinematicNature;
   bool _autoStopInFlight = false;
 
   // Drawer & Recording state
@@ -329,6 +332,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     });
 
     unawaited(_loadSurahAndTiming(_surah));
+    unawaited(AiBackdropGeneratorService.instance.loadPrefs());
   }
 
   void _autoSelectLatestStudioAudio() {
@@ -387,6 +391,347 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   }
 
   // ── Visual Media Pickers (Full Feature on BOTH Web & Android!) ──
+
+  Future<void> _showAiBackdropSheet() async {
+    final isId = AppState.instance.isIndonesian;
+    final gen = AiBackdropGeneratorService.instance;
+    final trans = QuranTranslationService.instance
+            .getCachedTranslation(_surah, _activeAyah) ??
+        await QuranTranslationService.instance
+            .getTranslation(_surah, _activeAyah);
+    if (!mounted) return;
+    final surahName = QuranMetadata.getSurahNameArabic(_surah);
+
+    AiBackdropEngine engine = _aiBgEngine;
+    AiBackdropStyle style = _aiBgStyle;
+    final promptCtrl = TextEditingController(
+      text: gen.buildIslamicPromptFromAyah(
+        surahName: surahName,
+        surah: _surah,
+        ayah: _activeAyah,
+        translationText: trans,
+        style: style,
+      ),
+    );
+    final urlCtrl = TextEditingController(text: gen.localEndpointUrl);
+    bool generating = false;
+    String? errorMsg;
+
+    Future<void> runGenerate(
+      BuildContext sheetCtx,
+      StateSetter setLocal, {
+      required bool append,
+    }) async {
+      if (generating) return;
+      final prompt = promptCtrl.text.trim();
+      if (prompt.isEmpty) return;
+      setLocal(() {
+        generating = true;
+        errorMsg = null;
+      });
+      if (engine == AiBackdropEngine.offlineLocalDiffusion) {
+        await gen.setLocalEndpointUrl(urlCtrl.text);
+      }
+      try {
+        final result = await gen.generate(
+          prompt: prompt,
+          engine: engine,
+          style: style,
+        );
+        if (!mounted) return;
+        await _stopLiveCamera(updateUi: false);
+        await _disposeNativeVideo();
+        revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+        setState(() {
+          _aiBgEngine = engine;
+          _aiBgStyle = style;
+          if (!append) _bgPhotos.clear();
+          if (_bgPhotos.length < 12) _bgPhotos.add(result.bytes);
+          _activePhotoIdx = _bgPhotos.length - 1;
+          _uploadedVideoUrl = null;
+          _liveCameraActive = false;
+        });
+        if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+        _showSnack(isId
+            ? '✨ Latar AI berhasil dibuat (${result.engineLabel})!'
+            : '✨ AI backdrop generated (${result.engineLabel})!');
+      } catch (e) {
+        if (sheetCtx.mounted) {
+          setLocal(() {
+            generating = false;
+            errorMsg = isId
+                ? 'Gagal generate via Cloud ($e). Coba ganti ke mode Offline / ulangi.'
+                : 'Cloud generation failed ($e). Try Offline mode or retry.';
+          });
+        }
+      }
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0E1B16),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            14,
+            16,
+            MediaQuery.of(ctx).viewInsets.bottom + 18,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.auto_awesome_rounded,
+                        color: Color(0xFFF59E0B), size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isId
+                            ? 'AI Generate Latar 9:16 dari Ayat'
+                            : 'AI Generate 9:16 Backdrop from Ayah',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '$surahName $_surah:$_activeAyah',
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Engine Switch: Cloud Instant vs Offline Local-Diffusion
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Text(
+                          isId ? '⚡ AI Instan (Cloud)' : '⚡ Instant Cloud',
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                        selected: engine == AiBackdropEngine.cloudInstant,
+                        selectedColor: const Color(0xFF10B981),
+                        onSelected: (_) => setLocal(
+                            () => engine = AiBackdropEngine.cloudInstant),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: Text(
+                          isId
+                              ? '📱 Offline / Local-Diff'
+                              : '📱 Offline / Local-Diff',
+                          style: const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                        selected:
+                            engine == AiBackdropEngine.offlineLocalDiffusion,
+                        selectedColor: const Color(0xFFF59E0B),
+                        onSelected: (_) => setLocal(() =>
+                            engine = AiBackdropEngine.offlineLocalDiffusion),
+                      ),
+                    ),
+                  ],
+                ),
+                if (engine == AiBackdropEngine.offlineLocalDiffusion) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: urlCtrl,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                    decoration: InputDecoration(
+                      labelText: isId
+                          ? 'URL Local-Diffusion / stable-diffusion.cpp (opsional)'
+                          : 'Local-Diffusion / stable-diffusion.cpp URL (optional)',
+                      labelStyle: const TextStyle(
+                          color: Color(0xFF94A3B8), fontSize: 11),
+                      hintText: 'http://127.0.0.1:7860',
+                      hintStyle: const TextStyle(color: Color(0xFF64748B)),
+                      filled: true,
+                      fillColor: const Color(0xFF13261F),
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide:
+                            const BorderSide(color: Color(0xFF234136)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isId
+                        ? 'Khusus HP Android spek tinggi (RAM 6–8GB+) dengan Local-Diffusion aktif. Jika server lokal tidak aktif, otomatis memakai generator pemandangan Islami 100% offline bawaan.'
+                        : 'For high-spec Android (6–8GB+ RAM) running Local-Diffusion. Falls back to built-in 100% offline Islamic scenic art if no local server is running.',
+                    style:
+                        const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                // 4 Styles
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: AiBackdropStyle.values.map((st) {
+                      final sel = st == style;
+                      final label = switch (st) {
+                        AiBackdropStyle.cinematicNature =>
+                          isId ? 'Sinematik Alam' : 'Cinematic Nature',
+                        AiBackdropStyle.islamicArchitecture =>
+                          isId ? 'Arsitektur Masjid' : 'Mosque Arch',
+                        AiBackdropStyle.starryNight =>
+                          isId ? 'Malam Berbintang' : 'Starry Night',
+                        AiBackdropStyle.softWatercolor =>
+                          isId ? 'Cat Air Lembut' : 'Watercolor',
+                      };
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(label,
+                              style: const TextStyle(fontSize: 11)),
+                          selected: sel,
+                          selectedColor: const Color(0xFF38BDF8),
+                          onSelected: (_) {
+                            setLocal(() {
+                              style = st;
+                              promptCtrl.text = gen.buildIslamicPromptFromAyah(
+                                surahName: surahName,
+                                surah: _surah,
+                                ayah: _activeAyah,
+                                translationText: trans,
+                                style: style,
+                              );
+                            });
+                          },
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: promptCtrl,
+                  maxLines: 3,
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  decoration: InputDecoration(
+                    labelText: isId
+                        ? 'Prompt Visual Islami (Otomatis dari Arti Ayat — Aman Adab)'
+                        : 'Islamic Visual Prompt (Auto from Ayah Meaning)',
+                    labelStyle: const TextStyle(
+                        color: Color(0xFF94A3B8), fontSize: 11),
+                    filled: true,
+                    fillColor: const Color(0xFF13261F),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF234136)),
+                    ),
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: const TextStyle(
+                        color: Color(0xFFFCA5A5), fontSize: 11.5),
+                  ),
+                ],
+                if (generating) ...[
+                  const SizedBox(height: 12),
+                  const LinearProgressIndicator(
+                    minHeight: 5,
+                    color: Color(0xFFF59E0B),
+                    backgroundColor: Color(0xFF1E3A30),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    engine == AiBackdropEngine.cloudInstant
+                        ? (isId
+                            ? '⚡ AI sedang melukis latar 9:16 (±3–6 detik)...'
+                            : '⚡ AI is painting your 9:16 backdrop (~3–6s)...')
+                        : (isId
+                            ? '📱 Memproses latar Offline / Local-Diffusion...'
+                            : '📱 Generating Offline / Local-Diffusion backdrop...'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Color(0xFFFDE68A), fontSize: 11.5),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () =>
+                              runGenerate(ctx, setLocal, append: false),
+                          icon:
+                              const Icon(Icons.auto_awesome_rounded, size: 17),
+                          label: Text(
+                            isId ? 'Generate Latar' : 'Generate',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 12.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFF59E0B),
+                            side: BorderSide(
+                                color: const Color(0xFFF59E0B)
+                                    .withValues(alpha: 0.6)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () =>
+                              runGenerate(ctx, setLocal, append: true),
+                          icon: const Icon(Icons.add_photo_alternate_rounded,
+                              size: 16),
+                          label: Text(
+                            isId ? '+ Slide' : '+ Slide',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    promptCtrl.dispose();
+    urlCtrl.dispose();
+  }
 
   Future<void> _pickBackgroundPhoto({
     bool captureCamera = false,
@@ -2675,6 +3020,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
+              _actionPill(
+                key: const ValueKey('murottal_video_ai_bg_btn'),
+                icon: Icons.auto_awesome_rounded,
+                label: isId ? 'AI Latar' : 'AI Bg',
+                color: const Color(0xFFEC4899),
+                active: true,
+                onTap: () => unawaited(_showAiBackdropSheet()),
+              ),
+              const SizedBox(width: 7),
               _actionPill(
                 key: const ValueKey('murottal_video_upload_img_btn'),
                 icon: Icons.photo_library_rounded,
