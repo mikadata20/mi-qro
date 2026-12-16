@@ -2670,39 +2670,35 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                           ),
                         ),
                         const SizedBox(width: 8),
-                        GestureDetector(
-                          key: const ValueKey('murottal_video_record_btn'),
-                          onTap: () => unawaited(_toggleRecordVideo9x16()),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 9),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Color(0xFF10B981), Color(0xFF06B6D4)],
-                              ),
-                              borderRadius: BorderRadius.circular(999),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: teal.withValues(alpha: 0.55),
-                                  blurRadius: 14,
+                        Tooltip(
+                          message: isId ? 'Rekam Video 9:16' : 'Record 9:16 Video',
+                          child: GestureDetector(
+                            key: const ValueKey('murottal_video_record_btn'),
+                            onTap: () => unawaited(_toggleRecordVideo9x16()),
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const LinearGradient(
+                                  colors: [Color(0xFF10B981), Color(0xFF06B6D4)],
                                 ),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.fiber_manual_record_rounded,
-                                    color: Colors.white, size: 13),
-                                const SizedBox(width: 5),
-                                Text(
-                                  isId ? 'Rekam 9:16' : 'Record 9:16',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w900,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.45),
+                                  width: 1.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: teal.withValues(alpha: 0.55),
+                                    blurRadius: 14,
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.radio_button_checked_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
                             ),
                           ),
                         ),
