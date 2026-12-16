@@ -420,16 +420,15 @@ class AiBackdropGeneratorService {
     final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
 
     if (engine == AiBackdropEngine.cloudInstant) {
-      final cloudBytes = await _tryCloudInstant(prompt, useSeed);
-      if (cloudBytes != null) {
+      final photoBytes = await _tryOpenverseTallPhoto(prompt, useSeed);
+      if (photoBytes != null) {
         return AiBackdropResult(
-          bytes: cloudBytes,
-          engineLabel: 'AI Instan (Cloud)',
+          bytes: photoBytes,
+          engineLabel: 'AI Visual Instan (HD 9:16)',
           usedPrompt: prompt,
         );
       }
-      // Graceful fallback if free cloud AI returns 503/rate-limit:
-      // render crisp 720×1280 Islamic scenic artwork locally so screen is NEVER blank!
+      // Graceful fallback if completely offline:
       final fallbackBytes = await _renderOfflineIslamicScene(
         prompt: prompt,
         style: style,
@@ -437,7 +436,7 @@ class AiBackdropGeneratorService {
       );
       return AiBackdropResult(
         bytes: fallbackBytes,
-        engineLabel: 'AI Scenic Offline (Cloud sibuk)',
+        engineLabel: 'Offline Scenic Art',
         usedPrompt: prompt,
       );
     }
@@ -466,19 +465,141 @@ class AiBackdropGeneratorService {
     );
   }
 
-  Future<Uint8List?> _tryCloudInstant(String prompt, int seed) async {
-    final encoded = Uri.encodeComponent(prompt);
-    final urls = <String>[
-      'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=flux',
-      'https://image.pollinations.ai/prompt/$encoded?width=576&height=1024&nologo=true&seed=$seed&model=turbo',
+  static const Map<String, String> _idToEnVisualTerms = {
+    'bunga': 'flower',
+    'mawar': 'rose flower',
+    'melati': 'jasmine flower',
+    'anggrek': 'orchid flower',
+    'tulip': 'tulip flower',
+    'sakura': 'cherry blossom',
+    'teratai': 'lotus flower',
+    'hutan': 'forest',
+    'air terjun': 'waterfall',
+    'masjid': 'mosque',
+    'kabah': 'mecca kaaba',
+    'ka\'bah': 'mecca kaaba',
+    'mekkah': 'mecca',
+    'mekah': 'mecca',
+    'madinah': 'medina mosque',
+    'laut': 'ocean',
+    'lautan': 'ocean',
+    'pantai': 'beach',
+    'gunung': 'mountain',
+    'pegunungan': 'mountain',
+    'hujan': 'rain',
+    'langit': 'sky',
+    'bintang': 'starry night',
+    'bulan': 'moon night',
+    'senja': 'sunset',
+    'sore': 'sunset',
+    'fajar': 'sunrise',
+    'pagi': 'sunrise',
+    'subuh': 'dawn sky',
+    'taman': 'garden',
+    'surga': 'paradise garden',
+    'sungai': 'river',
+    'gurun': 'desert',
+    'pasir': 'desert',
+    'awan': 'clouds',
+    'cahaya': 'golden light',
+    'lentera': 'lantern',
+    'pohon': 'tree',
+    'daun': 'leaves',
+    'danau': 'lake',
+    'salju': 'snow',
+    'sawah': 'rice field',
+    'malam': 'night sky',
+    'sholat': 'mosque',
+    'shalat': 'mosque',
+    'salat': 'mosque',
+    'sujud': 'mosque',
+    'quran': 'quran',
+    'alquran': 'quran',
+    'kaligrafi': 'islamic calligraphy',
+    'pelangi': 'rainbow',
+    'embun': 'morning dew',
+    'kupu': 'butterfly',
+  };
+
+  String _extractEnglishSearchQuery(String rawPrompt) {
+    String p = rawPrompt.toLowerCase();
+    // If prompt is an Auto-Pro generated prompt ("Visualizing Quran ... — <scene>, ...")
+    if (p.contains('—')) {
+      p = p.split('—').last;
+    }
+    if (p.contains(',')) {
+      p = p.split(',').first;
+    }
+    // Translate Indonesian visual keywords to English first
+    final matchedTerms = <String>[];
+    for (final entry in _idToEnVisualTerms.entries) {
+      if (p.contains(entry.key)) {
+        matchedTerms.add(entry.value);
+        if (matchedTerms.length >= 2) break;
+      }
+    }
+    if (matchedTerms.isNotEmpty) {
+      return matchedTerms.join(' ');
+    }
+    // Otherwise clean filler words and keep core 1–3 words
+    const stopWords = {
+      'buat', 'buatkan', 'gambar', 'image', 'foto', 'photo', 'latar',
+      'background', 'wallpaper', 'yang', 'dari', 'tentang', 'di', 'ke',
+      'dan', 'dengan', 'untuk', 'make', 'create', 'generate', 'a', 'an',
+      'the', 'of', 'in', 'with', 'vertical', 'portrait', '9:16', 'serene',
+      'peaceful', 'cinematic', 'strictly', 'no', 'people', 'faces',
+    };
+    final words = p
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 3 && !stopWords.contains(w))
+        .take(3)
+        .toList();
+    return words.isEmpty ? 'islamic mosque dawn' : words.join(' ');
+  }
+
+  Future<Uint8List?> _tryOpenverseTallPhoto(String prompt, int seed) async {
+    final query = _extractEnglishSearchQuery(prompt);
+    final encoded = Uri.encodeQueryComponent(query);
+    final searchUrls = <String>[
+      'https://api.openverse.org/v1/images/?q=$encoded&aspect_ratio=tall&page_size=12&mature=false',
+      'https://api.openverse.org/v1/images/?q=$encoded&page_size=10&mature=false',
     ];
-    for (final rawUrl in urls) {
+
+    for (final searchUrl in searchUrls) {
       try {
-        final res = await http
-            .get(Uri.parse(rawUrl))
-            .timeout(const Duration(seconds: 12));
-        if (res.statusCode == 200 && _isValidImageBytes(res.bodyBytes)) {
-          return res.bodyBytes;
+        final res = await http.get(
+          Uri.parse(searchUrl),
+          headers: const {'User-Agent': 'MI-QRO/1.3 (https://mi-qro.vercel.app)'},
+        ).timeout(const Duration(seconds: 10));
+        if (res.statusCode != 200) continue;
+        final decoded = jsonDecode(res.body);
+        if (decoded is! Map || decoded['results'] is! List) continue;
+        final results = decoded['results'] as List;
+        if (results.isEmpty) continue;
+
+        final int startIdx = seed % results.length;
+        final int tries = math.min(5, results.length);
+        for (int t = 0; t < tries; t++) {
+          final item = results[(startIdx + t) % results.length];
+          if (item is! Map) continue;
+          final candidates = <String>[
+            if (item['url'] is String) item['url'] as String,
+            if (!kIsWeb && item['thumbnail'] is String)
+              item['thumbnail'] as String,
+          ];
+          for (final imgUrl in candidates) {
+            if (!imgUrl.startsWith('https://')) continue;
+            try {
+              final imgRes = await http
+                  .get(Uri.parse(imgUrl))
+                  .timeout(const Duration(seconds: 9));
+              if (imgRes.statusCode == 200 &&
+                  _isValidImageBytes(imgRes.bodyBytes)) {
+                return imgRes.bodyBytes;
+              }
+            } catch (_) {}
+          }
         }
       } catch (_) {}
     }
@@ -638,7 +759,46 @@ class AiBackdropGeneratorService {
     }
 
     // 5. Theme-specific scenic composition placed prominently at h * 0.56..0.80
-    if (pLower.contains('ocean') ||
+    if (pLower.contains('bunga') ||
+        pLower.contains('flower') ||
+        pLower.contains('mawar') ||
+        pLower.contains('rose') ||
+        pLower.contains('melati') ||
+        pLower.contains('sakura') ||
+        pLower.contains('tulip')) {
+      // Blooming Luminous Floral Garden (works 100% offline!)
+      final stemPaint = Paint()
+        ..color = const Color(0xFF065F46)
+        ..strokeWidth = 6
+        ..strokeCap = StrokeCap.round;
+      final petalColors = [
+        const Color(0xFFF472B6),
+        const Color(0xFFFBBF24),
+        const Color(0xFFFB7185),
+        const Color(0xFFFDE68A),
+      ];
+      for (int f = 0; f < 9; f++) {
+        final fx = w * (0.12 + (f % 3) * 0.36 + (rng.nextDouble() - 0.5) * 0.14);
+        final fy = h * (0.48 + (f ~/ 3) * 0.14 + (rng.nextDouble() - 0.5) * 0.05);
+        final r = 28.0 + rng.nextDouble() * 24.0;
+        canvas.drawLine(Offset(fx, fy + r * 0.6), Offset(fx + (rng.nextDouble() - 0.5) * 30, h), stemPaint);
+        final col = petalColors[f % petalColors.length];
+        final petalPaint = Paint()..color = col.withValues(alpha: 0.90);
+        for (int p = 0; p < 6; p++) {
+          final ang = (p * math.pi * 2 / 6) + (f * 0.3);
+          canvas.drawCircle(
+            Offset(fx + math.cos(ang) * r * 0.65, fy + math.sin(ang) * r * 0.65),
+            r * 0.52,
+            petalPaint,
+          );
+        }
+        canvas.drawCircle(
+          Offset(fx, fy),
+          r * 0.36,
+          Paint()..color = const Color(0xFFFEF08A),
+        );
+      }
+    } else if (pLower.contains('ocean') ||
         pLower.contains('laut') ||
         pLower.contains('sea') ||
         pLower.contains('bahtera')) {
