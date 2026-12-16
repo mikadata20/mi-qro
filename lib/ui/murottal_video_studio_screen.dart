@@ -3303,135 +3303,134 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   }
 
   Widget _buildEffectsDrawerTab(bool isId, Color emerald, Color cyan) {
+    const filterSwatchColors = <Color>[
+      Color(0xFF94A3B8), // Original
+      Color(0xFF10B981), // Emerald
+      Color(0xFFF59E0B), // Golden
+      Color(0xFFEC4899), // Senja
+      Color(0xFF38BDF8), // Fajar
+      Color(0xFF475569), // Mono
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (int i = 0; i < _filters.length; i++) ...[
-                GestureDetector(
+        // 5 Pro Icon Tiles (all visible at once — zero horizontal cut-off!)
+        Row(
+          children: [
+            _proIconTile(
+              icon: Icons.auto_awesome_rounded,
+              label: isId ? 'Partikel' : 'Sparkle',
+              color: const Color(0xFFF59E0B),
+              active: _showSparkles,
+              onTap: () => setState(() => _showSparkles = !_showSparkles),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.crop_free_rounded,
+              label: switch (_frameTemplate) {
+                _ReelFrameTemplate.clean => 'Frame',
+                _ReelFrameTemplate.cinema => 'Cinema',
+                _ReelFrameTemplate.goldFrame => 'Gold',
+                _ReelFrameTemplate.glassCard => 'Glass',
+              },
+              color: const Color(0xFFEC4899),
+              active: _frameTemplate != _ReelFrameTemplate.clean,
+              onTap: () => setState(() {
+                const all = _ReelFrameTemplate.values;
+                _frameTemplate =
+                    all[(all.indexOf(_frameTemplate) + 1) % all.length];
+              }),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.grid_on_rounded,
+              label: 'Safe',
+              color: const Color(0xFFEF4444),
+              active: _showSafeZoneGuide,
+              onTap: () =>
+                  setState(() => _showSafeZoneGuide = !_showSafeZoneGuide),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.animation_rounded,
+              label: switch (_photoTransition) {
+                _PhotoTransitionType.kenBurns => 'KenB',
+                _PhotoTransitionType.fade => 'Fade',
+                _PhotoTransitionType.slide => 'Slide',
+                _PhotoTransitionType.zoom => 'Zoom',
+              },
+              color: emerald,
+              active: true,
+              onTap: () => setState(() {
+                const all = _PhotoTransitionType.values;
+                _photoTransition =
+                    all[(all.indexOf(_photoTransition) + 1) % all.length];
+              }),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.av_timer_rounded,
+              label: _slideIntervalSec == 0 ? 'Ayat' : '${_slideIntervalSec}s',
+              color: cyan,
+              active: _bgPhotos.length > 1,
+              onTap: () => setState(() {
+                _slideIntervalSec = switch (_slideIntervalSec) {
+                  0 => 3,
+                  3 => 5,
+                  5 => 8,
+                  _ => 0,
+                };
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // Compact 1-Line Filter Color Dots + Blur Slider
+        Row(
+          children: [
+            for (int i = 0; i < _filters.length; i++)
+              Tooltip(
+                message: _filters[i].label,
+                child: GestureDetector(
                   onTap: () => setState(() => _filterIdx = i),
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    width: 22,
+                    height: 22,
+                    margin: const EdgeInsets.only(right: 5),
                     decoration: BoxDecoration(
-                      color: _filterIdx == i
-                          ? cyan.withValues(alpha: 0.24)
-                          : Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(10),
+                      color: filterSwatchColors[i % filterSwatchColors.length],
+                      shape: BoxShape.circle,
                       border: Border.all(
-                        color: _filterIdx == i
-                            ? cyan
-                            : Colors.white.withValues(alpha: 0.12),
-                      ),
-                    ),
-                    child: Text(
-                      _filters[i].label,
-                      style: TextStyle(
-                        color: _filterIdx == i ? cyan : Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                        color: _filterIdx == i ? Colors.white : Colors.white24,
+                        width: _filterIdx == i ? 2.2 : 1.0,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 7),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        // Slideshow Transition & Particle Effects Row
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _actionPill(
-                icon: Icons.auto_awesome_rounded,
-                label: isId ? 'Partikel' : 'Sparkles',
-                color: const Color(0xFFF59E0B),
-                active: _showSparkles,
-                onTap: () => setState(() => _showSparkles = !_showSparkles),
               ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.crop_free_rounded,
-                label: switch (_frameTemplate) {
-                  _ReelFrameTemplate.clean => isId ? 'Frame: Off' : 'Frame: Off',
-                  _ReelFrameTemplate.cinema => 'Cinema',
-                  _ReelFrameTemplate.goldFrame => 'Gold Frame',
-                  _ReelFrameTemplate.glassCard => 'Glass Card',
-                },
-                color: const Color(0xFFEC4899),
-                active: _frameTemplate != _ReelFrameTemplate.clean,
-                onTap: () => setState(() {
-                  const all = _ReelFrameTemplate.values;
-                  _frameTemplate =
-                      all[(all.indexOf(_frameTemplate) + 1) % all.length];
-                }),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.grid_on_rounded,
-                label: 'Safe-Zone',
-                color: const Color(0xFFEF4444),
-                active: _showSafeZoneGuide,
-                onTap: () =>
-                    setState(() => _showSafeZoneGuide = !_showSafeZoneGuide),
-              ),
-              const SizedBox(width: 6),
-              for (final t in _PhotoTransitionType.values) ...[
-                _actionPill(
-                  icon: Icons.animation_rounded,
-                  label: switch (t) {
-                    _PhotoTransitionType.kenBurns => 'Ken Burns',
-                    _PhotoTransitionType.fade => 'Fade',
-                    _PhotoTransitionType.slide => 'Slide',
-                    _PhotoTransitionType.zoom => 'Zoom',
-                  },
-                  color: emerald,
-                  active: _photoTransition == t,
-                  onTap: () => setState(() => _photoTransition = t),
-                ),
-                const SizedBox(width: 6),
-              ],
-              _actionPill(
-                icon: Icons.av_timer_rounded,
-                label: _slideIntervalSec == 0
-                    ? (isId ? 'Ganti: Ayat' : 'Sync Ayah')
-                    : '${_slideIntervalSec}s',
-                color: cyan,
-                active: _bgPhotos.length > 1,
-                onTap: () => setState(() {
-                  _slideIntervalSec = switch (_slideIntervalSec) {
-                    0 => 3,
-                    3 => 5,
-                    5 => 8,
-                    _ => 0,
-                  };
-                }),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            const Text('Blur:',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+            const SizedBox(width: 4),
+            const Icon(Icons.blur_on_rounded,
+                size: 16, color: Color(0xFF94A3B8)),
             Expanded(
-              child: Slider(
-                value: _bgBlur,
-                min: 0.0,
-                max: 10.0,
-                activeColor: cyan,
-                onChanged: (v) => setState(() => _bgBlur = v),
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2.5,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                ),
+                child: Slider(
+                  value: _bgBlur,
+                  min: 0.0,
+                  max: 10.0,
+                  activeColor: cyan,
+                  onChanged: (v) => setState(() => _bgBlur = v),
+                ),
               ),
             ),
-            Text('${_bgBlur.toStringAsFixed(1)}px',
-                style: const TextStyle(color: Colors.white70, fontSize: 11)),
+            Text('${_bgBlur.toStringAsFixed(0)}px',
+                style: const TextStyle(color: Colors.white70, fontSize: 10.5)),
           ],
         ),
       ],
@@ -3464,62 +3463,59 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _actionPill(
-                icon: Icons.menu_book_rounded,
-                label:
-                    '${QuranMetadata.getSurahNameArabic(_surah)} ($_startAyah–$_endAyah) ▾',
-                color: emerald,
-                active: true,
-                onTap: _pickSurahRangeDialog,
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.search_rounded,
-                label: isId ? 'Cari Tema' : 'Theme',
-                color: emerald,
-                active: false,
-                onTap: () => unawaited(_openThemeSearch()),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.record_voice_over_rounded,
-                label: 'Qori',
-                color: cyan,
-                active: _audioSource == _ReelAudioSource.qori,
-                onTap: () {
-                  _stopPreview();
-                  setState(() => _audioSource = _ReelAudioSource.qori);
-                },
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                key: const ValueKey('murottal_video_upload_audio_btn'),
-                icon: Icons.audio_file_rounded,
-                label: isId ? 'Upload MP3' : 'Upload MP3',
-                color: const Color(0xFFEC4899),
-                active: _audioSource == _ReelAudioSource.practiceStudio &&
-                    _studioWavBytes != null,
-                onTap: () => unawaited(_pickLocalAudioFile()),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.graphic_eq_rounded,
-                label: 'Studio',
-                color: gold,
-                active: _audioSource == _ReelAudioSource.practiceStudio,
-                onTap: () {
-                  _stopPreview();
-                  setState(() => _audioSource = _ReelAudioSource.practiceStudio);
-                },
-              ),
-            ],
-          ),
+        // 5 Compact Pro Icon Tiles (all visible at once!)
+        Row(
+          children: [
+            _proIconTile(
+              icon: Icons.menu_book_rounded,
+              label: '$_surah:$_startAyah–$_endAyah',
+              color: emerald,
+              active: true,
+              onTap: _pickSurahRangeDialog,
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.search_rounded,
+              label: isId ? 'Tema' : 'Theme',
+              color: emerald,
+              active: false,
+              onTap: () => unawaited(_openThemeSearch()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.record_voice_over_rounded,
+              label: 'Qori',
+              color: cyan,
+              active: _audioSource == _ReelAudioSource.qori,
+              onTap: () {
+                _stopPreview();
+                setState(() => _audioSource = _ReelAudioSource.qori);
+              },
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_upload_audio_btn'),
+              icon: Icons.audio_file_rounded,
+              label: 'MP3',
+              color: const Color(0xFFEC4899),
+              active: _audioSource == _ReelAudioSource.practiceStudio &&
+                  _studioWavBytes != null,
+              onTap: () => unawaited(_pickLocalAudioFile()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.graphic_eq_rounded,
+              label: 'Studio',
+              color: gold,
+              active: _audioSource == _ReelAudioSource.practiceStudio,
+              onTap: () {
+                _stopPreview();
+                setState(() => _audioSource = _ReelAudioSource.practiceStudio);
+              },
+            ),
+          ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         if (_isImportingAudioFile)
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3681,31 +3677,117 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   }
 
   Widget _buildTextDrawerTab(bool isId, Color emerald, Color cyan, Color gold) {
+    final IconData alignIcon = switch (_textAlign) {
+      _AyahVerticalAlign.top => Icons.vertical_align_top_rounded,
+      _AyahVerticalAlign.center => Icons.vertical_align_center_rounded,
+      _AyahVerticalAlign.bottom => Icons.vertical_align_bottom_rounded,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 5 Compact Pro Icon Tiles (all visible at once!)
         Row(
           children: [
-            Text(
-              isId ? 'Ukuran:' : 'Size:',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            _proIconTile(
+              key: const ValueKey('murottal_video_add_text_btn'),
+              icon: Icons.add_comment_rounded,
+              label: _customTexts.isEmpty
+                  ? (isId ? '+Teks' : '+Text')
+                  : '+Teks(${_customTexts.length})',
+              color: const Color(0xFFEC4899),
+              active: _customTexts.isNotEmpty,
+              onTap: () => unawaited(_showCustomTextDialog()),
             ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_sticker_btn'),
+              icon: Icons.emoji_emotions_rounded,
+              label: isId ? 'Stiker' : 'Stick',
+              color: gold,
+              active: false,
+              onTap: () => unawaited(_showStickerPickerSheet()),
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: Icons.translate_rounded,
+              label: isId ? 'Arti' : 'Trans',
+              color: emerald,
+              active: _showTranslationSubtitle,
+              onTap: () {
+                setState(() =>
+                    _showTranslationSubtitle = !_showTranslationSubtitle);
+                if (_showTranslationSubtitle) {
+                  unawaited(QuranTranslationService.instance
+                      .getTranslation(_surah, _activeAyah));
+                }
+              },
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              key: const ValueKey('murottal_video_trans_lang_btn'),
+              icon: Icons.language_rounded,
+              label: QuranTranslationService.instance.currentEdition.flag,
+              color: gold,
+              active: _showTranslationSubtitle,
+              onTap: () async {
+                await TranslationLanguageSheet.show(context);
+                if (!mounted) return;
+                setState(() => _showTranslationSubtitle = true);
+                unawaited(QuranTranslationService.instance
+                    .getTranslation(_surah, _activeAyah));
+              },
+            ),
+            const SizedBox(width: 6),
+            _proIconTile(
+              icon: alignIcon,
+              label: switch (_textAlign) {
+                _AyahVerticalAlign.top => isId ? 'Atas' : 'Top',
+                _AyahVerticalAlign.center => isId ? 'Tengah' : 'Mid',
+                _AyahVerticalAlign.bottom => isId ? 'Bawah' : 'Bot',
+              },
+              color: cyan,
+              active: true,
+              onTap: () => setState(() {
+                _textAlign = switch (_textAlign) {
+                  _AyahVerticalAlign.top => _AyahVerticalAlign.center,
+                  _AyahVerticalAlign.center => _AyahVerticalAlign.bottom,
+                  _AyahVerticalAlign.bottom => _AyahVerticalAlign.top,
+                };
+              }),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // Compact 1-Line Size Slider + Backlight Color Dots + Wave / Badge / Reset mini icons
+        Row(
+          children: [
+            const Icon(Icons.format_size_rounded,
+                size: 16, color: Color(0xFF94A3B8)),
             Expanded(
-              child: Slider(
-                value: _arabicFontSize,
-                min: 19.0,
-                max: 34.0,
-                activeColor: emerald,
-                onChanged: (v) => setState(() => _arabicFontSize = v),
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 2.5,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                ),
+                child: Slider(
+                  value: _arabicFontSize,
+                  min: 19.0,
+                  max: 34.0,
+                  activeColor: emerald,
+                  onChanged: (v) => setState(() => _arabicFontSize = v),
+                ),
               ),
             ),
             for (int i = 0; i < _backlightColors.length; i++)
               GestureDetector(
                 onTap: () => setState(() => _backlightColorIdx = i),
                 child: Container(
-                  width: 22,
-                  height: 22,
-                  margin: const EdgeInsets.only(left: 6),
+                  width: 20,
+                  height: 20,
+                  margin: const EdgeInsets.only(left: 5),
                   decoration: BoxDecoration(
                     color: _backlightColors[i].color,
                     shape: BoxShape.circle,
@@ -3713,123 +3795,50 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                       color: _backlightColorIdx == i
                           ? Colors.white
                           : Colors.transparent,
-                      width: 2.2,
+                      width: 2.0,
                     ),
                   ),
                 ),
               ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _actionPill(
-                key: const ValueKey('murottal_video_add_text_btn'),
-                icon: Icons.add_comment_rounded,
-                label: isId
-                    ? '+ Teks (${_customTexts.length})'
-                    : '+ Text (${_customTexts.length})',
-                color: const Color(0xFFEC4899),
-                active: _customTexts.isNotEmpty,
-                onTap: () => unawaited(_showCustomTextDialog()),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                key: const ValueKey('murottal_video_sticker_btn'),
-                icon: Icons.emoji_emotions_rounded,
-                label: isId ? 'Stiker' : 'Stickers',
-                color: gold,
-                active: false,
-                onTap: () => unawaited(_showStickerPickerSheet()),
-              ),
-              if (_customTexts.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                _actionPill(
-                  icon: Icons.delete_sweep_rounded,
-                  label: 'Reset',
-                  color: const Color(0xFFEF4444),
-                  active: false,
-                  onTap: () => setState(() => _customTexts.clear()),
-                ),
-              ],
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.translate_rounded,
-                label: isId ? 'Arti' : 'Trans',
-                color: emerald,
-                active: _showTranslationSubtitle,
-                onTap: () {
-                  setState(() =>
-                      _showTranslationSubtitle = !_showTranslationSubtitle);
-                  if (_showTranslationSubtitle) {
-                    unawaited(QuranTranslationService.instance
-                        .getTranslation(_surah, _activeAyah));
-                  }
-                },
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                key: const ValueKey('murottal_video_trans_lang_btn'),
-                icon: Icons.language_rounded,
-                label:
-                    '${QuranTranslationService.instance.currentEdition.flag} ${isId ? 'Bahasa' : 'Lang'}',
-                color: gold,
-                active: _showTranslationSubtitle,
-                onTap: () async {
-                  await TranslationLanguageSheet.show(context);
-                  if (!mounted) return;
-                  setState(() => _showTranslationSubtitle = true);
-                  unawaited(QuranTranslationService.instance
-                      .getTranslation(_surah, _activeAyah));
-                },
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.vertical_align_top_rounded,
-                label: isId ? 'Atas' : 'Top',
-                color: cyan,
-                active: _textAlign == _AyahVerticalAlign.top,
-                onTap: () =>
-                    setState(() => _textAlign = _AyahVerticalAlign.top),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.vertical_align_center_rounded,
-                label: isId ? 'Tengah' : 'Center',
-                color: cyan,
-                active: _textAlign == _AyahVerticalAlign.center,
-                onTap: () =>
-                    setState(() => _textAlign = _AyahVerticalAlign.center),
-              ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.vertical_align_bottom_rounded,
-                label: isId ? 'Bawah' : 'Bottom',
-                color: cyan,
-                active: _textAlign == _AyahVerticalAlign.bottom,
-                onTap: () =>
-                    setState(() => _textAlign = _AyahVerticalAlign.bottom),
-              ),
-              const SizedBox(width: 8),
-              _actionPill(
-                icon: Icons.equalizer_rounded,
-                label: 'Wave',
-                color: emerald,
-                active: _showVisualizer,
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Wave Visualizer',
+              child: GestureDetector(
                 onTap: () => setState(() => _showVisualizer = !_showVisualizer),
+                child: Icon(
+                  Icons.equalizer_rounded,
+                  size: 18,
+                  color: _showVisualizer ? emerald : Colors.white38,
+                ),
               ),
-              const SizedBox(width: 6),
-              _actionPill(
-                icon: Icons.verified_rounded,
-                label: 'MI-QRO',
-                color: gold,
-                active: _showWatermark,
+            ),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'MI-QRO Badge',
+              child: GestureDetector(
                 onTap: () => setState(() => _showWatermark = !_showWatermark),
+                child: Icon(
+                  Icons.verified_rounded,
+                  size: 18,
+                  color: _showWatermark ? gold : Colors.white38,
+                ),
+              ),
+            ),
+            if (_customTexts.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: isId ? 'Hapus Semua Teks' : 'Clear Texts',
+                child: GestureDetector(
+                  onTap: () => setState(() => _customTexts.clear()),
+                  child: const Icon(
+                    Icons.delete_sweep_rounded,
+                    size: 18,
+                    color: Color(0xFFEF4444),
+                  ),
+                ),
               ),
             ],
-          ),
+          ],
         ),
       ],
     );
