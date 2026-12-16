@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -71,6 +72,31 @@ class AiBackdropGeneratorService {
 
   static const String _prefLocalUrlKey = 'miqro_local_diffusion_url_v1';
   static const String defaultLocalDiffusionUrl = 'http://127.0.0.1:7860';
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.ngabar.app/local_diffusion');
+
+  Future<bool> isNativeLocalDiffusionSupported() async {
+    if (kIsWeb || !io.Platform.isAndroid) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('isNativeSupported');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> getFirstDownloadedModelPath() async {
+    if (kIsWeb) return null;
+    final dir = await _getModelsDir();
+    if (dir == null) return null;
+    for (final m in offlineModels) {
+      final f = io.File('${dir.path}/${m.fileName}');
+      if (await f.exists() && await f.length() > 1024 * 1024) {
+        return f.path;
+      }
+    }
+    return null;
+  }
 
   static const List<OfflineDiffusionModel> offlineModels = [
     OfflineDiffusionModel(
@@ -442,7 +468,42 @@ class AiBackdropGeneratorService {
     }
 
     // Offline / Local-Diffusion mode:
-    // 1. Try user's local stable-diffusion.cpp / Local-Diffusion server first.
+    // 1. FIRST: Execute downloaded .GGUF model natively on-device via C++ stable-diffusion.cpp JNI!
+    if (!kIsWeb && io.Platform.isAndroid) {
+      final modelPath = await getFirstDownloadedModelPath();
+      if (modelPath != null && await isNativeLocalDiffusionSupported()) {
+        try {
+          final enPrompt = _extractEnglishSearchQuery(prompt);
+          final sdPrompt =
+              '$enPrompt, $prompt, ultra detailed, cinematic lighting, 9:16 vertical wallpaper, no people, no faces, no text';
+          final nativeBytes = await _nativeChannel.invokeMethod<Uint8List>(
+            'generateImage',
+            <String, dynamic>{
+              'modelPath': modelPath,
+              'prompt': sdPrompt,
+              'negativePrompt':
+                  'people, person, human, face, portrait, animal, text, watermark, blurry, distorted, ugly',
+              'width': 384,
+              'height': 640,
+              'steps': 12,
+              'cfgScale': 6.0,
+              'seed': useSeed,
+            },
+          );
+          if (nativeBytes != null && _isValidImageBytes(nativeBytes)) {
+            return AiBackdropResult(
+              bytes: nativeBytes,
+              engineLabel: 'AI Offline Native (stable-diffusion.cpp)',
+              usedPrompt: prompt,
+            );
+          }
+        } catch (e) {
+          debugPrint('[AiBackdropGenerator] Native SD error: $e');
+        }
+      }
+    }
+
+    // 2. Try user's local stable-diffusion.cpp / Local-Diffusion HTTP server if running.
     final localBytes = await _tryLocalDiffusionServer(prompt, useSeed);
     if (localBytes != null && _isValidImageBytes(localBytes)) {
       return AiBackdropResult(
@@ -452,7 +513,7 @@ class AiBackdropGeneratorService {
       );
     }
 
-    // 2. Seamless 100% offline procedural Islamic scenic art fallback (zero bytes download!).
+    // 3. Seamless 100% offline procedural Islamic scenic art fallback (zero bytes download!).
     final proceduralBytes = await _renderOfflineIslamicScene(
       prompt: prompt,
       style: style,

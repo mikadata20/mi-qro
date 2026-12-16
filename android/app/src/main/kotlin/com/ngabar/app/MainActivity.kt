@@ -65,6 +65,7 @@ class MainActivity : FlutterActivity() {
     private val COMPASS_CHANNEL = "com.ngabar.app/compass"
     private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
     private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
+    private val LOCAL_DIFFUSION_CHANNEL = "com.ngabar.app/local_diffusion"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -194,6 +195,36 @@ class MainActivity : FlutterActivity() {
                 }.start()
             } else {
                 result.notImplemented()
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOCAL_DIFFUSION_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isNativeSupported" -> {
+                    result.success(LocalDiffusionBridge.isSupported())
+                }
+                "generateImage" -> {
+                    val modelPath = call.argument<String>("modelPath") ?: ""
+                    val prompt = call.argument<String>("prompt") ?: ""
+                    val negativePrompt = call.argument<String>("negativePrompt") ?: ""
+                    val width = call.argument<Int>("width") ?: 384
+                    val height = call.argument<Int>("height") ?: 640
+                    val steps = call.argument<Int>("steps") ?: 12
+                    val cfgScale = (call.argument<Double>("cfgScale") ?: 6.0).toFloat()
+                    val seed = (call.argument<Number>("seed")?.toLong()) ?: 42L
+                    LocalDiffusionBridge.generateAsync(
+                        modelPath = modelPath,
+                        prompt = prompt,
+                        negativePrompt = negativePrompt,
+                        width = width,
+                        height = height,
+                        steps = steps,
+                        cfgScale = cfgScale,
+                        seed = seed,
+                        result = result
+                    )
+                }
+                else -> result.notImplemented()
             }
         }
 
