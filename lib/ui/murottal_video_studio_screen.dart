@@ -459,6 +459,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
           _activePhotoIdx = _bgPhotos.length - 1;
           _uploadedVideoUrl = null;
           _liveCameraActive = false;
+          // Ensure newly generated AI artwork isn't crushed under a heavy dark dim
+          if (_bgDim > 0.34) _bgDim = 0.32;
         });
         if (sheetCtx.mounted) Navigator.pop(sheetCtx);
         _showSnack(isId

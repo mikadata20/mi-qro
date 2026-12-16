@@ -524,7 +524,9 @@ class AiBackdropGeneratorService {
     return null;
   }
 
-  /// 100% offline 720×1280 9:16 Islamic scenic backdrop generator using `dart:ui`.
+  /// 100% offline 720×1280 9:16 vivid Islamic scenic artwork generator using `dart:ui`.
+  /// Designed with luminous skies, radiant volumetric light, and focal silhouettes positioned
+  /// cleanly in the visible middle-upper canvas (never hidden behind the bottom drawer).
   Future<Uint8List> _renderOfflineIslamicScene({
     required String prompt,
     required AiBackdropStyle style,
@@ -540,95 +542,128 @@ class AiBackdropGeneratorService {
     final List<Color> skyColors = switch (style) {
       AiBackdropStyle.cinematicNature => pLower.contains('dawn') ||
               pLower.contains('fajar') ||
-              pLower.contains('sunrise')
-          ? const [Color(0xFF1E1B4B), Color(0xFF7C2D12), Color(0xFFD97706)]
-          : const [Color(0xFF062019), Color(0xFF0D4A3A), Color(0xFF134E4A)],
+              pLower.contains('sunrise') ||
+              pLower.contains('cahaya')
+          ? const [Color(0xFF1E1B4B), Color(0xFFB45309), Color(0xFFFBBF24)]
+          : const [Color(0xFF064E3B), Color(0xFF0F766E), Color(0xFF2DD4BF)],
       AiBackdropStyle.islamicArchitecture => const [
-          Color(0xFF041712),
-          Color(0xFF0A3A2E),
-          Color(0xFF1E4D3B),
+          Color(0xFF0F172A),
+          Color(0xFF115E59),
+          Color(0xFFD97706),
         ],
       AiBackdropStyle.starryNight => const [
-          Color(0xFF020617),
-          Color(0xFF0F172A),
-          Color(0xFF1E293B),
+          Color(0xFF090D24),
+          Color(0xFF1E3A8A),
+          Color(0xFF0E7490),
         ],
       AiBackdropStyle.softWatercolor => const [
-          Color(0xFF172554),
           Color(0xFF312E81),
-          Color(0xFF78350F),
+          Color(0xFF9D174D),
+          Color(0xFFF59E0B),
         ],
     };
 
-    // 1. Sky gradient
+    // 1. Vivid luminous sky gradient
     final skyPaint = Paint()
       ..shader = ui.Gradient.linear(
         const Offset(0, 0),
         const Offset(0, h),
         skyColors,
-        const [0.0, 0.55, 1.0],
+        const [0.0, 0.52, 1.0],
       );
     canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), skyPaint);
 
-    // 2. Soft celestial glow (moon / dawn sun)
-    final double moonX = w * (0.24 + rng.nextDouble() * 0.52);
-    final double moonY = h * (0.16 + rng.nextDouble() * 0.14);
+    // 2. Radiant celestial glow + volumetric light rays
+    final double orbX = w * (0.28 + rng.nextDouble() * 0.44);
+    final double orbY = h * (0.20 + rng.nextDouble() * 0.10);
     final glowPaint = Paint()
       ..shader = ui.Gradient.radial(
-        Offset(moonX, moonY),
-        260,
+        Offset(orbX, orbY),
+        340,
         [
-          const Color(0xFFFDE68A).withValues(alpha: 0.42),
-          const Color(0xFFF59E0B).withValues(alpha: 0.12),
+          const Color(0xFFFEF08A).withValues(alpha: 0.78),
+          const Color(0xFFF59E0B).withValues(alpha: 0.34),
           Colors.transparent,
         ],
-        const [0.0, 0.45, 1.0],
+        const [0.0, 0.42, 1.0],
       );
-    canvas.drawCircle(Offset(moonX, moonY), 260, glowPaint);
+    canvas.drawCircle(Offset(orbX, orbY), 340, glowPaint);
 
-    // Crescent moon
-    final moonPaint = Paint()..color = const Color(0xFFFEF3C7);
-    canvas.drawCircle(Offset(moonX, moonY), 32, moonPaint);
-    final cutPaint = Paint()..color = skyColors.first;
-    canvas.drawCircle(Offset(moonX + 12, moonY - 6), 28, cutPaint);
+    // Volumetric sunbeams fanning across the sky
+    final beamPaint = Paint()
+      ..color = const Color(0xFFFEF3C7).withValues(alpha: 0.14)
+      ..strokeWidth = 38
+      ..strokeCap = StrokeCap.round;
+    for (int i = -2; i <= 2; i++) {
+      canvas.drawLine(
+        Offset(orbX, orbY),
+        Offset(w * 0.5 + i * 240, h * 0.78),
+        beamPaint,
+      );
+    }
 
-    // 3. Stars & golden bokeh
+    // Glowing crescent moon
+    canvas.drawCircle(
+      Offset(orbX, orbY),
+      44,
+      Paint()..color = const Color(0xFFFFFBEB),
+    );
+    canvas.drawCircle(
+      Offset(orbX + 16, orbY - 8),
+      38,
+      Paint()..color = skyColors.first.withValues(alpha: 0.92),
+    );
+
+    // 3. Soft atmospheric clouds
+    final cloudPaint = Paint()..color = Colors.white.withValues(alpha: 0.14);
+    for (int i = 0; i < 6; i++) {
+      final cx = rng.nextDouble() * w;
+      final cy = h * (0.14 + rng.nextDouble() * 0.34);
+      final cw = 180 + rng.nextDouble() * 200;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, cy), width: cw, height: cw * 0.28),
+        cloudPaint,
+      );
+    }
+
+    // 4. Twinkling starfield & golden bokeh motes
     final starPaint = Paint();
-    for (int i = 0; i < 85; i++) {
+    for (int i = 0; i < 95; i++) {
       final sx = rng.nextDouble() * w;
-      final sy = rng.nextDouble() * (h * 0.65);
-      final r = 0.8 + rng.nextDouble() * 2.2;
+      final sy = rng.nextDouble() * (h * 0.62);
+      final r = 1.1 + rng.nextDouble() * 2.8;
       starPaint.color = const Color(0xFFFEF9C3)
-          .withValues(alpha: 0.25 + rng.nextDouble() * 0.65);
+          .withValues(alpha: 0.35 + rng.nextDouble() * 0.60);
       canvas.drawCircle(Offset(sx, sy), r, starPaint);
     }
 
-    // 4. Theme-specific scenic composition (6 rich Islamic nature & architecture scenes!)
+    // 5. Theme-specific scenic composition placed prominently at h * 0.56..0.80
     if (pLower.contains('ocean') ||
         pLower.contains('laut') ||
         pLower.contains('sea') ||
         pLower.contains('bahtera')) {
-      // Ocean Twilight Horizon + Shimmering Moon Reflection
-      final waterTop = h * 0.64;
-      final waterPaint = Paint()
-        ..shader = ui.Gradient.linear(
-          Offset(0, waterTop),
-          const Offset(0, h),
-          [const Color(0xFF0C4A6E), const Color(0xFF082F49), const Color(0xFF020617)],
-          const [0.0, 0.5, 1.0],
-        );
-      canvas.drawRect(Rect.fromLTWH(0, waterTop, w, h - waterTop), waterPaint);
-      // Shimmering reflection lines
+      final waterTop = h * 0.56;
+      canvas.drawRect(
+        Rect.fromLTWH(0, waterTop, w, h - waterTop),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(0, waterTop),
+            const Offset(0, h),
+            const [Color(0xFF0284C7), Color(0xFF0C4A6E), Color(0xFF082F49)],
+            const [0.0, 0.45, 1.0],
+          ),
+      );
       final shimmerPaint = Paint()..strokeCap = StrokeCap.round;
-      for (int i = 0; i < 26; i++) {
+      for (int i = 0; i < 28; i++) {
         final ry = waterTop + 14 + i * 16.0;
-        final rw = (140 - i * 3.5).clamp(24.0, 140.0);
+        final rw = (180 - i * 4.2).clamp(28.0, 180.0);
         shimmerPaint
-          ..color = const Color(0xFFFDE68A).withValues(alpha: (0.45 - i * 0.014).clamp(0.06, 0.45))
-          ..strokeWidth = 2.6;
+          ..color = const Color(0xFFFEF08A)
+              .withValues(alpha: (0.72 - i * 0.02).clamp(0.12, 0.72))
+          ..strokeWidth = 3.5;
         canvas.drawLine(
-          Offset(moonX - rw * 0.5 + (rng.nextDouble() - 0.5) * 18, ry),
-          Offset(moonX + rw * 0.5 + (rng.nextDouble() - 0.5) * 18, ry),
+          Offset(orbX - rw * 0.5 + (rng.nextDouble() - 0.5) * 22, ry),
+          Offset(orbX + rw * 0.5 + (rng.nextDouble() - 0.5) * 22, ry),
           shimmerPaint,
         );
       }
@@ -638,123 +673,143 @@ class AiBackdropGeneratorService {
         pLower.contains('sungai') ||
         pLower.contains('paradise') ||
         pLower.contains('river')) {
-      // Paradise Emerald Valley + Flowing Turquoise Stream
       final valley = Path()
-        ..moveTo(0, h * 0.66)
-        ..quadraticBezierTo(w * 0.3, h * 0.58, w * 0.52, h * 0.67)
-        ..quadraticBezierTo(w * 0.78, h * 0.56, w, h * 0.64)
+        ..moveTo(0, h * 0.58)
+        ..quadraticBezierTo(w * 0.28, h * 0.48, w * 0.52, h * 0.58)
+        ..quadraticBezierTo(w * 0.78, h * 0.46, w, h * 0.56)
         ..lineTo(w, h)
         ..lineTo(0, h)
         ..close();
-      canvas.drawPath(valley, Paint()..color = const Color(0xFF064E3B));
+      canvas.drawPath(valley, Paint()..color = const Color(0xFF065F46));
       final river = Path()
-        ..moveTo(w * 0.46, h * 0.66)
-        ..quadraticBezierTo(w * 0.62, h * 0.78, w * 0.35, h * 0.90)
-        ..quadraticBezierTo(w * 0.25, h * 0.96, w * 0.52, h)
+        ..moveTo(w * 0.44, h * 0.57)
+        ..quadraticBezierTo(w * 0.65, h * 0.70, w * 0.34, h * 0.84)
+        ..quadraticBezierTo(w * 0.24, h * 0.94, w * 0.50, h)
         ..lineTo(w * 0.78, h)
-        ..quadraticBezierTo(w * 0.55, h * 0.90, w * 0.72, h * 0.78)
-        ..quadraticBezierTo(w * 0.64, h * 0.70, w * 0.55, h * 0.66)
+        ..quadraticBezierTo(w * 0.54, h * 0.84, w * 0.74, h * 0.70)
+        ..quadraticBezierTo(w * 0.62, h * 0.62, w * 0.55, h * 0.57)
         ..close();
       canvas.drawPath(
         river,
         Paint()
           ..shader = ui.Gradient.linear(
-            Offset(0, h * 0.66),
+            Offset(0, h * 0.57),
             const Offset(0, h),
-            const [Color(0xFF2DD4BF), Color(0xFF0D9488), Color(0xFF042F2E)],
-            const [0.0, 0.45, 1.0],
+            const [Color(0xFF5EEAD4), Color(0xFF14B8A6), Color(0xFF0F766E)],
+            const [0.0, 0.5, 1.0],
           ),
       );
     } else if (pLower.contains('mountain') || pLower.contains('gunung')) {
-      // Layered Misty Mountain Peaks + Dawn Rays
-      final rayPaint = Paint()
-        ..color = const Color(0xFFFDE68A).withValues(alpha: 0.12)
-        ..strokeWidth = 28;
-      for (int i = -2; i <= 2; i++) {
-        canvas.drawLine(
-          Offset(moonX, moonY),
-          Offset(w * 0.5 + i * 220, h * 0.72),
-          rayPaint,
-        );
-      }
       final m1 = Path()
-        ..moveTo(0, h * 0.78)
-        ..lineTo(w * 0.25, h * 0.56)
-        ..lineTo(w * 0.54, h * 0.72)
-        ..lineTo(w * 0.78, h * 0.52)
-        ..lineTo(w, h * 0.74)
+        ..moveTo(0, h * 0.68)
+        ..lineTo(w * 0.24, h * 0.44)
+        ..lineTo(w * 0.54, h * 0.60)
+        ..lineTo(w * 0.78, h * 0.40)
+        ..lineTo(w, h * 0.62)
         ..lineTo(w, h)
         ..lineTo(0, h)
         ..close();
-      canvas.drawPath(m1, Paint()..color = const Color(0xFF0F2922));
+      canvas.drawPath(m1, Paint()..color = const Color(0xFF134E4A));
       final m2 = Path()
-        ..moveTo(0, h * 0.84)
-        ..lineTo(w * 0.36, h * 0.66)
-        ..lineTo(w * 0.68, h * 0.80)
-        ..lineTo(w, h * 0.68)
+        ..moveTo(0, h * 0.74)
+        ..lineTo(w * 0.36, h * 0.54)
+        ..lineTo(w * 0.68, h * 0.68)
+        ..lineTo(w, h * 0.56)
         ..lineTo(w, h)
         ..lineTo(0, h)
         ..close();
-      canvas.drawPath(m2, Paint()..color = const Color(0xFF041410));
+      canvas.drawPath(m2, Paint()..color = const Color(0xFF062E26));
     } else {
-      // Grand Mosque Domes & Twin Minarets + Desert/Rain/Dawn atmosphere
+      // Iconic Grand Mosque Domes & Twin Minarets with Glowing Golden Arch Windows
       if (pLower.contains('rain') || pLower.contains('hujan')) {
         final rainPaint = Paint()
-          ..color = Colors.white.withValues(alpha: 0.18)
-          ..strokeWidth = 1.4;
-        for (int i = 0; i < 65; i++) {
+          ..color = Colors.white.withValues(alpha: 0.28)
+          ..strokeWidth = 1.8;
+        for (int i = 0; i < 75; i++) {
           final rx = rng.nextDouble() * w;
-          final ry = rng.nextDouble() * (h * 0.78);
-          canvas.drawLine(Offset(rx, ry), Offset(rx - 10, ry + 34), rainPaint);
+          final ry = rng.nextDouble() * (h * 0.72);
+          canvas.drawLine(Offset(rx, ry), Offset(rx - 12, ry + 40), rainPaint);
         }
       }
+      // Horizon dunes
       final hill1 = Path()
-        ..moveTo(0, h * 0.72)
-        ..quadraticBezierTo(w * 0.28, h * 0.62, w * 0.55, h * 0.70)
-        ..quadraticBezierTo(w * 0.82, h * 0.76, w, h * 0.67)
+        ..moveTo(0, h * 0.62)
+        ..quadraticBezierTo(w * 0.30, h * 0.53, w * 0.58, h * 0.60)
+        ..quadraticBezierTo(w * 0.84, h * 0.66, w, h * 0.57)
         ..lineTo(w, h)
         ..lineTo(0, h)
         ..close();
       canvas.drawPath(
         hill1,
-        Paint()..color = const Color(0xFF041410).withValues(alpha: 0.72),
+        Paint()..color = const Color(0xFF064E3B).withValues(alpha: 0.72),
       );
-      final silPaint = Paint()..color = const Color(0xFF020A08);
-      final double baseY = h * 0.84;
+
+      final double baseY = h * 0.68;
+      final silPaint = Paint()..color = const Color(0xFF052E24);
+      final goldStroke = Paint()
+        ..color = const Color(0xFFFBBF24).withValues(alpha: 0.75)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0;
+
+      // Mosque base & glowing horizon reflection
       canvas.drawRect(Rect.fromLTWH(0, baseY, w, h - baseY), silPaint);
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(w * 0.5, baseY), width: 250, height: 195),
-        silPaint,
-      );
-      canvas.drawOval(
-        Rect.fromCenter(
-            center: Offset(w * 0.26, baseY + 12), width: 120, height: 98),
-        silPaint,
-      );
-      canvas.drawOval(
-        Rect.fromCenter(
-            center: Offset(w * 0.74, baseY + 12), width: 120, height: 98),
-        silPaint,
-      );
-      for (final mx in [w * 0.14, w * 0.86]) {
-        canvas.drawRect(Rect.fromLTWH(mx - 14, baseY - 190, 28, 200), silPaint);
+      // Central grand dome
+      final mainDome =
+          Rect.fromCenter(center: Offset(w * 0.5, baseY), width: 290, height: 225);
+      canvas.drawOval(mainDome, silPaint);
+      canvas.drawOval(mainDome, goldStroke);
+      // Side domes
+      for (final dx in [w * 0.23, w * 0.77]) {
+        final dRect =
+            Rect.fromCenter(center: Offset(dx, baseY + 14), width: 135, height: 110);
+        canvas.drawOval(dRect, silPaint);
+        canvas.drawOval(dRect, goldStroke);
+      }
+      // Twin minarets
+      for (final mx in [w * 0.12, w * 0.88]) {
+        canvas.drawRect(Rect.fromLTWH(mx - 16, baseY - 220, 32, 230), silPaint);
         final spire = Path()
-          ..moveTo(mx - 16, baseY - 190)
-          ..lineTo(mx, baseY - 245)
-          ..lineTo(mx + 16, baseY - 190)
+          ..moveTo(mx - 18, baseY - 220)
+          ..lineTo(mx, baseY - 280)
+          ..lineTo(mx + 18, baseY - 220)
           ..close();
         canvas.drawPath(spire, silPaint);
-      }
-      final lanternPaint = Paint()
-        ..shader = ui.Gradient.radial(
-          Offset(w * 0.5, baseY + 30),
-          220,
-          [
-            const Color(0xFFF59E0B).withValues(alpha: 0.30),
-            Colors.transparent,
-          ],
+        canvas.drawPath(spire, goldStroke);
+        // Glowing minaret lantern
+        canvas.drawCircle(
+          Offset(mx, baseY - 200),
+          9,
+          Paint()..color = const Color(0xFFFEF08A),
         );
-      canvas.drawCircle(Offset(w * 0.5, baseY + 30), 220, lanternPaint);
+      }
+      // Warm glowing arched mosque windows (immediately visible in middle-lower canvas!)
+      final winPaint = Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.88);
+      for (int i = -2; i <= 2; i++) {
+        final wx = w * 0.5 + i * 76.0;
+        final wy = baseY + 26;
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            Rect.fromCenter(center: Offset(wx, wy), width: 26, height: 42),
+            topLeft: const Radius.circular(14),
+            topRight: const Radius.circular(14),
+          ),
+          winPaint,
+        );
+      }
+      // Warm golden light halo behind mosque
+      canvas.drawCircle(
+        Offset(w * 0.5, baseY + 10),
+        260,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            Offset(w * 0.5, baseY + 10),
+            260,
+            [
+              const Color(0xFFF59E0B).withValues(alpha: 0.34),
+              Colors.transparent,
+            ],
+          ),
+      );
     }
 
     final picture = recorder.endRecording();
