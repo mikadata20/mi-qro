@@ -151,65 +151,119 @@ class AiBackdropGeneratorService {
 
     final partFile = io.File('${dir.path}/${model.fileName}.part');
     final finalFile = io.File('${dir.path}/${model.fileName}');
-    if (await partFile.exists()) {
-      try {
-        await partFile.delete();
-      } catch (_) {}
-    }
 
     _downloadCancelled = false;
-    final client = http.Client();
-    _activeDownloadClient = client;
-    io.IOSink? sink;
-    try {
-      final req = http.Request('GET', Uri.parse(model.downloadUrl));
-      final res = await client.send(req);
-      if (res.statusCode != 200) {
-        throw Exception('HTTP ${res.statusCode}');
-      }
-      final int total = res.contentLength ?? 0;
-      int received = 0;
-      int lastReportedMs = 0;
-      sink = partFile.openWrite();
+    const int maxAttempts = 6;
+    Object? lastErr;
 
-      await for (final chunk in res.stream) {
-        if (_downloadCancelled) {
-          throw Exception('cancelled');
-        }
-        sink.add(chunk);
-        received += chunk.length;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (nowMs - lastReportedMs > 180 || (total > 0 && received >= total)) {
-          lastReportedMs = nowMs;
-          final p = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
-          onProgress(p, received, total);
-        }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
+    // Try primary HuggingFace URL + mirror fallback on repeated socket resets
+    final urls = <String>[
+      model.downloadUrl,
+      model.downloadUrl.replaceFirst('https://huggingface.co/', 'https://hf-mirror.com/'),
+    ];
+
+    for (int attempt = 0; attempt < maxAttempts; attempt++) {
       if (_downloadCancelled) {
-        if (await partFile.exists()) await partFile.delete();
+        try {
+          if (await partFile.exists()) await partFile.delete();
+        } catch (_) {}
         return false;
       }
-      if (await finalFile.exists()) await finalFile.delete();
-      await partFile.rename(finalFile.path);
-      onProgress(1.0, received, total > 0 ? total : received);
-      return true;
-    } catch (_) {
+
+      final String activeUrl = urls[attempt % urls.length];
+      final int existingBytes =
+          await partFile.exists() ? await partFile.length() : 0;
+
+      final client = http.Client();
+      _activeDownloadClient = client;
+      io.IOSink? sink;
       try {
-        await sink?.close();
-      } catch (_) {}
-      try {
-        if (await partFile.exists()) await partFile.delete();
-      } catch (_) {}
-      rethrow;
-    } finally {
-      client.close();
-      if (identical(_activeDownloadClient, client)) {
-        _activeDownloadClient = null;
+        final req = http.Request('GET', Uri.parse(activeUrl));
+        req.headers['User-Agent'] = 'MI-QRO-Android/1.3';
+        if (existingBytes > 0) {
+          req.headers['Range'] = 'bytes=$existingBytes-';
+        }
+        final res = await client.send(req).timeout(const Duration(seconds: 25));
+
+        if (res.statusCode == 416 && existingBytes > 1024 * 1024) {
+          // Already completely downloaded!
+          if (await finalFile.exists()) await finalFile.delete();
+          await partFile.rename(finalFile.path);
+          onProgress(1.0, existingBytes, existingBytes);
+          return true;
+        }
+        if (res.statusCode != 200 && res.statusCode != 206) {
+          throw Exception('HTTP ${res.statusCode}');
+        }
+
+        final bool isResume = res.statusCode == 206 && existingBytes > 0;
+        int received = isResume ? existingBytes : 0;
+        final int contentLen = res.contentLength ?? 0;
+        final int total =
+            contentLen > 0 ? (isResume ? existingBytes + contentLen : contentLen) : 0;
+
+        int lastReportedMs = 0;
+        sink = partFile.openWrite(
+          mode: isResume ? io.FileMode.append : io.FileMode.write,
+        );
+
+        await for (final chunk in res.stream.timeout(const Duration(seconds: 30))) {
+          if (_downloadCancelled) {
+            throw Exception('cancelled');
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (nowMs - lastReportedMs > 180 || (total > 0 && received >= total)) {
+            lastReportedMs = nowMs;
+            final p = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+            onProgress(p, received, total);
+          }
+        }
+
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
+        if (_downloadCancelled) {
+          if (await partFile.exists()) await partFile.delete();
+          return false;
+        }
+        if (total > 0 && received < total - 1024) {
+          // Stream closed early before EOF — loop will auto-resume via HTTP Range!
+          lastErr = 'Incomplete stream ($received / $total bytes)';
+          continue;
+        }
+
+        if (await finalFile.exists()) await finalFile.delete();
+        await partFile.rename(finalFile.path);
+        onProgress(1.0, received, total > 0 ? total : received);
+        return true;
+      } catch (e) {
+        try {
+          await sink?.flush();
+          await sink?.close();
+        } catch (_) {}
+        if (_downloadCancelled || e.toString().contains('cancelled')) {
+          try {
+            if (await partFile.exists()) await partFile.delete();
+          } catch (_) {}
+          rethrow;
+        }
+        lastErr = e;
+        // Keep .part file intact so next retry resumes from exact byte offset!
+        if (attempt < maxAttempts - 1) {
+          await Future<void>.delayed(Duration(milliseconds: 1200 * (attempt + 1)));
+        }
+      } finally {
+        client.close();
+        if (identical(_activeDownloadClient, client)) {
+          _activeDownloadClient = null;
+        }
       }
     }
+
+    throw Exception(lastErr ?? 'Download interrupted');
   }
 
   Future<void> deleteModel(OfflineDiffusionModel model) async {
