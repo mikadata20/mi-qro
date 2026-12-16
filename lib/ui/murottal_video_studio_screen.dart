@@ -624,16 +624,76 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   ),
                 ),
                 const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isId ? 'Prompt Visual AI:' : 'AI Visual Prompt:',
+                        style: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (trans != null && trans.trim().isNotEmpty) ...[
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF10B981),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        onPressed: () {
+                          setLocal(() {
+                            promptCtrl.text = trans.trim();
+                          });
+                        },
+                        icon: const Icon(Icons.menu_book_rounded, size: 13),
+                        label: Text(
+                          isId ? 'Isi Arti Ayat' : 'Use Meaning',
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF38BDF8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          minimumSize: const Size(0, 28),
+                        ),
+                        onPressed: () {
+                          setLocal(() {
+                            promptCtrl.text = gen.buildIslamicPromptFromAyah(
+                              surahName: surahName,
+                              surah: _surah,
+                              ayah: _activeAyah,
+                              translationText: trans,
+                              style: style,
+                            );
+                          });
+                        },
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 13),
+                        label: Text(
+                          isId ? 'Auto Pro' : 'Auto Pro',
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
                 TextField(
                   controller: promptCtrl,
                   maxLines: 3,
                   style: const TextStyle(color: Colors.white, fontSize: 12),
                   decoration: InputDecoration(
-                    labelText: isId
-                        ? 'Prompt Visual Islami (Otomatis dari Arti Ayat — Aman Adab)'
-                        : 'Islamic Visual Prompt (Auto from Ayah Meaning)',
-                    labelStyle: const TextStyle(
-                        color: Color(0xFF94A3B8), fontSize: 11),
+                    hintText: isId
+                        ? 'Otomatis terisi dari arti ayat aktif...'
+                        : 'Auto-filled from active ayah meaning...',
+                    hintStyle: const TextStyle(color: Color(0xFF64748B)),
                     filled: true,
                     fillColor: const Color(0xFF13261F),
                     border: OutlineInputBorder(

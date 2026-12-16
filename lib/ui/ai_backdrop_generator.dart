@@ -151,7 +151,15 @@ class AiBackdropGeneratorService {
         'fine art soft watercolor and gold leaf illustration, tranquil ethereal lighting',
     };
 
-    return '$scene, $styleClause, vertical 9:16 portrait wallpaper, dark subtle center for text readability, strictly no people, no human figures, no faces, no animals, no text, no watermark';
+    final String cleanTrans = (translationText ?? '').trim();
+    final String shortTrans = cleanTrans.length > 180
+        ? '${cleanTrans.substring(0, 180)}...'
+        : cleanTrans;
+    final String meaningPrefix = shortTrans.isNotEmpty
+        ? 'Visualizing Quran $surahName ($surah:$ayah) meaning: "$shortTrans" — '
+        : '';
+
+    return '$meaningPrefix$scene, $styleClause, vertical 9:16 portrait wallpaper, dark subtle center for text readability, strictly no people, no human figures, no faces, no animals, no text, no watermark';
   }
 
   bool _isValidImageBytes(Uint8List b) {
