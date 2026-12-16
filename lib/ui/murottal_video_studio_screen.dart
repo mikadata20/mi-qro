@@ -414,6 +414,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       ),
     );
     final urlCtrl = TextEditingController(text: gen.localEndpointUrl);
+    Set<String> downloadedModelIds = await gen.getDownloadedModelIds();
+    if (!mounted) {
+      promptCtrl.dispose();
+      urlCtrl.dispose();
+      return;
+    }
+    String? downloadingModelId;
+    double downloadProgress = 0.0;
+    String downloadStatus = '';
     bool generating = false;
     String? errorMsg;
 
@@ -552,6 +561,231 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                 ),
                 if (engine == AiBackdropEngine.offlineLocalDiffusion) ...[
                   const SizedBox(height: 8),
+                  // Offline .GGUF Model Download Manager (HuggingFace)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF13261F),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          isId
+                              ? 'Model AI Offline (.GGUF — Local-Diffusion)'
+                              : 'Offline AI Models (.GGUF — Local-Diffusion)',
+                          style: const TextStyle(
+                            color: Color(0xFFFDE68A),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        for (final m in AiBackdropGeneratorService.offlineModels)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${m.name} (${m.sizeLabel})',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          Text(
+                                            isId ? m.subtitleId : m.subtitleEn,
+                                            style: const TextStyle(
+                                              color: Color(0xFF94A3B8),
+                                              fontSize: 10,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    if (downloadingModelId == m.id)
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor:
+                                              const Color(0xFFEF4444),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 4),
+                                          minimumSize: const Size(0, 28),
+                                        ),
+                                        onPressed: () {
+                                          gen.cancelActiveDownload();
+                                          setLocal(() {
+                                            downloadingModelId = null;
+                                            downloadProgress = 0.0;
+                                            downloadStatus = '';
+                                          });
+                                        },
+                                        child: Text(
+                                          isId ? 'Batal' : 'Cancel',
+                                          style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800),
+                                        ),
+                                      )
+                                    else if (downloadedModelIds.contains(m.id))
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.check_circle_rounded,
+                                              color: Color(0xFF10B981),
+                                              size: 16),
+                                          const SizedBox(width: 4),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 26, minHeight: 26),
+                                            tooltip: isId ? 'Hapus' : 'Delete',
+                                            onPressed: () async {
+                                              await gen.deleteModel(m);
+                                              final updated = await gen
+                                                  .getDownloadedModelIds();
+                                              if (ctx.mounted) {
+                                                setLocal(() =>
+                                                    downloadedModelIds =
+                                                        updated);
+                                              }
+                                            },
+                                            icon: const Icon(
+                                                Icons.delete_outline_rounded,
+                                                color: Color(0xFFFCA5A5),
+                                                size: 16),
+                                          ),
+                                        ],
+                                      )
+                                    else
+                                      FilledButton.icon(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              const Color(0xFFF59E0B),
+                                          foregroundColor: Colors.black,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 5),
+                                          minimumSize: const Size(0, 28),
+                                        ),
+                                        onPressed: downloadingModelId != null
+                                            ? null
+                                            : () async {
+                                                setLocal(() {
+                                                  downloadingModelId = m.id;
+                                                  downloadProgress = 0.0;
+                                                  downloadStatus = isId
+                                                      ? 'Menghubungkan ke HuggingFace...'
+                                                      : 'Connecting to HuggingFace...';
+                                                  errorMsg = null;
+                                                });
+                                                try {
+                                                  final ok =
+                                                      await gen.downloadModel(
+                                                    m,
+                                                    onProgress:
+                                                        (p, done, total) {
+                                                      if (!ctx.mounted) return;
+                                                      final doneMb = (done /
+                                                              (1024 * 1024))
+                                                          .toStringAsFixed(1);
+                                                      final totalMb = total > 0
+                                                          ? (total /
+                                                                  (1024 * 1024))
+                                                              .toStringAsFixed(
+                                                                  0)
+                                                          : '?';
+                                                      setLocal(() {
+                                                        downloadProgress = p;
+                                                        downloadStatus =
+                                                            '${(p * 100).round()}% ($doneMb / $totalMb MB)';
+                                                      });
+                                                    },
+                                                  );
+                                                  final updated = await gen
+                                                      .getDownloadedModelIds();
+                                                  if (ctx.mounted) {
+                                                    setLocal(() {
+                                                      downloadingModelId = null;
+                                                      downloadedModelIds =
+                                                          updated;
+                                                      if (!ok && kIsWeb) {
+                                                        downloadStatus = isId
+                                                            ? 'File .gguf dibuka untuk diunduh di browser.'
+                                                            : '.gguf download started in browser.';
+                                                      }
+                                                    });
+                                                  }
+                                                } catch (e) {
+                                                  if (ctx.mounted) {
+                                                    setLocal(() {
+                                                      downloadingModelId = null;
+                                                      if (!e
+                                                          .toString()
+                                                          .contains(
+                                                              'cancelled')) {
+                                                        errorMsg = isId
+                                                            ? 'Gagal unduh model: $e'
+                                                            : 'Model download failed: $e';
+                                                      }
+                                                    });
+                                                  }
+                                                }
+                                              },
+                                        icon: const Icon(
+                                            Icons.download_rounded,
+                                            size: 14),
+                                        label: Text(
+                                          isId ? 'Unduh' : 'Download',
+                                          style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w900),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (downloadingModelId == m.id) ...[
+                                  const SizedBox(height: 4),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: downloadProgress > 0
+                                          ? downloadProgress
+                                          : null,
+                                      minHeight: 5,
+                                      color: const Color(0xFFF59E0B),
+                                      backgroundColor:
+                                          Colors.white.withValues(alpha: 0.12),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    downloadStatus,
+                                    style: const TextStyle(
+                                        color: Color(0xFFFDE68A), fontSize: 10),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: urlCtrl,
                     style: const TextStyle(color: Colors.white, fontSize: 12),
@@ -576,8 +810,8 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                   const SizedBox(height: 4),
                   Text(
                     isId
-                        ? 'Khusus HP Android spek tinggi (RAM 6–8GB+) dengan Local-Diffusion aktif. Jika server lokal tidak aktif, otomatis memakai generator pemandangan Islami 100% offline bawaan.'
-                        : 'For high-spec Android (6–8GB+ RAM) running Local-Diffusion. Falls back to built-in 100% offline Islamic scenic art if no local server is running.',
+                        ? 'Tanpa server lokal pun, tombol Generate tetap menghasilkan 6 tema pemandangan Islami 100% offline sesuai arti ayat.'
+                        : 'Even without a local server, Generate still creates 6 rich 100% offline Islamic scenes matching the ayah meaning.',
                     style:
                         const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
                   ),

@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' as io;
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 enum AiBackdropEngine {
   cloudInstant,
@@ -18,6 +21,26 @@ enum AiBackdropStyle {
   islamicArchitecture,
   starryNight,
   softWatercolor,
+}
+
+class OfflineDiffusionModel {
+  final String id;
+  final String name;
+  final String subtitleId;
+  final String subtitleEn;
+  final String fileName;
+  final String downloadUrl;
+  final String sizeLabel;
+
+  const OfflineDiffusionModel({
+    required this.id,
+    required this.name,
+    required this.subtitleId,
+    required this.subtitleEn,
+    required this.fileName,
+    required this.downloadUrl,
+    required this.sizeLabel,
+  });
 }
 
 class AiBackdropResult {
@@ -49,8 +72,155 @@ class AiBackdropGeneratorService {
   static const String _prefLocalUrlKey = 'miqro_local_diffusion_url_v1';
   static const String defaultLocalDiffusionUrl = 'http://127.0.0.1:7860';
 
+  static const List<OfflineDiffusionModel> offlineModels = [
+    OfflineDiffusionModel(
+      id: 'sd15_q4',
+      name: 'SD 1.5 Q4_0 (Ringan)',
+      subtitleId: 'Untuk HP Android RAM 6 GB+ • Local-Diffusion',
+      subtitleEn: 'For Android 6 GB+ RAM • Local-Diffusion',
+      fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
+      downloadUrl:
+          'https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
+      sizeLabel: '~650 MB',
+    ),
+    OfflineDiffusionModel(
+      id: 'sd15_q8',
+      name: 'SD 1.5 Q8_0 (Detail Pro)',
+      subtitleId: 'Untuk HP Flagship RAM 8–12 GB+ • Kualitas Tajam',
+      subtitleEn: 'For Flagship 8–12 GB+ RAM • Sharp Quality',
+      fileName: 'v1-5-pruned_Q8_0.gguf',
+      downloadUrl:
+          'https://huggingface.co/kostakoff/stable-diffusion-v1-5-GGUF/resolve/main/v1-5-pruned_Q8_0.gguf',
+      sizeLabel: '~1.1 GB',
+    ),
+  ];
+
   String _localEndpointUrl = defaultLocalDiffusionUrl;
   String get localEndpointUrl => _localEndpointUrl;
+
+  http.Client? _activeDownloadClient;
+  bool _downloadCancelled = false;
+
+  Future<io.Directory?> _getModelsDir() async {
+    if (kIsWeb) return null;
+    final base = await getApplicationDocumentsDirectory();
+    final dir = io.Directory('${base.path}/offline_diffusion_models');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<String?> getModelsDirectoryPath() async {
+    final dir = await _getModelsDir();
+    return dir?.path;
+  }
+
+  Future<Set<String>> getDownloadedModelIds() async {
+    if (kIsWeb) return const {};
+    final dir = await _getModelsDir();
+    if (dir == null) return const {};
+    final downloaded = <String>{};
+    for (final m in offlineModels) {
+      final f = io.File('${dir.path}/${m.fileName}');
+      if (await f.exists() && await f.length() > 1024 * 1024) {
+        downloaded.add(m.id);
+      }
+    }
+    return downloaded;
+  }
+
+  void cancelActiveDownload() {
+    _downloadCancelled = true;
+    _activeDownloadClient?.close();
+    _activeDownloadClient = null;
+  }
+
+  Future<bool> downloadModel(
+    OfflineDiffusionModel model, {
+    required void Function(double progress, int downloadedBytes, int totalBytes)
+        onProgress,
+  }) async {
+    if (kIsWeb) {
+      final uri = Uri.parse(model.downloadUrl);
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      return false;
+    }
+    final dir = await _getModelsDir();
+    if (dir == null) return false;
+
+    final partFile = io.File('${dir.path}/${model.fileName}.part');
+    final finalFile = io.File('${dir.path}/${model.fileName}');
+    if (await partFile.exists()) {
+      try {
+        await partFile.delete();
+      } catch (_) {}
+    }
+
+    _downloadCancelled = false;
+    final client = http.Client();
+    _activeDownloadClient = client;
+    io.IOSink? sink;
+    try {
+      final req = http.Request('GET', Uri.parse(model.downloadUrl));
+      final res = await client.send(req);
+      if (res.statusCode != 200) {
+        throw Exception('HTTP ${res.statusCode}');
+      }
+      final int total = res.contentLength ?? 0;
+      int received = 0;
+      int lastReportedMs = 0;
+      sink = partFile.openWrite();
+
+      await for (final chunk in res.stream) {
+        if (_downloadCancelled) {
+          throw Exception('cancelled');
+        }
+        sink.add(chunk);
+        received += chunk.length;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastReportedMs > 180 || (total > 0 && received >= total)) {
+          lastReportedMs = nowMs;
+          final p = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+          onProgress(p, received, total);
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+      if (_downloadCancelled) {
+        if (await partFile.exists()) await partFile.delete();
+        return false;
+      }
+      if (await finalFile.exists()) await finalFile.delete();
+      await partFile.rename(finalFile.path);
+      onProgress(1.0, received, total > 0 ? total : received);
+      return true;
+    } catch (_) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await partFile.exists()) await partFile.delete();
+      } catch (_) {}
+      rethrow;
+    } finally {
+      client.close();
+      if (identical(_activeDownloadClient, client)) {
+        _activeDownloadClient = null;
+      }
+    }
+  }
+
+  Future<void> deleteModel(OfflineDiffusionModel model) async {
+    if (kIsWeb) return;
+    final dir = await _getModelsDir();
+    if (dir == null) return;
+    final f = io.File('${dir.path}/${model.fileName}');
+    if (await f.exists()) {
+      await f.delete();
+    }
+  }
 
   Future<void> loadPrefs() async {
     try {
@@ -379,61 +549,159 @@ class AiBackdropGeneratorService {
       canvas.drawCircle(Offset(sx, sy), r, starPaint);
     }
 
-    // 4. Layered distant mountains / dunes silhouette
-    final hill1 = Path()
-      ..moveTo(0, h * 0.72)
-      ..quadraticBezierTo(w * 0.28, h * 0.62, w * 0.55, h * 0.70)
-      ..quadraticBezierTo(w * 0.82, h * 0.76, w, h * 0.67)
-      ..lineTo(w, h)
-      ..lineTo(0, h)
-      ..close();
-    canvas.drawPath(
-      hill1,
-      Paint()..color = const Color(0xFF041410).withValues(alpha: 0.72),
-    );
-
-    // 5. Mosque dome & twin minarets silhouette at bottom horizon
-    final silPaint = Paint()..color = const Color(0xFF020A08);
-    final double baseY = h * 0.84;
-    canvas.drawRect(Rect.fromLTWH(0, baseY, w, h - baseY), silPaint);
-    // Central grand dome
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(w * 0.5, baseY), width: 250, height: 195),
-      silPaint,
-    );
-    // Side domes
-    canvas.drawOval(
-      Rect.fromCenter(
-          center: Offset(w * 0.26, baseY + 12), width: 120, height: 98),
-      silPaint,
-    );
-    canvas.drawOval(
-      Rect.fromCenter(
-          center: Offset(w * 0.74, baseY + 12), width: 120, height: 98),
-      silPaint,
-    );
-    // Twin minarets
-    for (final mx in [w * 0.14, w * 0.86]) {
-      canvas.drawRect(Rect.fromLTWH(mx - 14, baseY - 190, 28, 200), silPaint);
-      final spire = Path()
-        ..moveTo(mx - 16, baseY - 190)
-        ..lineTo(mx, baseY - 245)
-        ..lineTo(mx + 16, baseY - 190)
+    // 4. Theme-specific scenic composition (6 rich Islamic nature & architecture scenes!)
+    if (pLower.contains('ocean') ||
+        pLower.contains('laut') ||
+        pLower.contains('sea') ||
+        pLower.contains('bahtera')) {
+      // Ocean Twilight Horizon + Shimmering Moon Reflection
+      final waterTop = h * 0.64;
+      final waterPaint = Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(0, waterTop),
+          const Offset(0, h),
+          [const Color(0xFF0C4A6E), const Color(0xFF082F49), const Color(0xFF020617)],
+          const [0.0, 0.5, 1.0],
+        );
+      canvas.drawRect(Rect.fromLTWH(0, waterTop, w, h - waterTop), waterPaint);
+      // Shimmering reflection lines
+      final shimmerPaint = Paint()..strokeCap = StrokeCap.round;
+      for (int i = 0; i < 26; i++) {
+        final ry = waterTop + 14 + i * 16.0;
+        final rw = (140 - i * 3.5).clamp(24.0, 140.0);
+        shimmerPaint
+          ..color = const Color(0xFFFDE68A).withValues(alpha: (0.45 - i * 0.014).clamp(0.06, 0.45))
+          ..strokeWidth = 2.6;
+        canvas.drawLine(
+          Offset(moonX - rw * 0.5 + (rng.nextDouble() - 0.5) * 18, ry),
+          Offset(moonX + rw * 0.5 + (rng.nextDouble() - 0.5) * 18, ry),
+          shimmerPaint,
+        );
+      }
+    } else if (pLower.contains('garden') ||
+        pLower.contains('surga') ||
+        pLower.contains('taman') ||
+        pLower.contains('sungai') ||
+        pLower.contains('paradise') ||
+        pLower.contains('river')) {
+      // Paradise Emerald Valley + Flowing Turquoise Stream
+      final valley = Path()
+        ..moveTo(0, h * 0.66)
+        ..quadraticBezierTo(w * 0.3, h * 0.58, w * 0.52, h * 0.67)
+        ..quadraticBezierTo(w * 0.78, h * 0.56, w, h * 0.64)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
         ..close();
-      canvas.drawPath(spire, silPaint);
-    }
-
-    // 6. Warm lantern light reflections along base
-    final lanternPaint = Paint()
-      ..shader = ui.Gradient.radial(
-        Offset(w * 0.5, baseY + 30),
-        220,
-        [
-          const Color(0xFFF59E0B).withValues(alpha: 0.28),
-          Colors.transparent,
-        ],
+      canvas.drawPath(valley, Paint()..color = const Color(0xFF064E3B));
+      final river = Path()
+        ..moveTo(w * 0.46, h * 0.66)
+        ..quadraticBezierTo(w * 0.62, h * 0.78, w * 0.35, h * 0.90)
+        ..quadraticBezierTo(w * 0.25, h * 0.96, w * 0.52, h)
+        ..lineTo(w * 0.78, h)
+        ..quadraticBezierTo(w * 0.55, h * 0.90, w * 0.72, h * 0.78)
+        ..quadraticBezierTo(w * 0.64, h * 0.70, w * 0.55, h * 0.66)
+        ..close();
+      canvas.drawPath(
+        river,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(0, h * 0.66),
+            const Offset(0, h),
+            const [Color(0xFF2DD4BF), Color(0xFF0D9488), Color(0xFF042F2E)],
+            const [0.0, 0.45, 1.0],
+          ),
       );
-    canvas.drawCircle(Offset(w * 0.5, baseY + 30), 220, lanternPaint);
+    } else if (pLower.contains('mountain') || pLower.contains('gunung')) {
+      // Layered Misty Mountain Peaks + Dawn Rays
+      final rayPaint = Paint()
+        ..color = const Color(0xFFFDE68A).withValues(alpha: 0.12)
+        ..strokeWidth = 28;
+      for (int i = -2; i <= 2; i++) {
+        canvas.drawLine(
+          Offset(moonX, moonY),
+          Offset(w * 0.5 + i * 220, h * 0.72),
+          rayPaint,
+        );
+      }
+      final m1 = Path()
+        ..moveTo(0, h * 0.78)
+        ..lineTo(w * 0.25, h * 0.56)
+        ..lineTo(w * 0.54, h * 0.72)
+        ..lineTo(w * 0.78, h * 0.52)
+        ..lineTo(w, h * 0.74)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(m1, Paint()..color = const Color(0xFF0F2922));
+      final m2 = Path()
+        ..moveTo(0, h * 0.84)
+        ..lineTo(w * 0.36, h * 0.66)
+        ..lineTo(w * 0.68, h * 0.80)
+        ..lineTo(w, h * 0.68)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(m2, Paint()..color = const Color(0xFF041410));
+    } else {
+      // Grand Mosque Domes & Twin Minarets + Desert/Rain/Dawn atmosphere
+      if (pLower.contains('rain') || pLower.contains('hujan')) {
+        final rainPaint = Paint()
+          ..color = Colors.white.withValues(alpha: 0.18)
+          ..strokeWidth = 1.4;
+        for (int i = 0; i < 65; i++) {
+          final rx = rng.nextDouble() * w;
+          final ry = rng.nextDouble() * (h * 0.78);
+          canvas.drawLine(Offset(rx, ry), Offset(rx - 10, ry + 34), rainPaint);
+        }
+      }
+      final hill1 = Path()
+        ..moveTo(0, h * 0.72)
+        ..quadraticBezierTo(w * 0.28, h * 0.62, w * 0.55, h * 0.70)
+        ..quadraticBezierTo(w * 0.82, h * 0.76, w, h * 0.67)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(
+        hill1,
+        Paint()..color = const Color(0xFF041410).withValues(alpha: 0.72),
+      );
+      final silPaint = Paint()..color = const Color(0xFF020A08);
+      final double baseY = h * 0.84;
+      canvas.drawRect(Rect.fromLTWH(0, baseY, w, h - baseY), silPaint);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(w * 0.5, baseY), width: 250, height: 195),
+        silPaint,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+            center: Offset(w * 0.26, baseY + 12), width: 120, height: 98),
+        silPaint,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(
+            center: Offset(w * 0.74, baseY + 12), width: 120, height: 98),
+        silPaint,
+      );
+      for (final mx in [w * 0.14, w * 0.86]) {
+        canvas.drawRect(Rect.fromLTWH(mx - 14, baseY - 190, 28, 200), silPaint);
+        final spire = Path()
+          ..moveTo(mx - 16, baseY - 190)
+          ..lineTo(mx, baseY - 245)
+          ..lineTo(mx + 16, baseY - 190)
+          ..close();
+        canvas.drawPath(spire, silPaint);
+      }
+      final lanternPaint = Paint()
+        ..shader = ui.Gradient.radial(
+          Offset(w * 0.5, baseY + 30),
+          220,
+          [
+            const Color(0xFFF59E0B).withValues(alpha: 0.30),
+            Colors.transparent,
+          ],
+        );
+      canvas.drawCircle(Offset(w * 0.5, baseY + 30), 220, lanternPaint);
+    }
 
     final picture = recorder.endRecording();
     final image = await picture.toImage(w.toInt(), h.toInt());
