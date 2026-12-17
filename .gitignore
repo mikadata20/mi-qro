@@ -122,6 +122,3 @@ pubspec.lock
 
 test
 .agents
-
-# Vendored native stable-diffusion.cpp sources (cloned locally for Android NDK build)
-android/app/src/main/cpp/stable-diffusion.cpp/

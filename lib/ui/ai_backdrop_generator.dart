@@ -6,42 +6,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
-
-enum AiBackdropEngine {
-  cloudInstant,
-  offlineLocalDiffusion,
-}
 
 enum AiBackdropStyle {
   cinematicNature,
   islamicArchitecture,
   starryNight,
   softWatercolor,
-}
-
-class OfflineDiffusionModel {
-  final String id;
-  final String name;
-  final String subtitleId;
-  final String subtitleEn;
-  final String fileName;
-  final String downloadUrl;
-  final String sizeLabel;
-
-  const OfflineDiffusionModel({
-    required this.id,
-    required this.name,
-    required this.subtitleId,
-    required this.subtitleEn,
-    required this.fileName,
-    required this.downloadUrl,
-    required this.sizeLabel,
-  });
 }
 
 class AiBackdropResult {
@@ -74,24 +47,16 @@ class SavedAiBackdrop {
 
 /// Generates adab-safe 9:16 Islamic scenic backdrops from a Quran ayah's meaning.
 ///
-/// Supports two engines:
-/// 1. [AiBackdropEngine.cloudInstant] — Free HTTPS diffusion (Pollinations Flux/Turbo),
-///    works on Web (Vercel) and all Android phones in ~3–6s without API keys.
-/// 2. [AiBackdropEngine.offlineLocalDiffusion] — Connects to a local `Local-Diffusion` /
-///    `stable-diffusion.cpp` HTTP endpoint (`sdapi/v1/txt2img`, e.g. `http://127.0.0.1:7860`)
-///    on high-spec Android devices, with a built-in 100% offline 720×1280 Islamic scenic
-///    procedural renderer fallback when no local server is running.
+/// Uses **AI Pro (Online)** via `/api/generate-backdrop` (Flux.1-schnell -> Gemini Imagen 3
+/// -> HuggingFace Flux -> HD 9:16 visual) and automatically saves every generated backdrop
+/// into **Local History** for instant 100% offline reuse (zero native APK bloat).
 class AiBackdropGeneratorService {
   AiBackdropGeneratorService._();
   static final AiBackdropGeneratorService instance =
       AiBackdropGeneratorService._();
 
-  static const String _prefLocalUrlKey = 'miqro_local_diffusion_url_v1';
   static const String _prefWebHistoryKey = 'miqro_ai_bg_history_web_v1';
-  static const String defaultLocalDiffusionUrl = 'http://127.0.0.1:7860';
   static const String _vercelApiBase = 'https://mi-qro.vercel.app';
-  static const MethodChannel _nativeChannel =
-      MethodChannel('com.ngabar.app/local_diffusion');
 
   // In-memory history cache (fast reuse + Web session persistence)
   final List<SavedAiBackdrop> _memoryHistory = <SavedAiBackdrop>[];
@@ -337,259 +302,6 @@ class AiBackdropGeneratorService {
     return null;
   }
 
-  Future<bool> isNativeLocalDiffusionSupported() async {
-    if (kIsWeb || !io.Platform.isAndroid) return false;
-    try {
-      final ok = await _nativeChannel.invokeMethod<bool>('isNativeSupported');
-      return ok ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> cancelNativeGeneration() async {
-    if (kIsWeb || !io.Platform.isAndroid) return;
-    try {
-      await _nativeChannel.invokeMethod<bool>('cancelGeneration');
-    } catch (_) {}
-  }
-
-  Future<String?> getFirstDownloadedModelPath() async {
-    if (kIsWeb) return null;
-    final dir = await _getModelsDir();
-    if (dir == null) return null;
-    for (final m in offlineModels) {
-      final f = io.File('${dir.path}/${m.fileName}');
-      if (await f.exists() && await f.length() > 1024 * 1024) {
-        return f.path;
-      }
-    }
-    return null;
-  }
-
-  static const List<OfflineDiffusionModel> offlineModels = [
-    OfflineDiffusionModel(
-      id: 'sd15_q4',
-      name: 'SD 1.5 Q4_0 (Ringan)',
-      subtitleId: 'Untuk HP Android RAM 6 GB+ • Local-Diffusion',
-      subtitleEn: 'For Android 6 GB+ RAM • Local-Diffusion',
-      fileName: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
-      downloadUrl:
-          'https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf',
-      sizeLabel: '~650 MB',
-    ),
-    OfflineDiffusionModel(
-      id: 'sd15_q8',
-      name: 'SD 1.5 Q8_0 (Detail Pro)',
-      subtitleId: 'Untuk HP Flagship RAM 8–12 GB+ • Kualitas Tajam',
-      subtitleEn: 'For Flagship 8–12 GB+ RAM • Sharp Quality',
-      fileName: 'v1-5-pruned_Q8_0.gguf',
-      downloadUrl:
-          'https://huggingface.co/kostakoff/stable-diffusion-v1-5-GGUF/resolve/main/v1-5-pruned_Q8_0.gguf',
-      sizeLabel: '~1.1 GB',
-    ),
-  ];
-
-  String _localEndpointUrl = defaultLocalDiffusionUrl;
-  String get localEndpointUrl => _localEndpointUrl;
-
-  http.Client? _activeDownloadClient;
-  bool _downloadCancelled = false;
-
-  Future<io.Directory?> _getModelsDir() async {
-    if (kIsWeb) return null;
-    final base = await getApplicationDocumentsDirectory();
-    final dir = io.Directory('${base.path}/offline_diffusion_models');
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
-  }
-
-  Future<String?> getModelsDirectoryPath() async {
-    final dir = await _getModelsDir();
-    return dir?.path;
-  }
-
-  Future<Set<String>> getDownloadedModelIds() async {
-    if (kIsWeb) return const {};
-    final dir = await _getModelsDir();
-    if (dir == null) return const {};
-    final downloaded = <String>{};
-    for (final m in offlineModels) {
-      final f = io.File('${dir.path}/${m.fileName}');
-      if (await f.exists() && await f.length() > 1024 * 1024) {
-        downloaded.add(m.id);
-      }
-    }
-    return downloaded;
-  }
-
-  void cancelActiveDownload() {
-    _downloadCancelled = true;
-    _activeDownloadClient?.close();
-    _activeDownloadClient = null;
-  }
-
-  Future<bool> downloadModel(
-    OfflineDiffusionModel model, {
-    required void Function(double progress, int downloadedBytes, int totalBytes)
-        onProgress,
-  }) async {
-    if (kIsWeb) {
-      final uri = Uri.parse(model.downloadUrl);
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-      return false;
-    }
-    final dir = await _getModelsDir();
-    if (dir == null) return false;
-
-    final partFile = io.File('${dir.path}/${model.fileName}.part');
-    final finalFile = io.File('${dir.path}/${model.fileName}');
-
-    _downloadCancelled = false;
-    const int maxAttempts = 6;
-    Object? lastErr;
-
-    // Try primary HuggingFace URL + mirror fallback on repeated socket resets
-    final urls = <String>[
-      model.downloadUrl,
-      model.downloadUrl.replaceFirst('https://huggingface.co/', 'https://hf-mirror.com/'),
-    ];
-
-    for (int attempt = 0; attempt < maxAttempts; attempt++) {
-      if (_downloadCancelled) {
-        try {
-          if (await partFile.exists()) await partFile.delete();
-        } catch (_) {}
-        return false;
-      }
-
-      final String activeUrl = urls[attempt % urls.length];
-      final int existingBytes =
-          await partFile.exists() ? await partFile.length() : 0;
-
-      final client = http.Client();
-      _activeDownloadClient = client;
-      io.IOSink? sink;
-      try {
-        final req = http.Request('GET', Uri.parse(activeUrl));
-        req.headers['User-Agent'] = 'MI-QRO-Android/1.3';
-        if (existingBytes > 0) {
-          req.headers['Range'] = 'bytes=$existingBytes-';
-        }
-        final res = await client.send(req).timeout(const Duration(seconds: 25));
-
-        if (res.statusCode == 416 && existingBytes > 1024 * 1024) {
-          // Already completely downloaded!
-          if (await finalFile.exists()) await finalFile.delete();
-          await partFile.rename(finalFile.path);
-          onProgress(1.0, existingBytes, existingBytes);
-          return true;
-        }
-        if (res.statusCode != 200 && res.statusCode != 206) {
-          throw Exception('HTTP ${res.statusCode}');
-        }
-
-        final bool isResume = res.statusCode == 206 && existingBytes > 0;
-        int received = isResume ? existingBytes : 0;
-        final int contentLen = res.contentLength ?? 0;
-        final int total =
-            contentLen > 0 ? (isResume ? existingBytes + contentLen : contentLen) : 0;
-
-        int lastReportedMs = 0;
-        sink = partFile.openWrite(
-          mode: isResume ? io.FileMode.append : io.FileMode.write,
-        );
-
-        await for (final chunk in res.stream.timeout(const Duration(seconds: 30))) {
-          if (_downloadCancelled) {
-            throw Exception('cancelled');
-          }
-          sink.add(chunk);
-          received += chunk.length;
-          final nowMs = DateTime.now().millisecondsSinceEpoch;
-          if (nowMs - lastReportedMs > 180 || (total > 0 && received >= total)) {
-            lastReportedMs = nowMs;
-            final p = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
-            onProgress(p, received, total);
-          }
-        }
-
-        await sink.flush();
-        await sink.close();
-        sink = null;
-
-        if (_downloadCancelled) {
-          if (await partFile.exists()) await partFile.delete();
-          return false;
-        }
-        if (total > 0 && received < total - 1024) {
-          // Stream closed early before EOF — loop will auto-resume via HTTP Range!
-          lastErr = 'Incomplete stream ($received / $total bytes)';
-          continue;
-        }
-
-        if (await finalFile.exists()) await finalFile.delete();
-        await partFile.rename(finalFile.path);
-        onProgress(1.0, received, total > 0 ? total : received);
-        return true;
-      } catch (e) {
-        try {
-          await sink?.flush();
-          await sink?.close();
-        } catch (_) {}
-        if (_downloadCancelled || e.toString().contains('cancelled')) {
-          try {
-            if (await partFile.exists()) await partFile.delete();
-          } catch (_) {}
-          rethrow;
-        }
-        lastErr = e;
-        // Keep .part file intact so next retry resumes from exact byte offset!
-        if (attempt < maxAttempts - 1) {
-          await Future<void>.delayed(Duration(milliseconds: 1200 * (attempt + 1)));
-        }
-      } finally {
-        client.close();
-        if (identical(_activeDownloadClient, client)) {
-          _activeDownloadClient = null;
-        }
-      }
-    }
-
-    throw Exception(lastErr ?? 'Download interrupted');
-  }
-
-  Future<void> deleteModel(OfflineDiffusionModel model) async {
-    if (kIsWeb) return;
-    final dir = await _getModelsDir();
-    if (dir == null) return;
-    final f = io.File('${dir.path}/${model.fileName}');
-    if (await f.exists()) {
-      await f.delete();
-    }
-  }
-
-  Future<void> loadPrefs() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_prefLocalUrlKey);
-      if (saved != null && saved.trim().isNotEmpty) {
-        _localEndpointUrl = saved.trim();
-      }
-    } catch (_) {}
-  }
-
-  Future<void> setLocalEndpointUrl(String url) async {
-    final clean = url.trim().isEmpty ? defaultLocalDiffusionUrl : url.trim();
-    _localEndpointUrl = clean;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefLocalUrlKey, clean);
-    } catch (_) {}
-  }
-
   /// Builds an adab-safe (strictly aniconic: no faces/people/text) 9:16 visual prompt
   /// tailored to the Quran ayah's translation keywords and selected visual style.
   String buildIslamicPromptFromAyah({
@@ -705,165 +417,55 @@ class AiBackdropGeneratorService {
     return false;
   }
 
-  /// Generates a 9:16 backdrop image using the selected engine.
+  /// Generates a 9:16 backdrop image via AI Pro (Online) and saves it to Local History.
   Future<AiBackdropResult> generate({
     required String prompt,
-    required AiBackdropEngine engine,
     required AiBackdropStyle style,
     int? seed,
     void Function(String status, double? progress)? onProgress,
   }) async {
     final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
 
-    if (engine == AiBackdropEngine.cloudInstant) {
-      onProgress?.call('⚡ AI Pro (Flux / Imagen / HD) melukis 9:16...', null);
-      final proResult = await _tryVercelAiPro(prompt, style, useSeed);
-      if (proResult != null) {
-        await saveToHistory(
-          bytes: proResult.bytes,
-          prompt: prompt,
-          engineLabel: proResult.engineLabel,
-        );
-        return proResult;
-      }
-
-      onProgress?.call('Mencari foto HD 9:16...', null);
-      final photoBytes = await _tryOpenverseTallPhoto(prompt, useSeed);
-      if (photoBytes != null) {
-        await saveToHistory(
-          bytes: photoBytes,
-          prompt: prompt,
-          engineLabel: 'AI Pro HD Visual (9:16)',
-        );
-        return AiBackdropResult(
-          bytes: photoBytes,
-          engineLabel: 'AI Pro HD Visual (9:16)',
-          usedPrompt: prompt,
-        );
-      }
-      // Graceful fallback if completely offline:
-      final fallbackBytes = await _renderOfflineIslamicScene(
-        prompt: prompt,
-        style: style,
-        seed: useSeed,
-      );
+    onProgress?.call('⚡ AI Pro (Flux / Imagen / HD) melukis 9:16...', null);
+    final proResult = await _tryVercelAiPro(prompt, style, useSeed);
+    if (proResult != null) {
       await saveToHistory(
-        bytes: fallbackBytes,
+        bytes: proResult.bytes,
         prompt: prompt,
-        engineLabel: 'Offline Scenic Art',
+        engineLabel: proResult.engineLabel,
+      );
+      return proResult;
+    }
+
+    onProgress?.call('Mencari foto HD 9:16...', null);
+    final photoBytes = await _tryOpenverseTallPhoto(prompt, useSeed);
+    if (photoBytes != null) {
+      await saveToHistory(
+        bytes: photoBytes,
+        prompt: prompt,
+        engineLabel: 'AI Pro HD Visual (9:16)',
       );
       return AiBackdropResult(
-        bytes: fallbackBytes,
-        engineLabel: 'Offline Scenic Art',
+        bytes: photoBytes,
+        engineLabel: 'AI Pro HD Visual (9:16)',
         usedPrompt: prompt,
       );
     }
 
-    // Offline / Local-Diffusion mode:
-    // 1. FIRST: Execute downloaded .GGUF model natively on-device via C++ stable-diffusion.cpp JNI!
-    if (!kIsWeb && io.Platform.isAndroid) {
-      final modelPath = await getFirstDownloadedModelPath();
-      if (modelPath != null && await isNativeLocalDiffusionSupported()) {
-        final startedAt = DateTime.now();
-        onProgress?.call('Memuat model AI Offline (.GGUF)...', 0.05);
-        Timer? pollTimer;
-        if (onProgress != null) {
-          pollTimer = Timer.periodic(const Duration(milliseconds: 450), (_) async {
-            try {
-              final raw =
-                  await _nativeChannel.invokeMethod<String>('getProgress') ??
-                      'idle|0|0';
-              final parts = raw.split('|');
-              final stage = parts.isNotEmpty ? parts[0] : 'working';
-              final completed =
-                  parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
-              final total =
-                  parts.length > 2 ? (int.tryParse(parts[2]) ?? 0) : 0;
-              final secs = DateTime.now().difference(startedAt).inSeconds;
-
-              if (stage == 'sampling' && total > 0) {
-                final frac = (completed / total).clamp(0.0, 1.0);
-                final pct = (frac * 100).round();
-                onProgress(
-                  'AI Melukis: Langkah $completed/$total ($pct%) • ${secs}dtk',
-                  0.15 + frac * 0.78,
-                );
-              } else if (stage == 'loading') {
-                final frac = total > 0 ? (completed / total).clamp(0.0, 1.0) : 0.0;
-                onProgress(
-                  'Memuat model SD 1.5 ke RAM... • ${secs}dtk',
-                  total > 0 ? 0.05 + frac * 0.10 : null,
-                );
-              } else if (stage == 'encoding' || stage == 'decoding') {
-                onProgress('Menyelesaikan gambar 9:16... • ${secs}dtk', 0.95);
-              } else {
-                onProgress('AI Offline memproses... • ${secs}dtk', null);
-              }
-            } catch (_) {}
-          });
-        }
-        try {
-          final enPrompt = _extractEnglishSearchQuery(prompt);
-          final sdPrompt =
-              '$enPrompt, ultra detailed, cinematic lighting, 9:16 vertical wallpaper, no people, no faces, no text';
-          final nativeBytes = await _nativeChannel.invokeMethod<Uint8List>(
-            'generateImage',
-            <String, dynamic>{
-              'modelPath': modelPath,
-              'prompt': sdPrompt,
-              'negativePrompt':
-                  'people, person, human, face, portrait, animal, text, watermark, blurry, distorted, ugly',
-              'width': 256,
-              'height': 448,
-              'steps': 6,
-              'cfgScale': 5.0,
-              'seed': useSeed,
-            },
-          );
-          if (nativeBytes != null && _isValidImageBytes(nativeBytes)) {
-            await saveToHistory(
-              bytes: nativeBytes,
-              prompt: prompt,
-              engineLabel: 'AI Offline Native (SD 1.5)',
-            );
-            return AiBackdropResult(
-              bytes: nativeBytes,
-              engineLabel: 'AI Offline Native (SD 1.5)',
-              usedPrompt: prompt,
-            );
-          }
-        } on PlatformException catch (e) {
-          if (e.code == 'CANCELLED') {
-            throw Exception('CANCELLED');
-          }
-          debugPrint('[AiBackdropGenerator] Native SD PlatformException: ${e.code} ${e.message}');
-        } catch (e) {
-          debugPrint('[AiBackdropGenerator] Native SD error: $e');
-        } finally {
-          pollTimer?.cancel();
-        }
-      }
-    }
-
-    // 2. Try user's local stable-diffusion.cpp / Local-Diffusion HTTP server if running.
-    final localBytes = await _tryLocalDiffusionServer(prompt, useSeed);
-    if (localBytes != null && _isValidImageBytes(localBytes)) {
-      return AiBackdropResult(
-        bytes: localBytes,
-        engineLabel: 'Local-Diffusion (Offline)',
-        usedPrompt: prompt,
-      );
-    }
-
-    // 3. Seamless 100% offline procedural Islamic scenic art fallback (zero bytes download!).
-    final proceduralBytes = await _renderOfflineIslamicScene(
+    // Graceful lightweight Dart fallback if device has no internet connection at all:
+    final fallbackBytes = await _renderOfflineIslamicScene(
       prompt: prompt,
       style: style,
       seed: useSeed,
     );
+    await saveToHistory(
+      bytes: fallbackBytes,
+      prompt: prompt,
+      engineLabel: 'Islamic Scenic Art',
+    );
     return AiBackdropResult(
-      bytes: proceduralBytes,
-      engineLabel: 'Offline Scenic Art',
+      bytes: fallbackBytes,
+      engineLabel: 'Islamic Scenic Art',
       usedPrompt: prompt,
     );
   }
@@ -1009,46 +611,7 @@ class AiBackdropGeneratorService {
     return null;
   }
 
-  Future<Uint8List?> _tryLocalDiffusionServer(String prompt, int seed) async {
-    try {
-      final base = _localEndpointUrl.endsWith('/')
-          ? _localEndpointUrl.substring(0, _localEndpointUrl.length - 1)
-          : _localEndpointUrl;
-      final uri = Uri.parse('$base/sdapi/v1/txt2img');
-      final res = await http
-          .post(
-            uri,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'prompt': prompt,
-              'negative_prompt':
-                  'people, person, face, portrait, human, animal, text, watermark, signature, blurry, ugly',
-              'width': 512,
-              'height': 896,
-              'steps': 12,
-              'cfg_scale': 5.5,
-              'seed': seed,
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map &&
-            decoded['images'] is List &&
-            (decoded['images'] as List).isNotEmpty) {
-          final String b64 = (decoded['images'] as List).first.toString();
-          final clean = b64.contains(',') ? b64.split(',').last : b64;
-          final bytes = base64Decode(clean);
-          if (bytes.length > 2048) return bytes;
-        }
-      }
-    } catch (_) {
-      // Local-Diffusion daemon not running — caller falls back to built-in offline art.
-    }
-    return null;
-  }
-
-  /// 100% offline 720×1280 9:16 vivid Islamic scenic artwork generator using `dart:ui`.
+  /// Lightweight 720×1280 9:16 Islamic scenic artwork fallback using `dart:ui` (zero native bloat).
   /// Designed with luminous skies, radiant volumetric light, and focal silhouettes positioned
   /// cleanly in the visible middle-upper canvas (never hidden behind the bottom drawer).
   Future<Uint8List> _renderOfflineIslamicScene({

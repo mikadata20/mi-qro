@@ -279,7 +279,6 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
   int _countdownSec = 0; // 0, 3, or 5 seconds before record
   int _activeCountdown = 0;
   final List<_ReelCustomText> _customTexts = [];
-  AiBackdropEngine _aiBgEngine = AiBackdropEngine.cloudInstant;
   AiBackdropStyle _aiBgStyle = AiBackdropStyle.cinematicNature;
   bool _autoStopInFlight = false;
 
@@ -332,7 +331,6 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     });
 
     unawaited(_loadSurahAndTiming(_surah));
-    unawaited(AiBackdropGeneratorService.instance.loadPrefs());
   }
 
   void _autoSelectLatestStudioAudio() {
@@ -402,7 +400,6 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     if (!mounted) return;
     final surahName = QuranMetadata.getSurahNameArabic(_surah);
 
-    AiBackdropEngine engine = _aiBgEngine;
     AiBackdropStyle style = _aiBgStyle;
     final promptCtrl = TextEditingController(
       text: gen.buildIslamicPromptFromAyah(
@@ -413,17 +410,11 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         style: style,
       ),
     );
-    final urlCtrl = TextEditingController(text: gen.localEndpointUrl);
-    Set<String> downloadedModelIds = await gen.getDownloadedModelIds();
     List<SavedAiBackdrop> localHistory = await gen.getHistory();
     if (!mounted) {
       promptCtrl.dispose();
-      urlCtrl.dispose();
       return;
     }
-    String? downloadingModelId;
-    double downloadProgress = 0.0;
-    String downloadStatus = '';
     bool generating = false;
     String genStatusText = '';
     double? genProgress;
@@ -439,28 +430,20 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       if (prompt.isEmpty) return;
       setLocal(() {
         generating = true;
-        genStatusText = engine == AiBackdropEngine.cloudInstant
-            ? (isId
-                ? '⚡ AI sedang menyiapkan latar 9:16...'
-                : '⚡ Preparing 9:16 backdrop...')
-            : (isId
-                ? '📱 Memulai AI Offline (SD 1.5)...'
-                : '📱 Starting Offline AI (SD 1.5)...');
+        genStatusText = isId
+            ? '⚡ AI Pro sedang melukis latar 9:16 (±3–5 detik)...'
+            : '⚡ AI Pro is painting your 9:16 backdrop (~3–5s)...';
         genProgress = null;
         errorMsg = null;
       });
-      if (engine == AiBackdropEngine.offlineLocalDiffusion) {
-        await gen.setLocalEndpointUrl(urlCtrl.text);
-      }
       try {
         final result = await gen.generate(
           prompt: prompt,
-          engine: engine,
           style: style,
           onProgress: (status, prog) {
             if (sheetCtx.mounted) {
               setLocal(() {
-                genStatusText = '📱 $status';
+                genStatusText = status;
                 genProgress = prog;
               });
             }
@@ -471,7 +454,6 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         await _disposeNativeVideo();
         revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
         setState(() {
-          _aiBgEngine = engine;
           _aiBgStyle = style;
           if (!append) _bgPhotos.clear();
           if (_bgPhotos.length < 12) _bgPhotos.add(result.bytes);
@@ -483,19 +465,16 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
         });
         if (sheetCtx.mounted) Navigator.pop(sheetCtx);
         _showSnack(isId
-            ? '✨ Latar AI berhasil dibuat (${result.engineLabel})!'
-            : '✨ AI backdrop generated (${result.engineLabel})!');
+            ? '✨ Latar AI berhasil dibuat (${result.engineLabel}) & disimpan ke Riwayat Lokal!'
+            : '✨ AI backdrop generated (${result.engineLabel}) & saved to Local History!');
       } catch (e) {
         if (sheetCtx.mounted) {
-          final cancelled = e.toString().contains('CANCELLED');
           setLocal(() {
             generating = false;
             genProgress = null;
-            errorMsg = cancelled
-                ? (isId ? 'Proses generate dibatalkan.' : 'Generation cancelled.')
-                : (isId
-                    ? 'Gagal generate ($e). Coba ulangi.'
-                    : 'Generation failed ($e). Please retry.');
+            errorMsg = isId
+                ? 'Gagal generate ($e). Coba ulangi.'
+                : 'Generation failed ($e). Please retry.';
           });
         }
       }
@@ -548,299 +527,36 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                // Engine Switch: Cloud Instant vs Offline Local-Diffusion
-                Row(
-                  children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        label: Text(
-                          isId ? '⚡ AI Pro (Online)' : '⚡ AI Pro (Online)',
-                          style: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800),
-                        ),
-                        selected: engine == AiBackdropEngine.cloudInstant,
-                        selectedColor: const Color(0xFF10B981),
-                        onSelected: (_) => setLocal(
-                            () => engine = AiBackdropEngine.cloudInstant),
-                      ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.4),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: Text(
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.bolt_rounded,
+                          color: Color(0xFF34D399), size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
                           isId
-                              ? '📱 Offline / Local-Diff'
-                              : '📱 Offline / Local-Diff',
+                              ? 'AI Pro (Online) • Flux / Imagen / HD 9:16 • Otomatis tersimpan ke Riwayat Lokal'
+                              : 'AI Pro (Online) • Flux / Imagen / HD 9:16 • Auto-saved to Local History',
                           style: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                            color: Color(0xFFA7F3D0),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        selected:
-                            engine == AiBackdropEngine.offlineLocalDiffusion,
-                        selectedColor: const Color(0xFFF59E0B),
-                        onSelected: (_) => setLocal(() =>
-                            engine = AiBackdropEngine.offlineLocalDiffusion),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                if (engine == AiBackdropEngine.offlineLocalDiffusion) ...[
-                  const SizedBox(height: 8),
-                  // Offline .GGUF Model Download Manager (HuggingFace)
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF13261F),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          isId
-                              ? 'Model AI Offline (.GGUF — Local-Diffusion)'
-                              : 'Offline AI Models (.GGUF — Local-Diffusion)',
-                          style: const TextStyle(
-                            color: Color(0xFFFDE68A),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        for (final m in AiBackdropGeneratorService.offlineModels)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '${m.name} (${m.sizeLabel})',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                          Text(
-                                            isId ? m.subtitleId : m.subtitleEn,
-                                            style: const TextStyle(
-                                              color: Color(0xFF94A3B8),
-                                              fontSize: 10,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    if (downloadingModelId == m.id)
-                                      TextButton(
-                                        style: TextButton.styleFrom(
-                                          foregroundColor:
-                                              const Color(0xFFEF4444),
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 4),
-                                          minimumSize: const Size(0, 28),
-                                        ),
-                                        onPressed: () {
-                                          gen.cancelActiveDownload();
-                                          setLocal(() {
-                                            downloadingModelId = null;
-                                            downloadProgress = 0.0;
-                                            downloadStatus = '';
-                                          });
-                                        },
-                                        child: Text(
-                                          isId ? 'Batal' : 'Cancel',
-                                          style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800),
-                                        ),
-                                      )
-                                    else if (downloadedModelIds.contains(m.id))
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(Icons.check_circle_rounded,
-                                              color: Color(0xFF10B981),
-                                              size: 16),
-                                          const SizedBox(width: 4),
-                                          IconButton(
-                                            visualDensity: VisualDensity.compact,
-                                            padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(
-                                                minWidth: 26, minHeight: 26),
-                                            tooltip: isId ? 'Hapus' : 'Delete',
-                                            onPressed: () async {
-                                              await gen.deleteModel(m);
-                                              final updated = await gen
-                                                  .getDownloadedModelIds();
-                                              if (ctx.mounted) {
-                                                setLocal(() =>
-                                                    downloadedModelIds =
-                                                        updated);
-                                              }
-                                            },
-                                            icon: const Icon(
-                                                Icons.delete_outline_rounded,
-                                                color: Color(0xFFFCA5A5),
-                                                size: 16),
-                                          ),
-                                        ],
-                                      )
-                                    else
-                                      FilledButton.icon(
-                                        style: FilledButton.styleFrom(
-                                          backgroundColor:
-                                              const Color(0xFFF59E0B),
-                                          foregroundColor: Colors.black,
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 9, vertical: 5),
-                                          minimumSize: const Size(0, 28),
-                                        ),
-                                        onPressed: downloadingModelId != null
-                                            ? null
-                                            : () async {
-                                                setLocal(() {
-                                                  downloadingModelId = m.id;
-                                                  downloadProgress = 0.0;
-                                                  downloadStatus = isId
-                                                      ? 'Menghubungkan ke HuggingFace...'
-                                                      : 'Connecting to HuggingFace...';
-                                                  errorMsg = null;
-                                                });
-                                                try {
-                                                  final ok =
-                                                      await gen.downloadModel(
-                                                    m,
-                                                    onProgress:
-                                                        (p, done, total) {
-                                                      if (!ctx.mounted) return;
-                                                      final doneMb = (done /
-                                                              (1024 * 1024))
-                                                          .toStringAsFixed(1);
-                                                      final totalMb = total > 0
-                                                          ? (total /
-                                                                  (1024 * 1024))
-                                                              .toStringAsFixed(
-                                                                  0)
-                                                          : '?';
-                                                      setLocal(() {
-                                                        downloadProgress = p;
-                                                        downloadStatus =
-                                                            '${(p * 100).round()}% ($doneMb / $totalMb MB)';
-                                                      });
-                                                    },
-                                                  );
-                                                  final updated = await gen
-                                                      .getDownloadedModelIds();
-                                                  if (ctx.mounted) {
-                                                    setLocal(() {
-                                                      downloadingModelId = null;
-                                                      downloadedModelIds =
-                                                          updated;
-                                                      if (!ok && kIsWeb) {
-                                                        downloadStatus = isId
-                                                            ? 'File .gguf dibuka untuk diunduh di browser.'
-                                                            : '.gguf download started in browser.';
-                                                      }
-                                                    });
-                                                  }
-                                                } catch (e) {
-                                                  if (ctx.mounted) {
-                                                    setLocal(() {
-                                                      downloadingModelId = null;
-                                                      if (!e
-                                                          .toString()
-                                                          .contains(
-                                                              'cancelled')) {
-                                                        errorMsg = isId
-                                                            ? 'Gagal unduh model: $e'
-                                                            : 'Model download failed: $e';
-                                                      }
-                                                    });
-                                                  }
-                                                }
-                                              },
-                                        icon: const Icon(
-                                            Icons.download_rounded,
-                                            size: 14),
-                                        label: Text(
-                                          isId ? 'Unduh' : 'Download',
-                                          style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w900),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (downloadingModelId == m.id) ...[
-                                  const SizedBox(height: 4),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: LinearProgressIndicator(
-                                      value: downloadProgress > 0
-                                          ? downloadProgress
-                                          : null,
-                                      minHeight: 5,
-                                      color: const Color(0xFFF59E0B),
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.12),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    downloadStatus,
-                                    style: const TextStyle(
-                                        color: Color(0xFFFDE68A), fontSize: 10),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: urlCtrl,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                    decoration: InputDecoration(
-                      labelText: isId
-                          ? 'URL Local-Diffusion / stable-diffusion.cpp (opsional)'
-                          : 'Local-Diffusion / stable-diffusion.cpp URL (optional)',
-                      labelStyle: const TextStyle(
-                          color: Color(0xFF94A3B8), fontSize: 11),
-                      hintText: 'http://127.0.0.1:7860',
-                      hintStyle: const TextStyle(color: Color(0xFF64748B)),
-                      filled: true,
-                      fillColor: const Color(0xFF13261F),
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide:
-                            const BorderSide(color: Color(0xFF234136)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isId
-                        ? 'Tanpa server lokal pun, tombol Generate tetap menghasilkan 6 tema pemandangan Islami 100% offline sesuai arti ayat.'
-                        : 'Even without a local server, Generate still creates 6 rich 100% offline Islamic scenes matching the ayah meaning.',
-                    style:
-                        const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5),
-                  ),
-                ],
                 const SizedBox(height: 10),
                 // 4 Styles
                 SingleChildScrollView(
@@ -1081,44 +797,15 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          genStatusText.isNotEmpty
-                              ? genStatusText
-                              : (isId
-                                  ? '📱 Memproses AI Offline...'
-                                  : '📱 Processing Offline AI...'),
-                          style: const TextStyle(
-                              color: Color(0xFFFDE68A), fontSize: 11.5),
-                        ),
-                      ),
-                      if (engine == AiBackdropEngine.offlineLocalDiffusion)
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: const Color(0xFFFCA5A5),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: () {
-                            gen.cancelNativeGeneration();
-                            setLocal(() {
-                              genStatusText = isId
-                                  ? 'Membatalkan proses AI...'
-                                  : 'Cancelling AI...';
-                            });
-                          },
-                          icon: const Icon(Icons.close_rounded, size: 15),
-                          label: Text(
-                            isId ? 'Batal' : 'Cancel',
-                            style: const TextStyle(
-                                fontSize: 11.5, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                    ],
+                  Text(
+                    genStatusText.isNotEmpty
+                        ? genStatusText
+                        : (isId
+                            ? '⚡ AI Pro sedang melukis latar 9:16...'
+                            : '⚡ AI Pro is painting your 9:16 backdrop...'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: Color(0xFFFDE68A), fontSize: 11.5),
                   ),
                 ] else ...[
                   const SizedBox(height: 12),
@@ -1180,7 +867,6 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
       ),
     );
     promptCtrl.dispose();
-    urlCtrl.dispose();
   }
 
   Future<void> _pickBackgroundPhoto({
