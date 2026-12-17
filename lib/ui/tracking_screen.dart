@@ -2466,6 +2466,7 @@ class _MushafLiveTranslationSubtitleState
                   );
                 },
                 child: Container(
+                  constraints: const BoxConstraints(maxWidth: 460),
                   padding: const EdgeInsets.fromLTRB(12, 7, 10, 8),
                   decoration: BoxDecoration(
                     color: widget.app.isDarkMode
