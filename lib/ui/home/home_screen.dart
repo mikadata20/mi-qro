@@ -18,6 +18,7 @@ import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
+import '../hafiz_studio_screen.dart';
 import '../murottal_video_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
@@ -220,13 +221,31 @@ class _HomeScreenState extends State<HomeScreen> {
     await _openQuranReading(mushafMode: app.isMushafMode);
   }
 
-  Future<void> _openBlurHafalan() async {
+  Future<void> _openBlurHafalan({int? surah, int? ayah}) async {
     final app = AppState.instance;
+    if (surah != null && ayah != null) {
+      unawaited(app.saveLastPosition(surah, ayah));
+      widget.controller.setTargetSurah(surah);
+      widget.controller.activeAyah.value = ayah;
+      final page = MushafView.getPageForAyah(surah, ayah);
+      if (page != null && page > 0) {
+        app.currentMushafPage.value = page;
+      }
+    }
     if (!app.isBlurMode) {
       app.toggleBlurMode();
     }
-    await _openQuranReading(mushafMode: app.isMushafMode);
+    await _openQuranReading(mushafMode: true);
     app.showBlurBanner(true);
+  }
+
+  Future<void> _openHafizStudio() async {
+    await HafizStudioScreen.show(
+      context,
+      controller: widget.controller,
+      onOpenBlurAtAyah: (surah, ayah) =>
+          _openBlurHafalan(surah: surah, ayah: ayah),
+    );
   }
 
   Future<void> _showHafalanQuickSheet(HomePalette p) async {
@@ -240,6 +259,20 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Pilih metode latihan hafalan Al-Quran'
           : 'Choose your memorization practice mode',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.school_rounded,
+          gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
+          title: isId
+              ? 'Hafiz Studio (Sabaq • Tikrar • Ujian Tasmi\')'
+              : 'Hafiz Studio (SRS • Tikrar • Tasmi\' Exam)',
+          subtitle: isId
+              ? 'Jadwal 3-Track Mutqin, pengulangan Rabt + Intip 1 Kata & Ujian Sambung Acak'
+              : '3-Track Mutqin schedule, Tikrar & Rabt + Smart Hint & Random Exam',
+          badge: 'BARU',
+          onTap: () {
+            unawaited(_openHafizStudio());
+          },
+        ),
         _QuickSheetAction(
           icon: Icons.visibility_off_rounded,
           gradient: const [Color(0xFF34D399), Color(0xFF059669)],
