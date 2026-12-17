@@ -18,7 +18,6 @@ import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
-import '../../qiroat/qiroat_viral_studio_screen.dart';
 import '../murottal_video_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
@@ -670,19 +669,6 @@ class _HomeScreenState extends State<HomeScreen> {
               : 'Guided slowly phrase-by-phrase, ayah-by-ayah, or whisper prompt via headset',
           onTap: () {
             unawaited(VoiceAyatGuideScreen.show(context));
-          },
-        ),
-        _QuickSheetAction(
-          icon: Icons.auto_awesome_rounded,
-          gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
-          title: isId
-              ? "Qiro'at Studio (DNA Qori & Tilawah)"
-              : "Qira'at Studio (Qari DNA & Recitation)",
-          subtitle: isId
-              ? "Cek mirip Qori siapa, Kartu 9:16, Juri Tilawah, Qira'at Sab'ah, Makhraj & Tebak Maqam"
-              : "Qari DNA match, 9:16 Card, Recitation judge, 7 Qira'at, Makhraj & Maqam quiz",
-          onTap: () {
-            unawaited(QiroatViralStudioScreen.show(context));
           },
         ),
         _QuickSheetAction(
@@ -1835,14 +1821,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
                     label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
                     onTap: () => unawaited(_openMaglis()),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.emoji_events_rounded,
-                    gradient: const [Color(0xFFF59E0B), Color(0xFF10B981)],
-                    label: "Qiro'at\nStudio",
-                    onTap: () =>
-                        unawaited(QiroatViralStudioScreen.show(context)),
                   ),
                 ],
               ),

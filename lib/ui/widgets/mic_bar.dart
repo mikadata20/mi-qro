@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/platform_utils.dart';
 import '../../core/app_state.dart';
-import '../../core/quran_study_service.dart';
 import '../../core/tv_voice_remote_service.dart';
 import '../../core/subscription_service.dart';
 import '../../core/maglis_link_service.dart';
@@ -1486,8 +1485,6 @@ class BottomActionBar extends StatelessWidget {
       );
     }
 
-    final study = QuranStudyService.instance;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(10.0, 0.0, 10.0, 6.0),
       child: Center(
@@ -1594,54 +1591,36 @@ class BottomActionBar extends StatelessWidget {
                             ),
                             ListenableBuilder(
                               listenable: Listenable.merge([
-                                study.bookmarksRevision,
-                                app.currentMushafPage,
+                                app.mushafLiveSubtitleNotifier,
+                                app.showInlineTranslationNotifier,
+                                app.mushafModeNotifier,
                               ]),
                               builder: (context, _) {
-                                final int page = app.currentMushafPage.value > 0
-                                    ? app.currentMushafPage.value
-                                    : 1;
-                                final bool isPinned = study.isPagePinned(page);
+                                final bool isMushaf = app.isMushafMode;
+                                final bool isTransOn = isMushaf
+                                    ? app.mushafLiveSubtitleNotifier.value
+                                    : app.showInlineTranslationNotifier.value;
                                 return buildRecIcon(
                                   key: const ValueKey(
-                                      'recording_bookmark_button'),
-                                  icon: isPinned
-                                      ? Icons.bookmark_rounded
-                                      : Icons.bookmark_rounded,
-                                  color: const Color(0xFF7C3AED),
+                                      'recording_translation_button'),
+                                  icon: Icons.translate_rounded,
+                                  color: const Color(0xFF0EA5E9),
                                   tooltip: isId
-                                      ? (isPinned
-                                          ? 'Lepas Batas Baca Halaman Ini'
-                                          : 'Tandai Batas Baca')
-                                      : 'Bookmark Reading Pin',
-                                  isActive: isPinned,
-                                  onTap: onQuickBookmarkTap ??
-                                      () async {
-                                        HapticFeedback.selectionClick();
-                                        if (isPinned) {
-                                          await study.clearPrimaryPin();
-                                        } else {
-                                          await study.setPrimaryPin(
-                                            surah: app.lastSurah,
-                                            ayah: app.lastAyah,
-                                            page: page,
-                                          );
-                                          app.showBanner(
-                                            AppBannerInfo(
-                                              id: 'mushaf_pin_saved',
-                                              messageAr:
-                                                  'تم تثبيت حد القراءة في الصفحة $page',
-                                              messageEn:
-                                                  'Reading Pin saved on Page $page',
-                                              messageId:
-                                                  'Batas baca ditandai (Hal. $page)',
-                                              icon: Icons.bookmark_rounded,
-                                              customDuration:
-                                                  const Duration(seconds: 2),
-                                            ),
-                                          );
-                                        }
-                                      },
+                                      ? (isTransOn
+                                          ? 'Sembunyikan Terjemahan'
+                                          : 'Tampilkan Terjemahan')
+                                      : (isTransOn
+                                          ? 'Hide Translation'
+                                          : 'Show Translation'),
+                                  isActive: isTransOn,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    if (isMushaf) {
+                                      app.toggleMushafLiveSubtitle();
+                                    } else {
+                                      app.toggleInlineTranslation();
+                                    }
+                                  },
                                 );
                               },
                             ),

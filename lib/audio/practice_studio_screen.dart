@@ -11,7 +11,6 @@ import 'package:share_plus/share_plus.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../maglis/maglis_controller.dart';
-import '../qiroat/qiroat_viral_studio_screen.dart';
 import '../ui/murottal_video_studio_screen.dart';
 import 'maqam_extra_pack_service.dart';
 import 'maqam_tone_synthesizer.dart';
@@ -1668,40 +1667,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     const SizedBox(width: 6),
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
-                      onTap: () => unawaited(
-                        QiroatViralStudioScreen.show(context),
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFF59E0B), Color(0xFF10B981)],
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.emoji_events_rounded,
-                                size: 14, color: Color(0xFF070D14)),
-                            SizedBox(width: 4),
-                            Text(
-                              "Qiro'at",
-                              style: TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF070D14),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
                       onTap: () {
                         final wav = PitchMaqamAnalyzer.instance
                             .referenceWavFor(_currentPreset.customWavKey);
@@ -2542,19 +2507,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             },
             icon: const Icon(Icons.download_rounded,
                 size: 18, color: StudioPalette.cyan),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: EdgeInsets.zero,
-            tooltip: _isId
-                ? "Qiro'at Studio (DNA Qori & Tilawah)"
-                : "Qira'at Studio",
-            onPressed: () => unawaited(
-              QiroatViralStudioScreen.show(context),
-            ),
-            icon: const Icon(Icons.emoji_events_rounded,
-                size: 18, color: StudioPalette.goldGlow),
           ),
           IconButton(
             visualDensity: VisualDensity.compact,

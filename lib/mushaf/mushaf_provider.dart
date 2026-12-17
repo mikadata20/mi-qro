@@ -457,6 +457,38 @@ class MushafProvider {
     return _atlas!.pageOf(surah, ayah);
   }
 
+  /// Estimates vertical position (0.0 = top of page, 1.0 = bottom of page) of
+  /// [surah]:[ayah] on [pageNumber] so floating overlays can dynamically dodge
+  /// the ayah currently being recited.
+  double getAyahVerticalFraction(int pageNumber, int surah, int ayah) {
+    if (!_isReady || _atlas == null) return 0.0;
+    final range = _atlas!.pageRange(QuranMetadata.clampPage(pageNumber));
+    if (range == null) return 0.0;
+    final (firstS, firstA) = range.first;
+    final (lastS, lastA) = range.last;
+    if (firstS == lastS) {
+      final span = (lastA - firstA).clamp(1, 300);
+      return ((ayah - firstA) / span).clamp(0.0, 1.0);
+    }
+    // Multi-surah page: compute linear index across surahs on this page
+    int total = 0;
+    int offset = 0;
+    bool found = false;
+    for (int s = firstS; s <= lastS; s++) {
+      final startA = (s == firstS) ? firstA : 1;
+      final endA =
+          (s == lastS) ? lastA : QuranMetadata.getAyahCount(s).clamp(1, 286);
+      final count = (endA - startA + 1).clamp(1, 286);
+      if (s == surah) {
+        offset = total + (ayah - startA).clamp(0, count - 1);
+        found = true;
+      }
+      total += count;
+    }
+    if (!found || total <= 1) return 0.0;
+    return (offset / (total - 1)).clamp(0.0, 1.0);
+  }
+
   /// Resolves the Juz number (1–30) containing [pageNumber], using [QvpAtlas]
   /// when ready and [QuranJuzCatalog] canonical table as fallback.
   int getJuzForPage(int pageNumber) {
