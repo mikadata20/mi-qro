@@ -56,6 +56,22 @@ class AiBackdropResult {
   });
 }
 
+class SavedAiBackdrop {
+  final String id;
+  final String prompt;
+  final String engineLabel;
+  final int createdAtMs;
+  final Uint8List bytes;
+
+  const SavedAiBackdrop({
+    required this.id,
+    required this.prompt,
+    required this.engineLabel,
+    required this.createdAtMs,
+    required this.bytes,
+  });
+}
+
 /// Generates adab-safe 9:16 Islamic scenic backdrops from a Quran ayah's meaning.
 ///
 /// Supports two engines:
@@ -71,9 +87,255 @@ class AiBackdropGeneratorService {
       AiBackdropGeneratorService._();
 
   static const String _prefLocalUrlKey = 'miqro_local_diffusion_url_v1';
+  static const String _prefWebHistoryKey = 'miqro_ai_bg_history_web_v1';
   static const String defaultLocalDiffusionUrl = 'http://127.0.0.1:7860';
+  static const String _vercelApiBase = 'https://mi-qro.vercel.app';
   static const MethodChannel _nativeChannel =
       MethodChannel('com.ngabar.app/local_diffusion');
+
+  // In-memory history cache (fast reuse + Web session persistence)
+  final List<SavedAiBackdrop> _memoryHistory = <SavedAiBackdrop>[];
+
+  Future<io.Directory?> _getHistoryDir() async {
+    if (kIsWeb) return null;
+    final base = await getApplicationDocumentsDirectory();
+    final dir = io.Directory('${base.path}/ai_backdrop_history');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Loads locally saved AI backdrops (newest first) for 100% offline instant reuse.
+  Future<List<SavedAiBackdrop>> getHistory() async {
+    if (kIsWeb) {
+      if (_memoryHistory.isNotEmpty) {
+        return List<SavedAiBackdrop>.unmodifiable(_memoryHistory);
+      }
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_prefWebHistoryKey);
+        if (raw != null && raw.isNotEmpty) {
+          final list = jsonDecode(raw) as List<dynamic>;
+          for (final item in list) {
+            if (item is Map<String, dynamic>) {
+              final b64 = item['b64'] as String? ?? '';
+              if (b64.isEmpty) continue;
+              final bytes = base64Decode(b64);
+              if (_isValidImageBytes(bytes)) {
+                _memoryHistory.add(SavedAiBackdrop(
+                  id: item['id'] as String? ?? '',
+                  prompt: item['prompt'] as String? ?? '',
+                  engineLabel: item['engineLabel'] as String? ?? 'AI Pro',
+                  createdAtMs: (item['createdAtMs'] as num?)?.toInt() ?? 0,
+                  bytes: bytes,
+                ));
+              }
+            }
+          }
+        }
+      } catch (_) {}
+      return List<SavedAiBackdrop>.unmodifiable(_memoryHistory);
+    }
+
+    final dir = await _getHistoryDir();
+    if (dir == null) return const [];
+    final idxFile = io.File('${dir.path}/index.json');
+    if (!await idxFile.exists()) return const [];
+    try {
+      final raw = await idxFile.readAsString();
+      final list = jsonDecode(raw) as List<dynamic>;
+      final out = <SavedAiBackdrop>[];
+      for (final item in list) {
+        if (item is! Map<String, dynamic>) continue;
+        final id = item['id'] as String? ?? '';
+        final fileName = item['file'] as String? ?? '';
+        if (id.isEmpty || fileName.isEmpty) continue;
+        final imgFile = io.File('${dir.path}/$fileName');
+        if (!await imgFile.exists()) continue;
+        final bytes = await imgFile.readAsBytes();
+        if (_isValidImageBytes(bytes)) {
+          out.add(SavedAiBackdrop(
+            id: id,
+            prompt: item['prompt'] as String? ?? '',
+            engineLabel: item['engineLabel'] as String? ?? 'AI Pro',
+            createdAtMs: (item['createdAtMs'] as num?)?.toInt() ?? 0,
+            bytes: bytes,
+          ));
+        }
+      }
+      _memoryHistory
+        ..clear()
+        ..addAll(out);
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Automatically saves a generated AI backdrop into Local History (100% offline reuse).
+  Future<SavedAiBackdrop> saveToHistory({
+    required Uint8List bytes,
+    required String prompt,
+    required String engineLabel,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = 'bg_$now';
+    final entry = SavedAiBackdrop(
+      id: id,
+      prompt: prompt,
+      engineLabel: engineLabel,
+      createdAtMs: now,
+      bytes: bytes,
+    );
+
+    _memoryHistory.insert(0, entry);
+    if (_memoryHistory.length > 20) {
+      _memoryHistory.removeRange(20, _memoryHistory.length);
+    }
+
+    if (kIsWeb) {
+      // Persist up to 4 compact items in SharedPreferences so reload keeps recent backdrops
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final compact = _memoryHistory
+            .where((e) => e.bytes.length <= 450 * 1024)
+            .take(4)
+            .map((e) => {
+                  'id': e.id,
+                  'prompt': e.prompt,
+                  'engineLabel': e.engineLabel,
+                  'createdAtMs': e.createdAtMs,
+                  'b64': base64Encode(e.bytes),
+                })
+            .toList();
+        await prefs.setString(_prefWebHistoryKey, jsonEncode(compact));
+      } catch (_) {}
+      return entry;
+    }
+
+    try {
+      final dir = await _getHistoryDir();
+      if (dir != null) {
+        final ext = (bytes.length >= 4 &&
+                bytes[0] == 0x89 &&
+                bytes[1] == 0x50 &&
+                bytes[2] == 0x4E &&
+                bytes[3] == 0x47)
+            ? 'png'
+            : 'jpg';
+        final fileName = '$id.$ext';
+        await io.File('${dir.path}/$fileName').writeAsBytes(bytes, flush: true);
+
+        final idxFile = io.File('${dir.path}/index.json');
+        List<Map<String, dynamic>> meta = <Map<String, dynamic>>[];
+        if (await idxFile.exists()) {
+          try {
+            final parsed = jsonDecode(await idxFile.readAsString()) as List<dynamic>;
+            meta = parsed.whereType<Map<String, dynamic>>().toList();
+          } catch (_) {}
+        }
+        meta.insert(0, {
+          'id': id,
+          'file': fileName,
+          'prompt': prompt,
+          'engineLabel': engineLabel,
+          'createdAtMs': now,
+        });
+        // Prune oldest beyond 24 items
+        while (meta.length > 24) {
+          final removed = meta.removeLast();
+          final oldFile = removed['file'] as String?;
+          if (oldFile != null && oldFile.isNotEmpty) {
+            try {
+              final f = io.File('${dir.path}/$oldFile');
+              if (await f.exists()) await f.delete();
+            } catch (_) {}
+          }
+        }
+        await idxFile.writeAsString(jsonEncode(meta), flush: true);
+      }
+    } catch (_) {}
+    return entry;
+  }
+
+  Future<void> deleteHistoryItem(String id) async {
+    _memoryHistory.removeWhere((e) => e.id == id);
+    if (kIsWeb) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final compact = _memoryHistory
+            .where((e) => e.bytes.length <= 450 * 1024)
+            .take(4)
+            .map((e) => {
+                  'id': e.id,
+                  'prompt': e.prompt,
+                  'engineLabel': e.engineLabel,
+                  'createdAtMs': e.createdAtMs,
+                  'b64': base64Encode(e.bytes),
+                })
+            .toList();
+        await prefs.setString(_prefWebHistoryKey, jsonEncode(compact));
+      } catch (_) {}
+      return;
+    }
+    try {
+      final dir = await _getHistoryDir();
+      if (dir == null) return;
+      final idxFile = io.File('${dir.path}/index.json');
+      if (!await idxFile.exists()) return;
+      final parsed = jsonDecode(await idxFile.readAsString()) as List<dynamic>;
+      final meta = parsed.whereType<Map<String, dynamic>>().toList();
+      final idx = meta.indexWhere((m) => m['id'] == id);
+      if (idx != -1) {
+        final removed = meta.removeAt(idx);
+        final fName = removed['file'] as String?;
+        if (fName != null && fName.isNotEmpty) {
+          final f = io.File('${dir.path}/$fName');
+          if (await f.exists()) await f.delete();
+        }
+        await idxFile.writeAsString(jsonEncode(meta), flush: true);
+      }
+    } catch (_) {}
+  }
+
+  /// Calls Vercel `/api/generate-backdrop` (Flux.1-schnell -> Gemini Imagen 3 -> HF Flux -> HD 9:16).
+  Future<AiBackdropResult?> _tryVercelAiPro(
+    String prompt,
+    AiBackdropStyle style,
+    int seed,
+  ) async {
+    final enQuery = _extractEnglishSearchQuery(prompt);
+    final uri = kIsWeb
+        ? Uri.parse('/api/generate-backdrop')
+        : Uri.parse('$_vercelApiBase/api/generate-backdrop');
+    try {
+      final res = await http
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'prompt': prompt,
+              'query': enQuery,
+              'style': style.name,
+              'seed': seed,
+            }),
+          )
+          .timeout(const Duration(seconds: 28));
+      if (res.statusCode == 200 && _isValidImageBytes(res.bodyBytes)) {
+        final engineHeader =
+            res.headers['x-miqro-engine']?.trim() ?? 'AI Pro (9:16)';
+        return AiBackdropResult(
+          bytes: res.bodyBytes,
+          engineLabel: engineHeader,
+          usedPrompt: prompt,
+        );
+      }
+    } catch (e) {
+      debugPrint('[AiBackdropGenerator] Vercel AI Pro fallback: $e');
+    }
+    return null;
+  }
 
   Future<bool> isNativeLocalDiffusionSupported() async {
     if (kIsWeb || !io.Platform.isAndroid) return false;
@@ -454,12 +716,28 @@ class AiBackdropGeneratorService {
     final int useSeed = seed ?? (DateTime.now().millisecondsSinceEpoch % 999999);
 
     if (engine == AiBackdropEngine.cloudInstant) {
+      onProgress?.call('⚡ AI Pro (Flux / Imagen / HD) melukis 9:16...', null);
+      final proResult = await _tryVercelAiPro(prompt, style, useSeed);
+      if (proResult != null) {
+        await saveToHistory(
+          bytes: proResult.bytes,
+          prompt: prompt,
+          engineLabel: proResult.engineLabel,
+        );
+        return proResult;
+      }
+
       onProgress?.call('Mencari foto HD 9:16...', null);
       final photoBytes = await _tryOpenverseTallPhoto(prompt, useSeed);
       if (photoBytes != null) {
+        await saveToHistory(
+          bytes: photoBytes,
+          prompt: prompt,
+          engineLabel: 'AI Pro HD Visual (9:16)',
+        );
         return AiBackdropResult(
           bytes: photoBytes,
-          engineLabel: 'AI Visual Instan (HD 9:16)',
+          engineLabel: 'AI Pro HD Visual (9:16)',
           usedPrompt: prompt,
         );
       }
@@ -468,6 +746,11 @@ class AiBackdropGeneratorService {
         prompt: prompt,
         style: style,
         seed: useSeed,
+      );
+      await saveToHistory(
+        bytes: fallbackBytes,
+        prompt: prompt,
+        engineLabel: 'Offline Scenic Art',
       );
       return AiBackdropResult(
         bytes: fallbackBytes,
@@ -538,6 +821,11 @@ class AiBackdropGeneratorService {
             },
           );
           if (nativeBytes != null && _isValidImageBytes(nativeBytes)) {
+            await saveToHistory(
+              bytes: nativeBytes,
+              prompt: prompt,
+              engineLabel: 'AI Offline Native (SD 1.5)',
+            );
             return AiBackdropResult(
               bytes: nativeBytes,
               engineLabel: 'AI Offline Native (SD 1.5)',

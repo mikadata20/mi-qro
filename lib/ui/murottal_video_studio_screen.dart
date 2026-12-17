@@ -415,6 +415,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
     );
     final urlCtrl = TextEditingController(text: gen.localEndpointUrl);
     Set<String> downloadedModelIds = await gen.getDownloadedModelIds();
+    List<SavedAiBackdrop> localHistory = await gen.getHistory();
     if (!mounted) {
       promptCtrl.dispose();
       urlCtrl.dispose();
@@ -554,7 +555,7 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     Expanded(
                       child: ChoiceChip(
                         label: Text(
-                          isId ? '⚡ AI Instan (Cloud)' : '⚡ Instant Cloud',
+                          isId ? '⚡ AI Pro (Online)' : '⚡ AI Pro (Online)',
                           style: const TextStyle(
                               fontSize: 11.5, fontWeight: FontWeight.w800),
                         ),
@@ -960,6 +961,106 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     ),
                   ),
                 ),
+                if (localHistory.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(Icons.history_rounded,
+                          color: Color(0xFF38BDF8), size: 15),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          isId
+                              ? 'Riwayat Latar Lokal (${localHistory.length}) • Ketuk pakai 100% offline'
+                              : 'Local Backdrop History (${localHistory.length}) • Tap to reuse offline',
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 86,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: localHistory.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final item = localHistory[idx];
+                        return GestureDetector(
+                          onTap: () async {
+                            await _stopLiveCamera(updateUi: false);
+                            await _disposeNativeVideo();
+                            revokeMediaObjectUrlInBrowser(_uploadedVideoUrl);
+                            if (!mounted) return;
+                            setState(() {
+                              _bgPhotos
+                                ..clear()
+                                ..add(item.bytes);
+                              _activePhotoIdx = 0;
+                              _uploadedVideoUrl = null;
+                              _liveCameraActive = false;
+                              if (_bgDim > 0.34) _bgDim = 0.32;
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            _showSnack(isId
+                                ? '✨ Latar dari Riwayat Lokal dipasang (100% offline)!'
+                                : '✨ Applied backdrop from Local History (offline)!');
+                          },
+                          child: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  width: 50,
+                                  height: 86,
+                                  decoration: BoxDecoration(
+                                    border: Border.all(
+                                      color: const Color(0xFF10B981)
+                                          .withValues(alpha: 0.45),
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Image.memory(
+                                    item.bytes,
+                                    fit: BoxFit.cover,
+                                    filterQuality: FilterQuality.medium,
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: GestureDetector(
+                                  onTap: () async {
+                                    await gen.deleteHistoryItem(item.id);
+                                    final fresh = await gen.getHistory();
+                                    if (ctx.mounted) {
+                                      setLocal(() => localHistory = fresh);
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.all(2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.65),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(Icons.close_rounded,
+                                        color: Colors.white70, size: 11),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
                 if (errorMsg != null) ...[
                   const SizedBox(height: 8),
                   Text(
