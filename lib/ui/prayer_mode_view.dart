@@ -1871,25 +1871,25 @@ class _PrayerModeViewState extends State<PrayerModeView>
                   AppState.instance.switchPrayerToMushaf(enableMushaf: true),
                 );
               },
-              bg: pillBg,
-              border: const Color(0xFF10B981).withValues(alpha: 0.42),
+              bg: const Color(0xFF10B981).withValues(alpha: 0.22),
+              border: const Color(0xFF34D399).withValues(alpha: 0.85),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(
                     Icons.auto_stories_rounded,
                     size: 13.5,
-                    color: Color(0xFF10B981),
+                    color: Color(0xFF34D399),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     isPortrait
                         ? 'Mushaf'
                         : (isId ? 'Ke Mushaf' : 'Mushaf'),
-                    style: TextStyle(
-                      color: primaryText,
+                    style: const TextStyle(
+                      color: Color(0xFFA7F3D0),
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ],
@@ -2609,6 +2609,25 @@ class _PrayerModeViewState extends State<PrayerModeView>
                         },
                       );
 
+                      final Widget mushafBottomBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: Icons.auto_stories_rounded,
+                        label: 'Mushaf',
+                        isActive: true,
+                        activeColor: const Color(0xFF10B981),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: () {
+                          CamcorderSoundHelper.instance.playToggleClick(isOn: false);
+                          unawaited(
+                            AppState.instance.switchPrayerToMushaf(enableMushaf: true),
+                          );
+                        },
+                      );
+
                       final double micSize = isTv
                           ? 72
                           : (isTablet ? 64 : (isPortrait ? 54 : 60));
@@ -2796,6 +2815,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                         sambungBtn,
                                         const SizedBox(width: 8),
                                         tesMicBtn,
+                                        const SizedBox(width: 8),
+                                        mushafBottomBtn,
                                       ],
                                     ),
                                   ),
@@ -2882,6 +2903,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                               sambungBtn,
                                               const SizedBox(width: 8),
                                               tesMicBtn,
+                                              const SizedBox(width: 8),
+                                              mushafBottomBtn,
                                             ],
                                           ),
                                         ),
