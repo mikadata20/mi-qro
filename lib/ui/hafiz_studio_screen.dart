@@ -1432,7 +1432,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           color: Colors.white,
           fontSize: 27,
           height: 1.6,
-          fontFamily: 'Amiri',
+          fontFamily: 'HafsSmart',
         ),
       );
     }
@@ -1668,7 +1668,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     color: Colors.white,
                     fontSize: 25,
                     height: 1.65,
-                    fontFamily: 'Amiri',
+                    fontFamily: 'HafsSmart',
                   ),
                 ),
               ),
