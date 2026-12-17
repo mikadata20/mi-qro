@@ -33,13 +33,13 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.DisplayMetrics
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
 import com.cloudwebrtc.webrtc.audio.AudioSwitchManager
 // TODO(playstore-fgs): Restore AudioServiceActivity when re-enabling FOREGROUND_SERVICE_MEDIA_PLAYBACK.
 // import com.ryanheise.audioservice.AudioServiceActivity
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -51,7 +51,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val CHANNEL = "com.ngabar.app/playstore"
     private val MAGLIS_SERVICE_CHANNEL = "com.ngabar.app/maglis_service"
     private val LIFECYCLE_CHANNEL = "com.ngabar.app/audio_lifecycle"
@@ -109,6 +109,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Android 15 (SDK 35) compliant Edge-to-Edge with full backward compatibility
+        enableEdgeToEdge()
         requestedOrientation = if (isTelevisionDevice() || isTabletOrLargeDevice()) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         } else {
@@ -117,14 +119,6 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // Keep screen awake continuously while app is in foreground (Standard Android Window Flag)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        }
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -1176,10 +1170,10 @@ class MainActivity : FlutterActivity() {
             // Sideloaded apps or alternative stores (like MicroG environments)
             // will crash or fail if Play Core APIs are invoked.
             val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+                packageManager.getInstallSourceInfo(applicationContext.packageName).installingPackageName
             } else {
                 @Suppress("DEPRECATION")
-                packageManager.getInstallerPackageName(context.packageName)
+                packageManager.getInstallerPackageName(applicationContext.packageName)
             }
 
             installer == packageName

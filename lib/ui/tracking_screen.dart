@@ -1066,10 +1066,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       listenable: _screenThemeLanguageListenable,
       builder: (context, child) {
         final c = app.colors;
-        final layout = app.layoutMetrics(context);
-        final bool useSideRail =
-            !app.isPrayerMode && layout.useDesktopOrTvMenu;
-        final double overlayBottomBase = useSideRail ? (bottom - 52.0) : bottom;
+        final double overlayBottomBase = bottom;
 
         return PopScope(
           canPop: app.isHomeMode,
@@ -1103,7 +1100,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                       // Real-Time Mad & Ghunnah Duration Meter
                       if (widget.isRecording && !app.isIqroMode && !app.isPrayerMode)
                         Positioned(
-                          bottom: useSideRail ? bottom + 22 : bottom + 84,
+                          bottom: bottom + 84,
                           left: 20,
                           right: 20,
                           child: const MadMeterPill(),
@@ -1119,9 +1116,8 @@ class _TrackingScreenState extends State<TrackingScreen>
                             controller: widget.controller,
                             isRecording: widget.isRecording,
                             topInset: MediaQuery.of(context).padding.top + 56.0,
-                            bottomInset: useSideRail
-                                ? (widget.isRecording ? bottom + 68.0 : bottom + 20.0)
-                                : (widget.isRecording ? bottom + 132.0 : bottom + 82.0),
+                            bottomInset:
+                                widget.isRecording ? bottom + 132.0 : bottom + 82.0,
                             c: c,
                             app: app,
                           ),
@@ -1136,12 +1132,12 @@ class _TrackingScreenState extends State<TrackingScreen>
                           !isAutoScrolling)
                         Positioned(
                           right: MediaQuery.of(context).padding.right + 14.0,
-                          bottom: useSideRail ? (bottom + 14.0) : (bottom + 56.0),
+                          bottom: bottom + 56.0,
                           child: _InlineTranslationTogglePill(c: c, app: app),
                         ),
 
-                      // Bottom Action Bar (Portrait / Phone / Tablet only)
-                      if (!app.isPrayerMode && !useSideRail)
+                      // Bottom Action Bar (Compact icon dock with centered Mic orb cleanly below Mushaf)
+                      if (!app.isPrayerMode)
                         AnimatedPositioned(
                           duration: const Duration(milliseconds: 280),
                           curve: Curves.easeOutCubic,
@@ -1164,7 +1160,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                           duration: const Duration(milliseconds: 280),
                           curve: Curves.easeOutCubic,
                           left: pageLabelLeft - 13.0,
-                          bottom: (isAutoScrolling || useSideRail)
+                          bottom: isAutoScrolling
                               ? (bottom + 18.0 - 13.0)
                               : (bottom + 60.0 - 13.0),
                           child: _AutoScrollFloatingButton(
@@ -1203,18 +1199,12 @@ class _TrackingScreenState extends State<TrackingScreen>
                       _buildMinimizedDownloadPill(
                         c,
                         app,
-                        useSideRail ? bottom + 12 : bottom,
+                        bottom,
                       ),
                     ],
                   );
 
-                  if (!useSideRail) return contentStack;
-                  return Row(
-                    children: [
-                      _buildCommandDock(c, app, isSideRail: true),
-                      Expanded(child: contentStack),
-                    ],
-                  );
+                  return contentStack;
                 },
               ),
             ),
