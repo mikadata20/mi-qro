@@ -1822,6 +1822,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
                     onTap: () => unawaited(_openMaglis()),
                   ),
+                  _AlQuranGridTile(
+                    p: p,
+                    icon: Icons.movie_creation_rounded,
+                    gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+                    label: 'Video\n9:16',
+                    onTap: () =>
+                        unawaited(MurottalVideoStudioScreen.show(context)),
+                  ),
                 ],
               ),
             ],
@@ -1955,19 +1963,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 10),
 
-        // Compact Quick Tools Row (Video 9:16 + Practice Studio + Voice Search + Live + Setting)
+        // Compact Quick Tools Row (Practice Studio + Voice Search + Live + Setting)
         Row(
           children: [
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.movie_creation_rounded,
-                gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
-                label: 'Video\n9:16',
-                onTap: () => unawaited(MurottalVideoStudioScreen.show(context)),
-              ),
-            ),
-            const SizedBox(width: 6),
             Expanded(
               child: _MiniToolTile(
                 p: p,
