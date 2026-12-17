@@ -1034,17 +1034,16 @@ class BottomActionBar extends StatelessWidget {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
     final bool isTv = layout.isTv;
-    final bool isTablet = layout.isTablet;
     final bool isNarrow = !layout.isWide && maxW < 360.0;
 
-    final double maxCap = isTv ? 460.0 : (isTablet ? 410.0 : 356.0);
+    final double maxCap = isTv ? 380.0 : 296.0;
     final double targetWidth = math.min(maxW - 20.0, maxCap);
-    final double dockHeight = isTv ? 58.0 : (isTablet ? 52.0 : 48.0);
-    final double outerHeight = dockHeight + 16.0;
-    final double orbWidth = isTv ? 72.0 : (isNarrow ? 60.0 : 66.0);
-    final double orbHeight = dockHeight + 12.0;
-    final double btnHeight = isTv ? 44.0 : (isNarrow ? 36.0 : 38.0);
-    final double btnWidth = isTv ? 48.0 : (isNarrow ? 38.0 : 44.0);
+    final double dockHeight = isTv ? 46.0 : 40.0;
+    final double outerHeight = dockHeight + 10.0;
+    final double orbWidth = isTv ? 56.0 : (isNarrow ? 46.0 : 50.0);
+    final double orbHeight = dockHeight + 8.0;
+    final double btnHeight = isTv ? 36.0 : 32.0;
+    final double btnWidth = isTv ? 40.0 : (isNarrow ? 32.0 : 34.0);
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
@@ -1311,15 +1310,14 @@ class BottomActionBar extends StatelessWidget {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
     final bool isTv = layout.isTv;
-    final bool isTablet = layout.isTablet;
     final bool isNarrow = !layout.isWide && maxW < 360.0;
 
-    final double maxCap = isTv ? 620.0 : (isTablet ? 540.0 : 460.0);
+    final double maxCap = isTv ? 480.0 : 370.0;
     final double targetWidth = math.min(maxW - 20.0, maxCap);
-    final double dockHeight = isTv ? 58.0 : (isTablet ? 54.0 : 52.0);
-    final double outerHeight = isTv ? 84.0 : 78.0;
-    final double orbSize = isTv ? 64.0 : (isNarrow ? 54.0 : 58.0);
-    final double gapToOrb = isTv ? 82.0 : (isNarrow ? 68.0 : 76.0);
+    final double dockHeight = isTv ? 48.0 : 42.0;
+    final double outerHeight = isTv ? 64.0 : 58.0;
+    final double orbSize = isTv ? 54.0 : (isNarrow ? 46.0 : 48.0);
+    final double gapToOrb = isTv ? 68.0 : (isNarrow ? 54.0 : 60.0);
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFCFFFFFF);
@@ -1348,13 +1346,13 @@ class BottomActionBar extends StatelessWidget {
             child: AnimatedContainer(
               key: key,
               duration: const Duration(milliseconds: 160),
-              width: isNarrow ? 34.0 : 38.0,
-              height: isNarrow ? 34.0 : 38.0,
+              width: isNarrow ? 30.0 : 33.0,
+              height: isNarrow ? 30.0 : 33.0,
               decoration: BoxDecoration(
                 color: isActive
                     ? color.withValues(alpha: isDark ? 0.24 : 0.13)
                     : Colors.transparent,
-                borderRadius: BorderRadius.circular(12.0),
+                borderRadius: BorderRadius.circular(10.0),
                 border: isActive
                     ? Border.all(
                         color: color.withValues(alpha: isDark ? 0.58 : 0.38),
@@ -1366,7 +1364,7 @@ class BottomActionBar extends StatelessWidget {
               child: customIcon ??
                   Icon(
                     icon,
-                    size: isNarrow ? 20.0 : 22.0,
+                    size: isNarrow ? 18.0 : 19.5,
                     color: color,
                   ),
             ),

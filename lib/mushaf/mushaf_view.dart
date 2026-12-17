@@ -1446,7 +1446,6 @@ class _MushafViewState extends State<MushafView>
     }
 
     final layout = app.layoutMetrics(context);
-    final bool hasSideRailMenu = layout.useDesktopOrTvMenu;
     final padding = MediaQuery.paddingOf(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final safeTop = math.max(padding.top, viewPadding.top);
@@ -1458,10 +1457,9 @@ class _MushafViewState extends State<MushafView>
     final double topPadding = widget.showBottomPageNumber
         ? (headerTop + 32.0)
         : (safeTop > 0 ? safeTop + 4.0 : 8.0);
-    final double pageLabelBottom =
-        hasSideRailMenu ? (safeBottom + 10.0) : (safeBottom + 70.0);
-    final double bottomPadding =
-        hasSideRailMenu ? (safeBottom + 34.0) : (safeBottom + 90.0);
+    // Reserve clean bottom clearance for the compact centered Mic dock on all screen sizes
+    final double pageLabelBottom = safeBottom + 56.0;
+    final double bottomPadding = safeBottom + 72.0;
 
     return Directionality(
       textDirection: TextDirection.rtl,
