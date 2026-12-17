@@ -8,6 +8,7 @@ import '../audio/quran_audio_service.dart';
 import '../core/app_state.dart';
 import '../core/hafiz_srs_service.dart';
 import '../core/highlighting_controller.dart';
+import 'kitabah_canvas_screen.dart';
 
 enum _TikrarMaskLevel {
   visible, // 100% visible
@@ -688,6 +689,26 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           ],
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () {
+              unawaited(KitabahCanvasScreen.show(
+                context,
+                controller: widget.controller,
+                initialSurah: _tikrarSurah,
+                initialAyah: _tikrarStart,
+              ));
+            },
+            icon: const Icon(Icons.draw_rounded,
+                color: Color(0xFFFDE68A), size: 18),
+            label: Text(
+              _isId ? 'Tulis' : 'Write',
+              style: const TextStyle(
+                color: Color(0xFFFDE68A),
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
           IconButton(
             tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
             onPressed: _showAddUnitDialog,

@@ -19,6 +19,7 @@ import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
 import '../hafiz_studio_screen.dart';
+import '../kitabah_canvas_screen.dart';
 import '../murottal_video_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
@@ -271,6 +272,23 @@ class _HomeScreenState extends State<HomeScreen> {
           badge: 'BARU',
           onTap: () {
             unawaited(_openHafizStudio());
+          },
+        ),
+        _QuickSheetAction(
+          icon: Icons.draw_rounded,
+          gradient: const [Color(0xFF065F46), Color(0xFFD4A017)],
+          title: isId
+              ? 'Tulis Ayat (Kanvas Kitabah)'
+              : 'Write Ayah (Kitabah Canvas)',
+          subtitle: isId
+              ? 'Kertas kaligrafi layar penuh dengan tulisan samar & cek kemiripan goresan'
+              : 'Full-screen calligraphy paper with faint ghost text & stroke scoring',
+          badge: 'BARU',
+          onTap: () {
+            unawaited(KitabahCanvasScreen.show(
+              context,
+              controller: widget.controller,
+            ));
           },
         ),
         _QuickSheetAction(
