@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../audio/quran_audio_service.dart';
@@ -11,14 +12,19 @@ import '../core/highlighting_controller.dart';
 
 class _KitabahStroke {
   final List<Offset> points;
+  final List<double> timestamps;
   final Color color;
   final double width;
 
   _KitabahStroke({
     required this.points,
+    required this.timestamps,
     required this.color,
     required this.width,
   });
+
+  double get startTime => timestamps.isEmpty ? 0.0 : timestamps.first;
+  double get endTime => timestamps.isEmpty ? 0.0 : timestamps.last;
 }
 
 enum _PaperTheme {
@@ -27,11 +33,19 @@ enum _PaperTheme {
   dark,
 }
 
-/// Full-screen distraction-free **Kitabah (Tulis Ayat)** paper canvas inspired by
-/// Mode Prayer and Kanji handwriting apps:
-/// - Huge clean writing sheet (White / Parchment / Dark)
-/// - Faint `HafsSmart` Quran ghost text (adjustable 35% / 18% / 6% / 0% memory mode)
-/// - 3 calligraphic ink pens (Emerald, Gold for harakat, Black for dots)
+enum _KitabahMode {
+  tracing,
+  imla,
+  lauh,
+}
+
+/// Full-screen distraction-free **Kitabah (Tulis Ayat)** paper canvas with
+/// **Canvas Drawing Mode Player**:
+/// - 3 quick modes: 1. Tracing, 2. Imla', 3. Papan Lauh
+/// - Built-in calligraphy replay & user-stroke recording with Play/Pause,
+///   Timeline Scrubber (per second), Step Back/Forward between strokes,
+///   and playback speed (0.5x – 2x)
+/// - Faint `HafsSmart` Quran ghost text + 3 calligraphic inks (Emerald, Gold, Black)
 /// - Offscreen `dart:ui` pixel-mask accuracy checker + Qori audio playback
 class KitabahCanvasScreen extends StatefulWidget {
   final HighlightingController controller;
@@ -69,24 +83,40 @@ class KitabahCanvasScreen extends StatefulWidget {
   State<KitabahCanvasScreen> createState() => _KitabahCanvasScreenState();
 }
 
-class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
+class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
+    with SingleTickerProviderStateMixin {
+  static const List<double> _speedOptions = [0.5, 1.0, 1.5, 2.0];
+
   final QuranAudioService _audio = QuranAudioService.instance;
   final GlobalKey _canvasKey = GlobalKey();
 
   late int _surah;
   late int _ayah;
+  _KitabahMode _mode = _KitabahMode.tracing;
   bool _wordByWordMode = false; // false = Full Ayah, true = Per-Kata (huge!)
   int _wordIndex = 0;
 
   // Paper & ghost guide settings
   _PaperTheme _paper = _PaperTheme.white;
-  double _ghostOpacity = 0.20; // 0.35, 0.20, 0.07, 0.0
+  double _tracingGhostOpacity = 0.20; // 0.34, 0.18, 0.07, 0.0
+  bool _imlaPeek = false;
 
   // Pen state (Emerald, Gold, Black — matching calligraphy & harakat)
   Color _penColor = const Color(0xFF064E3B);
   double _penWidth = 7.5;
   final List<_KitabahStroke> _strokes = [];
   _KitabahStroke? _activeStroke;
+  DateTime? _strokeStartWall;
+  double _strokeBaseTime = 0.0;
+
+  // Canvas Drawing Mode Player state
+  late final Ticker _ticker;
+  Duration _lastTickElapsed = Duration.zero;
+  bool _isPlaying = false;
+  bool _isReplayActive = false; // true when playing or scrubbed to a timestamp
+  double _playbackTime = 0.0;
+  double _playbackSpeed = 1.0;
+  Size _lastCanvasSize = const Size(360, 420);
 
   // Evaluation feedback
   bool _checking = false;
@@ -101,15 +131,28 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
         : 1;
     final maxA = QuranMetadata.getAyahCount(_surah).clamp(1, 286);
     _ayah = widget.initialAyah.clamp(1, maxA);
+    _ticker = createTicker(_onTick);
   }
 
   @override
   void dispose() {
+    _ticker.dispose();
     unawaited(_audio.stop());
     super.dispose();
   }
 
   bool get _isId => AppState.instance.isIndonesian;
+
+  double get _effectiveGhostOpacity {
+    switch (_mode) {
+      case _KitabahMode.tracing:
+        return _tracingGhostOpacity;
+      case _KitabahMode.imla:
+        return _imlaPeek ? 0.22 : 0.0;
+      case _KitabahMode.lauh:
+        return 0.0;
+    }
+  }
 
   String _surahLatin(int s) {
     final meta = widget.controller.repository.surahMetadata;
@@ -133,8 +176,328 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
     return words.join(' ');
   }
 
-  void _clearCanvas() {
+  /// Built-in graceful Arabic calligraphy sample strokes (normalized to canvas size)
+  /// so pressing Play (▶) immediately replays smooth strokes even before drawing.
+  List<_KitabahStroke> _buildDemoStrokes(Size size) {
+    final bool isDark = _paper == _PaperTheme.dark;
+    final Color emerald =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF064E3B);
+    const Color gold = Color(0xFFD4A017);
+    final Color inkDot =
+        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF111827);
+
+    // Center a balanced calligraphy bounding box inside the canvas
+    final double boxW = math.min(size.width * 0.72, 340.0);
+    final double boxH = math.min(size.height * 0.44, 210.0);
+    final double left = (size.width - boxW) / 2;
+    final double top = (size.height - boxH) / 2;
+
+    Offset pt(double nx, double ny) => Offset(left + nx * boxW, top + ny * boxH);
+
+    _KitabahStroke makeCubicStroke({
+      required List<Offset> anchors,
+      required double startSec,
+      required double durationSec,
+      required Color color,
+      required double width,
+      int samplesPerSegment = 18,
+    }) {
+      if (anchors.length == 1) {
+        return _KitabahStroke(
+          points: anchors,
+          timestamps: [startSec],
+          color: color,
+          width: width,
+        );
+      }
+      final List<Offset> pts = [];
+      for (int i = 0; i < anchors.length - 1; i++) {
+        final p0 = anchors[math.max(0, i - 1)];
+        final p1 = anchors[i];
+        final p2 = anchors[i + 1];
+        final p3 = anchors[math.min(anchors.length - 1, i + 2)];
+        final int steps = samplesPerSegment;
+        for (int s = 0; s < steps; s++) {
+          final double t = s / steps;
+          final double t2 = t * t;
+          final double t3 = t2 * t;
+          // Catmull-Rom spline for silky calligraphy curvature
+          final double x = 0.5 *
+              ((2 * p1.dx) +
+                  (-p0.dx + p2.dx) * t +
+                  (2 * p0.dx - 5 * p1.dx + 4 * p2.dx - p3.dx) * t2 +
+                  (-p0.dx + 3 * p1.dx - 3 * p2.dx + p3.dx) * t3);
+          final double y = 0.5 *
+              ((2 * p1.dy) +
+                  (-p0.dy + p2.dy) * t +
+                  (2 * p0.dy - 5 * p1.dy + 4 * p2.dy - p3.dy) * t2 +
+                  (-p0.dy + 3 * p1.dy - 3 * p2.dy + p3.dy) * t3);
+          pts.add(Offset(x, y));
+        }
+      }
+      pts.add(anchors.last);
+      final int n = pts.length;
+      final List<double> ts = List<double>.generate(
+        n,
+        (i) => startSec + (n <= 1 ? 0.0 : (i / (n - 1)) * durationSec),
+      );
+      return _KitabahStroke(
+        points: pts,
+        timestamps: ts,
+        color: color,
+        width: width,
+      );
+    }
+
+    // 5 calligraphic strokes (RTL order):
+    // 1. Alif vertical downward stroke on the right
+    // 2. Flowing calligraphic wave / nun-ba ligature sweeping right-to-left
+    // 3. Secondary crescent tail on the left
+    // 4. Crisp black nuqta dot above
+    // 5. Golden slanted fathah harakat stroke
+    return [
+      makeCubicStroke(
+        anchors: [
+          pt(0.86, 0.16),
+          pt(0.85, 0.36),
+          pt(0.84, 0.58),
+          pt(0.84, 0.74),
+        ],
+        startSec: 0.0,
+        durationSec: 0.75,
+        color: emerald,
+        width: 9.0,
+      ),
+      makeCubicStroke(
+        anchors: [
+          pt(0.73, 0.66),
+          pt(0.67, 0.50),
+          pt(0.61, 0.46),
+          pt(0.54, 0.58),
+          pt(0.46, 0.76),
+          pt(0.39, 0.78),
+          pt(0.33, 0.60),
+        ],
+        startSec: 0.95,
+        durationSec: 1.45,
+        color: emerald,
+        width: 8.5,
+      ),
+      makeCubicStroke(
+        anchors: [
+          pt(0.31, 0.31),
+        ],
+        startSec: 2.60,
+        durationSec: 0.15,
+        color: inkDot,
+        width: 9.5,
+      ),
+      makeCubicStroke(
+        anchors: [
+          pt(0.28, 0.39),
+          pt(0.19, 0.44),
+          pt(0.10, 0.49),
+        ],
+        startSec: 2.95,
+        durationSec: 0.65,
+        color: gold,
+        width: 7.0,
+      ),
+      makeCubicStroke(
+        anchors: [
+          pt(0.66, 0.25),
+          pt(0.58, 0.29),
+          pt(0.51, 0.33),
+        ],
+        startSec: 3.78,
+        durationSec: 0.52,
+        color: gold,
+        width: 6.5,
+      ),
+    ];
+  }
+
+  /// Active stroke list used by the player (user strokes if drawn, otherwise built-in demo).
+  List<_KitabahStroke> _playerStrokes(Size canvasSize) {
+    if (_strokes.isNotEmpty) return _strokes;
+    return _buildDemoStrokes(canvasSize);
+  }
+
+  bool get _usingDemoStrokes => _strokes.isEmpty;
+
+  double _totalDuration(List<_KitabahStroke> list) {
+    if (list.isEmpty) return 0.0;
+    double maxT = 0.0;
+    for (final s in list) {
+      if (s.endTime > maxT) maxT = s.endTime;
+    }
+    return math.max(maxT, 0.2);
+  }
+
+  int _currentStrokeIndex(List<_KitabahStroke> list) {
+    if (list.isEmpty) return 0;
+    if (!_isReplayActive) return list.length;
+    int count = 0;
+    for (final s in list) {
+      if (s.startTime <= _playbackTime + 0.0001) {
+        count++;
+      }
+    }
+    return count.clamp(0, list.length);
+  }
+
+  void _onTick(Duration elapsed) {
+    final strokes = _playerStrokes(_lastCanvasSize);
+    final double total = _totalDuration(strokes);
+    if (total <= 0) {
+      _pausePlayback();
+      return;
+    }
+    final double dt = (elapsed - _lastTickElapsed).inMicroseconds / 1e6;
+    _lastTickElapsed = elapsed;
+    if (dt <= 0) return;
+
+    final double nextTime = _playbackTime + dt * _playbackSpeed;
+    if (nextTime >= total) {
+      _ticker.stop();
+      setState(() {
+        _playbackTime = total;
+        _isPlaying = false;
+        _isReplayActive = true;
+      });
+    } else {
+      setState(() {
+        _playbackTime = nextTime;
+      });
+    }
+  }
+
+  void _togglePlayPause() {
+    HapticFeedback.selectionClick();
+    final strokes = _playerStrokes(_lastCanvasSize);
+    final double total = _totalDuration(strokes);
+    if (strokes.isEmpty || total <= 0) return;
+
+    if (_isPlaying) {
+      _pausePlayback();
+    } else {
+      setState(() {
+        if (!_isReplayActive || _playbackTime >= total - 0.02) {
+          _playbackTime = 0.0;
+        }
+        _isReplayActive = true;
+        _isPlaying = true;
+      });
+      _lastTickElapsed = Duration.zero;
+      if (!_ticker.isActive) {
+        _ticker.start();
+      }
+    }
+  }
+
+  void _pausePlayback() {
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
+    if (_isPlaying) {
+      setState(() {
+        _isPlaying = false;
+      });
+    }
+  }
+
+  void _stopReplayToLive() {
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
+    _isPlaying = false;
+    _isReplayActive = false;
+    _playbackTime = _strokes.isEmpty ? 0.0 : _totalDuration(_strokes);
+  }
+
+  void _seekTo(double seconds) {
+    final strokes = _playerStrokes(_lastCanvasSize);
+    final double total = _totalDuration(strokes);
     setState(() {
+      _isReplayActive = true;
+      _playbackTime = seconds.clamp(0.0, total);
+    });
+  }
+
+  void _stepStroke(int delta) {
+    HapticFeedback.selectionClick();
+    _pausePlayback();
+    final strokes = _playerStrokes(_lastCanvasSize);
+    if (strokes.isEmpty) return;
+
+    // Build discrete stroke boundary timestamps: [0.0, s0.endTime, s1.endTime, ...]
+    final List<double> stops = [0.0, ...strokes.map((s) => s.endTime)];
+    final double current = _isReplayActive ? _playbackTime : stops.last;
+
+    double target = current;
+    if (delta > 0) {
+      target = stops.last;
+      for (final t in stops) {
+        if (t > current + 0.02) {
+          target = t;
+          break;
+        }
+      }
+    } else {
+      target = 0.0;
+      for (int i = stops.length - 1; i >= 0; i--) {
+        if (stops[i] < current - 0.02) {
+          target = stops[i];
+          break;
+        }
+      }
+    }
+
+    setState(() {
+      _isReplayActive = true;
+      _playbackTime = target;
+    });
+  }
+
+  void _cyclePlaybackSpeed() {
+    HapticFeedback.selectionClick();
+    final idx = _speedOptions.indexOf(_playbackSpeed);
+    final nextIdx = (idx + 1) % _speedOptions.length;
+    setState(() {
+      _playbackSpeed = _speedOptions[nextIdx];
+    });
+  }
+
+  String _formatSeconds(double sec) {
+    final double clamped = math.max(0.0, sec);
+    final int mins = clamped ~/ 60;
+    final double rem = clamped - mins * 60;
+    final String remStr = rem.toStringAsFixed(1).padLeft(4, '0');
+    return '$mins:$remStr';
+  }
+
+  void _switchMode(_KitabahMode nextMode) {
+    if (_mode == nextMode) return;
+    HapticFeedback.selectionClick();
+    _pausePlayback();
+    setState(() {
+      _mode = nextMode;
+      _imlaPeek = false;
+      _lastScore = null;
+      _lastFeedback = null;
+      if (nextMode == _KitabahMode.lauh && _paper == _PaperTheme.white) {
+        _paper = _PaperTheme.parchment;
+      } else if (nextMode == _KitabahMode.tracing &&
+          _paper == _PaperTheme.parchment) {
+        _paper = _PaperTheme.white;
+      }
+    });
+  }
+
+  void _clearCanvas() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _stopReplayToLive();
       _strokes.clear();
       _activeStroke = null;
       _lastScore = null;
@@ -146,7 +509,9 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
     if (_strokes.isEmpty) return;
     HapticFeedback.selectionClick();
     setState(() {
+      _stopReplayToLive();
       _strokes.removeLast();
+      _playbackTime = _strokes.isEmpty ? 0.0 : _totalDuration(_strokes);
       _lastScore = null;
       _lastFeedback = null;
     });
@@ -159,8 +524,10 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
       final nextW = _wordIndex + delta;
       if (nextW >= 0 && nextW < words.length) {
         setState(() {
+          _stopReplayToLive();
           _wordIndex = nextW;
           _strokes.clear();
+          _imlaPeek = false;
           _lastScore = null;
           _lastFeedback = null;
         });
@@ -186,10 +553,12 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
       }
     }
     setState(() {
+      _stopReplayToLive();
       _surah = nextS;
       _ayah = nextA;
       _wordIndex = 0;
       _strokes.clear();
+      _imlaPeek = false;
       _lastScore = null;
       _lastFeedback = null;
     });
@@ -198,14 +567,18 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
   void _cycleGhostOpacity() {
     HapticFeedback.selectionClick();
     setState(() {
-      if (_ghostOpacity >= 0.30) {
-        _ghostOpacity = 0.18;
-      } else if (_ghostOpacity >= 0.14) {
-        _ghostOpacity = 0.07;
-      } else if (_ghostOpacity > 0.0) {
-        _ghostOpacity = 0.0;
+      if (_mode == _KitabahMode.imla) {
+        _imlaPeek = !_imlaPeek;
+        return;
+      }
+      if (_tracingGhostOpacity >= 0.30) {
+        _tracingGhostOpacity = 0.18;
+      } else if (_tracingGhostOpacity >= 0.14) {
+        _tracingGhostOpacity = 0.07;
+      } else if (_tracingGhostOpacity > 0.0) {
+        _tracingGhostOpacity = 0.0;
       } else {
-        _ghostOpacity = 0.34;
+        _tracingGhostOpacity = 0.34;
       }
     });
   }
@@ -259,7 +632,11 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
     final text = _displayArabicText;
     if (text.isEmpty) return;
 
-    setState(() => _checking = true);
+    _pausePlayback();
+    setState(() {
+      _checking = true;
+      _isReplayActive = false;
+    });
     try {
       // Downscale to fast 240px evaluation grid for instant <25ms scoring on Web & Android
       const double evalMax = 240.0;
@@ -355,15 +732,20 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
       final double coverage = targetPx > 0 ? (overlapPx / targetPx) : 0.0;
       final double precision = userPx > 0 ? (overlapPx / userPx) : 0.0;
       // Weighted blend favoring glyph coverage + clean stroke placement
-      final int score = ((coverage * 0.72 + math.min(1.0, precision * 1.8) * 0.28) * 100)
-          .round()
-          .clamp(5, 100);
+      final int score =
+          ((coverage * 0.72 + math.min(1.0, precision * 1.8) * 0.28) * 100)
+              .round()
+              .clamp(5, 100);
 
       HapticFeedback.mediumImpact();
       final String fb = score >= 82
-          ? (_isId ? '🌟 Mumtaz! Tulisan sangat rapi & presisi!' : '🌟 Excellent precision!')
+          ? (_isId
+              ? '🌟 Mumtaz! Tulisan sangat rapi & presisi!'
+              : '🌟 Excellent precision!')
           : (score >= 62
-              ? (_isId ? '👍 Bagus! Lanjutkan ke berikutnya.' : '👍 Good job! Continue.')
+              ? (_isId
+                  ? '👍 Bagus! Lanjutkan ke berikutnya.'
+                  : '👍 Good job! Continue.')
               : (_isId
                   ? '✍️ Tebalkan lebih lengkap mengikuti bayangan huruf.'
                   : '✍️ Trace more of the faint letters.'));
@@ -373,6 +755,9 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
           _checking = false;
           _lastScore = score;
           _lastFeedback = fb;
+          if (_mode == _KitabahMode.imla) {
+            _imlaPeek = true; // Reveal comparison overlay after checking Imla'
+          }
         });
       }
 
@@ -408,7 +793,9 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  _isId ? 'Pilih Surat & Ayat untuk Ditulis' : 'Choose Surah & Ayah',
+                  _isId
+                      ? 'Pilih Surat & Ayat untuk Ditulis'
+                      : 'Choose Surah & Ayah',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 15,
@@ -472,10 +859,12 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                   ),
                   onPressed: () {
                     setState(() {
+                      _stopReplayToLive();
                       _surah = tempS;
                       _ayah = tempA;
                       _wordIndex = 0;
                       _strokes.clear();
+                      _imlaPeek = false;
                       _lastScore = null;
                       _lastFeedback = null;
                     });
@@ -504,15 +893,22 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
     };
     final Color uiBg = isDarkPaper
         ? const Color(0xFF0E1F19)
-        : const Color(0xFFF1F5F9);
+        : (_paper == _PaperTheme.parchment
+            ? const Color(0xFFF3E9CE)
+            : const Color(0xFFF1F5F9));
     final Color uiFg = isDarkPaper ? Colors.white : const Color(0xFF0F172A);
+    final double ghostOp = _effectiveGhostOpacity;
     final Color ghostColor = isDarkPaper
-        ? Colors.white.withValues(alpha: _ghostOpacity)
-        : const Color(0xFF0F172A).withValues(alpha: _ghostOpacity);
+        ? Colors.white.withValues(alpha: ghostOp)
+        : const Color(0xFF0F172A).withValues(alpha: ghostOp);
 
-    final String ghostLabel = _ghostOpacity <= 0.0
-        ? (_isId ? 'Kosong' : 'Blank')
-        : '${(_ghostOpacity * 100).round()}%';
+    final String ghostLabel = _mode == _KitabahMode.imla
+        ? (_imlaPeek
+            ? (_isId ? 'Sembunyi' : 'Hide')
+            : (_isId ? 'Intip' : 'Peek'))
+        : (_tracingGhostOpacity <= 0.0
+            ? (_isId ? 'Kosong' : 'Blank')
+            : '${(_tracingGhostOpacity * 100).round()}%');
 
     final String arabicText = _displayArabicText;
     final int totalWords = _currentWords.length;
@@ -524,7 +920,7 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
           children: [
             // ── Compact Mode-Prayer-style Top Bar ──
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
               child: Row(
                 children: [
                   IconButton(
@@ -542,7 +938,8 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                         color: uiBg,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                          color:
+                              const Color(0xFF10B981).withValues(alpha: 0.4),
                         ),
                       ),
                       child: Row(
@@ -573,34 +970,42 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                     ),
                   ),
                   const Spacer(),
-                  // Toggle Full Ayah vs Per-Kata (huge)
-                  _topMiniChip(
-                    label: _wordByWordMode
-                        ? (_isId ? 'Kata' : 'Word')
-                        : (_isId ? 'Ayat' : 'Ayah'),
-                    icon: _wordByWordMode
-                        ? Icons.format_size_rounded
-                        : Icons.subject_rounded,
-                    bg: uiBg,
-                    fg: uiFg,
-                    onTap: () => setState(() {
-                      _wordByWordMode = !_wordByWordMode;
-                      _wordIndex = 0;
-                      _strokes.clear();
-                      _lastScore = null;
-                      _lastFeedback = null;
-                    }),
-                  ),
-                  const SizedBox(width: 5),
-                  // Ghost opacity cycle
-                  _topMiniChip(
-                    label: ghostLabel,
-                    icon: Icons.opacity_rounded,
-                    bg: uiBg,
-                    fg: uiFg,
-                    onTap: _cycleGhostOpacity,
-                  ),
-                  const SizedBox(width: 5),
+                  if (_mode != _KitabahMode.lauh) ...[
+                    // Toggle Full Ayah vs Per-Kata (huge)
+                    _topMiniChip(
+                      label: _wordByWordMode
+                          ? (_isId ? 'Kata' : 'Word')
+                          : (_isId ? 'Ayat' : 'Ayah'),
+                      icon: _wordByWordMode
+                          ? Icons.format_size_rounded
+                          : Icons.subject_rounded,
+                      bg: uiBg,
+                      fg: uiFg,
+                      onTap: () => setState(() {
+                        _stopReplayToLive();
+                        _wordByWordMode = !_wordByWordMode;
+                        _wordIndex = 0;
+                        _strokes.clear();
+                        _imlaPeek = false;
+                        _lastScore = null;
+                        _lastFeedback = null;
+                      }),
+                    ),
+                    const SizedBox(width: 5),
+                    // Ghost opacity cycle / Imla' Peek
+                    _topMiniChip(
+                      label: ghostLabel,
+                      icon: _mode == _KitabahMode.imla
+                          ? (_imlaPeek
+                              ? Icons.visibility_off_rounded
+                              : Icons.visibility_rounded)
+                          : Icons.opacity_rounded,
+                      bg: uiBg,
+                      fg: uiFg,
+                      onTap: _cycleGhostOpacity,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   // Paper theme cycle
                   IconButton(
                     visualDensity: VisualDensity.compact,
@@ -632,15 +1037,68 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
               ),
             ),
 
+            // ── 3 Quick Mode Tabs (1. Tracing, 2. Imla', 3. Papan Lauh) ──
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: uiBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDarkPaper
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    _modeTab(
+                      mode: _KitabahMode.tracing,
+                      label: '1. Tracing',
+                      icon: Icons.draw_rounded,
+                      isDarkPaper: isDarkPaper,
+                      uiFg: uiFg,
+                    ),
+                    _modeTab(
+                      mode: _KitabahMode.imla,
+                      label: "2. Imla'",
+                      icon: Icons.hearing_rounded,
+                      isDarkPaper: isDarkPaper,
+                      uiFg: uiFg,
+                    ),
+                    _modeTab(
+                      mode: _KitabahMode.lauh,
+                      label: '3. Papan Lauh',
+                      icon: Icons.dashboard_customize_rounded,
+                      isDarkPaper: isDarkPaper,
+                      uiFg: uiFg,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
             // ── HUGE Full-Screen Writing Paper Canvas ──
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final size =
                         Size(constraints.maxWidth, constraints.maxHeight);
+                    _lastCanvasSize = size;
                     final fontSize = _computeFontSize(size, arabicText);
+
+                    final List<_KitabahStroke> strokesToPaint =
+                        _strokes.isNotEmpty
+                            ? _strokes
+                            : (_isReplayActive
+                                ? _buildDemoStrokes(size)
+                                : const []);
+
+                    final double? replayCutoff =
+                        _isReplayActive ? _playbackTime : null;
 
                     return Stack(
                       children: [
@@ -651,9 +1109,13 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                               color: bgColor,
                               borderRadius: BorderRadius.circular(20),
                               border: Border.all(
-                                color: isDarkPaper
-                                    ? Colors.white.withValues(alpha: 0.10)
-                                    : Colors.black.withValues(alpha: 0.08),
+                                color: _mode == _KitabahMode.lauh
+                                    ? const Color(0xFFD4A017)
+                                        .withValues(alpha: 0.45)
+                                    : (isDarkPaper
+                                        ? Colors.white.withValues(alpha: 0.10)
+                                        : Colors.black.withValues(alpha: 0.08)),
+                                width: _mode == _KitabahMode.lauh ? 2.0 : 1.0,
                               ),
                             ),
                             child: ClipRRect(
@@ -661,25 +1123,53 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onPanStart: (d) {
+                                  if (_isPlaying || _isReplayActive) {
+                                    _stopReplayToLive();
+                                  }
+                                  _strokeStartWall = DateTime.now();
+                                  // Compress idle gaps between strokes to 0.28s for crisp replay
+                                  _strokeBaseTime = _strokes.isEmpty
+                                      ? 0.0
+                                      : _strokes.last.endTime + 0.28;
                                   final st = _KitabahStroke(
                                     points: [d.localPosition],
+                                    timestamps: [_strokeBaseTime],
                                     color: _penColor,
                                     width: _penWidth,
                                   );
                                   setState(() {
                                     _activeStroke = st;
                                     _strokes.add(st);
+                                    _playbackTime = _strokeBaseTime;
                                     _lastScore = null;
                                     _lastFeedback = null;
                                   });
                                 },
                                 onPanUpdate: (d) {
                                   if (_activeStroke == null) return;
+                                  final double dt = _strokeStartWall == null
+                                      ? 0.0
+                                      : DateTime.now()
+                                              .difference(_strokeStartWall!)
+                                              .inMicroseconds /
+                                          1e6;
+                                  final double t = _strokeBaseTime + dt;
                                   setState(() {
                                     _activeStroke!.points.add(d.localPosition);
+                                    _activeStroke!.timestamps.add(t);
+                                    _playbackTime = t;
                                   });
                                 },
-                                onPanEnd: (_) => _activeStroke = null,
+                                onPanEnd: (_) {
+                                  if (_activeStroke != null &&
+                                      _activeStroke!.points.length == 1) {
+                                    // Give single-tap dots a tiny duration so they appear cleanly on timeline
+                                    _activeStroke!.timestamps[0] =
+                                        _strokeBaseTime + 0.08;
+                                  }
+                                  _activeStroke = null;
+                                  _strokeStartWall = null;
+                                },
                                 child: CustomPaint(
                                   size: size,
                                   painter: _KitabahPaperPainter(
@@ -687,13 +1177,53 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                                     fontSize: fontSize,
                                     ghostColor: ghostColor,
                                     isDarkPaper: isDarkPaper,
-                                    strokes: _strokes,
+                                    isLauhMode: _mode == _KitabahMode.lauh,
+                                    strokes: strokesToPaint,
+                                    replayTime: replayCutoff,
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
+                        // Subtle Mode Hint Pill when canvas is empty & not replaying
+                        if (_strokes.isEmpty && !_isReplayActive)
+                          Positioned(
+                            bottom: 12,
+                            left: 16,
+                            right: 16,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: uiBg.withValues(alpha: 0.90),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    switch (_mode) {
+                                      _KitabahMode.tracing => _isId
+                                          ? 'Tulis mengikuti bayangan, atau tekan ▶ untuk replay kaligrafi bawaan'
+                                          : 'Trace the faint letters, or press ▶ to replay built-in calligraphy',
+                                      _KitabahMode.imla => _isId
+                                          ? 'Mode Imla\': Dengarkan suara Qori lalu tulis dari hafalan'
+                                          : 'Imla\' Mode: Listen to the Qori and write from memory',
+                                      _KitabahMode.lauh => _isId
+                                          ? 'Papan Lauh: Tulis bebas atau tekan ▶ untuk lihat animasi goresan'
+                                          : 'Lauh Board: Write freely or press ▶ to watch stroke replay',
+                                    },
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: uiFg.withValues(alpha: 0.72),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         // Floating Score Feedback Banner (non-blocking at top of canvas)
                         if (_lastScore != null)
                           Positioned(
@@ -736,9 +1266,12 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
               ),
             ),
 
+            // ── Canvas Drawing Mode Player Bar (Play/Pause, Scrubber, Step Back/Forward, Speed 0.5x–2x) ──
+            _buildPlayerBar(isDarkPaper: isDarkPaper, uiBg: uiBg, uiFg: uiFg),
+
             // ── Compact Bottom Calligraphy Dock ──
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
               child: Row(
                 children: [
                   _circleToolBtn(
@@ -776,32 +1309,34 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                       ? const Color(0xFFE2E8F0)
                       : const Color(0xFF111827)),
                   const Spacer(),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(999)),
+                  if (_mode != _KitabahMode.lauh) ...[
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF10B981),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999)),
+                      ),
+                      onPressed: _checking ? null : _evaluateWriting,
+                      icon: _checking
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_rounded, size: 17),
+                      label: Text(
+                        _isId ? 'Cek' : 'Check',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w900),
+                      ),
                     ),
-                    onPressed: _checking ? null : _evaluateWriting,
-                    icon: _checking
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.check_rounded, size: 17),
-                    label: Text(
-                      _isId ? 'Cek' : 'Check',
-                      style: const TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w900),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
+                    const SizedBox(width: 6),
+                  ],
                   _circleToolBtn(
                     icon: Icons.chevron_right_rounded,
                     tooltip: 'Next',
@@ -811,6 +1346,230 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen> {
                   ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeTab({
+    required _KitabahMode mode,
+    required String label,
+    required IconData icon,
+    required bool isDarkPaper,
+    required Color uiFg,
+  }) {
+    final bool selected = _mode == mode;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _switchMode(mode),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? const Color(0xFF10B981)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? Colors.white : uiFg.withValues(alpha: 0.72),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? Colors.white : uiFg.withValues(alpha: 0.80),
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerBar({
+    required bool isDarkPaper,
+    required Color uiBg,
+    required Color uiFg,
+  }) {
+    final strokes = _playerStrokes(_lastCanvasSize);
+    final double total = _totalDuration(strokes);
+    final double current = _isReplayActive
+        ? _playbackTime.clamp(0.0, total)
+        : (_strokes.isEmpty ? 0.0 : total);
+    final int strokeIdx = _currentStrokeIndex(strokes);
+    final String speedLabel = _playbackSpeed == _playbackSpeed.roundToDouble()
+        ? '${_playbackSpeed.toInt()}x'
+        : '${_playbackSpeed}x';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+        decoration: BoxDecoration(
+          color: uiBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDarkPaper
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Row 1: Source badge + Stroke counter + Timestamp
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _usingDemoStrokes
+                        ? (_isId ? 'Kaligrafi Bawaan' : 'Built-in Demo')
+                        : (_isId ? 'Goresan Anda' : 'Your Strokes'),
+                    style: const TextStyle(
+                      color: Color(0xFF10B981),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _isId
+                      ? 'Goresan $strokeIdx/${strokes.length}'
+                      : 'Stroke $strokeIdx/${strokes.length}',
+                  style: TextStyle(
+                    color: uiFg.withValues(alpha: 0.72),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${_formatSeconds(current)} / ${_formatSeconds(total)}',
+                  style: TextStyle(
+                    color: uiFg.withValues(alpha: 0.78),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            // Row 2: Play/Pause, Step Back/Forward, Timeline Scrubber, Speed (0.5x – 2x)
+            Row(
+              children: [
+                // Play / Pause button
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _togglePlayPause,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF10B981),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      _isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Step Back
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 30, minHeight: 30),
+                  tooltip: _isId ? 'Goresan Sebelumnya' : 'Step Back',
+                  onPressed: () => _stepStroke(-1),
+                  icon: Icon(Icons.skip_previous_rounded,
+                      size: 20, color: uiFg),
+                ),
+                // Step Forward
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 30, minHeight: 30),
+                  tooltip: _isId ? 'Goresan Berikutnya' : 'Step Forward',
+                  onPressed: () => _stepStroke(1),
+                  icon: Icon(Icons.skip_next_rounded, size: 20, color: uiFg),
+                ),
+                // Timeline Scrubber
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3.5,
+                      thumbShape:
+                          const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                      overlayShape:
+                          const RoundSliderOverlayShape(overlayRadius: 13),
+                      activeTrackColor: const Color(0xFF10B981),
+                      inactiveTrackColor: uiFg.withValues(alpha: 0.16),
+                      thumbColor: const Color(0xFF10B981),
+                    ),
+                    child: Slider(
+                      value: current.clamp(0.0, math.max(total, 0.1)),
+                      min: 0.0,
+                      max: math.max(total, 0.1),
+                      onChangeStart: (_) => _pausePlayback(),
+                      onChanged: _seekTo,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                // Speed selector (0.5x – 2x)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _cyclePlaybackSpeed,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isDarkPaper
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      speedLabel,
+                      style: TextStyle(
+                        color: uiFg,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -914,26 +1673,44 @@ class _KitabahPaperPainter extends CustomPainter {
   final double fontSize;
   final Color ghostColor;
   final bool isDarkPaper;
+  final bool isLauhMode;
   final List<_KitabahStroke> strokes;
+  final double? replayTime;
 
   _KitabahPaperPainter({
     required this.arabicText,
     required this.fontSize,
     required this.ghostColor,
     required this.isDarkPaper,
+    required this.isLauhMode,
     required this.strokes,
+    required this.replayTime,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Subtle notebook baseline guides (clean calligraphy paper feel)
+    // 1. Subtle notebook baseline guides (or decorative Lauh frame)
     final linePaint = Paint()
       ..color = (isDarkPaper ? Colors.white : Colors.black)
-          .withValues(alpha: 0.045)
+          .withValues(alpha: isLauhMode ? 0.06 : 0.045)
       ..strokeWidth = 1.0;
-    const double step = 64.0;
+    final double step = isLauhMode ? 76.0 : 64.0;
     for (double y = step; y < size.height; y += step) {
       canvas.drawLine(Offset(20, y), Offset(size.width - 20, y), linePaint);
+    }
+
+    if (isLauhMode) {
+      final framePaint = Paint()
+        ..color = const Color(0xFFD4A017).withValues(alpha: 0.25)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(10, 10, size.width - 20, size.height - 20),
+          const Radius.circular(14),
+        ),
+        framePaint,
+      );
     }
 
     // 2. Faint Quran Ghost Text (`HafsSmart`) centered huge on the paper
@@ -957,9 +1734,47 @@ class _KitabahPaperPainter extends CustomPainter {
       tp.paint(canvas, Offset(dx, dy));
     }
 
-    // 3. Smooth Calligraphic User Strokes (quadratic Bezier smoothing)
+    // 3. Smooth Calligraphic Strokes (full or interpolated up to replayTime)
+    Offset? activePenTip;
+    Color? activePenColor;
+
     for (final stroke in strokes) {
       if (stroke.points.isEmpty) continue;
+
+      List<Offset> visiblePoints = stroke.points;
+      if (replayTime != null) {
+        final double cutoff = replayTime!;
+        if (cutoff < stroke.startTime) {
+          continue;
+        }
+        if (cutoff < stroke.endTime) {
+          final List<Offset> partial = [];
+          for (int i = 0; i < stroke.points.length; i++) {
+            final double ti = stroke.timestamps[i];
+            if (ti <= cutoff) {
+              partial.add(stroke.points[i]);
+            } else {
+              if (i > 0) {
+                final double prevT = stroke.timestamps[i - 1];
+                final double span = math.max(0.0001, ti - prevT);
+                final double frac = ((cutoff - prevT) / span).clamp(0.0, 1.0);
+                final Offset interp = Offset.lerp(
+                  stroke.points[i - 1],
+                  stroke.points[i],
+                  frac,
+                )!;
+                partial.add(interp);
+              }
+              break;
+            }
+          }
+          if (partial.isEmpty) continue;
+          visiblePoints = partial;
+          activePenTip = partial.last;
+          activePenColor = stroke.color;
+        }
+      }
+
       final paint = Paint()
         ..color = stroke.color
         ..strokeWidth = stroke.width
@@ -967,9 +1782,9 @@ class _KitabahPaperPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
 
-      if (stroke.points.length == 1) {
+      if (visiblePoints.length == 1) {
         canvas.drawCircle(
-          stroke.points.first,
+          visiblePoints.first,
           stroke.width * 0.55,
           Paint()..color = stroke.color,
         );
@@ -977,15 +1792,34 @@ class _KitabahPaperPainter extends CustomPainter {
       }
 
       final path = Path()
-        ..moveTo(stroke.points.first.dx, stroke.points.first.dy);
-      for (int i = 1; i < stroke.points.length - 1; i++) {
-        final p0 = stroke.points[i];
-        final p1 = stroke.points[i + 1];
+        ..moveTo(visiblePoints.first.dx, visiblePoints.first.dy);
+      for (int i = 1; i < visiblePoints.length - 1; i++) {
+        final p0 = visiblePoints[i];
+        final p1 = visiblePoints[i + 1];
         final mid = Offset((p0.dx + p1.dx) / 2, (p0.dy + p1.dy) / 2);
         path.quadraticBezierTo(p0.dx, p0.dy, mid.dx, mid.dy);
       }
-      path.lineTo(stroke.points.last.dx, stroke.points.last.dy);
+      path.lineTo(visiblePoints.last.dx, visiblePoints.last.dy);
       canvas.drawPath(path, paint);
+    }
+
+    // 4. Subtle glowing calligraphy nib indicator while replaying / scrubbing
+    if (activePenTip != null && activePenColor != null) {
+      canvas.drawCircle(
+        activePenTip,
+        12.0,
+        Paint()..color = activePenColor.withValues(alpha: 0.22),
+      );
+      canvas.drawCircle(
+        activePenTip,
+        5.0,
+        Paint()..color = activePenColor,
+      );
+      canvas.drawCircle(
+        activePenTip,
+        2.0,
+        Paint()..color = Colors.white,
+      );
     }
   }
 
