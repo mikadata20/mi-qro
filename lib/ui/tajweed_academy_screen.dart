@@ -1,0 +1,2052 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../audio/quran_audio_service.dart';
+import '../core/app_state.dart';
+import '../core/highlighting_controller.dart';
+import '../iqro/iqro_audio_service.dart';
+import '../iqro/makhraj_visualizer.dart';
+import 'kitabah_canvas_screen.dart';
+
+class _TajweedLesson {
+  final String id;
+  final String categoryId;
+  final String titleId;
+  final String titleEn;
+  final String titleAr;
+  final String formula;
+  final String descId;
+  final String descEn;
+  final String exampleAr;
+  final String exampleRef;
+  final int surah;
+  final int ayah;
+  final int startWord;
+  final int endWord;
+  final Color color;
+
+  const _TajweedLesson({
+    required this.id,
+    required this.categoryId,
+    required this.titleId,
+    required this.titleEn,
+    required this.titleAr,
+    required this.formula,
+    required this.descId,
+    required this.descEn,
+    required this.exampleAr,
+    required this.exampleRef,
+    required this.surah,
+    required this.ayah,
+    required this.startWord,
+    required this.endWord,
+    required this.color,
+  });
+}
+
+class _MinimalPair {
+  final String id;
+  final String letterA;
+  final String letterB;
+  final String labelId;
+  final String labelEn;
+  final String tipId;
+  final String tipEn;
+
+  const _MinimalPair({
+    required this.id,
+    required this.letterA,
+    required this.letterB,
+    required this.labelId,
+    required this.labelEn,
+    required this.tipId,
+    required this.tipEn,
+  });
+}
+
+class _MadDrill {
+  final String id;
+  final String titleId;
+  final String titleEn;
+  final String exampleAr;
+  final String ref;
+  final double targetMin;
+  final double targetMax;
+  final int surah;
+  final int ayah;
+  final int startWord;
+  final int endWord;
+  final Color color;
+
+  const _MadDrill({
+    required this.id,
+    required this.titleId,
+    required this.titleEn,
+    required this.exampleAr,
+    required this.ref,
+    required this.targetMin,
+    required this.targetMax,
+    required this.surah,
+    required this.ayah,
+    required this.startWord,
+    required this.endWord,
+    required this.color,
+  });
+}
+
+class _TajweedQuizQuestion {
+  final String promptAr;
+  final String ref;
+  final int surah;
+  final int ayah;
+  final int startWord;
+  final int endWord;
+  final String correctRuleId;
+  final List<String> optionIds;
+  final String explanationId;
+  final String explanationEn;
+
+  const _TajweedQuizQuestion({
+    required this.promptAr,
+    required this.ref,
+    required this.surah,
+    required this.ayah,
+    required this.startWord,
+    required this.endWord,
+    required this.correctRuleId,
+    required this.optionIds,
+    required this.explanationId,
+    required this.explanationEn,
+  });
+}
+
+/// **Akademi Tajwid Modern** combining top-ranked modern Tajweed learning pillars:
+/// 1. Kurikulum Terstruktur (Nun/Mim Sukun, Qalqalah, Alif Lam, Ghunnah, Mad 2–6) + audio Qori
+/// 2. Lab Makhraj 28 Huruf + Minimal Pairs (animated vocal tract via `MakhrajVisualizer`)
+/// 3. Arena Latihan Harakat Mad & Ghunnah Live (real-time mic RMS duration gauge)
+/// 4. Mode Talaqqi Shadowing A/B (Qori vs User playback comparison)
+/// 5. Kuis Pendengaran Tajwid (Ear Trainer)
+class TajweedAcademyScreen extends StatefulWidget {
+  final HighlightingController controller;
+  final VoidCallback? onOpenAiTajweedMode;
+
+  const TajweedAcademyScreen({
+    super.key,
+    required this.controller,
+    this.onOpenAiTajweedMode,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required HighlightingController controller,
+    VoidCallback? onOpenAiTajweedMode,
+  }) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TajweedAcademyScreen(
+          controller: controller,
+          onOpenAiTajweedMode: onOpenAiTajweedMode,
+        ),
+      ),
+    );
+  }
+
+  @override
+  State<TajweedAcademyScreen> createState() => _TajweedAcademyScreenState();
+}
+
+class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
+    with SingleTickerProviderStateMixin {
+  static const String _masteredPrefsKey = 'tajweed_academy_mastered_v1';
+  static const double _msPerHarakat = 230.0;
+  static const double _voicedRmsThreshold = 0.015;
+
+  static const List<_TajweedLesson> _lessons = [
+    _TajweedLesson(
+      id: 'izhar_halqi',
+      categoryId: 'nun',
+      titleId: 'Izhar Halqi',
+      titleEn: 'Izhar Halqi',
+      titleAr: 'إِظْهَارٌ حَلْقِيٌّ',
+      formula: 'نْ / ً ٍ ٌ  +  ء هـ ع ح غ خ',
+      descId: 'Dibaca jelas tanpa dengung ketika nun mati/tanwin bertemu 6 huruf tenggorokan.',
+      descEn: 'Pronounce Noon/Tanween clearly without nasalization before the 6 throat letters.',
+      exampleAr: 'مَنْ خَشِيَ',
+      exampleRef: 'Al-Bayyinah 98:8',
+      surah: 98,
+      ayah: 8,
+      startWord: 14,
+      endWord: 15,
+      color: Color(0xFF0284C7),
+    ),
+    _TajweedLesson(
+      id: 'idgham_bighunnah',
+      categoryId: 'nun',
+      titleId: 'Idgham Bighunnah',
+      titleEn: 'Idgham Bi Ghunnah',
+      titleAr: 'إِدْغَامٌ بِغُنَّةٍ',
+      formula: 'نْ / ً ٍ ٌ  +  ي ن م و',
+      descId: 'Dilebur ke huruf berikutnya disertai dengung ditahan 2 harakat.',
+      descEn: 'Merge Noon/Tanween into Ya, Noon, Meem, or Waw with 2 counts of nasalization.',
+      exampleAr: 'فَمَن يَعْمَلْ',
+      exampleRef: 'Az-Zalzalah 99:7',
+      surah: 99,
+      ayah: 7,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFFEC4899),
+    ),
+    _TajweedLesson(
+      id: 'idgham_bilaghunnah',
+      categoryId: 'nun',
+      titleId: 'Idgham Bilaghunnah',
+      titleEn: 'Idgham Bila Ghunnah',
+      titleAr: 'إِدْغَامٌ بِلَا غُنَّةٍ',
+      formula: 'نْ / ً ٍ ٌ  +  ل ر',
+      descId: 'Dilebur sempurna ke huruf Lam atau Ra tanpa suara dengung.',
+      descEn: 'Merge smoothly into Lam or Ra with zero nasalization.',
+      exampleAr: 'مِن رَّبِّهِمْ',
+      exampleRef: 'Al-Baqarah 2:5',
+      surah: 2,
+      ayah: 5,
+      startWord: 3,
+      endWord: 4,
+      color: Color(0xFFF97316),
+    ),
+    _TajweedLesson(
+      id: 'iqlab',
+      categoryId: 'nun',
+      titleId: 'Iqlab',
+      titleEn: 'Iqlab',
+      titleAr: 'إِقْلَابٌ',
+      formula: 'نْ / ً ٍ ٌ  +  ب',
+      descId: 'Bunyi nun mati/tanwin berubah menjadi mim ringan disertai dengung 2 harakat.',
+      descEn: 'Turn Noon/Tanween sound into a light Meem before Ba with 2-count ghunnah.',
+      exampleAr: 'مِنۢ بَعْدِ',
+      exampleRef: 'Al-Baqarah 2:27',
+      surah: 2,
+      ayah: 27,
+      startWord: 5,
+      endWord: 6,
+      color: Color(0xFF6366F1),
+    ),
+    _TajweedLesson(
+      id: 'ikhfa_haqiqi',
+      categoryId: 'nun',
+      titleId: 'Ikhfa Haqiqi',
+      titleEn: 'Ikhfa Haqiqi',
+      titleAr: 'إِخْفَاءٌ حَقِيقِيٌّ',
+      formula: 'نْ / ً ٍ ٌ  +  15 huruf Ikhfa',
+      descId: 'Disamarkan antara izhar & idgham dengan dengung 2 harakat bersiap ke makhraj huruf berikutnya.',
+      descEn: 'Hide Noon/Tanween halfway between clear and merged with 2-count nasalization.',
+      exampleAr: 'مِن شَرِّ',
+      exampleRef: 'Al-Falaq 113:2',
+      surah: 113,
+      ayah: 2,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFF8B5CF6),
+    ),
+    _TajweedLesson(
+      id: 'ghunnah',
+      categoryId: 'mim',
+      titleId: 'Ghunnah Musyaddadah',
+      titleEn: 'Ghunnah (Shaddah)',
+      titleAr: 'غُنَّةٌ مُشَدَّدَةٌ',
+      formula: 'نّ / مّ',
+      descId: 'Nun atau Mim bertasydid wajib didengungkan dari pangkal hidung sepanjang 2 harakat.',
+      descEn: 'Hold nasal resonance for 2 counts on Noon or Meem with Shaddah.',
+      exampleAr: 'إِنَّ ٱلْإِنسَٰنَ',
+      exampleRef: 'Al-Asr 103:2',
+      surah: 103,
+      ayah: 2,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFF10B981),
+    ),
+    _TajweedLesson(
+      id: 'ikhfa_syafawi',
+      categoryId: 'mim',
+      titleId: 'Ikhfa Syafawi',
+      titleEn: 'Ikhfa Shafawi',
+      titleAr: 'إِخْفَاءٌ شَفَوِيٌّ',
+      formula: 'مْ  +  ب',
+      descId: 'Mim sukun bertemu Ba disamarkan di dua bibir secara ringan disertai dengung 2 harakat.',
+      descEn: 'Lightly conceal Meem Sakinah before Ba at the lips with 2-count nasalization.',
+      exampleAr: 'تَرْمِيهِم بِحِجَارَةٍ',
+      exampleRef: 'Al-Fil 105:4',
+      surah: 105,
+      ayah: 4,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFF14B8A6),
+    ),
+    _TajweedLesson(
+      id: 'qalqalah',
+      categoryId: 'sifat',
+      titleId: 'Qalqalah (Pantulan)',
+      titleEn: 'Qalqalah (Bounce)',
+      titleAr: 'قَلْقَلَةٌ',
+      formula: 'ق ط ب ج د  (سكون)',
+      descId: 'Memantulkan suara huruf Qaf, Tha, Ba, Jim, Dal saat berharakat sukun atau waqaf.',
+      descEn: 'Produce a crisp echo bounce on Qaf, Ta, Ba, Jeem, Dal when Sukun or stopped.',
+      exampleAr: 'لَمْ يَلِدْ وَلَمْ يُولَدْ',
+      exampleRef: 'Al-Ikhlas 112:3',
+      surah: 112,
+      ayah: 3,
+      startWord: 0,
+      endWord: 3,
+      color: Color(0xFF0EA5E9),
+    ),
+    _TajweedLesson(
+      id: 'alif_lam_syamsiyah',
+      categoryId: 'lam',
+      titleId: 'Alif Lam Syamsiyah',
+      titleEn: 'Al-Shamsiyyah',
+      titleAr: 'أَلْ شَمْسِيَّةٌ',
+      formula: 'ٱل + huruf bertasydid',
+      descId: 'Lam tidak dilafalkan, melainkan langsung melebur ke huruf Syamsiyah yang bertasydid.',
+      descEn: 'Lam is silent and merges directly into the following doubled solar letter.',
+      exampleAr: 'وَٱلشَّمْسِ',
+      exampleRef: 'Asy-Syams 91:1',
+      surah: 91,
+      ayah: 1,
+      startWord: 0,
+      endWord: 0,
+      color: Color(0xFF059669),
+    ),
+    _TajweedLesson(
+      id: 'mad_thabii',
+      categoryId: 'mad',
+      titleId: "Mad Thabi'i (2 Harakat)",
+      titleEn: "Madd Tabi'i (2 Counts)",
+      titleAr: 'مَدٌّ طَبِيعِيٌّ',
+      formula: 'ـَ ا / ـُ وْ / ـِ يْ',
+      descId: 'Bacaan panjang alami tepat 2 harakat (1 alif), tidak lebih dan tidak kurang.',
+      descEn: 'Natural elongation held for 2 counts cleanly.',
+      exampleAr: 'مَٰلِكِ يَوْمِ ٱلدِّينِ',
+      exampleRef: 'Al-Fatihah 1:4',
+      surah: 1,
+      ayah: 4,
+      startWord: 0,
+      endWord: 2,
+      color: Color(0xFFF59E0B),
+    ),
+    _TajweedLesson(
+      id: 'mad_fari',
+      categoryId: 'mad',
+      titleId: "Mad Wajib / Jaiz (4–5 Harakat)",
+      titleEn: "Madd Wajib/Jaiz (4–5 Counts)",
+      titleAr: 'مَدٌّ مُتَّصِلٌ / مُنْفَصِلٌ',
+      formula: 'حرف مد ~ + ء',
+      descId: 'Dipanjangkan 4 hingga 5 harakat ketika huruf mad bertemu hamzah.',
+      descEn: 'Elongate 4 to 5 counts when a Madd letter meets Hamzah.',
+      exampleAr: 'إِنَّآ أَعْطَيْنَٰكَ',
+      exampleRef: 'Al-Kautsar 108:1',
+      surah: 108,
+      ayah: 1,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFFEF4444),
+    ),
+    _TajweedLesson(
+      id: 'mad_lazim',
+      categoryId: 'mad',
+      titleId: 'Mad Lazim (6 Harakat)',
+      titleEn: 'Madd Lazim (6 Counts)',
+      titleAr: 'مَدٌّ لَازِمٌ',
+      formula: 'حرف مد ~ + ّ (Tasydid)',
+      descId: 'Wajib dipanjangkan tepat 6 harakat karena huruf mad bertemu huruf bertasydid.',
+      descEn: 'Must be elongated for a full 6 counts before a doubled (Shaddah) letter.',
+      exampleAr: 'وَلَا ٱلضَّآلِّينَ',
+      exampleRef: 'Al-Fatihah 1:7',
+      surah: 1,
+      ayah: 7,
+      startWord: 7,
+      endWord: 8,
+      color: Color(0xFFDC2626),
+    ),
+  ];
+
+  static const List<String> _hijaiyahLetters = [
+    'ا', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
+    'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'و', 'ه', 'ي',
+  ];
+
+  static const List<_MinimalPair> _minimalPairs = [
+    _MinimalPair(
+      id: 'qaf_kaf',
+      letterA: 'ق',
+      letterB: 'ك',
+      labelId: 'Qaf (ق) vs Kaf (ك)',
+      labelEn: 'Qaf (ق) vs Kaf (ك)',
+      tipId: 'Qaf di pangkal lidah paling belakang (berat/tebal), Kaf lebih maju & ringan.',
+      tipEn: 'Qaf sits deeper at the back tongue (heavy), Kaf is slightly forward (light).',
+    ),
+    _MinimalPair(
+      id: 'ha_haa',
+      letterA: 'ح',
+      letterB: 'ه',
+      labelId: 'Ha Pedas (ح) vs Ha Besar (هـ)',
+      labelEn: 'Sharp Ha (ح) vs Chest Ha (هـ)',
+      tipId: 'ح keluar dari tengah tenggorokan (bersih/pedas), هـ dari pangkal tenggorokan bawah.',
+      tipEn: 'ح comes from mid-throat (clean friction), هـ from deep lower throat.',
+    ),
+    _MinimalPair(
+      id: 'ain_hamzah',
+      letterA: 'ع',
+      letterB: 'ا',
+      labelId: "'Ain (ع) vs Hamzah (ء)",
+      labelEn: "'Ayn (ع) vs Hamzah (ء)",
+      tipId: 'ع keluar dari tengah tenggorokan dengan aliran mengalir, tidak putus seperti ء.',
+      tipEn: 'ع flows smoothly from mid-throat rather than stopping sharply like ء.',
+    ),
+    _MinimalPair(
+      id: 'sad_sin',
+      letterA: 'ص',
+      letterB: 'س',
+      labelId: 'Shad (ص) vs Sin (س)',
+      labelEn: 'Sad (ص) vs Sin (س)',
+      tipId: 'Keduanya berdesis, namun ص pangkal lidahnya terangkat tebal (Isti\'la).',
+      tipEn: 'Both whistle cleanly, but ص raises the back of the tongue for fullness.',
+    ),
+    _MinimalPair(
+      id: 'ta_tha',
+      letterA: 'ط',
+      letterB: 'ت',
+      labelId: 'Tha (ط) vs Ta (ت)',
+      labelEn: 'Ta Heavy (ط) vs Ta Light (ت)',
+      tipId: 'ط tebal dan tanpa hembusan nafas berlebih; ت tipis dengan sedikit hams.',
+      tipEn: 'ط is heavy without excess breath; ت is light with gentle air release.',
+    ),
+    _MinimalPair(
+      id: 'dad_dal',
+      letterA: 'ض',
+      letterB: 'د',
+      labelId: 'Dhad (ض) vs Dal (د)',
+      labelEn: 'Dad (ض) vs Dal (د)',
+      tipId: 'ض menggunakan tepi lidah menempel geraham atas (Istithalah), bukan ujung lidah.',
+      tipEn: 'ض presses the side of the tongue against upper molars, not the tip.',
+    ),
+  ];
+
+  static const List<_MadDrill> _madDrills = [
+    _MadDrill(
+      id: 'ghunnah2',
+      titleId: 'Ghunnah • 2 Harakat',
+      titleEn: 'Ghunnah • 2 Counts',
+      exampleAr: 'إِنَّ ٱلْإِنسَٰنَ',
+      ref: 'Al-Asr 103:2',
+      targetMin: 1.7,
+      targetMax: 2.8,
+      surah: 103,
+      ayah: 2,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFF10B981),
+    ),
+    _MadDrill(
+      id: 'mad2',
+      titleId: "Mad Thabi'i • 2 Harakat",
+      titleEn: "Madd Tabi'i • 2 Counts",
+      exampleAr: 'مَٰلِكِ يَوْمِ ٱلدِّينِ',
+      ref: 'Al-Fatihah 1:4',
+      targetMin: 1.7,
+      targetMax: 2.8,
+      surah: 1,
+      ayah: 4,
+      startWord: 0,
+      endWord: 2,
+      color: Color(0xFFF59E0B),
+    ),
+    _MadDrill(
+      id: 'mad45',
+      titleId: 'Mad Wajib/Jaiz • 4–5 Harakat',
+      titleEn: 'Madd Wajib/Jaiz • 4–5 Counts',
+      exampleAr: 'إِنَّآ أَعْطَيْنَٰكَ',
+      ref: 'Al-Kautsar 108:1',
+      targetMin: 3.8,
+      targetMax: 5.5,
+      surah: 108,
+      ayah: 1,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFFEF4444),
+    ),
+    _MadDrill(
+      id: 'mad6',
+      titleId: 'Mad Lazim • 6 Harakat',
+      titleEn: 'Madd Lazim • 6 Counts',
+      exampleAr: 'وَلَا ٱلضَّآلِّينَ',
+      ref: 'Al-Fatihah 1:7',
+      targetMin: 5.4,
+      targetMax: 6.7,
+      surah: 1,
+      ayah: 7,
+      startWord: 7,
+      endWord: 8,
+      color: Color(0xFFDC2626),
+    ),
+  ];
+
+  static const List<_TajweedQuizQuestion> _quizBank = [
+    _TajweedQuizQuestion(
+      promptAr: 'إِنَّ ٱلْإِنسَٰنَ',
+      ref: 'Al-Asr 103:2',
+      surah: 103,
+      ayah: 2,
+      startWord: 0,
+      endWord: 1,
+      correctRuleId: 'ghunnah',
+      optionIds: ['ghunnah', 'izhar_halqi', 'qalqalah', 'idgham_bilaghunnah'],
+      explanationId: 'Terdapat Nun bertasydid (نَّ) pada إِنَّ sehingga wajib didengungkan 2 harakat (Ghunnah).',
+      explanationEn: 'Noon has Shaddah (نَّ) in إِنَّ, requiring 2 counts of nasal Ghunnah.',
+    ),
+    _TajweedQuizQuestion(
+      promptAr: 'مِن شَرِّ',
+      ref: 'Al-Falaq 113:2',
+      surah: 113,
+      ayah: 2,
+      startWord: 0,
+      endWord: 1,
+      correctRuleId: 'ikhfa_haqiqi',
+      optionIds: ['izhar_halqi', 'ikhfa_haqiqi', 'iqlab', 'idgham_bilaghunnah'],
+      explanationId: 'Nun sukun bertemu huruf Syin (ش) termasuk 15 huruf Ikhfa Haqiqi.',
+      explanationEn: 'Noon Sakinah before Sheen (ش) is Ikhfa Haqiqi.',
+    ),
+    _TajweedQuizQuestion(
+      promptAr: 'مِنۢ بَعْدِ',
+      ref: 'Al-Baqarah 2:27',
+      surah: 2,
+      ayah: 27,
+      startWord: 5,
+      endWord: 6,
+      correctRuleId: 'iqlab',
+      optionIds: ['ikhfa_haqiqi', 'idgham_bighunnah', 'iqlab', 'izhar_halqi'],
+      explanationId: 'Nun sukun bertemu huruf Ba (ب) berubah bunyi menjadi Mim disertai dengung (Iqlab).',
+      explanationEn: 'Noon Sakinah followed by Ba (ب) converts into Meem with Ghunnah (Iqlab).',
+    ),
+    _TajweedQuizQuestion(
+      promptAr: 'لَمْ يَلِدْ وَلَمْ يُولَدْ',
+      ref: 'Al-Ikhlas 112:3',
+      surah: 112,
+      ayah: 3,
+      startWord: 0,
+      endWord: 3,
+      correctRuleId: 'qalqalah',
+      optionIds: ['qalqalah', 'mad_lazim', 'alif_lam_syamsiyah', 'iqlab'],
+      explanationId: 'Huruf Dal (د) berharakat sukun di akhir kata termasuk huruf Qalqalah yang memantul.',
+      explanationEn: 'Dal (د) with Sukun bounces crisply (Qalqalah).',
+    ),
+    _TajweedQuizQuestion(
+      promptAr: 'وَلَا ٱلضَّآلِّينَ',
+      ref: 'Al-Fatihah 1:7',
+      surah: 1,
+      ayah: 7,
+      startWord: 7,
+      endWord: 8,
+      correctRuleId: 'mad_lazim',
+      optionIds: ['mad_thabii', 'mad_fari', 'mad_lazim', 'izhar_halqi'],
+      explanationId: 'Tanda mad (~) bertemu Lam bertasydid (لِّ) wajib dibaca panjang 6 harakat (Mad Lazim).',
+      explanationEn: 'Madd (~) followed by a Shaddah on Lam requires a full 6-count Madd Lazim.',
+    ),
+    _TajweedQuizQuestion(
+      promptAr: 'فَمَن يَعْمَلْ',
+      ref: 'Az-Zalzalah 99:7',
+      surah: 99,
+      ayah: 7,
+      startWord: 0,
+      endWord: 1,
+      correctRuleId: 'idgham_bighunnah',
+      optionIds: ['idgham_bilaghunnah', 'idgham_bighunnah', 'izhar_halqi', 'qalqalah'],
+      explanationId: 'Nun sukun bertemu huruf Ya (ي) dilebur disertai dengung 2 harakat (Idgham Bighunnah).',
+      explanationEn: 'Noon Sakinah before Ya (ي) merges with 2 counts of Ghunnah (Idgham Bi Ghunnah).',
+    ),
+  ];
+
+  late final TabController _tabController;
+  final QuranAudioService _quranAudio = QuranAudioService.instance;
+  final IqroAudioService _iqroAudio = IqroAudioService.instance;
+
+  // Curriculum state
+  String _selectedCat = 'all';
+  final Set<String> _masteredIds = {};
+
+  // Makhraj Lab state
+  String _selectedMakhrajText = 'ق';
+  String? _activePairId;
+
+  // Live Mad & Ghunnah Arena state
+  int _madDrillIdx = 0;
+  AudioRecorder? _madRecorder;
+  StreamSubscription<Uint8List>? _madSub;
+  bool _madRecording = false;
+  int _madVoicedMs = 0;
+  double _madCurrentRms = 0.0;
+  double _madPeakHarakat = 0.0;
+
+  // Talaqqi Shadowing A/B state
+  int _talaqqiLessonIdx = 0;
+  AudioRecorder? _talaqqiRecorder;
+  StreamSubscription<Uint8List>? _talaqqiSub;
+  bool _talaqqiRecording = false;
+  final List<int> _talaqqiPcm = [];
+  List<double> _talaqqiWaveBars = const [];
+  AudioPlayer? _talaqqiPlayer;
+  bool _talaqqiPlayingSelf = false;
+  double _talaqqiUserDurationSec = 0.0;
+
+  // Ear Trainer Quiz state
+  int _quizIdx = 0;
+  String? _quizPickedId;
+  int _quizScore = 0;
+  int _quizStreak = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 5, vsync: this);
+    unawaited(_loadMastered());
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    unawaited(_stopMadMeter());
+    unawaited(_stopTalaqqiRecording(keepAudio: false));
+    unawaited(_talaqqiPlayer?.dispose());
+    unawaited(_quranAudio.stop());
+    unawaited(_iqroAudio.stop());
+    super.dispose();
+  }
+
+  bool get _isId => AppState.instance.isIndonesian;
+
+  Future<void> _loadMastered() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_masteredPrefsKey) ?? const [];
+      if (mounted && list.isNotEmpty) {
+        setState(() => _masteredIds.addAll(list));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleMastered(String id) async {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_masteredIds.contains(id)) {
+        _masteredIds.remove(id);
+      } else {
+        _masteredIds.add(id);
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_masteredPrefsKey, _masteredIds.toList());
+    } catch (_) {}
+  }
+
+  Future<void> _playLessonAudio(_TajweedLesson lesson) async {
+    HapticFeedback.selectionClick();
+    await _quranAudio.playWord(
+      surah: lesson.surah,
+      ayah: lesson.ayah,
+      wordIndex: lesson.startWord,
+      endWordIndex: lesson.endWord,
+    );
+  }
+
+  Future<void> _toggleMadMeter() async {
+    if (_madRecording) {
+      await _stopMadMeter();
+      return;
+    }
+    try {
+      final rec = AudioRecorder();
+      final ok = await rec.hasPermission();
+      if (!ok) {
+        await rec.dispose();
+        _showSnack(_isId ? 'Izin mikrofon diperlukan.' : 'Mic permission needed.');
+        return;
+      }
+      final stream = await rec.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+      _madRecorder = rec;
+      _madRecording = true;
+      _madVoicedMs = 0;
+      _madPeakHarakat = 0.0;
+      _madCurrentRms = 0.0;
+      _madSub = stream.listen((bytes) {
+        if (!_madRecording || bytes.length < 2) return;
+        final aligned = bytes.offsetInBytes % 2 != 0
+            ? Uint8List.fromList(bytes)
+            : bytes;
+        final i16 = Int16List.view(
+          aligned.buffer,
+          aligned.offsetInBytes,
+          aligned.lengthInBytes ~/ 2,
+        );
+        if (i16.isEmpty) return;
+        double sumSq = 0.0;
+        for (int i = 0; i < i16.length; i += 4) {
+          final double n = i16[i] / 32768.0;
+          sumSq += n * n;
+        }
+        final int count = (i16.length / 4).ceil().clamp(1, i16.length);
+        final double rms = math.sqrt(sumSq / count);
+        final int chunkMs = ((i16.length / 16000.0) * 1000.0).round();
+        if (!mounted) return;
+        setState(() {
+          _madCurrentRms = rms;
+          if (rms >= _voicedRmsThreshold) {
+            _madVoicedMs += chunkMs;
+            final double h = (_madVoicedMs / _msPerHarakat).clamp(0.0, 7.5);
+            if (h > _madPeakHarakat) _madPeakHarakat = h;
+          }
+        });
+      });
+      if (mounted) setState(() {});
+    } catch (e) {
+      _madRecording = false;
+      _showSnack('Mic error: $e');
+    }
+  }
+
+  Future<void> _stopMadMeter() async {
+    _madRecording = false;
+    try {
+      await _madSub?.cancel();
+    } catch (_) {}
+    _madSub = null;
+    final rec = _madRecorder;
+    _madRecorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+        await rec.dispose();
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _madCurrentRms = 0.0);
+  }
+
+  Future<void> _toggleTalaqqiRecord() async {
+    if (_talaqqiRecording) {
+      await _stopTalaqqiRecording(keepAudio: true);
+      return;
+    }
+    await _quranAudio.stop();
+    await _talaqqiPlayer?.stop();
+    try {
+      final rec = AudioRecorder();
+      final ok = await rec.hasPermission();
+      if (!ok) {
+        await rec.dispose();
+        _showSnack(_isId ? 'Izin mikrofon ditolak.' : 'Mic permission denied.');
+        return;
+      }
+      final stream = await rec.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+      _talaqqiRecorder = rec;
+      _talaqqiPcm.clear();
+      _talaqqiWaveBars = const [];
+      _talaqqiUserDurationSec = 0.0;
+      _talaqqiRecording = true;
+      _talaqqiSub = stream.listen((bytes) {
+        if (!_talaqqiRecording || bytes.length < 2) return;
+        final aligned = bytes.offsetInBytes % 2 != 0
+            ? Uint8List.fromList(bytes)
+            : bytes;
+        final i16 = Int16List.view(
+          aligned.buffer,
+          aligned.offsetInBytes,
+          aligned.lengthInBytes ~/ 2,
+        );
+        _talaqqiPcm.addAll(i16);
+        if (mounted) {
+          setState(() {
+            _talaqqiUserDurationSec = _talaqqiPcm.length / 16000.0;
+            _talaqqiWaveBars = _computeWaveBars(_talaqqiPcm, 32);
+          });
+        }
+      });
+      if (mounted) setState(() {});
+    } catch (e) {
+      _talaqqiRecording = false;
+      _showSnack('Record error: $e');
+    }
+  }
+
+  Future<void> _stopTalaqqiRecording({required bool keepAudio}) async {
+    _talaqqiRecording = false;
+    try {
+      await _talaqqiSub?.cancel();
+    } catch (_) {}
+    _talaqqiSub = null;
+    final rec = _talaqqiRecorder;
+    _talaqqiRecorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+        await rec.dispose();
+      } catch (_) {}
+    }
+    if (!keepAudio) {
+      _talaqqiPcm.clear();
+      _talaqqiWaveBars = const [];
+    } else if (_talaqqiPcm.isNotEmpty) {
+      _talaqqiUserDurationSec = _talaqqiPcm.length / 16000.0;
+      _talaqqiWaveBars = _computeWaveBars(_talaqqiPcm, 32);
+    }
+    if (mounted) setState(() {});
+  }
+
+  List<double> _computeWaveBars(List<int> samples, int count) {
+    if (samples.isEmpty) return const [];
+    final int step = math.max(1, samples.length ~/ count);
+    final List<double> raw = [];
+    double maxR = 0.01;
+    for (int b = 0; b < count; b++) {
+      final int s = b * step;
+      if (s >= samples.length) break;
+      final int e = b == count - 1
+          ? samples.length
+          : math.min(samples.length, s + step);
+      double sumSq = 0.0;
+      for (int i = s; i < e; i++) {
+        final double n = samples[i] / 32768.0;
+        sumSq += n * n;
+      }
+      final double rms = math.sqrt(sumSq / math.max(1, e - s));
+      if (rms > maxR) maxR = rms;
+      raw.add(rms);
+    }
+    return raw.map((r) => (r / maxR).clamp(0.08, 1.0)).toList(growable: false);
+  }
+
+  Uint8List _encodeWav16k(List<int> pcm16) {
+    final int dataSize = pcm16.length * 2;
+    final ByteData header = ByteData(44);
+    header.setUint8(0, 0x52);
+    header.setUint8(1, 0x49);
+    header.setUint8(2, 0x46);
+    header.setUint8(3, 0x46);
+    header.setUint32(4, 36 + dataSize, Endian.little);
+    header.setUint8(8, 0x57);
+    header.setUint8(9, 0x41);
+    header.setUint8(10, 0x56);
+    header.setUint8(11, 0x45);
+    header.setUint8(12, 0x66);
+    header.setUint8(13, 0x6D);
+    header.setUint8(14, 0x74);
+    header.setUint8(15, 0x20);
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, 16000, Endian.little);
+    header.setUint32(28, 32000, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    header.setUint8(36, 0x64);
+    header.setUint8(37, 0x61);
+    header.setUint8(38, 0x74);
+    header.setUint8(39, 0x61);
+    header.setUint32(40, dataSize, Endian.little);
+
+    final out = Uint8List(44 + dataSize);
+    out.setRange(0, 44, header.buffer.asUint8List());
+    final bd = ByteData.sublistView(out, 44);
+    for (int i = 0; i < pcm16.length; i++) {
+      bd.setInt16(i * 2, pcm16[i], Endian.little);
+    }
+    return out;
+  }
+
+  Future<void> _playTalaqqiUserAudio() async {
+    if (_talaqqiPcm.isEmpty) return;
+    await _quranAudio.stop();
+    try {
+      final player = _talaqqiPlayer ??= AudioPlayer();
+      await player.stop();
+      final wav = _encodeWav16k(_talaqqiPcm);
+      await player.setAudioSource(_InMemoryWavSource(wav));
+      if (mounted) setState(() => _talaqqiPlayingSelf = true);
+      await player.play();
+    } catch (e) {
+      _showSnack('Playback error: $e');
+    } finally {
+      if (mounted) setState(() => _talaqqiPlayingSelf = false);
+    }
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = AppState.instance.isDarkMode;
+    final bg = isDark ? const Color(0xFF07130F) : const Color(0xFFF8FAFC);
+    final card = isDark ? const Color(0xFF0E1F19) : Colors.white;
+    final fg = isDark ? Colors.white : const Color(0xFF0F172A);
+    final sub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: isDark ? const Color(0xFF0B1C16) : Colors.white,
+        foregroundColor: fg,
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _isId ? 'Akademi Tajwid Modern' : 'Modern Tajweed Academy',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+            ),
+            Text(
+              _isId
+                  ? 'Kurikulum • Lab Makhraj • Harakat Live • Talaqqi A/B • Kuis'
+                  : 'Curriculum • Makhraj Lab • Live Mad • Talaqqi A/B • Quiz',
+              style: TextStyle(fontSize: 10.5, color: sub),
+            ),
+          ],
+        ),
+        actions: [
+          if (widget.onOpenAiTajweedMode != null)
+            TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                widget.onOpenAiTajweedMode!();
+              },
+              icon: const Icon(Icons.auto_awesome_rounded,
+                  size: 16, color: Color(0xFF10B981)),
+              label: Text(
+                _isId ? 'Mushaf AI' : 'AI Mode',
+                style: const TextStyle(
+                  color: Color(0xFF10B981),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          indicatorColor: const Color(0xFF10B981),
+          labelColor: const Color(0xFF10B981),
+          unselectedLabelColor: sub,
+          labelStyle:
+              const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
+          tabs: [
+            Tab(text: _isId ? '1. Kurikulum' : '1. Lessons'),
+            Tab(text: _isId ? '2. Lab Makhraj' : '2. Makhraj Lab'),
+            Tab(text: _isId ? '3. Meter Harakat' : '3. Mad Meter'),
+            Tab(text: _isId ? '4. Talaqqi A/B' : '4. Talaqqi A/B'),
+            Tab(text: _isId ? '5. Kuis Telinga' : '5. Ear Quiz'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildCurriculumTab(isDark: isDark, card: card, fg: fg, sub: sub),
+          _buildMakhrajLabTab(isDark: isDark, card: card, fg: fg, sub: sub),
+          _buildMadMeterTab(isDark: isDark, card: card, fg: fg, sub: sub),
+          _buildTalaqqiTab(isDark: isDark, card: card, fg: fg, sub: sub),
+          _buildEarQuizTab(isDark: isDark, card: card, fg: fg, sub: sub),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCurriculumTab({
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    final cats = [
+      ('all', _isId ? 'Semua' : 'All'),
+      ('nun', _isId ? 'Nun Mati' : 'Noon'),
+      ('mim', 'Ghunnah/Mim'),
+      ('sifat', 'Qalqalah'),
+      ('lam', 'Alif Lam'),
+      ('mad', 'Mad 2–6'),
+    ];
+    final filtered = _selectedCat == 'all'
+        ? _lessons
+        : _lessons.where((l) => l.categoryId == _selectedCat).toList();
+    final double progress =
+        _lessons.isEmpty ? 0.0 : _masteredIds.length / _lessons.length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        // Mastery summary banner
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [Color(0xFF064E3B), Color(0xFF0F2922)]
+                  : const [Color(0xFFECFDF5), Color(0xFFD1FAE5)],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color(0xFF10B981).withValues(alpha: 0.35),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.workspace_premium_rounded,
+                      color: Color(0xFF10B981), size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    _isId
+                        ? 'Penguasaan Tajwid: ${_masteredIds.length}/${_lessons.length} Bab'
+                        : 'Tajweed Mastery: ${_masteredIds.length}/${_lessons.length}',
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 7,
+                  backgroundColor: fg.withValues(alpha: 0.1),
+                  valueColor:
+                      const AlwaysStoppedAnimation<Color>(Color(0xFF10B981)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        // Category chips
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (id, label) in cats)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: _selectedCat == id,
+                    label: Text(label),
+                    selectedColor: const Color(0xFF10B981),
+                    labelStyle: TextStyle(
+                      color: _selectedCat == id ? Colors.white : fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    onSelected: (_) => setState(() => _selectedCat = id),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        for (final lesson in filtered)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: card,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: lesson.color.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: lesson.color.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _isId ? lesson.titleId : lesson.titleEn,
+                          style: TextStyle(
+                            color: lesson.color,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          lesson.titleAr,
+                          textDirection: TextDirection.rtl,
+                          style: TextStyle(
+                            fontFamily: 'HafsSmart',
+                            color: fg,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: _isId ? 'Tandai Paham' : 'Mark Mastered',
+                        onPressed: () => _toggleMastered(lesson.id),
+                        icon: Icon(
+                          _masteredIds.contains(lesson.id)
+                              ? Icons.check_circle_rounded
+                              : Icons.check_circle_outline_rounded,
+                          color: _masteredIds.contains(lesson.id)
+                              ? const Color(0xFF10B981)
+                              : sub,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: fg.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '${_isId ? "Rumus" : "Rule"}: ${lesson.formula}',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _isId ? lesson.descId : lesson.descEn,
+                    style: TextStyle(color: sub, fontSize: 12, height: 1.4),
+                  ),
+                  const SizedBox(height: 10),
+                  // Example box + Qori audio + Talaqqi / Kitabah shortcuts
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: lesson.color.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                lesson.exampleAr,
+                                textDirection: TextDirection.rtl,
+                                style: TextStyle(
+                                  fontFamily: 'AmiriQuran',
+                                  fontFamilyFallback: const ['HafsSmart'],
+                                  color: fg,
+                                  fontSize: 24,
+                                ),
+                              ),
+                              Text(
+                                lesson.exampleRef,
+                                style: TextStyle(color: sub, fontSize: 10.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: lesson.color,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                          ),
+                          onPressed: () => _playLessonAudio(lesson),
+                          icon: const Icon(Icons.volume_up_rounded, size: 16),
+                          label: Text(
+                            _isId ? 'Qori' : 'Listen',
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: _isId
+                              ? 'Latih di Talaqqi A/B'
+                              : 'Practice Talaqqi A/B',
+                          onPressed: () {
+                            final idx = _lessons.indexOf(lesson);
+                            setState(() => _talaqqiLessonIdx = idx);
+                            _tabController.animateTo(3);
+                          },
+                          icon: Icon(Icons.mic_rounded, color: lesson.color),
+                        ),
+                        IconButton(
+                          tooltip: _isId
+                              ? 'Tulis di Kitabah'
+                              : 'Write in Kitabah',
+                          onPressed: () {
+                            unawaited(KitabahCanvasScreen.show(
+                              context,
+                              controller: widget.controller,
+                              initialSurah: lesson.surah,
+                              initialAyah: lesson.ayah,
+                            ));
+                          },
+                          icon: Icon(Icons.draw_rounded, color: lesson.color),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMakhrajLabTab({
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    final _MinimalPair? activePair = _activePairId == null
+        ? null
+        : _minimalPairs.firstWhere(
+            (p) => p.id == _activePairId,
+            orElse: () => _minimalPairs.first,
+          );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        // Live anatomical vocal tract visualizer
+        MakhrajVisualizer(arabicText: _selectedMakhrajText),
+        const SizedBox(height: 12),
+
+        // Minimal Pairs Section (ala QariAI)
+        Text(
+          _isId
+              ? 'Pasangan Huruf Mirip (Minimal Pairs)'
+              : 'Confusable Letter Pairs (Minimal Pairs)',
+          style: TextStyle(
+              color: fg, fontSize: 13.5, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 6),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final pair in _minimalPairs)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: _activePairId == pair.id,
+                    label: Text(_isId ? pair.labelId : pair.labelEn),
+                    selectedColor: const Color(0xFF0EA5E9),
+                    labelStyle: TextStyle(
+                      color: _activePairId == pair.id ? Colors.white : fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _activePairId = pair.id;
+                        _selectedMakhrajText =
+                            '${pair.letterA} ${pair.letterB}';
+                      });
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (activePair != null) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: const Color(0xFF0EA5E9).withValues(alpha: 0.4)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _isId ? activePair.tipId : activePair.tipEn,
+                  style: TextStyle(color: sub, fontSize: 12, height: 1.4),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          setState(
+                              () => _selectedMakhrajText = activePair.letterA);
+                          unawaited(_iqroAudio.speakArabic(
+                              '${activePair.letterA}\u064E',
+                              inQuran: false));
+                        },
+                        icon: const Icon(Icons.volume_up_rounded, size: 17),
+                        label: Text(
+                          '${activePair.letterA}َ  (${_isId ? "Dengar" : "Play"})',
+                          style: const TextStyle(fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          setState(
+                              () => _selectedMakhrajText = activePair.letterB);
+                          unawaited(_iqroAudio.speakArabic(
+                              '${activePair.letterB}\u064E',
+                              inQuran: false));
+                        },
+                        icon: const Icon(Icons.volume_up_rounded, size: 17),
+                        label: Text(
+                          '${activePair.letterB}َ  (${_isId ? "Dengar" : "Play"})',
+                          style: const TextStyle(fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        // 28 Hijaiyah Interactive Grid
+        Text(
+          _isId ? 'Peta Makhraj 28 Huruf Hijaiyah' : '28 Hijaiyah Makhraj Map',
+          style: TextStyle(
+              color: fg, fontSize: 13.5, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 8),
+        Directionality(
+          textDirection: TextDirection.rtl,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final ch in _hijaiyahLetters)
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _activePairId = null;
+                      _selectedMakhrajText = ch;
+                    });
+                    unawaited(
+                        _iqroAudio.speakArabic('$ch\u064E', inQuran: false));
+                  },
+                  child: Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: _selectedMakhrajText.contains(ch)
+                          ? const Color(0xFF10B981)
+                          : card,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _selectedMakhrajText.contains(ch)
+                            ? const Color(0xFF10B981)
+                            : fg.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      ch,
+                      style: TextStyle(
+                        fontFamily: 'AmiriQuran',
+                        fontFamilyFallback: const ['HafsSmart'],
+                        fontSize: 23,
+                        color:
+                            _selectedMakhrajText.contains(ch) ? Colors.white : fg,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMadMeterTab({
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    final drill = _madDrills[_madDrillIdx];
+    final double liveHarakat = (_madVoicedMs / _msPerHarakat).clamp(0.0, 7.5);
+    final double displayHarakat = _madRecording ? liveHarakat : _madPeakHarakat;
+    final bool inRange = displayHarakat >= drill.targetMin &&
+        displayHarakat <= drill.targetMax;
+    final String statusText = displayHarakat <= 0.1
+        ? (_isId
+            ? 'Tekan Mulai Mic lalu tahan suara sepanjang target ketukan'
+            : 'Tap Start Mic and sustain your voice to match the beat target')
+        : (inRange
+            ? (_isId
+                ? '🌟 Tepat Sasaran! (${displayHarakat.toStringAsFixed(1)} Harakat)'
+                : '🌟 Spot On! (${displayHarakat.toStringAsFixed(1)} Counts)')
+            : (displayHarakat < drill.targetMin
+                ? (_isId
+                    ? '⏳ Kurang panjang (${displayHarakat.toStringAsFixed(1)} / ${drill.targetMin.toStringAsFixed(0)} harakat)'
+                    : '⏳ Hold longer (${displayHarakat.toStringAsFixed(1)} / ${drill.targetMin.toStringAsFixed(0)} counts)')
+                : (_isId
+                    ? '⚠️ Sedikit kepanjangan (${displayHarakat.toStringAsFixed(1)} harakat)'
+                    : '⚠️ Slightly too long (${displayHarakat.toStringAsFixed(1)} counts)')));
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        // Drill selector
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (int i = 0; i < _madDrills.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: _madDrillIdx == i,
+                    label: Text(
+                      _isId ? _madDrills[i].titleId : _madDrills[i].titleEn,
+                    ),
+                    selectedColor: _madDrills[i].color,
+                    labelStyle: TextStyle(
+                      color: _madDrillIdx == i ? Colors.white : fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    onSelected: (_) {
+                      unawaited(_stopMadMeter());
+                      setState(() {
+                        _madDrillIdx = i;
+                        _madVoicedMs = 0;
+                        _madPeakHarakat = 0.0;
+                      });
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: (inRange ? const Color(0xFF10B981) : drill.color)
+                  .withValues(alpha: 0.45),
+              width: 1.5,
+            ),
+          ),
+          child: Column(
+            children: [
+              Text(
+                drill.exampleAr,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'AmiriQuran',
+                  fontFamilyFallback: const ['HafsSmart'],
+                  color: fg,
+                  fontSize: 36,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${drill.ref}  •  Target: ${drill.targetMin.toStringAsFixed(1)}–${drill.targetMax.toStringAsFixed(1)} Harakat',
+                style: TextStyle(
+                    color: sub, fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 18),
+
+              // 6 Harakat Rhythm Beat Pills
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(6, (idx) {
+                  final int beat = idx + 1;
+                  final bool filled = displayHarakat >= beat - 0.2;
+                  final bool isTargetBeat = beat <= drill.targetMax.ceil();
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 110),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    width: 40,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: filled
+                          ? (inRange
+                              ? const Color(0xFF10B981)
+                              : drill.color)
+                          : (isTargetBeat
+                              ? drill.color.withValues(alpha: 0.14)
+                              : fg.withValues(alpha: 0.06)),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isTargetBeat
+                            ? drill.color.withValues(alpha: 0.6)
+                            : Colors.transparent,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '$beat',
+                      style: TextStyle(
+                        color: filled ? Colors.white : fg,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 14),
+
+              // Live Mic Energy Bar
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: (_madCurrentRms * 5.0).clamp(0.0, 1.0),
+                  minHeight: 8,
+                  backgroundColor: fg.withValues(alpha: 0.08),
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    inRange ? const Color(0xFF10B981) : drill.color,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                statusText,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: inRange ? const Color(0xFF10B981) : fg,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        unawaited(_quranAudio.playWord(
+                          surah: drill.surah,
+                          ayah: drill.ayah,
+                          wordIndex: drill.startWord,
+                          endWordIndex: drill.endWord,
+                        ));
+                      },
+                      icon: const Icon(Icons.volume_up_rounded),
+                      label: Text(_isId ? 'Contoh Qori' : 'Play Qori'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _madRecording
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFF10B981),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _toggleMadMeter,
+                      icon: Icon(
+                        _madRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                      ),
+                      label: Text(
+                        _madRecording
+                            ? (_isId ? 'Berhenti' : 'Stop')
+                            : (_isId ? 'Mulai Tes Mic' : 'Start Mic Test'),
+                        style: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTalaqqiTab({
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    final lesson = _lessons[_talaqqiLessonIdx.clamp(0, _lessons.length - 1)];
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        // Lesson picker dropdown
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: fg.withValues(alpha: 0.12)),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              value: _talaqqiLessonIdx,
+              isExpanded: true,
+              dropdownColor: card,
+              style: TextStyle(color: fg, fontSize: 13, fontWeight: FontWeight.w800),
+              items: List.generate(_lessons.length, (i) {
+                final l = _lessons[i];
+                return DropdownMenuItem(
+                  value: i,
+                  child: Text('${i + 1}. ${l.titleId} — ${l.exampleRef}'),
+                );
+              }),
+              onChanged: (v) {
+                if (v != null) {
+                  setState(() {
+                    _talaqqiLessonIdx = v;
+                    _talaqqiPcm.clear();
+                    _talaqqiWaveBars = const [];
+                    _talaqqiUserDurationSec = 0.0;
+                  });
+                }
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: lesson.color.withValues(alpha: 0.45)),
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: lesson.color.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${lesson.titleId} • ${lesson.formula}',
+                  style: TextStyle(
+                    color: lesson.color,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                lesson.exampleAr,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'AmiriQuran',
+                  fontFamilyFallback: const ['HafsSmart'],
+                  color: fg,
+                  fontSize: 36,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _isId ? lesson.descId : lesson.descEn,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: sub, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+
+              // Step 1 & 2 buttons: Listen Qori (A) -> Record Self (B)
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: () => _playLessonAudio(lesson),
+                      icon: const Icon(Icons.volume_up_rounded),
+                      label: Text(
+                        _isId ? '1. Putar Qori (A)' : '1. Play Qari (A)',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _talaqqiRecording
+                            ? const Color(0xFFEF4444)
+                            : const Color(0xFF10B981),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _toggleTalaqqiRecord,
+                      icon: Icon(_talaqqiRecording
+                          ? Icons.stop_rounded
+                          : Icons.mic_rounded),
+                      label: Text(
+                        _talaqqiRecording
+                            ? (_isId ? 'Stop Rekam' : 'Stop Rec')
+                            : (_isId ? '2. Rekam Saya (B)' : '2. Record (B)'),
+                        style: const TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              if (_talaqqiWaveBars.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: fg.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 46,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            for (final h in _talaqqiWaveBars)
+                              Expanded(
+                                child: Container(
+                                  margin: const EdgeInsets.symmetric(
+                                      horizontal: 1.5),
+                                  height: 8 + h * 34,
+                                  decoration: BoxDecoration(
+                                    color: _talaqqiRecording
+                                        ? const Color(0xFFEF4444)
+                                        : const Color(0xFF10B981),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '${_isId ? "Durasi Anda" : "Your Duration"}: ${_talaqqiUserDurationSec.toStringAsFixed(1)}s',
+                            style: TextStyle(
+                                color: sub,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0EA5E9),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                            ),
+                            onPressed: _talaqqiRecording
+                                ? null
+                                : _playTalaqqiUserAudio,
+                            icon: Icon(
+                              _talaqqiPlayingSelf
+                                  ? Icons.graphic_eq_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _isId ? 'Putar Suara Saya (B)' : 'Play Mine (B)',
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEarQuizTab({
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    final q = _quizBank[_quizIdx % _quizBank.length];
+    final bool answered = _quizPickedId != null;
+    final bool isCorrect = _quizPickedId == q.correctRuleId;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        // Scoreboard
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '${_isId ? "Skor" : "Score"}: $_quizScore  •  Streak: $_quizStreak',
+                style: const TextStyle(
+                  color: Color(0xFF10B981),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${_quizIdx + 1}/${_quizBank.length}',
+              style: TextStyle(color: sub, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: fg.withValues(alpha: 0.10)),
+          ),
+          child: Column(
+            children: [
+              Text(
+                _isId
+                    ? 'Dengarkan potongan ayat ini & tebak hukum Tajwid utamanya:'
+                    : 'Listen to this snippet and identify the main Tajweed rule:',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: sub, fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                q.promptAr,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'AmiriQuran',
+                  fontFamilyFallback: const ['HafsSmart'],
+                  color: fg,
+                  fontSize: 34,
+                ),
+              ),
+              Text(q.ref, style: TextStyle(color: sub, fontSize: 11)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF10B981),
+                ),
+                onPressed: () {
+                  unawaited(_quranAudio.playWord(
+                    surah: q.surah,
+                    ayah: q.ayah,
+                    wordIndex: q.startWord,
+                    endWordIndex: q.endWord,
+                  ));
+                },
+                icon: const Icon(Icons.volume_up_rounded),
+                label: Text(_isId ? 'Putar Audio Qori' : 'Play Qari Audio'),
+              ),
+              const SizedBox(height: 16),
+
+              for (final optId in q.optionIds)
+                Builder(builder: (_) {
+                  final lesson = _lessons.firstWhere(
+                    (l) => l.id == optId,
+                    orElse: () => _lessons.first,
+                  );
+                  final bool pickedThis = _quizPickedId == optId;
+                  final bool rightOpt = optId == q.correctRuleId;
+                  Color borderCol = fg.withValues(alpha: 0.14);
+                  Color fillCol = Colors.transparent;
+                  if (answered) {
+                    if (rightOpt) {
+                      borderCol = const Color(0xFF10B981);
+                      fillCol = const Color(0xFF10B981).withValues(alpha: 0.16);
+                    } else if (pickedThis) {
+                      borderCol = const Color(0xFFEF4444);
+                      fillCol = const Color(0xFFEF4444).withValues(alpha: 0.16);
+                    }
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: answered
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              setState(() {
+                                _quizPickedId = optId;
+                                if (optId == q.correctRuleId) {
+                                  _quizScore += 10;
+                                  _quizStreak++;
+                                } else {
+                                  _quizStreak = 0;
+                                }
+                              });
+                            },
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: fillCol,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: borderCol, width: 1.4),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _isId ? lesson.titleId : lesson.titleEn,
+                                style: TextStyle(
+                                  color: fg,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              lesson.formula,
+                              style: TextStyle(color: sub, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+
+              if (answered) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: (isCorrect
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFF59E0B))
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _isId ? q.explanationId : q.explanationEn,
+                    style: TextStyle(
+                        color: fg, fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _quizIdx = (_quizIdx + 1) % _quizBank.length;
+                      _quizPickedId = null;
+                    });
+                  },
+                  icon: const Icon(Icons.arrow_forward_rounded),
+                  label: Text(_isId ? 'Soal Berikutnya' : 'Next Question'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ignore: experimental_member_use
+class _InMemoryWavSource extends StreamAudioSource {
+  final Uint8List _buffer;
+  _InMemoryWavSource(this._buffer) : super(tag: 'talaqqi_clip');
+
+  @override
+  // ignore: experimental_member_use
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    start ??= 0;
+    end ??= _buffer.length;
+    // ignore: experimental_member_use
+    return StreamAudioResponse(
+      sourceLength: _buffer.length,
+      contentLength: end - start,
+      offset: start,
+      stream: Stream.value(_buffer.sublist(start, end)),
+      contentType: 'audio/wav',
+    );
+  }
+}

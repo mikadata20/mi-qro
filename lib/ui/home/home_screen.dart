@@ -24,6 +24,7 @@ import '../murottal_video_studio_screen.dart';
 import '../prayer_flow_setup_sheet.dart';
 import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
+import '../tajweed_academy_screen.dart';
 import '../voice_ayat_guide_screen.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
@@ -557,6 +558,24 @@ class _HomeScreenState extends State<HomeScreen> {
           : 'Check recitation rules with AI or choose 80+ translation/tafsir editions',
       actions: [
         _QuickSheetAction(
+          icon: Icons.menu_book_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+          title: isId
+              ? 'Akademi Tajwid Modern (Lab & Talaqqi)'
+              : 'Modern Tajweed Academy (Labs & Quiz)',
+          subtitle: isId
+              ? 'Kurikulum Tajwid, Lab Makhraj 28 Huruf, Meter Harakat Live, Talaqqi A/B & Kuis'
+              : 'Structured lessons, 28-letter Makhraj Lab, Live Mad Meter, Talaqqi A/B & Quiz',
+          badge: 'BARU',
+          onTap: () {
+            unawaited(TajweedAcademyScreen.show(
+              context,
+              controller: widget.controller,
+              onOpenAiTajweedMode: () => unawaited(_openTajweedMode()),
+            ));
+          },
+        ),
+        _QuickSheetAction(
           icon: Icons.movie_creation_rounded,
           gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
           title: isId
@@ -696,6 +715,24 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
       actions: [
+        _QuickSheetAction(
+          icon: Icons.menu_book_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+          title: isId
+              ? 'Akademi Tajwid Modern (Lab & Talaqqi)'
+              : 'Modern Tajweed Academy (Labs & Quiz)',
+          subtitle: isId
+              ? 'Kurikulum Tajwid, Lab Makhraj 28 Huruf, Meter Harakat Live, Talaqqi A/B & Kuis'
+              : 'Structured lessons, 28-letter Makhraj Lab, Live Mad Meter, Talaqqi A/B & Quiz',
+          badge: 'BARU',
+          onTap: () {
+            unawaited(TajweedAcademyScreen.show(
+              context,
+              controller: widget.controller,
+              onOpenAiTajweedMode: () => unawaited(_openTajweedMode()),
+            ));
+          },
+        ),
         _QuickSheetAction(
           icon: Icons.movie_creation_rounded,
           gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],

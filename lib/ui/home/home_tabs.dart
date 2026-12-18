@@ -14,6 +14,7 @@ import '../../iqro/iqro_progress_service.dart';
 import '../../iqro/iqro_repository.dart';
 import '../live_sholat_view.dart';
 import '../sholat_tutor_view.dart';
+import '../tajweed_academy_screen.dart';
 import '../widgets/dialogs/app_language_sheet.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
@@ -255,6 +256,26 @@ class HomeBelajarTab extends StatelessWidget {
             ),
             const SizedBox(height: 9),
 
+            _LearnActionTile(
+              p: p,
+              icon: Icons.menu_book_rounded,
+              gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+              title: isId
+                  ? 'Akademi Tajwid Modern'
+                  : 'Modern Tajweed Academy',
+              subtitle: isId
+                  ? 'Kurikulum 12 Bab, Lab Makhraj, Meter Harakat Live, Talaqqi A/B & Kuis'
+                  : '12 Lessons, Makhraj Lab, Live Mad Meter, Talaqqi A/B & Ear Quiz',
+              badge: 'BARU',
+              onTap: () {
+                unawaited(TajweedAcademyScreen.show(
+                  context,
+                  controller: controller,
+                  onOpenAiTajweedMode: onOpenTajweedMode,
+                ));
+              },
+            ),
+            const SizedBox(height: 9),
             _LearnActionTile(
               p: p,
               icon: Icons.auto_awesome_rounded,
