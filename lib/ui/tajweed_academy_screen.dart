@@ -14,6 +14,7 @@ import '../core/highlighting_controller.dart';
 import '../iqro/iqro_audio_service.dart';
 import '../iqro/makhraj_visualizer.dart';
 import 'kitabah_canvas_screen.dart';
+import 'widgets/mad_harakat_arena.dart';
 
 class _TajweedLesson {
   final String id;
@@ -68,36 +69,6 @@ class _MinimalPair {
     required this.labelEn,
     required this.tipId,
     required this.tipEn,
-  });
-}
-
-class _MadDrill {
-  final String id;
-  final String titleId;
-  final String titleEn;
-  final String exampleAr;
-  final String ref;
-  final double targetMin;
-  final double targetMax;
-  final int surah;
-  final int ayah;
-  final int startWord;
-  final int endWord;
-  final Color color;
-
-  const _MadDrill({
-    required this.id,
-    required this.titleId,
-    required this.titleEn,
-    required this.exampleAr,
-    required this.ref,
-    required this.targetMin,
-    required this.targetMax,
-    required this.surah,
-    required this.ayah,
-    required this.startWord,
-    required this.endWord,
-    required this.color,
   });
 }
 
@@ -165,8 +136,6 @@ class TajweedAcademyScreen extends StatefulWidget {
 class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     with SingleTickerProviderStateMixin {
   static const String _masteredPrefsKey = 'tajweed_academy_mastered_v1';
-  static const double _msPerHarakat = 230.0;
-  static const double _voicedRmsThreshold = 0.015;
 
   static const List<_TajweedLesson> _lessons = [
     _TajweedLesson(
@@ -437,65 +406,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     ),
   ];
 
-  static const List<_MadDrill> _madDrills = [
-    _MadDrill(
-      id: 'ghunnah2',
-      titleId: 'Ghunnah • 2 Harakat',
-      titleEn: 'Ghunnah • 2 Counts',
-      exampleAr: 'إِنَّ ٱلْإِنسَٰنَ',
-      ref: 'Al-Asr 103:2',
-      targetMin: 1.7,
-      targetMax: 2.8,
-      surah: 103,
-      ayah: 2,
-      startWord: 0,
-      endWord: 1,
-      color: Color(0xFF10B981),
-    ),
-    _MadDrill(
-      id: 'mad2',
-      titleId: "Mad Thabi'i • 2 Harakat",
-      titleEn: "Madd Tabi'i • 2 Counts",
-      exampleAr: 'مَٰلِكِ يَوْمِ ٱلدِّينِ',
-      ref: 'Al-Fatihah 1:4',
-      targetMin: 1.7,
-      targetMax: 2.8,
-      surah: 1,
-      ayah: 4,
-      startWord: 0,
-      endWord: 2,
-      color: Color(0xFFF59E0B),
-    ),
-    _MadDrill(
-      id: 'mad45',
-      titleId: 'Mad Wajib/Jaiz • 4–5 Harakat',
-      titleEn: 'Madd Wajib/Jaiz • 4–5 Counts',
-      exampleAr: 'إِنَّآ أَعْطَيْنَٰكَ',
-      ref: 'Al-Kautsar 108:1',
-      targetMin: 3.8,
-      targetMax: 5.5,
-      surah: 108,
-      ayah: 1,
-      startWord: 0,
-      endWord: 1,
-      color: Color(0xFFEF4444),
-    ),
-    _MadDrill(
-      id: 'mad6',
-      titleId: 'Mad Lazim • 6 Harakat',
-      titleEn: 'Madd Lazim • 6 Counts',
-      exampleAr: 'وَلَا ٱلضَّآلِّينَ',
-      ref: 'Al-Fatihah 1:7',
-      targetMin: 5.4,
-      targetMax: 6.7,
-      surah: 1,
-      ayah: 7,
-      startWord: 7,
-      endWord: 8,
-      color: Color(0xFFDC2626),
-    ),
-  ];
-
   static const List<_TajweedQuizQuestion> _quizBank = [
     _TajweedQuizQuestion(
       promptAr: 'إِنَّ ٱلْإِنسَٰنَ',
@@ -583,15 +493,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
   String _selectedMakhrajText = 'ق';
   String? _activePairId;
 
-  // Live Mad & Ghunnah Arena state
-  int _madDrillIdx = 0;
-  AudioRecorder? _madRecorder;
-  StreamSubscription<Uint8List>? _madSub;
-  bool _madRecording = false;
-  int _madVoicedMs = 0;
-  double _madCurrentRms = 0.0;
-  double _madPeakHarakat = 0.0;
-
   // Talaqqi Shadowing A/B state
   int _talaqqiLessonIdx = 0;
   AudioRecorder? _talaqqiRecorder;
@@ -619,7 +520,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
   @override
   void dispose() {
     _tabController.dispose();
-    unawaited(_stopMadMeter());
     unawaited(_stopTalaqqiRecording(keepAudio: false));
     unawaited(_talaqqiPlayer?.dispose());
     unawaited(_quranAudio.stop());
@@ -662,84 +562,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
       wordIndex: lesson.startWord,
       endWordIndex: lesson.endWord,
     );
-  }
-
-  Future<void> _toggleMadMeter() async {
-    if (_madRecording) {
-      await _stopMadMeter();
-      return;
-    }
-    try {
-      final rec = AudioRecorder();
-      final ok = await rec.hasPermission();
-      if (!ok) {
-        await rec.dispose();
-        _showSnack(_isId ? 'Izin mikrofon diperlukan.' : 'Mic permission needed.');
-        return;
-      }
-      final stream = await rec.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-      );
-      _madRecorder = rec;
-      _madRecording = true;
-      _madVoicedMs = 0;
-      _madPeakHarakat = 0.0;
-      _madCurrentRms = 0.0;
-      _madSub = stream.listen((bytes) {
-        if (!_madRecording || bytes.length < 2) return;
-        final aligned = bytes.offsetInBytes % 2 != 0
-            ? Uint8List.fromList(bytes)
-            : bytes;
-        final i16 = Int16List.view(
-          aligned.buffer,
-          aligned.offsetInBytes,
-          aligned.lengthInBytes ~/ 2,
-        );
-        if (i16.isEmpty) return;
-        double sumSq = 0.0;
-        for (int i = 0; i < i16.length; i += 4) {
-          final double n = i16[i] / 32768.0;
-          sumSq += n * n;
-        }
-        final int count = (i16.length / 4).ceil().clamp(1, i16.length);
-        final double rms = math.sqrt(sumSq / count);
-        final int chunkMs = ((i16.length / 16000.0) * 1000.0).round();
-        if (!mounted) return;
-        setState(() {
-          _madCurrentRms = rms;
-          if (rms >= _voicedRmsThreshold) {
-            _madVoicedMs += chunkMs;
-            final double h = (_madVoicedMs / _msPerHarakat).clamp(0.0, 7.5);
-            if (h > _madPeakHarakat) _madPeakHarakat = h;
-          }
-        });
-      });
-      if (mounted) setState(() {});
-    } catch (e) {
-      _madRecording = false;
-      _showSnack('Mic error: $e');
-    }
-  }
-
-  Future<void> _stopMadMeter() async {
-    _madRecording = false;
-    try {
-      await _madSub?.cancel();
-    } catch (_) {}
-    _madSub = null;
-    final rec = _madRecorder;
-    _madRecorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-        await rec.dispose();
-      } catch (_) {}
-    }
-    if (mounted) setState(() => _madCurrentRms = 0.0);
   }
 
   Future<void> _toggleTalaqqiRecord() async {
@@ -972,7 +794,7 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
         children: [
           _buildCurriculumTab(isDark: isDark, card: card, fg: fg, sub: sub),
           _buildMakhrajLabTab(isDark: isDark, card: card, fg: fg, sub: sub),
-          _buildMadMeterTab(isDark: isDark, card: card, fg: fg, sub: sub),
+          const MadHarakatArena(),
           _buildTalaqqiTab(isDark: isDark, card: card, fg: fg, sub: sub),
           _buildEarQuizTab(isDark: isDark, card: card, fg: fg, sub: sub),
         ],
@@ -1412,213 +1234,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                     ),
                   ),
                 ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMadMeterTab({
-    required bool isDark,
-    required Color card,
-    required Color fg,
-    required Color sub,
-  }) {
-    final drill = _madDrills[_madDrillIdx];
-    final double liveHarakat = (_madVoicedMs / _msPerHarakat).clamp(0.0, 7.5);
-    final double displayHarakat = _madRecording ? liveHarakat : _madPeakHarakat;
-    final bool inRange = displayHarakat >= drill.targetMin &&
-        displayHarakat <= drill.targetMax;
-    final String statusText = displayHarakat <= 0.1
-        ? (_isId
-            ? 'Tekan Mulai Mic lalu tahan suara sepanjang target ketukan'
-            : 'Tap Start Mic and sustain your voice to match the beat target')
-        : (inRange
-            ? (_isId
-                ? '🌟 Tepat Sasaran! (${displayHarakat.toStringAsFixed(1)} Harakat)'
-                : '🌟 Spot On! (${displayHarakat.toStringAsFixed(1)} Counts)')
-            : (displayHarakat < drill.targetMin
-                ? (_isId
-                    ? '⏳ Kurang panjang (${displayHarakat.toStringAsFixed(1)} / ${drill.targetMin.toStringAsFixed(0)} harakat)'
-                    : '⏳ Hold longer (${displayHarakat.toStringAsFixed(1)} / ${drill.targetMin.toStringAsFixed(0)} counts)')
-                : (_isId
-                    ? '⚠️ Sedikit kepanjangan (${displayHarakat.toStringAsFixed(1)} harakat)'
-                    : '⚠️ Slightly too long (${displayHarakat.toStringAsFixed(1)} counts)')));
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-      children: [
-        // Drill selector
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (int i = 0; i < _madDrills.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    selected: _madDrillIdx == i,
-                    label: Text(
-                      _isId ? _madDrills[i].titleId : _madDrills[i].titleEn,
-                    ),
-                    selectedColor: _madDrills[i].color,
-                    labelStyle: TextStyle(
-                      color: _madDrillIdx == i ? Colors.white : fg,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                    onSelected: (_) {
-                      unawaited(_stopMadMeter());
-                      setState(() {
-                        _madDrillIdx = i;
-                        _madVoicedMs = 0;
-                        _madPeakHarakat = 0.0;
-                      });
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: card,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: (inRange ? const Color(0xFF10B981) : drill.color)
-                  .withValues(alpha: 0.45),
-              width: 1.5,
-            ),
-          ),
-          child: Column(
-            children: [
-              Text(
-                drill.exampleAr,
-                textDirection: TextDirection.rtl,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'AmiriQuran',
-                  fontFamilyFallback: const ['HafsSmart'],
-                  color: fg,
-                  fontSize: 36,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${drill.ref}  •  Target: ${drill.targetMin.toStringAsFixed(1)}–${drill.targetMax.toStringAsFixed(1)} Harakat',
-                style: TextStyle(
-                    color: sub, fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 18),
-
-              // 6 Harakat Rhythm Beat Pills
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(6, (idx) {
-                  final int beat = idx + 1;
-                  final bool filled = displayHarakat >= beat - 0.2;
-                  final bool isTargetBeat = beat <= drill.targetMax.ceil();
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 110),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    width: 40,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: filled
-                          ? (inRange
-                              ? const Color(0xFF10B981)
-                              : drill.color)
-                          : (isTargetBeat
-                              ? drill.color.withValues(alpha: 0.14)
-                              : fg.withValues(alpha: 0.06)),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isTargetBeat
-                            ? drill.color.withValues(alpha: 0.6)
-                            : Colors.transparent,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '$beat',
-                      style: TextStyle(
-                        color: filled ? Colors.white : fg,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 14),
-
-              // Live Mic Energy Bar
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: (_madCurrentRms * 5.0).clamp(0.0, 1.0),
-                  minHeight: 8,
-                  backgroundColor: fg.withValues(alpha: 0.08),
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    inRange ? const Color(0xFF10B981) : drill.color,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                statusText,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: inRange ? const Color(0xFF10B981) : fg,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        unawaited(_quranAudio.playWord(
-                          surah: drill.surah,
-                          ayah: drill.ayah,
-                          wordIndex: drill.startWord,
-                          endWordIndex: drill.endWord,
-                        ));
-                      },
-                      icon: const Icon(Icons.volume_up_rounded),
-                      label: Text(_isId ? 'Contoh Qori' : 'Play Qori'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _madRecording
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFF10B981),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onPressed: _toggleMadMeter,
-                      icon: Icon(
-                        _madRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                      ),
-                      label: Text(
-                        _madRecording
-                            ? (_isId ? 'Berhenti' : 'Stop')
-                            : (_isId ? 'Mulai Tes Mic' : 'Start Mic Test'),
-                        style: const TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
         ),
