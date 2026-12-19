@@ -14,6 +14,7 @@ import '../../core/prayer_schedule_service.dart';
 import '../../core/qibla_math.dart';
 import '../../core/quran_study_service.dart';
 import '../../core/subscription_service.dart';
+import '../../core/tv_cast_service.dart';
 import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
@@ -29,6 +30,7 @@ import '../voice_ayat_guide_screen.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
+import '../widgets/dialogs/tv_cast_sheet.dart';
 import '../widgets/prayer_posture_widget.dart';
 import 'home_tabs.dart';
 import 'home_visuals.dart';
@@ -1420,6 +1422,73 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               ),
+            ),
+
+            const SizedBox(width: 8),
+
+            // Mi-Qro TV Cast (Smart TV / Projector Mirror)
+            ValueListenableBuilder<bool>(
+              valueListenable: TvCastService.instance.isConnectedNotifier,
+              builder: (_, castConnected, __) {
+                return Tooltip(
+                  message: castConnected
+                      ? (app.isIndonesian
+                          ? 'TV Cast Aktif'
+                          : 'TV Cast Active')
+                      : 'Mi-Qro TV Cast',
+                  child: HomeTapScale(
+                    onTap: () => TvCastSheet.show(context),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: castConnected
+                                ? const Color(0xFF10B981)
+                                    .withValues(alpha: p.isDark ? 0.22 : 0.14)
+                                : p.cardBgElevated,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: castConnected
+                                  ? const Color(0xFF10B981)
+                                  : p.cardBorder,
+                              width: castConnected ? 1.4 : 1.0,
+                            ),
+                          ),
+                          child: Icon(
+                            castConnected
+                                ? Icons.cast_connected_rounded
+                                : Icons.cast_rounded,
+                            color: castConnected
+                                ? const Color(0xFF10B981)
+                                : (p.isDark ? Colors.white : p.emerald),
+                            size: 19,
+                          ),
+                        ),
+                        if (castConnected)
+                          Positioned(
+                            right: -1,
+                            top: -1,
+                            child: Container(
+                              width: 11,
+                              height: 11,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: p.cardBg,
+                                  width: 1.8,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
 
             const SizedBox(width: 8),

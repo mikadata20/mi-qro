@@ -44,6 +44,7 @@ import 'core/maglis_link_service.dart';
 import 'core/app_audio_processor.dart';
 import 'core/platform_utils.dart';
 import 'core/mushaf_study_lens_service.dart';
+import 'core/tv_cast_service.dart';
 import 'core/tv_voice_remote_service.dart';
 import 'core/model_asset_manager.dart';
 import 'mushaf/web/mushaf_web_storage.dart'
@@ -1184,6 +1185,7 @@ class _OrchestratorState extends State<_Orchestrator>
         },
       );
       AppState.instance.highlightingController = _ctrl;
+      TvCastService.instance.attachController(_ctrl!);
       _syncMaglisBroadcastListeners();
       _ctrl!.addListener(_onControllerProgressTick);
       _ctrl!.activeAyah.addListener(_onControllerProgressTick);

@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#061410" />
+  <title>Mi-Qro TV Cast • Layar Mushaf &amp; Tajwid</title>
+  <link rel="icon" type="image/png" href="/icons/favicon.png" />
+  <style>
+    @font-face {
+      font-family: 'AmiriQuran';
+      src: url('/assets/assets/fonts/AmiriQuran-Regular.ttf') format('truetype');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'HafsSmart';
+      src: url('/assets/assets/fonts/HafsSmart_08.ttf') format('truetype');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Cairo';
+      src: url('/assets/assets/fonts/Cairo-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Cairo';
+      src: url('/assets/assets/fonts/Cairo-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-display: swap;
+    }
+
+    :root {
+      --bg1: #04110d;
+      --bg2: #0a241b;
+      --card: rgba(13, 35, 28, 0.78);
+      --border: rgba(52, 211, 153, 0.24);
+      --fg: #f8fafc;
+      --sub: #94a3b8;
+      --accent: #10b981;
+      --gold: #f5c542;
+      --read: #34d399;
+      --warn: #fbbf24;
+      --err: #fb7185;
+      --active-bg: rgba(16, 185, 129, 0.28);
+      --active-ring: rgba(245, 197, 66, 0.85);
+      --font-scale: 1;
+    }
+
+    body.theme-masjidGold {
+      --bg1: #0c0a09;
+      --bg2: #24190d;
+      --card: rgba(31, 23, 14, 0.82);
+      --border: rgba(245, 197, 66, 0.30);
+      --fg: #fefce8;
+      --sub: #d6c5a3;
+      --accent: #f59e0b;
+      --gold: #fde047;
+      --read: #fcd34d;
+      --active-bg: rgba(245, 158, 11, 0.30);
+      --active-ring: rgba(253, 224, 71, 0.92);
+    }
+
+    body.theme-warmMushaf {
+      --bg1: #f7f1e3;
+      --bg2: #ede1c7;
+      --card: rgba(255, 252, 245, 0.92);
+      --border: rgba(180, 142, 74, 0.34);
+      --fg: #1c1917;
+      --sub: #57534e;
+      --accent: #059669;
+      --gold: #b45309;
+      --read: #047857;
+      --warn: #d97706;
+      --err: #dc2626;
+      --active-bg: rgba(16, 185, 129, 0.18);
+      --active-ring: rgba(5, 150, 105, 0.85);
+    }
+
+    body.theme-highContrast {
+      --bg1: #000000;
+      --bg2: #0a0a0a;
+      --card: rgba(14, 14, 14, 0.95);
+      --border: rgba(255, 255, 255, 0.22);
+      --fg: #ffffff;
+      --sub: #cbd5e1;
+      --accent: #22c55e;
+      --gold: #facc15;
+      --read: #4ade80;
+      --active-bg: rgba(250, 204, 21, 0.25);
+      --active-ring: #facc15;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      color: var(--fg);
+      background:
+        radial-gradient(ellipse at 18% 12%, rgba(16, 185, 129, 0.14), transparent 52%),
+        radial-gradient(ellipse at 85% 88%, rgba(245, 197, 66, 0.10), transparent 50%),
+        linear-gradient(155deg, var(--bg1) 0%, var(--bg2) 100%);
+      transition: background 0.4s ease, color 0.3s ease;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: clamp(14px, 2.2vw, 32px) clamp(18px, 3.2vw, 48px);
+      gap: clamp(12px, 1.8vh, 22px);
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #10b981, #047857);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      box-shadow: 0 6px 20px rgba(16, 185, 129, 0.30);
+    }
+    .brand-title {
+      font-weight: 800;
+      font-size: clamp(15px, 1.4vw, 20px);
+      letter-spacing: 0.2px;
+    }
+    .brand-sub {
+      font-size: clamp(11px, 0.95vw, 13px);
+      color: var(--sub);
+    }
+
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: clamp(11px, 1vw, 14px);
+      font-weight: 700;
+      backdrop-filter: blur(12px);
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #f59e0b;
+      box-shadow: 0 0 10px #f59e0b;
+    }
+    .dot.live {
+      background: #10b981;
+      box-shadow: 0 0 12px #10b981;
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.32); opacity: 0.7; }
+    }
+    .clock {
+      font-variant-numeric: tabular-nums;
+      font-weight: 800;
+      font-size: clamp(14px, 1.35vw, 20px);
+      color: var(--fg);
+      opacity: 0.9;
+    }
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      padding: 8px 14px;
+      border-radius: 12px;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 13px;
+      transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+    .btn-accent {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    /* Main Stage */
+    .stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    /* Pairing Lobby */
+    .pairing-card {
+      width: min(960px, 100%);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: clamp(22px, 3.2vw, 44px);
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: clamp(20px, 3vw, 44px);
+      align-items: center;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(18px);
+    }
+    @media (max-width: 780px) {
+      .pairing-card { grid-template-columns: 1fr; text-align: center; }
+      .steps { text-align: left; }
+    }
+    .pairing-kicker {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .pairing-title {
+      font-size: clamp(22px, 2.7vw, 36px);
+      font-weight: 800;
+      line-height: 1.2;
+      margin-bottom: 14px;
+    }
+    .code-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 26px;
+      border-radius: 20px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1.5px solid rgba(16, 185, 129, 0.45);
+      margin: 8px 0 20px;
+    }
+    .code-digits {
+      font-size: clamp(32px, 4.2vw, 54px);
+      font-weight: 900;
+      letter-spacing: 8px;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+    }
+    .steps {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      color: var(--sub);
+      font-size: clamp(13px, 1.15vw, 16px);
+    }
+    .steps li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.22);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .qr-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .qr-wrap {
+      background: #ffffff;
+      padding: 16px;
+      border-radius: 22px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+      width: clamp(190px, 22vw, 250px);
+      height: clamp(190px, 22vw, 250px);
+      display: grid;
+      place-items: center;
+    }
+    .qr-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .qr-hint {
+      font-size: 12.5px;
+      color: var(--sub);
+      text-align: center;
+    }
+    .pairing-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
+      flex-wrap: wrap;
+    }
+
+    /* Live Mushaf / Tarawih Stage */
+    .live-stage {
+      width: min(1320px, 100%);
+      height: 100%;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      gap: clamp(14px, 2.2vh, 28px);
+      padding: clamp(16px, 2.4vw, 36px);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.30);
+      backdrop-filter: blur(18px);
+      overflow-y: auto;
+    }
+    .live-stage.visible { display: flex; }
+
+    .surah-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .surah-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .surah-ar {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: clamp(22px, 2.4vw, 34px);
+      color: var(--gold);
+      line-height: 1.3;
+    }
+    .surah-en {
+      font-size: clamp(14px, 1.35vw, 20px);
+      font-weight: 800;
+    }
+    .badge {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--accent);
+      font-size: clamp(12px, 1vw, 15px);
+      font-weight: 800;
+    }
+
+    .arabic-verse {
+      direction: rtl;
+      text-align: center;
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: calc(clamp(34px, 4.7vw, 68px) * var(--font-scale));
+      line-height: 2.05;
+      padding: 6px 12px;
+      word-spacing: 6px;
+      transition: opacity 0.25s ease;
+    }
+    .w {
+      display: inline-block;
+      padding: 0 8px;
+      margin: 2px 3px;
+      border-radius: 14px;
+      transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+    }
+    .w.read { color: var(--read); }
+    .w.warn {
+      color: var(--warn);
+      text-decoration: underline wavy rgba(251, 191, 36, 0.75);
+      text-underline-offset: 10px;
+    }
+    .w.err {
+      color: var(--err);
+      text-decoration: underline wavy rgba(251, 113, 133, 0.85);
+      text-underline-offset: 10px;
+    }
+    .w.active {
+      background: var(--active-bg);
+      color: var(--fg);
+      box-shadow: 0 0 0 2px var(--active-ring), 0 8px 26px rgba(16, 185, 129, 0.26);
+      transform: translateY(-2px) scale(1.04);
+    }
+    .ayah-end {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 1.15em;
+      height: 1.15em;
+      padding: 0 0.2em;
+      margin-right: 6px;
+      border-radius: 999px;
+      border: 2px solid var(--gold);
+      color: var(--gold);
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.45em;
+      font-weight: 800;
+      vertical-align: middle;
+    }
+
+    .translation-box {
+      text-align: center;
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      border-radius: 18px;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      font-size: calc(clamp(16px, 1.75vw, 26px) * var(--font-scale));
+      line-height: 1.55;
+      color: var(--fg);
+      opacity: 0.94;
+    }
+    .translation-box.hidden { display: none; }
+
+    /* Tajwid / Meter Harakat Classroom Mode */
+    .tajwid-stage {
+      width: min(1160px, 100%);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      padding: clamp(24px, 3vw, 44px);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.30);
+      backdrop-filter: blur(18px);
+      text-align: center;
+    }
+    .tajwid-stage.visible { display: flex; }
+    .tajwid-ar {
+      direction: rtl;
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: clamp(46px, 6vw, 88px);
+      line-height: 1.65;
+    }
+    .beat-row {
+      display: flex;
+      gap: 12px;
+      width: min(680px, 100%);
+    }
+    .beat-box {
+      flex: 1;
+      height: 76px;
+      border-radius: 16px;
+      border: 2px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      position: relative;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      font-size: 26px;
+      font-weight: 900;
+    }
+    .beat-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981, #34d399);
+      transition: width 0.06s linear;
+    }
+    .beat-num { position: relative; z-index: 2; }
+    .tajwid-diag {
+      font-size: clamp(16px, 1.8vw, 24px);
+      font-weight: 800;
+      color: var(--gold);
+      padding: 10px 22px;
+      border-radius: 14px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">📺</div>
+        <div>
+          <div class="brand-title">Mi-Qro TV Cast</div>
+          <div class="brand-sub" id="brandSub">Layar Presentasi Mushaf, Tarawih &amp; Tajwid</div>
+        </div>
+      </div>
+
+      <div class="top-right">
+        <div class="pill">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Menghubungkan relay...</span>
+        </div>
+        <div class="clock" id="clock">--:--</div>
+        <button class="btn" id="fsBtn" title="Fullscreen (F)">⛶ Layar Penuh</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- 1. Pairing Lobby -->
+      <section class="pairing-card" id="pairingView">
+        <div>
+          <span class="pairing-kicker">Siap Dipasangkan • Tanpa Install App TV</span>
+          <h1 class="pairing-title">Hubungkan HP Mi-Qro ke Layar TV / Proyektor</h1>
+          <div class="code-box">
+            <span class="code-digits" id="codeDisplay">--- ---</span>
+          </div>
+          <ol class="steps">
+            <li><span class="step-num">1</span><span>Buka aplikasi <strong>Mi-Qro</strong> di HP (Android / iOS / Web).</span></li>
+            <li><span class="step-num">2</span><span>Ketuk ikon <strong>Cast TV</strong> di bagian atas layar Beranda atau Mushaf.</span></li>
+            <li><span class="step-num">3</span><span>Pindai <strong>QR Code</strong> di samping atau masukkan <strong>6 digit kode</strong> di atas.</span></li>
+          </ol>
+          <div class="pairing-actions">
+            <button class="btn" id="newCodeBtn">↻ Ganti Kode</button>
+            <button class="btn btn-accent" id="demoBtn">▶ Pratinjau Tampilan TV</button>
+          </div>
+        </div>
+        <div class="qr-panel">
+          <div class="qr-wrap" id="qrBox"></div>
+          <div class="qr-hint">Scan langsung dari menu <strong>Cast TV</strong> di HP Mi-Qro</div>
+        </div>
+      </section>
+
+      <!-- 2. Live Mushaf / Tarawih / Tadarus View -->
+      <section class="live-stage" id="mushafView">
+        <div class="surah-bar">
+          <div class="surah-meta">
+            <span class="surah-ar" id="surahAr">سُورَةُ الْفَاتِحَةِ</span>
+            <span class="surah-en" id="surahEn">Al-Fatihah</span>
+          </div>
+          <div class="surah-meta">
+            <span class="badge" id="ayahBadge">Ayat 1</span>
+            <span class="badge" id="pageBadge">Hal. 1</span>
+            <button class="btn" id="backLobbyBtn" style="padding:5px 11px;font-size:12px;">Kode TV</button>
+          </div>
+        </div>
+        <div class="arabic-verse" id="arabicVerse"></div>
+        <div class="translation-box" id="translationBox"></div>
+      </section>
+
+      <!-- 3. Tajwid / Meter Harakat Classroom View -->
+      <section class="tajwid-stage" id="tajwidView">
+        <span class="badge" id="tajwidTitle">Ghunnah • 2 Harakat</span>
+        <div class="tajwid-ar" id="tajwidAr">إِنَّ ٱلْإِنسَٰنَ</div>
+        <div style="color:var(--sub);font-weight:700;font-size:18px;" id="tajwidMeta">Al-Asr 103:2 • Target 1.7–2.3 Harakat</div>
+        <div class="beat-row" id="beatRow"></div>
+        <div class="tajwid-diag" id="tajwidDiag">Siap mendengarkan bacaan...</div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const RELAYS = [
+        'wss://relay.primal.net',
+        'wss://offchain.pub',
+        'wss://relay.nostr.net',
+        'wss://relay.nos.social',
+        'wss://nos.lol',
+        'wss://yabu.me'
+      ];
+
+      // --- Clock ---
+      function updateClock() {
+        const d = new Date();
+        document.getElementById('clock').textContent =
+          String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      }
+      updateClock();
+      setInterval(updateClock, 10000);
+
+      // --- Fullscreen ---
+      const fsBtn = document.getElementById('fsBtn');
+      function toggleFs() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      }
+      fsBtn.addEventListener('click', toggleFs);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'f' || e.key === 'F') toggleFs();
+      });
+
+      // --- Pure-JS SHA-256 (works even on non-HTTPS LAN Smart TVs) ---
+      function sha256Hex(ascii) {
+        function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+        const maxWord = Math.pow(2, 32);
+        const words = [];
+        const bytes = new TextEncoder().encode(ascii);
+        const bitLen = bytes.length * 8;
+        const hash = [];
+        const k = [];
+        let primeCounter = 0;
+        const isComp = {};
+        for (let cand = 2; primeCounter < 64; cand++) {
+          if (!isComp[cand]) {
+            for (let i = 0; i < 313; i += cand) isComp[i] = cand;
+            hash[primeCounter] = (Math.pow(cand, 0.5) * maxWord) | 0;
+            k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
+          }
+        }
+        const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+        padded.set(bytes);
+        padded[bytes.length] = 0x80;
+        const dv = new DataView(padded.buffer);
+        dv.setUint32(padded.length - 4, bitLen, false);
+        for (let i = 0; i < padded.length; i += 4) words.push(dv.getUint32(i, false));
+        const h = hash.slice(0, 8);
+        const w = new Array(64);
+        for (let j = 0; j < words.length; j += 16) {
+          for (let i = 0; i < 16; i++) w[i] = words[j + i];
+          for (let i = 16; i < 64; i++) {
+            const s0 = rr(w[i - 15], 7) ^ rr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+            const s1 = rr(w[i - 2], 17) ^ rr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+          }
+          let [a, b, c, d, e, f, g, hh] = h;
+          for (let i = 0; i < 64; i++) {
+            const S1 = rr(e, 6) ^ rr(e, 11) ^ rr(e, 25);
+            const ch = (e & f) ^ ((~e) & g);
+            const t1 = (hh + S1 + ch + k[i] + w[i]) | 0;
+            const S0 = rr(a, 2) ^ rr(a, 13) ^ rr(a, 22);
+            const maj = (a & b) ^ (a & c) ^ (b & c);
+            const t2 = (S0 + maj) | 0;
+            hh = g; g = f; f = e; e = (d + t1) | 0;
+            d = c; c = b; b = a; a = (t1 + t2) | 0;
+          }
+          h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+          h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+        }
+        return h.map((v) => ((v >>> 0).toString(16).padStart(8, '0'))).join('');
+      }
+
+      // --- Minimal self-contained QR Code SVG generator (Version 3, EC-L, byte mode <= 53 bytes) ---
+      // Uses standard QR Code specification so any phone camera / mobile_scanner reads it instantly.
+      const QR = (function () {
+        const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          EXP[i] = x; LOG[x] = i;
+          x <<= 1; if (x & 256) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+        function gfMul(a, b) { return a && b ? EXP[LOG[a] + LOG[b]] : 0; }
+        function rsPoly(ecLen) {
+          let p = [1];
+          for (let i = 0; i < ecLen; i++) {
+            const next = new Array(p.length + 1).fill(0);
+            for (let j = 0; j < p.length; j++) {
+              next[j] ^= p[j];
+              next[j + 1] ^= gfMul(p[j], EXP[i]);
+            }
+            p = next;
+          }
+          return p;
+        }
+        function rsEncode(data, ecLen) {
+          const gen = rsPoly(ecLen);
+          const rem = new Array(ecLen).fill(0);
+          for (const b of data) {
+            const factor = b ^ rem.shift();
+            rem.push(0);
+            for (let i = 0; i < ecLen; i++) rem[i] ^= gfMul(gen[i + 1], factor);
+          }
+          return rem;
+        }
+        function buildSvg(text) {
+          const bytes = Array.from(new TextEncoder().encode(text));
+          // Version 3-L: size 29x29, 55 data codewords, 15 EC codewords
+          const ver = 3, size = 29, dataCap = 55, ecLen = 15;
+          const bits = [];
+          function pushBits(v, len) { for (let i = len - 1; i >= 0; i--) bits.push((v >>> i) & 1); }
+          pushBits(0b0100, 4);
+          pushBits(bytes.length, 8);
+          for (const b of bytes) pushBits(b, 8);
+          pushBits(0, Math.min(4, dataCap * 8 - bits.length));
+          while (bits.length % 8 !== 0) bits.push(0);
+          const codewords = [];
+          for (let i = 0; i < bits.length; i += 8) {
+            let b = 0; for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+            codewords.push(b);
+          }
+          const pads = [0xec, 0x11];
+          for (let p = 0; codewords.length < dataCap; p++) codewords.push(pads[p & 1]);
+          const ec = rsEncode(codewords, ecLen);
+          const allBits = [];
+          for (const cw of [...codewords, ...ec]) {
+            for (let i = 7; i >= 0; i--) allBits.push((cw >>> i) & 1);
+          }
+
+          const mod = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+          const res = Array.from({ length: size }, () => new Uint8Array(size));
+          function setM(r, c, v, isRes) {
+            if (r < 0 || c < 0 || r >= size || c >= size) return;
+            mod[r][c] = v ? 1 : 0;
+            if (isRes) res[r][c] = 1;
+          }
+          function finder(r0, c0) {
+            for (let dr = -1; dr <= 7; dr++) {
+              for (let dc = -1; dc <= 7; dc++) {
+                const r = r0 + dr, c = c0 + dc;
+                if (r < 0 || c < 0 || r >= size || c >= size) continue;
+                const on = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+                  (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+                setM(r, c, on, true);
+              }
+            }
+          }
+          finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+          // Alignment pattern for v3 at (22, 22)
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const on = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+              setM(22 + dr, 22 + dc, on, true);
+            }
+          }
+          for (let i = 8; i < size - 8; i++) {
+            setM(6, i, i % 2 === 0, true);
+            setM(i, 6, i % 2 === 0, true);
+          }
+          setM(size - 8, 8, 1, true);
+          // Reserve format areas
+          for (let i = 0; i < 9; i++) { res[8][i] = 1; res[i][8] = 1; }
+          for (let i = size - 8; i < size; i++) { res[8][i] = 1; res[i][8] = 1; }
+
+          // Place data bits with mask 0 ((r + c) % 2 === 0)
+          let bi = 0, dir = -1;
+          for (let col = size - 1; col > 0; col -= 2) {
+            if (col === 6) col--;
+            for (let k = 0; k < size; k++) {
+              const r = dir === -1 ? size - 1 - k : k;
+              for (let dc = 0; dc < 2; dc++) {
+                const c = col - dc;
+                if (!res[r][c]) {
+                  const bit = bi < allBits.length ? allBits[bi++] : 0;
+                  const masked = ((r + c) % 2 === 0) ? (bit ^ 1) : bit;
+                  mod[r][c] = masked;
+                }
+              }
+            }
+            dir = -dir;
+          }
+          // Format bits for EC-L (01) + Mask 0 (000) -> 0x77c4 (111011111000100)
+          const fmt = 0x77c4;
+          const fCoords1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+          const fCoords2 = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
+          for (let i = 0; i < 15; i++) {
+            const bit = (fmt >>> (14 - i)) & 1;
+            mod[fCoords1[i][0]][fCoords1[i][1]] = bit;
+            mod[fCoords2[i][0]][fCoords2[i][1]] = bit;
+          }
+
+          let rects = '';
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              if (mod[r][c] === 1) rects += `<rect x="${c + 2}" y="${r + 2}" width="1.03" height="1.03" rx="0.16"/>`;
+            }
+          }
+          return `<svg viewBox="0 0 ${size + 4} ${size + 4}" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="#fff"/><g fill="#064e3b">${rects}</g></svg>`;
+        }
+        return { buildSvg };
+      })();
+
+      // --- Session Code Management ---
+      function generateCode() {
+        return String(Math.floor(100000 + Math.random() * 900000));
+      }
+      const params = new URLSearchParams(location.search);
+      let castCode = (params.get('c') || '').replace(/\D/g, '');
+      if (castCode.length !== 6) {
+        castCode = sessionStorage.getItem('miqro_cast_code') || generateCode();
+      }
+      sessionStorage.setItem('miqro_cast_code', castCode);
+
+      function renderCodeAndQr() {
+        document.getElementById('codeDisplay').textContent =
+          castCode.slice(0, 3) + ' ' + castCode.slice(3);
+        const qrPayload = 'miqro-cast:' + castCode;
+        document.getElementById('qrBox').innerHTML = QR.buildSvg(qrPayload);
+      }
+      renderCodeAndQr();
+
+      // --- View Switching ---
+      const pairingView = document.getElementById('pairingView');
+      const mushafView = document.getElementById('mushafView');
+      const tajwidView = document.getElementById('tajwidView');
+      const statusDot = document.getElementById('statusDot');
+      const statusText = document.getElementById('statusText');
+
+      function showView(name) {
+        pairingView.classList.toggle('hidden', name !== 'pairing');
+        mushafView.classList.toggle('visible', name === 'mushaf');
+        tajwidView.classList.toggle('visible', name === 'tajwid');
+      }
+
+      function applySettings(msg) {
+        if (msg.theme) {
+          document.body.className = 'theme-' + msg.theme;
+        }
+        if (typeof msg.fontScale === 'number') {
+          document.documentElement.style.setProperty('--font-scale', String(msg.fontScale));
+        }
+        if (typeof msg.showTranslation === 'boolean') {
+          document.getElementById('translationBox').classList.toggle('hidden', !msg.showTranslation);
+        }
+      }
+
+      function renderMushafPayload(msg) {
+        applySettings(msg);
+        showView('mushaf');
+        statusDot.classList.add('live');
+        statusText.textContent = 'Live Cast • Kode ' + castCode.slice(0, 3) + ' ' + castCode.slice(3);
+
+        if (msg.surahAr) document.getElementById('surahAr').textContent = msg.surahAr;
+        if (msg.surahEn) document.getElementById('surahEn').textContent = msg.surahEn;
+        if (msg.ayah) document.getElementById('ayahBadge').textContent = 'Ayat ' + msg.ayah;
+        if (msg.page) document.getElementById('pageBadge').textContent = 'Hal. ' + msg.page;
+
+        const words = Array.isArray(msg.words) ? msg.words : [];
+        const greenSet = new Set(Array.isArray(msg.green) ? msg.green : []);
+        const warnSet = new Set(Array.isArray(msg.yellow) ? msg.yellow : []);
+        const errSet = new Set(Array.isArray(msg.red) ? msg.red : []);
+        const activeWord = typeof msg.activeWord === 'number' ? msg.activeWord : -1;
+        const highlightOn = msg.showWordHighlight !== false;
+
+        const verseEl = document.getElementById('arabicVerse');
+        let html = '';
+        for (let i = 0; i < words.length; i++) {
+          let cls = 'w';
+          if (highlightOn) {
+            if (i === activeWord) cls += ' active';
+            else if (errSet.has(i)) cls += ' err';
+            else if (warnSet.has(i)) cls += ' warn';
+            else if (greenSet.has(i)) cls += ' read';
+          }
+          html += `<span class="${cls}">${escapeHtml(words[i])}</span> `;
+        }
+        if (msg.ayah) {
+          html += `<span class="ayah-end">${msg.ayah}</span>`;
+        }
+        verseEl.innerHTML = html;
+
+        const trEl = document.getElementById('translationBox');
+        if (msg.translation && msg.showTranslation !== false) {
+          trEl.textContent = msg.translation;
+          trEl.classList.remove('hidden');
+        } else {
+          trEl.classList.add('hidden');
+        }
+      }
+
+      function renderTajwidPayload(msg) {
+        applySettings(msg);
+        showView('tajwid');
+        statusDot.classList.add('live');
+        statusText.textContent = 'Kelas Tajwid Live • ' + castCode.slice(0, 3) + ' ' + castCode.slice(3);
+
+        document.getElementById('tajwidTitle').textContent = msg.title || 'Meter Harakat';
+        document.getElementById('tajwidAr').textContent = msg.arabic || '';
+        document.getElementById('tajwidMeta').textContent =
+          (msg.ref || '') + '  •  Target ' + (msg.targetMin ?? 1.7) + '–' + (msg.targetMax ?? 2.3) + ' Harakat';
+
+        const harakat = Number(msg.harakat || 0);
+        const beatRow = document.getElementById('beatRow');
+        let bHtml = '';
+        for (let i = 0; i < 6; i++) {
+          const fill = Math.max(0, Math.min(1, harakat - i)) * 100;
+          bHtml += `<div class="beat-box"><div class="beat-fill" style="width:${fill.toFixed(1)}%"></div><span class="beat-num">${i + 1}</span></div>`;
+        }
+        beatRow.innerHTML = bHtml;
+        document.getElementById('tajwidDiag').textContent =
+          msg.status || (harakat.toFixed(2) + ' Harakat');
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[c]);
+      }
+
+      // --- Multi-Relay Nostr WebSocket Receiver ---
+      let sockets = [];
+      let seenIds = new Set();
+      let connectedRelays = 0;
+      let isPaired = false;
+      let lastSeq = -1;
+      let lastPubkey = '';
+
+      function updateRelayStatus() {
+        if (isPaired) return;
+        if (connectedRelays > 0) {
+          statusText.textContent = 'Siap • ' + connectedRelays + ' Relay Aktif';
+        } else {
+          statusText.textContent = 'Menyambung relay...';
+        }
+      }
+
+      function closeAllSockets() {
+        for (const ws of sockets) {
+          try { ws.onclose = null; ws.close(); } catch (_) {}
+        }
+        sockets = [];
+        connectedRelays = 0;
+        seenIds.clear();
+        isPaired = false;
+        lastSeq = -1;
+        lastPubkey = '';
+      }
+
+      function connectRelays() {
+        closeAllSockets();
+        const tag = sha256Hex('miqro-cast:' + castCode);
+        const subId = 'cast_' + castCode;
+        const since = Math.floor(Date.now() / 1000) - 20;
+
+        for (const url of RELAYS) {
+          openOne(url, tag, subId, since);
+        }
+      }
+
+      function openOne(url, tag, subId, since) {
+        try {
+          const ws = new WebSocket(url);
+          sockets.push(ws);
+          ws.onopen = () => {
+            connectedRelays++;
+            updateRelayStatus();
+            ws.send(JSON.stringify(['REQ', subId, { kinds: [20000], '#t': [tag], since }]));
+          };
+          ws.onmessage = (ev) => {
+            try {
+              const frame = JSON.parse(ev.data);
+              if (!Array.isArray(frame) || frame[0] !== 'EVENT' || !frame[2]) return;
+              const evt = frame[2];
+              if (!evt.id || seenIds.has(evt.id)) return;
+              seenIds.add(evt.id);
+              if (seenIds.size > 400) seenIds = new Set(Array.from(seenIds).slice(-200));
+
+              const msg = JSON.parse(evt.content);
+              if (!msg || typeof msg !== 'object') return;
+              if (evt.pubkey && evt.pubkey !== lastPubkey) {
+                lastPubkey = evt.pubkey;
+                lastSeq = -1;
+              }
+              if (typeof msg.seq === 'number' && msg.seq < lastSeq && msg.type !== 'hello') return;
+              if (typeof msg.seq === 'number') lastSeq = msg.seq;
+
+              if (msg.type === 'disconnect') {
+                isPaired = false;
+                statusDot.classList.remove('live');
+                updateRelayStatus();
+                showView('pairing');
+                return;
+              }
+              isPaired = true;
+              if (msg.type === 'tajwid') {
+                renderTajwidPayload(msg);
+              } else if (msg.type === 'settings') {
+                applySettings(msg);
+              } else {
+                renderMushafPayload(msg);
+              }
+            } catch (_) {}
+          };
+          ws.onclose = () => {
+            connectedRelays = Math.max(0, connectedRelays - 1);
+            updateRelayStatus();
+            setTimeout(() => {
+              if (sockets.includes(ws)) {
+                const idx = sockets.indexOf(ws);
+                if (idx >= 0) sockets.splice(idx, 1);
+                openOne(url, tag, subId, Math.floor(Date.now() / 1000) - 5);
+              }
+            }, 3500);
+          };
+          ws.onerror = () => {};
+        } catch (_) {}
+      }
+
+      connectRelays();
+
+      // --- Buttons ---
+      document.getElementById('newCodeBtn').addEventListener('click', () => {
+        castCode = generateCode();
+        sessionStorage.setItem('miqro_cast_code', castCode);
+        renderCodeAndQr();
+        connectRelays();
+      });
+
+      document.getElementById('backLobbyBtn').addEventListener('click', () => {
+        showView('pairing');
+      });
+
+      document.getElementById('demoBtn').addEventListener('click', () => {
+        renderMushafPayload({
+          surahAr: 'سُورَةُ الْفَاتِحَةِ',
+          surahEn: 'Al-Fatihah',
+          ayah: 1,
+          page: 1,
+          words: ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ'],
+          green: [0, 1],
+          activeWord: 2,
+          translation: 'Dengan nama Allah Yang Maha Pengasih, Maha Penyayang.',
+          showTranslation: true,
+          showWordHighlight: true
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

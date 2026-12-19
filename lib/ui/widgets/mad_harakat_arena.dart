@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
@@ -9,6 +10,7 @@ import 'package:record/record.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../audio/quran_timing_service.dart';
 import '../../core/app_state.dart';
+import '../../core/tv_cast_service.dart';
 
 /// Recitation speed tier (Martabah al-Qira'ah) controlling duration per harakat.
 enum QiraahTempo {
@@ -223,8 +225,10 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
 
   double _liveRms = 0.0;
   double _smoothedAmp = 0.0;
-  double _noiseFloor = 0.008;
-  final List<double> _noiseSamples = [];
+  double _noiseFloor = 0.004;
+  int _activeSampleRate = 16000;
+  int _pcmChunksReceived = 0;
+  bool _triedResumeOnSilence = false;
 
   int _onsetHoldMs = 0;
   int _voicedTotalMs = 0;
@@ -260,6 +264,32 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
   void initState() {
     super.initState();
     _quranAudio.isPlayingNotifier.addListener(_onQuranPlayingChanged);
+    _broadcastTajweedToTv(
+      harakat: 0.0,
+      status: _isId
+          ? 'Siap latihan • Tempo ${_tempo.label}'
+          : 'Ready • ${_tempo.label} tempo',
+      immediate: true,
+    );
+  }
+
+  void _broadcastTajweedToTv({
+    required double harakat,
+    required String status,
+    bool immediate = false,
+  }) {
+    if (!TvCastService.instance.isConnected) return;
+    final d = _drill;
+    TvCastService.instance.broadcastTajweedDrill(
+      title: _isId ? d.titleId : d.titleEn,
+      arabic: d.exampleAr,
+      ref: d.ref,
+      targetMin: d.targetMin,
+      targetMax: d.targetMax,
+      harakat: harakat,
+      status: status,
+      immediate: immediate,
+    );
   }
 
   @override
@@ -307,6 +337,10 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
         _qoriPlayProgress = t;
         _qoriPlayHarakat = t * ghostEndHarakat;
       });
+      _broadcastTajweedToTv(
+        harakat: _qoriPlayHarakat,
+        status: _isId ? 'Memutar Contoh Qori...' : 'Playing Qori Example...',
+      );
       if (t >= 1.0) {
         _finishQoriAnimation();
       }
@@ -429,10 +463,10 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
   }
 
   double get _onsetThreshold =>
-      math.max(0.020, _noiseFloor * 2.5).clamp(0.020, 0.055);
+      math.max(0.009, _noiseFloor * 2.1).clamp(0.009, 0.022);
 
   double get _sustainThreshold =>
-      math.max(0.011, _onsetThreshold * 0.56).clamp(0.011, 0.032);
+      math.max(0.005, _onsetThreshold * 0.55).clamp(0.005, 0.013);
 
   int get _autoStopSilenceMs => _drill.targetMax >= 4.0 ? 540 : 440;
 
@@ -449,31 +483,94 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
     if (_isPlayingQori) {
       _finishQoriAnimation();
     }
-    unawaited(_quranAudio.stop());
+    if (_quranAudio.isPlaying) {
+      try {
+        await _quranAudio.stop();
+      } catch (_) {}
+    }
 
     try {
       final rec = AudioRecorder();
-      final ok = await rec.hasPermission();
-      if (!ok) {
+      // On Web, startStream invokes getUserMedia directly inside the user
+      // gesture stack (avoiding a double getUserMedia call and keeping
+      // AudioContext unlocked in Chrome/Safari). On native, check permission first.
+      if (!kIsWeb) {
+        final ok = await rec.hasPermission();
+        if (!ok) {
+          await rec.dispose();
+          _showSnack(_isId ? 'Izin mikrofon diperlukan.' : 'Mic permission needed.');
+          return;
+        }
+      }
+
+      const configs = [
+        (
+          rate: 16000,
+          cfg: RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+            autoGain: true,
+            echoCancel: true,
+            noiseSuppress: true,
+            streamBufferSize: 1024,
+          ),
+        ),
+        (
+          rate: 44100,
+          cfg: RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 44100,
+            numChannels: 1,
+            autoGain: true,
+            echoCancel: true,
+            noiseSuppress: true,
+          ),
+        ),
+        (
+          rate: 16000,
+          cfg: RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+        ),
+      ];
+
+      Stream<Uint8List>? stream;
+      int activeRate = 16000;
+      for (int i = 0; i < configs.length; i++) {
+        try {
+          stream = await rec.startStream(configs[i].cfg);
+          activeRate = configs[i].rate;
+          break;
+        } catch (_) {
+          if (i == configs.length - 1) rethrow;
+        }
+      }
+
+      if (stream == null) {
         await rec.dispose();
-        _showSnack(_isId ? 'Izin mikrofon diperlukan.' : 'Mic permission needed.');
+        _showSnack(_isId ? 'Stream mikrofon tidak tersedia.' : 'Mic stream unavailable.');
         return;
       }
 
-      final stream = await rec.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-      );
+      // On Web browsers (Chrome Mobile / Safari), AudioContext can initialize
+      // suspended after async awaits; resuming wakes up AudioWorkletNode immediately.
+      try {
+        if (await rec.isPaused()) {
+          await rec.resume();
+        }
+      } catch (_) {}
 
       _recorder = rec;
+      _activeSampleRate = activeRate;
+      _pcmChunksReceived = 0;
+      _triedResumeOnSilence = false;
       _phase = _MadSessionPhase.standby;
       _liveRms = 0.0;
       _smoothedAmp = 0.0;
-      _noiseFloor = 0.008;
-      _noiseSamples.clear();
+      _noiseFloor = 0.004;
       _onsetHoldMs = 0;
       _voicedTotalMs = 0;
       _currentSilenceMs = 0;
@@ -493,22 +590,53 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
         ..reset()
         ..start();
 
-      _audioSub = stream.listen(_onPcmChunk);
+      _audioSub = stream.listen(
+        _onPcmChunk,
+        onError: (Object err) {
+          if (!mounted) return;
+          _showSnack('Mic stream error: $err');
+          unawaited(_stopMicSession(finalize: false));
+        },
+        onDone: () {
+          if (!mounted) return;
+          if (_phase == _MadSessionPhase.active) {
+            unawaited(_stopMicSession(finalize: true));
+          } else if (_phase == _MadSessionPhase.standby) {
+            unawaited(_stopMicSession(finalize: false));
+          }
+        },
+      );
 
       // 60fps UI ticker for silky beat-box fill animation, haptic metronome, and standby pulse
       _uiTickTimer?.cancel();
       _uiTickTimer = Timer.periodic(const Duration(milliseconds: 16), _onUiTick);
 
+      _broadcastTajweedToTv(
+        harakat: 0.0,
+        status: _isId ? 'Standby • Mulai baca kapan saja...' : 'Standby • Start reciting...',
+        immediate: true,
+      );
+
       if (mounted) setState(() {});
     } catch (e) {
       _phase = _MadSessionPhase.idle;
-      _showSnack('Mic error: $e');
+      _showSnack(_isId ? 'Gagal membuka mic: $e' : 'Mic error: $e');
     }
   }
 
   void _onUiTick(Timer timer) {
     if (!mounted) return;
     if (_phase == _MadSessionPhase.standby) {
+      // Auto-retry resuming a suspended Web AudioContext if no chunks arrived yet
+      if (!_triedResumeOnSilence &&
+          _pcmChunksReceived == 0 &&
+          _standbyStopwatch.elapsedMilliseconds > 700) {
+        _triedResumeOnSilence = true;
+        final rec = _recorder;
+        if (rec != null) {
+          unawaited(rec.resume().catchError((_) {}));
+        }
+      }
       setState(() {
         _standbyPulsePhase =
             (_standbyStopwatch.elapsedMilliseconds % 1600) / 1600.0;
@@ -520,6 +648,19 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       final double elapsedHarakat =
           (_activeStopwatch.elapsedMilliseconds / _tempo.msPerHarakat)
               .clamp(0.0, _maxCapHarakat);
+
+      // Smoothly bridge the live curve tip at 60 FPS between incoming PCM frames
+      if (_userPoints.isNotEmpty &&
+          elapsedHarakat - _userPoints.last.harakat >= 0.045) {
+        final bool currentlyVoiced = _currentSilenceMs < 140;
+        _userPoints.add(_EnvelopePoint(
+          harakat: elapsedHarakat,
+          amp: currentlyVoiced
+              ? _smoothedAmp.clamp(0.10, 1.0)
+              : (_smoothedAmp * 0.45).clamp(0.03, 0.22),
+          voiced: currentlyVoiced,
+        ));
+      }
 
       // Haptic metronome on every whole harakat beat crossing while voice is active
       if (_hapticEnabled && _currentSilenceMs < 180) {
@@ -545,58 +686,65 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       setState(() {
         _currentHarakat = elapsedHarakat;
       });
+      _broadcastTajweedToTv(
+        harakat: elapsedHarakat,
+        status: _isId
+            ? 'Merekam • ${elapsedHarakat.toStringAsFixed(2)} Harakat'
+            : 'Recording • ${elapsedHarakat.toStringAsFixed(2)} Counts',
+      );
     }
   }
 
   void _onPcmChunk(Uint8List bytes) {
     if ((_phase != _MadSessionPhase.standby && _phase != _MadSessionPhase.active) ||
-        bytes.length < 2) {
+        bytes.length < 4) {
       return;
     }
 
-    final aligned =
-        bytes.offsetInBytes % 2 != 0 ? Uint8List.fromList(bytes) : bytes;
-    final i16 = Int16List.view(
-      aligned.buffer,
-      aligned.offsetInBytes,
-      aligned.lengthInBytes ~/ 2,
-    );
-    if (i16.isEmpty) return;
+    _pcmChunksReceived++;
+
+    // Endian-safe & alignment-safe PCM16 little-endian decoding across Web/Android/iOS/Desktop
+    final int totalSamples = bytes.length ~/ 2;
+    if (totalSamples <= 0) return;
+    final ByteData bd = ByteData.sublistView(bytes);
+    final int stride = totalSamples > 512 ? 2 : 1;
 
     double sumSq = 0.0;
+    double peak = 0.0;
     int count = 0;
-    for (int i = 0; i < i16.length; i += 4) {
-      final double n = i16[i] / 32768.0;
-      sumSq += n * n;
+    for (int i = 0; i < totalSamples; i += stride) {
+      final double s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      final double absS = s.abs();
+      if (absS > peak) peak = absS;
+      sumSq += s * s;
       count++;
     }
     final double rms = count > 0 ? math.sqrt(sumSq / count) : 0.0;
-    final int chunkMs = ((i16.length / 16000.0) * 1000.0).round().clamp(1, 250);
+    final double energy = math.max(rms, peak * 0.45);
+    final int chunkMs =
+        ((totalSamples * 1000) / _activeSampleRate).round().clamp(1, 250);
 
-    // Smooth normalized amplitude [0..1] using perceptual log-ish compression
-    final double rawAmp = (math.sqrt((rms * 4.5).clamp(0.0, 1.0))).clamp(0.0, 1.0);
-    _smoothedAmp = _smoothedAmp * 0.45 + rawAmp * 0.55;
-    _liveRms = rms;
+    // Vivid perceptual envelope [0..1] so soft Ghunnah & normal tilawah draw clearly
+    final double rawAmp =
+        math.pow((energy * 7.5).clamp(0.0, 1.0), 0.58).toDouble();
+    _smoothedAmp = _smoothedAmp * 0.35 + rawAmp * 0.65;
+    _liveRms = energy;
 
     if (_phase == _MadSessionPhase.standby) {
-      // Calibrate noise floor during quiet standby
-      if (_standbyStopwatch.elapsedMilliseconds < 350 && rms < 0.03) {
-        _noiseSamples.add(rms);
-        if (_noiseSamples.isNotEmpty) {
-          final double avg =
-              _noiseSamples.reduce((a, b) => a + b) / _noiseSamples.length;
-          _noiseFloor = avg.clamp(0.004, 0.022);
-        }
+      // Only adapt noise floor on genuinely quiet frames so immediate speech
+      // never raises the threshold and blocks auto-trigger.
+      if (energy < 0.011) {
+        _noiseFloor = (_noiseFloor * 0.88 + energy * 0.12).clamp(0.003, 0.010);
       }
 
-      // VAD voice onset detection
-      if (rms >= _onsetThreshold) {
+      // Ultra-responsive VAD voice onset detection
+      if (energy >= _onsetThreshold) {
         _onsetHoldMs += chunkMs;
-        if (_onsetHoldMs >= 40) {
-          _triggerVoiceOnset(rms);
+        if (_onsetHoldMs >= 20) {
+          _triggerVoiceOnset(energy);
         }
       } else {
-        _onsetHoldMs = 0;
+        _onsetHoldMs = math.max(0, _onsetHoldMs - chunkMs);
       }
       return;
     }
@@ -604,7 +752,7 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
     // Active recording phase
     final double h = (_activeStopwatch.elapsedMilliseconds / _tempo.msPerHarakat)
         .clamp(0.0, _maxCapHarakat);
-    final bool isVoiced = rms >= _sustainThreshold;
+    final bool isVoiced = energy >= _sustainThreshold;
 
     if (isVoiced) {
       // If returning from a noticeable silence drop mid-utterance, flag it as a break
@@ -627,10 +775,10 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       _currentSilenceMs = 0;
       _voicedTotalMs += chunkMs;
       _lastVoicedHarakat = h;
-      _voicedRmsHistory.add(rms);
+      _voicedRmsHistory.add(energy);
       _userPoints.add(_EnvelopePoint(
         harakat: h,
-        amp: _smoothedAmp.clamp(0.08, 1.0),
+        amp: _smoothedAmp.clamp(0.10, 1.0),
         voiced: true,
       ));
     } else {
@@ -641,7 +789,7 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       _currentSilenceMs += chunkMs;
       _userPoints.add(_EnvelopePoint(
         harakat: h,
-        amp: (_smoothedAmp * 0.4).clamp(0.02, 0.25),
+        amp: (_smoothedAmp * 0.45).clamp(0.02, 0.24),
         voiced: false,
       ));
 
@@ -711,6 +859,11 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       _currentHarakat = finalHarakat;
       _diagnosis = _computeDiagnosis(finalHarakat);
       _phase = _MadSessionPhase.completed;
+      _broadcastTajweedToTv(
+        harakat: finalHarakat,
+        status: _diagnosis!.headline,
+        immediate: true,
+      );
       if (_hapticEnabled) {
         if (_diagnosis!.verdict == _DiagnosisVerdict.perfect ||
             _diagnosis!.verdict == _DiagnosisVerdict.inRange) {
@@ -858,6 +1011,13 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       _lastVoicedHarakat = 0.0;
       _breakCount = 0;
     });
+    _broadcastTajweedToTv(
+      harakat: 0.0,
+      status: _isId
+          ? 'Target ${_drill.targetMin.toStringAsFixed(1)}–${_drill.targetMax.toStringAsFixed(1)} Harakat'
+          : 'Target ${_drill.targetMin.toStringAsFixed(1)}–${_drill.targetMax.toStringAsFixed(1)} Counts',
+      immediate: true,
+    );
   }
 
   void _selectTempo(QiraahTempo tempo) {
@@ -1636,34 +1796,96 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       );
     }
 
-    // Standby -> Auto-Trigger VAD Waiting Banner
+    // Standby -> Auto-Trigger VAD Waiting Banner with live mic signal meter
     if (_phase == _MadSessionPhase.standby) {
+      final bool noSignalYet =
+          _pcmChunksReceived == 0 && _standbyStopwatch.elapsedMilliseconds > 2200;
+      final double levelPct = _smoothedAmp.clamp(0.0, 1.0);
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFF38BDF8).withValues(alpha: isDark ? 0.14 : 0.10),
+          color: (noSignalYet
+                  ? const Color(0xFFF59E0B)
+                  : const Color(0xFF38BDF8))
+              .withValues(alpha: isDark ? 0.14 : 0.10),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+            color: (noSignalYet
+                    ? const Color(0xFFF59E0B)
+                    : const Color(0xFF38BDF8))
+                .withValues(alpha: 0.45),
           ),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.hearing_rounded,
-                color: Color(0xFF38BDF8), size: 19),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _isId
-                    ? 'Standby • Mulai baca kapan saja — timer otomatis jalan saat suara terdeteksi.'
-                    : 'Standby • Start reciting anytime — timer auto-triggers on your voice.',
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
+            Row(
+              children: [
+                Icon(
+                  noSignalYet ? Icons.mic_off_rounded : Icons.hearing_rounded,
+                  color: noSignalYet
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFF38BDF8),
+                  size: 19,
                 ),
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    noSignalYet
+                        ? (_isId
+                            ? 'Sinyal mic belum masuk — pastikan izin & perangkat mic browser aktif.'
+                            : 'No mic signal yet — verify browser microphone permission & input.')
+                        : (_isId
+                            ? 'Standby • Mulai baca kapan saja — timer otomatis jalan saat suara terdeteksi.'
+                            : 'Standby • Start reciting anytime — timer auto-triggers on your voice.'),
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: levelPct,
+                      minHeight: 5,
+                      backgroundColor: fg.withValues(alpha: 0.10),
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        Color(0xFF38BDF8),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _triggerVoiceOnset(math.max(_liveRms, 0.03)),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      _isId ? 'Mulai Sekarang' : 'Start Now',
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -2046,14 +2268,17 @@ class _MadEnvelopePainter extends CustomPainter {
         Paint()..color = sky,
       );
 
-      // Ambient mic shimmer bar at left edge
-      final double ambientH = (liveRms * 220.0).clamp(3.0, plotH * 0.5);
+      // Vivid live mic input bar at left edge during Standby so user sees mic reactivity
+      final double ambientH =
+          (math.pow((liveRms * 7.5).clamp(0.0, 1.0), 0.58).toDouble() *
+                  (plotH - 10.0))
+              .clamp(4.0, plotH - 8.0);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(startX + 1, baselineY - ambientH, 4, ambientH),
+          Rect.fromLTWH(startX + 1, baselineY - ambientH, 5.5, ambientH),
           const Radius.circular(3),
         ),
-        Paint()..color = sky.withValues(alpha: 0.55),
+        Paint()..color = sky.withValues(alpha: 0.85),
       );
     }
 

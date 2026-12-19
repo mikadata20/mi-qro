@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/platform_utils.dart';
 import '../../core/app_state.dart';
+import '../../core/tv_cast_service.dart';
 import '../../core/tv_voice_remote_service.dart';
 import '../../core/subscription_service.dart';
 import '../../core/maglis_link_service.dart';
@@ -17,6 +18,7 @@ import '../../iqro/iqro_picker_sheet.dart';
 import 'dialogs/dialog_base.dart';
 import 'dialogs/live_stream_sheet.dart';
 import 'dialogs/subscription_paywall_sheet.dart';
+import 'dialogs/tv_cast_sheet.dart';
 import 'dialogs/tv_remote_voice_sheet.dart';
 import 'dialogs/murottal_control_sheet.dart';
 import 'dialogs/evaluation_history_sheet.dart';
@@ -2288,6 +2290,7 @@ class BottomActionBar extends StatelessWidget {
     final bool isId = app.isIndonesian;
     final bool isAr = app.isArabic;
     final sr = ScreenRecordingService.instance;
+    final tvCast = TvCastService.instance;
 
     showAdaptiveModalSheet<void>(
       context: context,
@@ -2303,12 +2306,16 @@ class BottomActionBar extends StatelessWidget {
             sr.totalBytesNotifier,
             sr.isLiveStreamingNotifier,
             sr.liveElapsedSecondsNotifier,
+            tvCast.isConnectedNotifier,
+            tvCast.roomCodeNotifier,
           ]),
           builder: (_, __) {
             final bool blurActive = app.isBlurMode;
             final bool tajweedActive = app.currentMode == AppMode.tajweed;
             final bool screenRecActive = sr.isRecordingNotifier.value;
             final bool liveActive = sr.isLiveStreamingNotifier.value;
+            final bool tvCastActive = tvCast.isConnectedNotifier.value;
+            final String? tvCastCode = tvCast.roomCodeNotifier.value;
             final int elapsedSec = sr.elapsedSecondsNotifier.value;
             final int liveSec = sr.liveElapsedSecondsNotifier.value;
             final int savedCount = sr.recordingsNotifier.value.length;
@@ -2581,6 +2588,33 @@ class BottomActionBar extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                     ],
+                    _buildToolsTile(
+                      icon: tvCastActive
+                          ? Icons.cast_connected_rounded
+                          : Icons.cast_rounded,
+                      title: isId
+                          ? (tvCastActive
+                              ? 'TV Cast Aktif (Kode: ${tvCastCode ?? "-"})'
+                              : 'TV Cast (Smart TV / Proyektor)')
+                          : (tvCastActive
+                              ? 'TV Cast Active (Code: ${tvCastCode ?? "-"})'
+                              : 'TV Cast (Smart TV / Projector)'),
+                      subtitle: isId
+                          ? (tvCastActive
+                              ? 'Mushaf & highlight AI sedang tampil di layar besar'
+                              : 'Tampilkan Mushaf 16:9, Terjemahan & Tajwid ke TV via QR')
+                          : (tvCastActive
+                              ? 'Mushaf & AI highlights live on big screen'
+                              : 'Mirror 16:9 Mushaf, Translation & Tajweed to TV via QR'),
+                      isActive: tvCastActive,
+                      isDark: isDark,
+                      textCol: textCol,
+                      subCol: subCol,
+                      onTap: () {
+                        Navigator.of(sheetCtx).pop();
+                        TvCastSheet.show(context);
+                      },
+                    ),
                     const SizedBox(height: 8),
                     _buildToolsTile(
                       icon: Icons.headphones_rounded,
