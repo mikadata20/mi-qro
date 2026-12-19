@@ -12,12 +12,15 @@ import '../audio/quran_audio_service.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../iqro/iqro_audio_service.dart';
-import '../iqro/makhraj_visualizer.dart';
 import 'kitabah_canvas_screen.dart';
 import 'widgets/mad_harakat_arena.dart';
+import 'widgets/tajweed_chapter_exam_screen.dart';
+import 'widgets/tajweed_flashcard_drill_screen.dart';
+import 'widgets/tajweed_makhraj_atlas.dart';
 
 class _TajweedLesson {
   final String id;
+  final String level; // 'dasar', 'menengah', 'lanjutan'
   final String categoryId;
   final String titleId;
   final String titleEn;
@@ -35,6 +38,7 @@ class _TajweedLesson {
 
   const _TajweedLesson({
     required this.id,
+    this.level = 'menengah',
     required this.categoryId,
     required this.titleId,
     required this.titleEn,
@@ -138,8 +142,64 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
   static const String _masteredPrefsKey = 'tajweed_academy_mastered_v1';
 
   static const List<_TajweedLesson> _lessons = [
+    // ── TINGKAT 1: DASAR ──────────────────────────────────────────────────
+    _TajweedLesson(
+      id: 'harakat_dasar',
+      level: 'dasar',
+      categoryId: 'dasar',
+      titleId: 'Harakat Dasar (Fathah • Kasrah • Dhammah)',
+      titleEn: 'Basic Vowels (Fathah • Kasrah • Dhammah)',
+      titleAr: 'الْحَرَكَاتُ الثَّلَاثُ',
+      formula: 'ـَ (a)  •  ـِ (i)  •  ـُ (u)  (1 Harakat)',
+      descId: 'Menjaga kesempurnaan harakat (Itmamul Harakat): buka mulut pada fathah, turunkan rahang pada kasrah, bulatkan bibir pada dhammah.',
+      descEn: 'Perfect short vowels: open mouth for fathah, lower jaw for kasrah, round lips for dhammah.',
+      exampleAr: 'خُلِقَ',
+      exampleRef: 'At-Tariq 86:5',
+      surah: 86,
+      ayah: 5,
+      startWord: 3,
+      endWord: 3,
+      color: Color(0xFF0EA5E9),
+    ),
+    _TajweedLesson(
+      id: 'tanwin_basic',
+      level: 'dasar',
+      categoryId: 'dasar',
+      titleId: 'Tanwin (Fathatain • Kasratain • Dhammatain)',
+      titleEn: 'Tanween (Double Vowels)',
+      titleAr: 'تَنْوِينٌ',
+      formula: 'ـً (an)  •  ـٍ (in)  •  ـٌ (un)',
+      descId: 'Bunyi nun sukun tambahan yang terucap di akhir kata benda berharakat ganda (ـً ـٍ ـٌ) saat washal.',
+      descEn: 'Extra trailing Noon sound pronounced at the end of nouns carrying double vowel signs.',
+      exampleAr: 'نُوحٌ',
+      exampleRef: 'Hud 11:45',
+      surah: 11,
+      ayah: 45,
+      startWord: 1,
+      endWord: 1,
+      color: Color(0xFFFF8A00),
+    ),
+    _TajweedLesson(
+      id: 'sukun_tasydid',
+      level: 'dasar',
+      categoryId: 'dasar',
+      titleId: 'Sukun & Tasydid',
+      titleEn: 'Sukun & Shaddah',
+      titleAr: 'السُّكُونُ وَالشَّدَّةُ',
+      formula: 'ـْ (Mati)  •  ـّ (Ganda / Ditekan)',
+      descId: 'Sukun mematikan huruf dengan bersih tanpa memantul (kecuali Qalqalah); Tasydid menggabungkan huruf mati + hidup.',
+      descEn: 'Sukun stops cleanly on a consonant (except Qalqalah); Shaddah doubles the consonant with emphasis.',
+      exampleAr: 'ٱلْحَمْدُ لِلَّهِ رَبِّ',
+      exampleRef: 'Al-Fatihah 1:2',
+      surah: 1,
+      ayah: 2,
+      startWord: 0,
+      endWord: 2,
+      color: Color(0xFF14B8A6),
+    ),
     _TajweedLesson(
       id: 'izhar_halqi',
+      level: 'menengah',
       categoryId: 'nun',
       titleId: 'Izhar Halqi',
       titleEn: 'Izhar Halqi',
@@ -293,6 +353,7 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     ),
     _TajweedLesson(
       id: 'mad_thabii',
+      level: 'dasar',
       categoryId: 'mad',
       titleId: "Mad Thabi'i (2 Harakat)",
       titleEn: "Madd Tabi'i (2 Counts)",
@@ -309,7 +370,27 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
       color: Color(0xFFF59E0B),
     ),
     _TajweedLesson(
+      id: 'idgham_mimi',
+      level: 'menengah',
+      categoryId: 'mim',
+      titleId: 'Idgham Mimi & Izhar Syafawi',
+      titleEn: 'Idgham Mimi & Izhar Shafawi',
+      titleAr: 'إِدْغَامٌ مِيمِيٌّ وَإِظْهَارٌ شَفَوِيٌّ',
+      formula: 'مْ + م (Dengung 2h)  •  مْ + selain م ب (Jelas)',
+      descId: 'Mim sukun bertemu Mim melebur berdengung 2 harakat; bertemu selain Mim & Ba dibaca jelas di bibir tanpa dengung.',
+      descEn: 'Meem Sakinah merges with 2-count ghunnah before Meem; pronounced clearly before all other letters except Ba.',
+      exampleAr: 'عَلَيْهِمْ غَيْرِ',
+      exampleRef: 'Al-Fatihah 1:7',
+      surah: 1,
+      ayah: 7,
+      startWord: 3,
+      endWord: 4,
+      color: Color(0xFF06B6D4),
+    ),
+    // ── TINGKAT 3: LANJUTAN ───────────────────────────────────────────────
+    _TajweedLesson(
       id: 'mad_fari',
+      level: 'lanjutan',
       categoryId: 'mad',
       titleId: "Mad Wajib / Jaiz (4–5 Harakat)",
       titleEn: "Madd Wajib/Jaiz (4–5 Counts)",
@@ -327,6 +408,7 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     ),
     _TajweedLesson(
       id: 'mad_lazim',
+      level: 'lanjutan',
       categoryId: 'mad',
       titleId: 'Mad Lazim (6 Harakat)',
       titleEn: 'Madd Lazim (6 Counts)',
@@ -342,11 +424,42 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
       endWord: 8,
       color: Color(0xFFDC2626),
     ),
-  ];
-
-  static const List<String> _hijaiyahLetters = [
-    'ا', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
-    'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'و', 'ه', 'ي',
+    _TajweedLesson(
+      id: 'hukum_ra',
+      level: 'lanjutan',
+      categoryId: 'sifat',
+      titleId: "Hukum Ra' (Tafkhim & Tarqiq)",
+      titleEn: "Rules of Ra' (Heavy & Light)",
+      titleAr: 'أَحْكَامُ الرَّاءِ',
+      formula: 'رَ / رُ Tebal  •  رِ / يْ رْ Tipis',
+      descId: 'Ra dibaca tebal (Tafkhim) saat fathah/dhammah atau sukun setelah fathah/dhammah; dibaca tipis (Tarqiq) saat kasrah atau waqaf setelah Ya sukun.',
+      descEn: 'Ra is heavy with fathah/dhammah, and light with kasrah or when stopping after Ya Sukun.',
+      exampleAr: 'ٱلرَّحْمَٰنِ ٱلرَّحِيمِ',
+      exampleRef: 'Al-Fatihah 1:3',
+      surah: 1,
+      ayah: 3,
+      startWord: 0,
+      endWord: 1,
+      color: Color(0xFFD97706),
+    ),
+    _TajweedLesson(
+      id: 'waqaf_ibtida',
+      level: 'lanjutan',
+      categoryId: 'waqaf',
+      titleId: "Tanda Waqaf & Ibtida'",
+      titleEn: "Waqf & Ibtida' Signs",
+      titleAr: 'عَلَامَاتُ الْوَقْفِ',
+      formula: 'مـ Wajib • لا Jangan • قلى Utama Berhenti • صلى Utama Lanjut • ۛ ۛ Salah Satu',
+      descId: 'Mengatur tempat berhenti (Waqaf) dan memulai kembali bacaan (Ibtida\') agar makna ayat Al-Quran tetap terjaga sempurna.',
+      descEn: 'Guides where to pause and resume recitation so the Quranic meaning stays intact.',
+      exampleAr: 'لَا رَيْبَ ۛ فِيهِ ۛ',
+      exampleRef: 'Al-Baqarah 2:2',
+      surah: 2,
+      ayah: 2,
+      startWord: 2,
+      endWord: 4,
+      color: Color(0xFF7C3AED),
+    ),
   ];
 
   static const List<_MinimalPair> _minimalPairs = [
@@ -486,11 +599,14 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
   final IqroAudioService _iqroAudio = IqroAudioService.instance;
 
   // Curriculum state
+  String _selectedLevel = 'all'; // 'all', 'dasar', 'menengah', 'lanjutan'
   String _selectedCat = 'all';
   final Set<String> _masteredIds = {};
+  final Set<String> _drilledCardIds = {};
+  final Map<String, int> _examScores = {};
 
   // Makhraj Lab state
-  String _selectedMakhrajText = 'ق';
+  String _selectedMakhrajEntryId = 'ba';
   String? _activePairId;
 
   // Talaqqi Shadowing A/B state
@@ -533,10 +649,85 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = prefs.getStringList(_masteredPrefsKey) ?? const [];
-      if (mounted && list.isNotEmpty) {
-        setState(() => _masteredIds.addAll(list));
+      final drilled = await TajweedDrillCatalog.loadPracticedCardIds();
+      final scores = await TajweedChapterExamStore.loadAll();
+      if (mounted) {
+        setState(() {
+          _masteredIds.addAll(list);
+          _drilledCardIds
+            ..clear()
+            ..addAll(drilled);
+          _examScores
+            ..clear()
+            ..addAll(scores);
+        });
       }
     } catch (_) {}
+  }
+
+  Future<void> _openChapterExam(_TajweedLesson lesson) async {
+    final deck = TajweedDrillCatalog.deckForLesson(lesson.id);
+    if (deck == null) return;
+    HapticFeedback.selectionClick();
+    final (lvlId, lvlEn, _) = _levelMeta(lesson.level);
+    final score = await TajweedChapterExamScreen.show(
+      context,
+      deck: deck,
+      levelLabelId: lvlId,
+      levelLabelEn: lvlEn,
+    );
+    final updatedScores = await TajweedChapterExamStore.loadAll();
+    if (mounted) {
+      setState(() {
+        _examScores
+          ..clear()
+          ..addAll(updatedScores);
+      });
+    }
+    if (score != null && score >= 80 && !_masteredIds.contains(lesson.id)) {
+      await _toggleMastered(lesson.id);
+    }
+  }
+
+  (String labelId, String labelEn, Color color) _levelMeta(String level) {
+    switch (level) {
+      case 'dasar':
+        return ('Tingkat 1: Dasar', 'Level 1: Basic', const Color(0xFF0EA5E9));
+      case 'lanjutan':
+        return (
+          'Tingkat 3: Lanjutan',
+          'Level 3: Advanced',
+          const Color(0xFF8B5CF6)
+        );
+      default:
+        return (
+          'Tingkat 2: Menengah',
+          'Level 2: Intermediate',
+          const Color(0xFF10B981)
+        );
+    }
+  }
+
+  Future<void> _openDrillDeck(TajweedDrillDeck deck) async {
+    HapticFeedback.selectionClick();
+    await TajweedFlashcardDrillScreen.show(
+      context,
+      deck: deck,
+      onLessonCompleted: () {
+        if (!_masteredIds.contains(deck.lessonId) &&
+            _lessons.any((l) => l.id == deck.lessonId)) {
+          unawaited(_toggleMastered(deck.lessonId));
+        }
+      },
+    );
+    final drilled = await TajweedDrillCatalog.loadPracticedCardIds();
+    if (mounted) {
+      setState(() {
+        _drilledCardIds
+          ..clear()
+          ..addAll(drilled);
+      });
+    }
   }
 
   Future<void> _toggleMastered(String id) async {
@@ -808,24 +999,48 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     required Color fg,
     required Color sub,
   }) {
+    final levels = [
+      ('all', _isId ? 'Semua' : 'All', const Color(0xFF10B981)),
+      ('dasar', _isId ? '1. Dasar' : '1. Basic', const Color(0xFF0EA5E9)),
+      (
+        'menengah',
+        _isId ? '2. Menengah' : '2. Intermediate',
+        const Color(0xFF10B981)
+      ),
+      (
+        'lanjutan',
+        _isId ? '3. Lanjutan' : '3. Advanced',
+        const Color(0xFF8B5CF6)
+      ),
+    ];
     final cats = [
-      ('all', _isId ? 'Semua' : 'All'),
+      ('all', _isId ? 'Semua Topik' : 'All Topics'),
+      ('dasar', _isId ? 'Fondasi' : 'Basics'),
       ('nun', _isId ? 'Nun Mati' : 'Noon'),
       ('mim', 'Ghunnah/Mim'),
-      ('sifat', 'Qalqalah'),
+      ('sifat', 'Qalqalah/Ra'),
       ('lam', 'Alif Lam'),
       ('mad', 'Mad 2–6'),
+      ('waqaf', 'Waqaf'),
     ];
-    final filtered = _selectedCat == 'all'
-        ? _lessons
-        : _lessons.where((l) => l.categoryId == _selectedCat).toList();
+    final filtered = _lessons.where((l) {
+      final okLvl = _selectedLevel == 'all' || l.level == _selectedLevel;
+      final okCat = _selectedCat == 'all' || l.categoryId == _selectedCat;
+      return okLvl && okCat;
+    }).toList();
     final double progress =
         _lessons.isEmpty ? 0.0 : _masteredIds.length / _lessons.length;
+
+    int countLevelTotal(String lvl) =>
+        _lessons.where((l) => l.level == lvl).length;
+    int countLevelDone(String lvl) => _lessons
+        .where((l) => l.level == lvl && _masteredIds.contains(l.id))
+        .length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
-        // Mastery summary banner
+        // Mastery summary banner with 3-Level Progress Strip
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -847,14 +1062,16 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                   const Icon(Icons.workspace_premium_rounded,
                       color: Color(0xFF10B981), size: 20),
                   const SizedBox(width: 8),
-                  Text(
-                    _isId
-                        ? 'Penguasaan Tajwid: ${_masteredIds.length}/${_lessons.length} Bab'
-                        : 'Tajweed Mastery: ${_masteredIds.length}/${_lessons.length}',
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w900,
+                  Expanded(
+                    child: Text(
+                      _isId
+                          ? 'Kurikulum 3 Tingkat: ${_masteredIds.length}/${_lessons.length} Bab Lulus'
+                          : '3-Tier Curriculum: ${_masteredIds.length}/${_lessons.length} Passed',
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ],
@@ -870,11 +1087,193 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                       const AlwaysStoppedAnimation<Color>(Color(0xFF10B981)),
                 ),
               ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  for (final (lvlId, label, col) in [
+                    ('dasar', _isId ? 'Dasar' : 'Basic', const Color(0xFF0EA5E9)),
+                    (
+                      'menengah',
+                      _isId ? 'Menengah' : 'Interm.',
+                      const Color(0xFF10B981)
+                    ),
+                    (
+                      'lanjutan',
+                      _isId ? 'Lanjutan' : 'Adv.',
+                      const Color(0xFF8B5CF6)
+                    ),
+                  ])
+                    Expanded(
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: col.withValues(alpha: isDark ? 0.16 : 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: col.withValues(alpha: 0.3)),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              label,
+                              style: TextStyle(
+                                color: col,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              '${countLevelDone(lvlId)}/${countLevelTotal(lvlId)}',
+                              style: TextStyle(
+                                color: fg,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
         const SizedBox(height: 10),
-        // Category chips
+
+        // Zen Flashcard Drill Spotlight (Tanwin Dasar — نُوحٌ style)
+        Builder(
+          builder: (_) {
+            final tanwinDeck =
+                TajweedDrillCatalog.deckForLesson('tanwin_basic')!;
+            final done = tanwinDeck.cards
+                .where((c) => _drilledCardIds.contains(c.id))
+                .length;
+            return InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => unawaited(_openDrillDeck(tanwinDeck)),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF063242), Color(0xFF094B63)],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: const Color(0xFFFF8A00).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Directionality(
+                        textDirection: TextDirection.rtl,
+                        child: Text.rich(
+                          TextSpan(
+                            style: TextStyle(
+                              fontFamily: 'AmiriQuran',
+                              fontFamilyFallback: ['HafsSmart'],
+                              fontSize: 22,
+                              color: Colors.white,
+                            ),
+                            children: [
+                              TextSpan(text: 'نُو'),
+                              TextSpan(
+                                text: 'حٌ',
+                                style: TextStyle(color: Color(0xFFFF8A00)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _isId
+                                ? 'Kartu Fokus Tanwin & Lafal (Zen Drill)'
+                                : 'Zen Tanween & Pronunciation Cards',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _isId
+                                ? 'Sorot huruf target • Audio Qori • Rekam & Cek AI ($done/${tanwinDeck.cards.length})'
+                                : 'Partial letter highlight • Qori Audio • Mic AI ($done/${tanwinDeck.cards.length})',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(
+                      Icons.play_circle_filled_rounded,
+                      color: Color(0xFFFF8A00),
+                      size: 32,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+
+        // 3-Level Selector Chips
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (lvlId, label, col) in levels)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: _selectedLevel == lvlId,
+                    label: Text(label),
+                    selectedColor: col,
+                    labelStyle: TextStyle(
+                      color: _selectedLevel == lvlId ? Colors.white : fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                    onSelected: (_) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _selectedLevel = lvlId;
+                        _selectedCat = 'all';
+                      });
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        // Topic sub-filter chips
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -882,14 +1281,17 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
               for (final (id, label) in cats)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
+                  child: FilterChip(
                     selected: _selectedCat == id,
                     label: Text(label),
-                    selectedColor: const Color(0xFF10B981),
+                    selectedColor: const Color(0xFF10B981).withValues(alpha: 0.2),
+                    checkmarkColor: const Color(0xFF10B981),
                     labelStyle: TextStyle(
-                      color: _selectedCat == id ? Colors.white : fg,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
+                      color: _selectedCat == id
+                          ? const Color(0xFF10B981)
+                          : sub,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
                     ),
                     onSelected: (_) => setState(() => _selectedCat = id),
                   ),
@@ -901,162 +1303,346 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
         for (final lesson in filtered)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: card,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: lesson.color.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            child: Builder(
+              builder: (_) {
+                final (lvlId, lvlEn, lvlCol) = _levelMeta(lesson.level);
+                final int? bestExam = _examScores[lesson.id];
+                final bool examPassed = (bestExam ?? 0) >= 80;
+                final deck = TajweedDrillCatalog.deckForLesson(lesson.id);
+                final int drilled = deck == null
+                    ? 0
+                    : deck.cards
+                        .where((c) => _drilledCardIds.contains(c.id))
+                        .length;
+                return Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: card,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: examPassed
+                          ? const Color(0xFF10B981).withValues(alpha: 0.55)
+                          : lesson.color.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Level tag + Exam Pass Badge + Mastered toggle
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: lvlCol.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              _isId ? lvlId : lvlEn,
+                              style: TextStyle(
+                                color: lvlCol,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (bestExam != null) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (examPassed
+                                        ? const Color(0xFF10B981)
+                                        : const Color(0xFFF59E0B))
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                examPassed
+                                    ? '${_isId ? "Lulus" : "Passed"} $bestExam% ✓'
+                                    : '${_isId ? "Tes" : "Exam"} $bestExam%',
+                                style: TextStyle(
+                                  color: examPassed
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFF59E0B),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const Spacer(),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: _isId ? 'Tandai Paham' : 'Mark Mastered',
+                            onPressed: () => _toggleMastered(lesson.id),
+                            icon: Icon(
+                              _masteredIds.contains(lesson.id)
+                                  ? Icons.check_circle_rounded
+                                  : Icons.check_circle_outline_rounded,
+                              color: _masteredIds.contains(lesson.id)
+                                  ? const Color(0xFF10B981)
+                                  : sub,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: lesson.color.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _isId ? lesson.titleId : lesson.titleEn,
+                                style: TextStyle(
+                                  color: lesson.color,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            lesson.titleAr,
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(
+                              fontFamily: 'HafsSmart',
+                              color: fg,
+                              fontSize: 15.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 4),
+                            horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: lesson.color.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
+                          color: fg.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          _isId ? lesson.titleId : lesson.titleEn,
+                          '${_isId ? "Rumus" : "Rule"}: ${lesson.formula}',
                           style: TextStyle(
-                            color: lesson.color,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          lesson.titleAr,
-                          textDirection: TextDirection.rtl,
-                          style: TextStyle(
-                            fontFamily: 'HafsSmart',
                             color: fg,
-                            fontSize: 16,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: _isId ? 'Tandai Paham' : 'Mark Mastered',
-                        onPressed: () => _toggleMastered(lesson.id),
-                        icon: Icon(
-                          _masteredIds.contains(lesson.id)
-                              ? Icons.check_circle_rounded
-                              : Icons.check_circle_outline_rounded,
-                          color: _masteredIds.contains(lesson.id)
-                              ? const Color(0xFF10B981)
-                              : sub,
+                      const SizedBox(height: 6),
+                      Text(
+                        _isId ? lesson.descId : lesson.descEn,
+                        style: TextStyle(color: sub, fontSize: 12, height: 1.4),
+                      ),
+                      const SizedBox(height: 10),
+                      // Example box + Qori audio + 3-Step Flow (Kartu Fokus -> Tes Bab -> Talaqqi/Kitabah)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: lesson.color.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        lesson.exampleAr,
+                                        textDirection: TextDirection.rtl,
+                                        style: TextStyle(
+                                          fontFamily: 'AmiriQuran',
+                                          fontFamilyFallback: const [
+                                            'HafsSmart'
+                                          ],
+                                          color: fg,
+                                          fontSize: 24,
+                                        ),
+                                      ),
+                                      Text(
+                                        lesson.exampleRef,
+                                        style: TextStyle(
+                                            color: sub, fontSize: 10.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: lesson.color,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 8),
+                                  ),
+                                  onPressed: () => _playLessonAudio(lesson),
+                                  icon: const Icon(Icons.volume_up_rounded,
+                                      size: 16),
+                                  label: Text(
+                                    _isId ? 'Qori' : 'Listen',
+                                    style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (deck != null)
+                                  FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          lesson.color.withValues(alpha: 0.16),
+                                      foregroundColor: lesson.color,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () =>
+                                        unawaited(_openDrillDeck(deck)),
+                                    icon: const Icon(Icons.style_rounded,
+                                        size: 15),
+                                    label: Text(
+                                      '${_isId ? "Kartu Fokus" : "Zen Cards"} $drilled/${deck.cards.length}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                if (deck != null)
+                                  FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: (examPassed
+                                              ? const Color(0xFF10B981)
+                                              : const Color(0xFFF59E0B))
+                                          .withValues(alpha: 0.18),
+                                      foregroundColor: examPassed
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFFD97706),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () =>
+                                        unawaited(_openChapterExam(lesson)),
+                                    icon: Icon(
+                                      examPassed
+                                          ? Icons.verified_rounded
+                                          : Icons.quiz_rounded,
+                                      size: 15,
+                                    ),
+                                    label: Text(
+                                      examPassed
+                                          ? '${_isId ? "Tes Bab" : "Exam"} $bestExam%'
+                                          : (_isId ? 'Tes Bab' : 'Chapter Exam'),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: lesson.color,
+                                    side: BorderSide(
+                                      color:
+                                          lesson.color.withValues(alpha: 0.35),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 6,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    final idx = _lessons.indexOf(lesson);
+                                    setState(() => _talaqqiLessonIdx = idx);
+                                    _tabController.animateTo(3);
+                                  },
+                                  icon: const Icon(Icons.mic_rounded, size: 15),
+                                  label: const Text(
+                                    'Talaqqi A/B',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: lesson.color,
+                                    side: BorderSide(
+                                      color:
+                                          lesson.color.withValues(alpha: 0.35),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 6,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    unawaited(KitabahCanvasScreen.show(
+                                      context,
+                                      controller: widget.controller,
+                                      initialSurah: lesson.surah,
+                                      initialAyah: lesson.ayah,
+                                    ));
+                                  },
+                                  icon:
+                                      const Icon(Icons.draw_rounded, size: 15),
+                                  label: Text(
+                                    _isId ? 'Kitabah' : 'Write',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: fg.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '${_isId ? "Rumus" : "Rule"}: ${lesson.formula}',
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _isId ? lesson.descId : lesson.descEn,
-                    style: TextStyle(color: sub, fontSize: 12, height: 1.4),
-                  ),
-                  const SizedBox(height: 10),
-                  // Example box + Qori audio + Talaqqi / Kitabah shortcuts
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: lesson.color.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                lesson.exampleAr,
-                                textDirection: TextDirection.rtl,
-                                style: TextStyle(
-                                  fontFamily: 'AmiriQuran',
-                                  fontFamilyFallback: const ['HafsSmart'],
-                                  color: fg,
-                                  fontSize: 24,
-                                ),
-                              ),
-                              Text(
-                                lesson.exampleRef,
-                                style: TextStyle(color: sub, fontSize: 10.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: lesson.color,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 8),
-                          ),
-                          onPressed: () => _playLessonAudio(lesson),
-                          icon: const Icon(Icons.volume_up_rounded, size: 16),
-                          label: Text(
-                            _isId ? 'Qori' : 'Listen',
-                            style: const TextStyle(
-                                fontSize: 11.5, fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton(
-                          tooltip: _isId
-                              ? 'Latih di Talaqqi A/B'
-                              : 'Practice Talaqqi A/B',
-                          onPressed: () {
-                            final idx = _lessons.indexOf(lesson);
-                            setState(() => _talaqqiLessonIdx = idx);
-                            _tabController.animateTo(3);
-                          },
-                          icon: Icon(Icons.mic_rounded, color: lesson.color),
-                        ),
-                        IconButton(
-                          tooltip: _isId
-                              ? 'Tulis di Kitabah'
-                              : 'Write in Kitabah',
-                          onPressed: () {
-                            unawaited(KitabahCanvasScreen.show(
-                              context,
-                              controller: widget.controller,
-                              initialSurah: lesson.surah,
-                              initialAyah: lesson.ayah,
-                            ));
-                          },
-                          icon: Icon(Icons.draw_rounded, color: lesson.color),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
       ],
@@ -1079,17 +1665,33 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
-        // Live anatomical vocal tract visualizer
-        MakhrajVisualizer(arabicText: _selectedMakhrajText),
-        const SizedBox(height: 12),
+        // Dual-View Interactive Makhraj Atlas (Sagittal Head + Top-Down Tongue + 5 Grouped Zones)
+        TajweedMakhrajAtlas(
+          selectedEntryId: _selectedMakhrajEntryId,
+          onSelectEntry: (entry) {
+            setState(() {
+              _selectedMakhrajEntryId = entry.id;
+              if (entry.pairId != _activePairId) {
+                _activePairId = entry.pairId;
+              }
+            });
+          },
+          onOpenPair: (pairId) {
+            HapticFeedback.selectionClick();
+            setState(() => _activePairId = pairId);
+          },
+        ),
 
-        // Minimal Pairs Section (ala QariAI)
+        // Minimal Pairs Section (Confusable Twins Comparison)
         Text(
           _isId
               ? 'Pasangan Huruf Mirip (Minimal Pairs)'
               : 'Confusable Letter Pairs (Minimal Pairs)',
           style: TextStyle(
-              color: fg, fontSize: 13.5, fontWeight: FontWeight.w900),
+            color: fg,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w900,
+          ),
         ),
         const SizedBox(height: 6),
         SingleChildScrollView(
@@ -1110,10 +1712,10 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                     ),
                     onSelected: (_) {
                       HapticFeedback.selectionClick();
+                      final entryA = TajweedMakhrajAtlas.byChar(pair.letterA);
                       setState(() {
                         _activePairId = pair.id;
-                        _selectedMakhrajText =
-                            '${pair.letterA} ${pair.letterB}';
+                        _selectedMakhrajEntryId = entryA.id;
                       });
                     },
                   ),
@@ -1129,7 +1731,8 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
               color: card,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                  color: const Color(0xFF0EA5E9).withValues(alpha: 0.4)),
+                color: const Color(0xFF0EA5E9).withValues(alpha: 0.4),
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1144,11 +1747,12 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          setState(
-                              () => _selectedMakhrajText = activePair.letterA);
+                          final e = TajweedMakhrajAtlas.byChar(activePair.letterA);
+                          setState(() => _selectedMakhrajEntryId = e.id);
                           unawaited(_iqroAudio.speakArabic(
-                              '${activePair.letterA}\u064E',
-                              inQuran: false));
+                            e.speakText,
+                            inQuran: false,
+                          ));
                         },
                         icon: const Icon(Icons.volume_up_rounded, size: 17),
                         label: Text(
@@ -1161,11 +1765,12 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          setState(
-                              () => _selectedMakhrajText = activePair.letterB);
+                          final e = TajweedMakhrajAtlas.byChar(activePair.letterB);
+                          setState(() => _selectedMakhrajEntryId = e.id);
                           unawaited(_iqroAudio.speakArabic(
-                              '${activePair.letterB}\u064E',
-                              inQuran: false));
+                            e.speakText,
+                            inQuran: false,
+                          ));
                         },
                         icon: const Icon(Icons.volume_up_rounded, size: 17),
                         label: Text(
@@ -1180,63 +1785,6 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
             ),
           ),
         ],
-        const SizedBox(height: 14),
-
-        // 28 Hijaiyah Interactive Grid
-        Text(
-          _isId ? 'Peta Makhraj 28 Huruf Hijaiyah' : '28 Hijaiyah Makhraj Map',
-          style: TextStyle(
-              color: fg, fontSize: 13.5, fontWeight: FontWeight.w900),
-        ),
-        const SizedBox(height: 8),
-        Directionality(
-          textDirection: TextDirection.rtl,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final ch in _hijaiyahLetters)
-                InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _activePairId = null;
-                      _selectedMakhrajText = ch;
-                    });
-                    unawaited(
-                        _iqroAudio.speakArabic('$ch\u064E', inQuran: false));
-                  },
-                  child: Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: _selectedMakhrajText.contains(ch)
-                          ? const Color(0xFF10B981)
-                          : card,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: _selectedMakhrajText.contains(ch)
-                            ? const Color(0xFF10B981)
-                            : fg.withValues(alpha: 0.14),
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      ch,
-                      style: TextStyle(
-                        fontFamily: 'AmiriQuran',
-                        fontFamilyFallback: const ['HafsSmart'],
-                        fontSize: 23,
-                        color:
-                            _selectedMakhrajText.contains(ch) ? Colors.white : fg,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ],
     );
   }

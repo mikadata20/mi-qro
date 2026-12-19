@@ -71,9 +71,6 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     unawaited(IqroProgressService.instance.ensureLoaded());
     unawaited(PrayerScheduleService.instance.ensureLoaded());
-    unawaited(HafizProgramService.instance.ensureLoaded());
-    unawaited(HafizSrsService.instance.ensureLoaded());
-    unawaited(HafizReminderService.instance.ensureLoaded());
   }
 
   String _getSurahName(int surahNum, bool isArabic) {
@@ -288,6 +285,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showHafalanQuickSheet(HomePalette p) async {
+    unawaited(HafizProgramService.instance.ensureLoaded());
+    unawaited(HafizSrsService.instance.ensureLoaded());
+    unawaited(HafizReminderService.instance.ensureLoaded());
     final app = AppState.instance;
     final isId = app.isIndonesian;
     final isPro = SubscriptionService.instance.isPremium;
@@ -297,6 +297,42 @@ class _HomeScreenState extends State<HomeScreen> {
       subtitle: isId
           ? 'Pilih metode latihan hafalan Al-Quran'
           : 'Choose your memorization practice mode',
+      topCardBuilder: (sheetCtx, dismissSheet) => ListenableBuilder(
+        listenable: Listenable.merge([
+          HafizProgramService.instance,
+          HafizSrsService.instance,
+          HafizReminderService.instance,
+          HafizReminderService.instance.dueSlotNotifier,
+        ]),
+        builder: (_, __) => HomeHafizMissionCard(
+          p: p,
+          controller: widget.controller,
+          onOpenProgramSetup: () {
+            dismissSheet();
+            unawaited(_openHafizStudio(initialTabIndex: 0));
+          },
+          onOpenHafizStudio: ({initialTabIndex = 0, tikrarBlock}) async {
+            dismissSheet();
+            await _openHafizStudio(
+              initialTabIndex: initialTabIndex,
+              tikrarBlock: tikrarBlock,
+            );
+          },
+          onStartTalqinAudio: _startHafizTalqin,
+          onOpenBlurAtAyah: (surah, ayah) async {
+            dismissSheet();
+            await _openBlurHafalan(surah: surah, ayah: ayah);
+          },
+          onOpenReminderSheet: () =>
+              unawaited(HafizReminderSheet.show(sheetCtx)),
+          onOpenPrayerMode: () {
+            dismissSheet();
+            unawaited(
+              HafizProgramService.instance.launchTodayMissionInPrayerMode(),
+            );
+          },
+        ),
+      ),
       actions: [
         _QuickSheetAction(
           icon: Icons.school_rounded,
@@ -892,6 +928,8 @@ class _HomeScreenState extends State<HomeScreen> {
     required String subtitle,
     required List<_QuickSheetAction> actions,
     Widget? headerContent,
+    Widget Function(BuildContext sheetCtx, VoidCallback dismissSheet)?
+        topCardBuilder,
   }) {
     return showAdaptiveModalSheet<void>(
       context: context,
@@ -900,6 +938,15 @@ class _HomeScreenState extends State<HomeScreen> {
         final safeBottom = MediaQuery.paddingOf(ctx).bottom;
         final asCentered = DialogTokens.isWideModal(ctx);
         bool dismissed = false;
+        void dismissSheet() {
+          if (dismissed) return;
+          dismissed = true;
+          if (Navigator.of(ctx).canPop()) {
+            Navigator.of(ctx).pop();
+          }
+        }
+
+        final bool hasTopCard = topCardBuilder != null;
         return Align(
           alignment: asCentered ? Alignment.center : Alignment.bottomCenter,
           heightFactor: 1.0,
@@ -909,7 +956,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             child: Container(
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                maxHeight: MediaQuery.sizeOf(ctx).height *
+                    (hasTopCard ? 0.86 : 0.78),
               ),
               decoration: BoxDecoration(
                 color: p.isDark ? const Color(0xFF052419) : Colors.white,
@@ -967,17 +1015,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListView.separated(
                   shrinkWrap: true,
                   padding: EdgeInsets.fromLTRB(16, 10, 16, safeBottom + 18),
-                  itemCount: actions.length,
+                  itemCount: actions.length + (hasTopCard ? 1 : 0),
                   separatorBuilder: (_, __) => const SizedBox(height: 9),
-                  itemBuilder: (_, i) {
-                    final a = actions[i];
+                  itemBuilder: (_, idx) {
+                    if (hasTopCard && idx == 0) {
+                      return topCardBuilder(ctx, dismissSheet);
+                    }
+                    final a = actions[hasTopCard ? idx - 1 : idx];
                     return HomeTapScale(
                       onTap: () {
                         if (dismissed) return;
-                        dismissed = true;
-                        if (Navigator.of(ctx).canPop()) {
-                          Navigator.of(ctx).pop();
-                        }
+                        dismissSheet();
                         a.onTap();
                       },
                       child: Container(
@@ -1117,10 +1165,6 @@ class _HomeScreenState extends State<HomeScreen> {
         ScreenRecordingService.instance.isRecordingNotifier,
         SubscriptionService.instance.isPremiumNotifier,
         PrayerScheduleService.instance.cityNotifier,
-        HafizProgramService.instance,
-        HafizSrsService.instance,
-        HafizReminderService.instance,
-        HafizReminderService.instance.dueSlotNotifier,
       ]),
       builder: (context, _) {
         final p = HomePalette.of(app.isDarkMode);
@@ -1904,29 +1948,7 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
 
-        SizedBox(height: wideLandscape ? 14 : 9),
-
-        // 3b. Daily Hafiz Mission Dashboard & Smart Reminder Card
-        HomeHafizMissionCard(
-          p: p,
-          controller: widget.controller,
-          onOpenProgramSetup: () => unawaited(_openHafizStudio(initialTabIndex: 0)),
-          onOpenHafizStudio: ({initialTabIndex = 0, tikrarBlock}) =>
-              _openHafizStudio(
-                initialTabIndex: initialTabIndex,
-                tikrarBlock: tikrarBlock,
-              ),
-          onStartTalqinAudio: _startHafizTalqin,
-          onOpenBlurAtAyah: (surah, ayah) =>
-              _openBlurHafalan(surah: surah, ayah: ayah),
-          onOpenReminderSheet: () =>
-              unawaited(HafizReminderSheet.show(context)),
-          onOpenPrayerMode: () => unawaited(
-            HafizProgramService.instance.launchTodayMissionInPrayerMode(),
-          ),
-        ),
-
-        SizedBox(height: wideLandscape ? 14 : 9),
+        SizedBox(height: wideLandscape ? 14 : 7),
 
         // 4. Main "Al-Quran" Card with 2x3 Feature Grid
         HomeGlowCard(
