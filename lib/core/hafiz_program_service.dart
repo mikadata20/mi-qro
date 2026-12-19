@@ -1,0 +1,839 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'hafiz_srs_service.dart';
+import 'highlighting_controller.dart';
+
+/// User daily-schedule personas calibrated to realistic Indonesian lifestyles.
+enum HafizPersona {
+  santri(
+    id: 'santri',
+    labelId: 'Santri / Full-Time',
+    labelEn: 'Full-Time Santri',
+    taglineId: 'Target akselerasi • 4 blok waktu/hari',
+    taglineEn: 'Accelerated track • 4 blocks/day',
+    defaultAyahsPerDay: 18,
+    minAyahsPerDay: 8,
+    maxAyahsPerDay: 35,
+    minutesPerDay: 75,
+    audioFirst: false,
+    defaultSlots: ['subuh', 'dhuha', 'ashar', 'maghrib'],
+    methodNoteId: 'Mushaf + Tikrar + Kitabah + Setor AI harian',
+    methodNoteEn: 'Mushaf + Tikrar + Writing + Daily AI Tasmi\'',
+    accentHex: 0xFF10B981,
+  ),
+  siswa(
+    id: 'siswa',
+    labelId: 'Siswa / Mahasiswa',
+    labelEn: 'Student',
+    taglineId: '2 blok × 15 menit • Ba\'da Subuh & Maghrib',
+    taglineEn: '2 × 15 min blocks • After Fajr & Maghrib',
+    defaultAyahsPerDay: 6,
+    minAyahsPerDay: 3,
+    maxAyahsPerDay: 15,
+    minutesPerDay: 30,
+    audioFirst: false,
+    defaultSlots: ['subuh', 'maghrib'],
+    methodNoteId: 'Tikrar pagi + Setor Blur AI sore tanpa ganggu sekolah',
+    methodNoteEn: 'Morning Tikrar + Evening AI Blur without disrupting study',
+    accentHex: 0xFF38BDF8,
+  ),
+  pekerja(
+    id: 'pekerja',
+    labelId: 'Pekerja / Profesional',
+    labelEn: 'Working Professional',
+    taglineId: '3 micro-sesi × 7 menit • Subuh, Jalan, Malam',
+    taglineEn: '3 × 7 min micro-sessions • Fajr, Commute, Night',
+    defaultAyahsPerDay: 4,
+    minAyahsPerDay: 2,
+    maxAyahsPerDay: 10,
+    minutesPerDay: 21,
+    audioFirst: true,
+    defaultSlots: ['subuh', 'siang', 'malam'],
+    methodNoteId: 'Audio Hands-Free saat perjalanan + Setor AI 7 mnt malam',
+    methodNoteEn: 'Hands-Free commute audio + 7 min evening AI verification',
+    accentHex: 0xFFF59E0B,
+  ),
+  petani(
+    id: 'petani',
+    labelId: 'Petani / Lapangan / IRT',
+    labelEn: 'Farmer / Field / Homemaker',
+    taglineId: 'Mode Telinga (Ear-Hifz) sambil kerja + 5 mnt Maghrib',
+    taglineEn: 'Ear-First audio while working + 5 min Maghrib recite',
+    defaultAyahsPerDay: 3,
+    minAyahsPerDay: 1,
+    maxAyahsPerDay: 8,
+    minutesPerDay: 15,
+    audioFirst: true,
+    defaultSlots: ['subuh', 'dhuha', 'maghrib'],
+    methodNoteId: 'HP di saku (Audio Hands-Free di ladang/dapur) + setor suara',
+    methodNoteEn: 'Pocket Hands-Free audio during work + quick voice check',
+    accentHex: 0xFF8B5CF6,
+  );
+
+  final String id;
+  final String labelId;
+  final String labelEn;
+  final String taglineId;
+  final String taglineEn;
+  final int defaultAyahsPerDay;
+  final int minAyahsPerDay;
+  final int maxAyahsPerDay;
+  final int minutesPerDay;
+  final bool audioFirst;
+  final List<String> defaultSlots;
+  final String methodNoteId;
+  final String methodNoteEn;
+  final int accentHex;
+
+  const HafizPersona({
+    required this.id,
+    required this.labelId,
+    required this.labelEn,
+    required this.taglineId,
+    required this.taglineEn,
+    required this.defaultAyahsPerDay,
+    required this.minAyahsPerDay,
+    required this.maxAyahsPerDay,
+    required this.minutesPerDay,
+    required this.audioFirst,
+    required this.defaultSlots,
+    required this.methodNoteId,
+    required this.methodNoteEn,
+    required this.accentHex,
+  });
+
+  static HafizPersona byId(String? id) {
+    for (final p in values) {
+      if (p.id == id) return p;
+    }
+    return pekerja;
+  }
+}
+
+/// Stepped memorization goal tracks so beginners never feel overwhelmed.
+enum HafizGoalTrack {
+  pilihan(
+    id: 'pilihan',
+    labelId: 'Surah Pilihan',
+    labelEn: 'Selected Surahs',
+    subtitleId: 'Al-Mulk, Yasin, Ar-Rahman, Al-Waqi\'ah, Al-Kahfi 1–10',
+    subtitleEn: 'Al-Mulk, Yasin, Ar-Rahman, Al-Waqi\'ah, Al-Kahfi 1–10',
+  ),
+  juz30(
+    id: 'juz30',
+    labelId: 'Juz 30 (Juz \'Amma)',
+    labelEn: 'Juz 30 (Juz \'Amma)',
+    subtitleId: '37 Surah dari An-Naba\' hingga An-Nas (564 ayat)',
+    subtitleEn: '37 Surahs from An-Naba\' to An-Nas (564 ayahs)',
+  ),
+  fiveJuz(
+    id: 'five_juz',
+    labelId: 'Target 5 Juz (26–30)',
+    labelEn: '5 Juz Track (26–30)',
+    subtitleId: 'Surah Al-Ahqaf (46) hingga An-Nas (114)',
+    subtitleEn: 'Surah Al-Ahqaf (46) to An-Nas (114)',
+  ),
+  khatam30(
+    id: 'khatam30',
+    labelId: 'Khatam 30 Juz Penuh',
+    labelEn: 'Full 30 Juz Khatam',
+    subtitleId: '604 Halaman • 6.236 Ayat (Al-Fatihah – An-Nas)',
+    subtitleEn: '604 Pages • 6,236 Ayahs (Al-Fatihah – An-Nas)',
+  );
+
+  final String id;
+  final String labelId;
+  final String labelEn;
+  final String subtitleId;
+  final String subtitleEn;
+
+  const HafizGoalTrack({
+    required this.id,
+    required this.labelId,
+    required this.labelEn,
+    required this.subtitleId,
+    required this.subtitleEn,
+  });
+
+  static HafizGoalTrack byId(String? id) {
+    for (final g in values) {
+      if (g.id == id) return g;
+    }
+    return juz30;
+  }
+
+  /// Ordered list of `(surah, startAyah, endAyah)` blocks composing this track.
+  List<(int surah, int start, int end)> get orderedSegments {
+    switch (this) {
+      case HafizGoalTrack.pilihan:
+        return const [
+          (67, 1, 30), // Al-Mulk
+          (18, 1, 10), // Al-Kahfi 1-10
+          (32, 1, 30), // As-Sajdah
+          (55, 1, 78), // Ar-Rahman
+          (56, 1, 96), // Al-Waqi'ah
+          (36, 1, 83), // Yasin
+        ];
+      case HafizGoalTrack.juz30:
+        return [
+          for (int s = 114; s >= 78; s--)
+            (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
+        ];
+      case HafizGoalTrack.fiveJuz:
+        return [
+          for (int s = 114; s >= 46; s--)
+            (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
+        ];
+      case HafizGoalTrack.khatam30:
+        return [
+          for (int s = 1; s <= 114; s++)
+            (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
+        ];
+    }
+  }
+
+  int get totalAyahs {
+    int sum = 0;
+    for (final seg in orderedSegments) {
+      sum += (seg.$3 - seg.$2 + 1).clamp(1, 286);
+    }
+    return sum;
+  }
+}
+
+/// 4-Tier Anti-Dropout Rescue state automatically computed from user's discipline & AI scores.
+enum HafizRescueMode {
+  onTrack, // All healthy: normal Sabaq + Muroja'ah
+  qadhaRingan, // Missed 1 day: offer gentle +1 ayah catchup or calm reschedule
+  freezeSabaq, // Missed 2-4 days: pause new memorization, 100% Sabqi rescue muroja'ah
+  downshiftClinic, // 2+ consecutive AI scores < 80%: reduce daily load -35% + weak spot drill
+  survivalMode, // Missed >= 5 days OR manual "Musim Sibuk": 3-min audio muroja'ah keeps streak alive
+}
+
+@immutable
+class HafizCompletionEstimate {
+  final int totalAyahs;
+  final int completedAyahs;
+  final int remainingAyahs;
+  final int effectiveAyahsPerDay;
+  final int estimatedDays;
+  final DateTime estimatedDate;
+
+  const HafizCompletionEstimate({
+    required this.totalAyahs,
+    required this.completedAyahs,
+    required this.remainingAyahs,
+    required this.effectiveAyahsPerDay,
+    required this.estimatedDays,
+    required this.estimatedDate,
+  });
+
+  double get progressRatio =>
+      totalAyahs <= 0 ? 0.0 : (completedAyahs / totalAyahs).clamp(0.0, 1.0);
+
+  String durationLabel({required bool isId}) {
+    if (remainingAyahs <= 0) return isId ? 'Selesai! 🎉' : 'Completed! 🎉';
+    if (estimatedDays <= 45) {
+      return isId ? '±$estimatedDays hari' : '~$estimatedDays days';
+    }
+    final months = (estimatedDays / 30.4).round();
+    if (months < 12) {
+      return isId ? '±$months bulan' : '~$months months';
+    }
+    final years = estimatedDays / 365.25;
+    final yStr = years.toStringAsFixed(1);
+    return isId ? '±$yStr tahun ($months bln)' : '~$yStr years ($months mo)';
+  }
+
+  String formattedDate({required bool isId}) {
+    const monthsId = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
+    const monthsEn = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final mList = isId ? monthsId : monthsEn;
+    return '${estimatedDate.day} ${mList[estimatedDate.month - 1]} ${estimatedDate.year}';
+  }
+}
+
+@immutable
+class TodayHafizMission {
+  final int surah;
+  final int startAyah;
+  final int endAyah;
+  final int ayahCount;
+  final HafizRescueMode rescueMode;
+  final bool isMurojaahOnly;
+  final bool talqinDone;
+  final bool tikrarDone;
+  final bool tasmiDone;
+  final int? tasmiScore;
+  final bool sholatAppliedDone;
+
+  const TodayHafizMission({
+    required this.surah,
+    required this.startAyah,
+    required this.endAyah,
+    required this.ayahCount,
+    required this.rescueMode,
+    required this.isMurojaahOnly,
+    required this.talqinDone,
+    required this.tikrarDone,
+    required this.tasmiDone,
+    required this.tasmiScore,
+    required this.sholatAppliedDone,
+  });
+
+  bool get isFullyDone => tasmiDone;
+}
+
+/// Persistent **Adaptive Hifz Program & Anti-Dropout Engine**.
+///
+/// Tailors daily Quran memorization plans to real-world schedules (Santri,
+/// Student, Office Worker, Farmer/Field Worker/Homemaker), tracks completion
+/// milestones, and executes a 4-tier Rescue Protocol when targets are missed.
+class HafizProgramService extends ChangeNotifier {
+  HafizProgramService._();
+  static final HafizProgramService instance = HafizProgramService._();
+
+  static const String _prefKey = 'miqro_hafiz_adaptive_program_v1';
+
+  bool _loaded = false;
+  bool _isEnrolled = false;
+  HafizPersona _persona = HafizPersona.pekerja;
+  HafizGoalTrack _goalTrack = HafizGoalTrack.juz30;
+  int _ayahsPerDay = 4;
+  List<String> _goldenSlots = ['subuh', 'maghrib'];
+
+  // Curriculum progress cursor (number of ayahs completed inside _goalTrack)
+  int _completedAyahsInTrack = 0;
+  int _totalCompletedDays = 0;
+  String _lastCompletedDay = '';
+
+  // Rescue / Anti-Dropout state
+  bool _busySurvivalMode = false;
+  bool _downshiftActive = false;
+  int _qadhaBonusAyahsRemainingDays = 0;
+  int _consecutiveLowScores = 0;
+  bool _sabaqFreezeClearedToday = false;
+  String _sabaqFreezeClearedDay = '';
+
+  // Today's 3-step checklist + Sholat lock-in
+  String _checklistDay = '';
+  bool _talqinDone = false;
+  bool _tikrarDone = false;
+  bool _tasmiDone = false;
+  int? _tasmiScore;
+  bool _sholatAppliedDone = false;
+
+  bool get isLoaded => _loaded;
+  bool get isEnrolled => _isEnrolled;
+  HafizPersona get persona => _persona;
+  HafizGoalTrack get goalTrack => _goalTrack;
+  int get ayahsPerDay => _ayahsPerDay;
+  List<String> get goldenSlots => List.unmodifiable(_goldenSlots);
+  int get completedAyahsInTrack => _completedAyahsInTrack;
+  int get totalCompletedDays => _totalCompletedDays;
+  bool get busySurvivalMode => _busySurvivalMode;
+  bool get downshiftActive => _downshiftActive;
+  int get qadhaBonusDaysLeft => _qadhaBonusAyahsRemainingDays;
+  int get consecutiveLowScores => _consecutiveLowScores;
+
+  String _dayKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String get _todayKey => _dayKey(DateTime.now());
+
+  /// Number of full calendar days missed since last completed session.
+  int get missedDaysCount {
+    if (!_isEnrolled || _lastCompletedDay.isEmpty) return 0;
+    try {
+      final parts = _lastCompletedDay.split('-').map(int.parse).toList();
+      if (parts.length != 3) return 0;
+      final last = DateTime(parts[0], parts[1], parts[2]);
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final diff = today.difference(last).inDays;
+      // diff == 0 (done today) or diff == 1 (done yesterday, due today) => 0 missed
+      return (diff - 1).clamp(0, 365);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Active 4-tier Rescue Protocol mode for today.
+  HafizRescueMode get rescueMode {
+    if (!_isEnrolled) return HafizRescueMode.onTrack;
+    final missed = missedDaysCount;
+    if (_busySurvivalMode || missed >= 5) {
+      return HafizRescueMode.survivalMode;
+    }
+    if (missed >= 2 &&
+        !(_sabaqFreezeClearedToday && _sabaqFreezeClearedDay == _todayKey)) {
+      return HafizRescueMode.freezeSabaq;
+    }
+    if (_downshiftActive || _consecutiveLowScores >= 2) {
+      return HafizRescueMode.downshiftClinic;
+    }
+    if (missed == 1) {
+      return HafizRescueMode.qadhaRingan;
+    }
+    return HafizRescueMode.onTrack;
+  }
+
+  /// Effective ayahs assigned for today after Rescue Protocol adjustments.
+  int get effectiveAyahsToday {
+    final mode = rescueMode;
+    if (mode == HafizRescueMode.survivalMode ||
+        mode == HafizRescueMode.freezeSabaq) {
+      return 0; // Muroja'ah only!
+    }
+    int base = _ayahsPerDay;
+    if (mode == HafizRescueMode.downshiftClinic) {
+      base = (base * 0.65).round().clamp(2, base);
+    }
+    if (_qadhaBonusAyahsRemainingDays > 0) {
+      base += 1;
+    }
+    return base.clamp(1, 40);
+  }
+
+  /// Computes live realistic completion estimate for any persona/track/pace combo.
+  static HafizCompletionEstimate computeEstimate({
+    required HafizGoalTrack track,
+    required int completedAyahs,
+    required int ayahsPerDay,
+    bool survivalMode = false,
+    bool downshiftActive = false,
+  }) {
+    final total = track.totalAyahs;
+    final done = completedAyahs.clamp(0, total);
+    final rem = (total - done).clamp(0, total);
+    int eff = ayahsPerDay.clamp(1, 40);
+    if (downshiftActive) eff = (eff * 0.65).round().clamp(2, eff);
+    if (survivalMode) eff = 1;
+    final days = rem == 0 ? 0 : (rem / eff).ceil();
+    return HafizCompletionEstimate(
+      totalAyahs: total,
+      completedAyahs: done,
+      remainingAyahs: rem,
+      effectiveAyahsPerDay: eff,
+      estimatedDays: days,
+      estimatedDate: DateTime.now().add(Duration(days: days)),
+    );
+  }
+
+  HafizCompletionEstimate get currentEstimate => computeEstimate(
+        track: _goalTrack,
+        completedAyahs: _completedAyahsInTrack,
+        ayahsPerDay: _ayahsPerDay,
+        survivalMode: _busySurvivalMode,
+        downshiftActive: _downshiftActive,
+      );
+
+  /// Resolves the exact `(surah, startAyah, endAyah)` block for today's mission.
+  TodayHafizMission get todayMission {
+    _syncChecklistDay();
+    final mode = rescueMode;
+
+    // If Freeze Sabaq or Survival Mode: pull most urgent unit from HafizSrsService
+    if (mode == HafizRescueMode.freezeSabaq ||
+        mode == HafizRescueMode.survivalMode) {
+      final srs = HafizSrsService.instance;
+      if (srs.units.isNotEmpty) {
+        final sorted = List<HafizMemoryUnit>.from(srs.units)
+          ..sort((a, b) => a.effectiveStrength.compareTo(b.effectiveStrength));
+        final urgent = sorted.first;
+        return TodayHafizMission(
+          surah: urgent.surah,
+          startAyah: urgent.startAyah,
+          endAyah: urgent.endAyah,
+          ayahCount: urgent.ayahCount,
+          rescueMode: mode,
+          isMurojaahOnly: true,
+          talqinDone: _talqinDone,
+          tikrarDone: _tikrarDone,
+          tasmiDone: _tasmiDone,
+          tasmiScore: _tasmiScore,
+          sholatAppliedDone: _sholatAppliedDone,
+        );
+      }
+    }
+
+    final (s, a1, a2) = _resolveNextBlockInTrack(
+      _goalTrack,
+      _completedAyahsInTrack,
+      effectiveAyahsToday.clamp(1, 40),
+    );
+    return TodayHafizMission(
+      surah: s,
+      startAyah: a1,
+      endAyah: a2,
+      ayahCount: (a2 - a1 + 1).clamp(1, 286),
+      rescueMode: mode,
+      isMurojaahOnly: false,
+      talqinDone: _talqinDone,
+      tikrarDone: _tikrarDone,
+      tasmiDone: _tasmiDone,
+      tasmiScore: _tasmiScore,
+      sholatAppliedDone: _sholatAppliedDone,
+    );
+  }
+
+  (int surah, int start, int end) _resolveNextBlockInTrack(
+    HafizGoalTrack track,
+    int offsetAyahs,
+    int desiredCount,
+  ) {
+    int remainingOffset = offsetAyahs;
+    final segments = track.orderedSegments;
+    for (final seg in segments) {
+      final len = (seg.$3 - seg.$2 + 1).clamp(1, 286);
+      if (remainingOffset < len) {
+        final start = seg.$2 + remainingOffset;
+        final end = (start + desiredCount - 1).clamp(start, seg.$3);
+        return (seg.$1, start, end);
+      }
+      remainingOffset -= len;
+    }
+    final last = segments.last;
+    return (last.$1, last.$2, last.$3);
+  }
+
+  void _syncChecklistDay() {
+    final today = _todayKey;
+    if (_checklistDay != today) {
+      _checklistDay = today;
+      _talqinDone = false;
+      _tikrarDone = false;
+      _tasmiDone = false;
+      _tasmiScore = null;
+      _sholatAppliedDone = false;
+    }
+  }
+
+  Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefKey);
+      if (raw != null && raw.isNotEmpty) {
+        final m = jsonDecode(raw) as Map<String, dynamic>;
+        _isEnrolled = (m['isEnrolled'] as bool?) ?? false;
+        _persona = HafizPersona.byId(m['persona'] as String?);
+        _goalTrack = HafizGoalTrack.byId(m['goalTrack'] as String?);
+        _ayahsPerDay = ((m['ayahsPerDay'] as num?)?.toInt() ??
+                _persona.defaultAyahsPerDay)
+            .clamp(1, 40);
+        final slots = (m['goldenSlots'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList();
+        if (slots != null && slots.isNotEmpty) {
+          _goldenSlots = slots;
+        } else {
+          _goldenSlots = List<String>.from(_persona.defaultSlots);
+        }
+        _completedAyahsInTrack =
+            (m['completedAyahsInTrack'] as num?)?.toInt() ?? 0;
+        _totalCompletedDays = (m['totalCompletedDays'] as num?)?.toInt() ?? 0;
+        _lastCompletedDay = (m['lastCompletedDay'] as String?) ?? '';
+        _busySurvivalMode = (m['busySurvivalMode'] as bool?) ?? false;
+        _downshiftActive = (m['downshiftActive'] as bool?) ?? false;
+        _qadhaBonusAyahsRemainingDays =
+            (m['qadhaBonusDays'] as num?)?.toInt() ?? 0;
+        _consecutiveLowScores =
+            (m['consecutiveLowScores'] as num?)?.toInt() ?? 0;
+        _sabaqFreezeClearedDay = (m['sabaqFreezeClearedDay'] as String?) ?? '';
+        _sabaqFreezeClearedToday = _sabaqFreezeClearedDay == _todayKey;
+
+        _checklistDay = (m['checklistDay'] as String?) ?? '';
+        if (_checklistDay == _todayKey) {
+          _talqinDone = (m['talqinDone'] as bool?) ?? false;
+          _tikrarDone = (m['tikrarDone'] as bool?) ?? false;
+          _tasmiDone = (m['tasmiDone'] as bool?) ?? false;
+          _tasmiScore = (m['tasmiScore'] as num?)?.toInt();
+          _sholatAppliedDone = (m['sholatAppliedDone'] as bool?) ?? false;
+        }
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefKey,
+        jsonEncode({
+          'isEnrolled': _isEnrolled,
+          'persona': _persona.id,
+          'goalTrack': _goalTrack.id,
+          'ayahsPerDay': _ayahsPerDay,
+          'goldenSlots': _goldenSlots,
+          'completedAyahsInTrack': _completedAyahsInTrack,
+          'totalCompletedDays': _totalCompletedDays,
+          'lastCompletedDay': _lastCompletedDay,
+          'busySurvivalMode': _busySurvivalMode,
+          'downshiftActive': _downshiftActive,
+          'qadhaBonusDays': _qadhaBonusAyahsRemainingDays,
+          'consecutiveLowScores': _consecutiveLowScores,
+          'sabaqFreezeClearedDay': _sabaqFreezeClearedDay,
+          'checklistDay': _checklistDay,
+          'talqinDone': _talqinDone,
+          'tikrarDone': _tikrarDone,
+          'tasmiDone': _tasmiDone,
+          'tasmiScore': _tasmiScore,
+          'sholatAppliedDone': _sholatAppliedDone,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  /// Enrolls or updates the user's Adaptive Hifz Program.
+  Future<void> saveProgram({
+    required HafizPersona persona,
+    required HafizGoalTrack goalTrack,
+    required int ayahsPerDay,
+    required List<String> goldenSlots,
+    bool resetProgress = false,
+  }) async {
+    await ensureLoaded();
+    final bool trackChanged = _goalTrack != goalTrack;
+    _isEnrolled = true;
+    _persona = persona;
+    _goalTrack = goalTrack;
+    _ayahsPerDay = ayahsPerDay.clamp(1, 40);
+    _goldenSlots =
+        goldenSlots.isEmpty ? List<String>.from(persona.defaultSlots) : goldenSlots;
+    if (resetProgress || trackChanged) {
+      _completedAyahsInTrack = 0;
+      _downshiftActive = false;
+      _consecutiveLowScores = 0;
+      _qadhaBonusAyahsRemainingDays = 0;
+    }
+    _syncChecklistDay();
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setStepDone({
+    bool? talqin,
+    bool? tikrar,
+    bool? sholatApplied,
+  }) async {
+    await ensureLoaded();
+    _syncChecklistDay();
+    if (talqin != null) _talqinDone = talqin;
+    if (tikrar != null) _tikrarDone = tikrar;
+    if (sholatApplied != null) _sholatAppliedDone = sholatApplied;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Records today's Tasmi' AI verification score (0..100).
+  ///
+  /// - `>= 90%`: Passes today's mission, adds Sabaq block to [HafizSrsService],
+  ///   advances cursor, and clears any downshift/freeze!
+  /// - `70..89%`: Partial pass (keeps user encouraged, queues SRS review soon).
+  /// - `< 70%`: Triggers Weak-Spot clinic; after 2× triggers **Auto-Downshift**!
+  Future<String> recordTodayTasmiResult(
+    int scorePercent, {
+    required bool isId,
+  }) async {
+    await ensureLoaded();
+    _syncChecklistDay();
+    final mission = todayMission;
+    final clamped = scorePercent.clamp(0, 100);
+    _tasmiScore = clamped;
+
+    // Case 1: Muroja'ah-only rescue day (Freeze Sabaq or Survival Mode)
+    if (mission.isMurojaahOnly) {
+      _tasmiDone = true;
+      _lastCompletedDay = _todayKey;
+      _totalCompletedDays++;
+      _sabaqFreezeClearedToday = true;
+      _sabaqFreezeClearedDay = _todayKey;
+
+      final srs = HafizSrsService.instance;
+      await srs.ensureLoaded();
+      final match = srs.units.where((u) =>
+          u.surah == mission.surah && u.startAyah == mission.startAyah);
+      if (match.isNotEmpty) {
+        await srs.recordReview(match.first.id, clamped);
+      }
+      notifyListeners();
+      await _persist();
+      return isId
+          ? '🎉 Muroja\'ah penyelamatan selesai! Hafalan lama aman & streak terjaga.'
+          : '🎉 Rescue muroja\'ah complete! Your memory & streak are safe.';
+    }
+
+    // Case 2: Normal Sabaq verification
+    if (clamped >= 90) {
+      _tasmiDone = true;
+      _consecutiveLowScores = 0;
+      if (_downshiftActive) {
+        _downshiftActive = false; // Automatically recover pace once strong again!
+      }
+      if (_qadhaBonusAyahsRemainingDays > 0) {
+        _qadhaBonusAyahsRemainingDays--;
+      }
+      _completedAyahsInTrack = (_completedAyahsInTrack + mission.ayahCount)
+          .clamp(0, _goalTrack.totalAyahs);
+      if (_lastCompletedDay != _todayKey) {
+        _lastCompletedDay = _todayKey;
+        _totalCompletedDays++;
+      }
+
+      // Register newly memorized block into 3-Track SRS schedule
+      await HafizSrsService.instance.addUnit(
+        surah: mission.surah,
+        startAyah: mission.startAyah,
+        endAyah: mission.endAyah,
+        initialStrength: clamped,
+      );
+      notifyListeners();
+      await _persist();
+      return isId
+          ? '✅ Sah Lulus ($clamped%)! Blok ayat masuk jadwal 3-Track SRS & siap dipakai sholat.'
+          : '✅ Passed ($clamped%)! Added to 3-Track SRS & ready for Prayer recitation.';
+    } else if (clamped >= 70) {
+      _tasmiDone = false;
+      _consecutiveLowScores = (_consecutiveLowScores + 1).clamp(0, 5);
+      await HafizSrsService.instance.queueWeakAyahForTomorrow(
+        mission.surah,
+        mission.startAyah,
+      );
+      if (_consecutiveLowScores >= 2) {
+        _downshiftActive = true;
+      }
+      notifyListeners();
+      await _persist();
+      return isId
+          ? '🟡 Hampir lancar ($clamped%). Ulangi 2× di Tikrar lalu setor ulang untuk target ≥90%.'
+          : '🟡 Almost there ($clamped%). Repeat 2× in Tikrar to hit ≥90%.';
+    } else {
+      _tasmiDone = false;
+      _consecutiveLowScores++;
+      await HafizSrsService.instance.queueWeakAyahForTomorrow(
+        mission.surah,
+        mission.startAyah,
+      );
+      if (_consecutiveLowScores >= 2) {
+        _downshiftActive = true;
+      }
+      notifyListeners();
+      await _persist();
+      return _downshiftActive
+          ? (isId
+              ? '🟣 Auto-Downshift aktif: porsi diturunkan sementara agar lebih ringan & mutqin.'
+              : '🟣 Auto-Downshift active: daily load lightened temporarily for mastery.')
+          : (isId
+              ? '🔁 Belum lulus ($clamped%). Tenang — fokus ulangi di Tikrar & Rabt dulu.'
+              : '🔁 Not passed yet ($clamped%). Take it easy — drill in Tikrar & Rabt first.');
+    }
+  }
+
+  // --- Rescue Protocol Actions ---
+
+  /// Action for 1 missed day: peacefully shift ETA without piling guilt/debt.
+  Future<void> acceptGentleReschedule() async {
+    await ensureLoaded();
+    _lastCompletedDay = _dayKey(DateTime.now().subtract(const Duration(days: 1)));
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Action for 1 missed day: gently spread catch-up (+1 ayah/day for 3 days).
+  Future<void> activateQadhaCicil() async {
+    await ensureLoaded();
+    _qadhaBonusAyahsRemainingDays = 3;
+    _lastCompletedDay = _dayKey(DateTime.now().subtract(const Duration(days: 1)));
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Toggles "Mode Musim Sibuk / Survival Mode (3 menit audio/hari)".
+  Future<void> setBusySurvivalMode(bool enabled) async {
+    await ensureLoaded();
+    _busySurvivalMode = enabled;
+    if (!enabled && missedDaysCount >= 5) {
+      // Fresh peaceful restart without penalty when returning from busy week
+      _lastCompletedDay =
+          _dayKey(DateTime.now().subtract(const Duration(days: 1)));
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Manually toggles Auto-Downshift (lighten daily portion when verses feel dense).
+  Future<void> setDownshiftActive(bool enabled) async {
+    await ensureLoaded();
+    _downshiftActive = enabled;
+    if (!enabled) _consecutiveLowScores = 0;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Completes 3-minute Hands-Free Survival check-in so streak stays alive.
+  Future<void> completeSurvivalCheckIn() async {
+    await ensureLoaded();
+    _syncChecklistDay();
+    _talqinDone = true;
+    _tikrarDone = true;
+    _tasmiDone = true;
+    _tasmiScore = 95;
+    _lastCompletedDay = _todayKey;
+    _totalCompletedDays++;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Builds a clean WhatsApp/Telegram Weekly Report for Ustadz, Parents, or Majlis partner.
+  String buildWeeklyReportText({required bool isId}) {
+    final est = currentEstimate;
+    final srs = HafizSrsService.instance;
+    final mission = todayMission;
+    final surahName = QuranMetadata.getSurahNameEnglish(mission.surah);
+    final pct = (est.progressRatio * 100).toStringAsFixed(1);
+    final statusStr = switch (rescueMode) {
+      HafizRescueMode.onTrack => isId ? '🟢 On Track' : '🟢 On Track',
+      HafizRescueMode.qadhaRingan =>
+        isId ? '🔵 Qadha Ringan (Bolong 1 hr)' : '🔵 Gentle Catch-Up',
+      HafizRescueMode.freezeSabaq =>
+        isId ? '🟠 Rem Sabaq (Fokus Muroja\'ah)' : '🟠 Sabaq Freeze (Review)',
+      HafizRescueMode.downshiftClinic =>
+        isId ? '🟣 Auto-Downshift (Pemantapan)' : '🟣 Auto-Downshift',
+      HafizRescueMode.survivalMode =>
+        isId ? '💛 Mode Sibuk (Bertahan 3 mnt)' : '💛 Busy Survival Mode',
+    };
+
+    if (isId) {
+      return '📖 *Rapor Program Hafiz Adaptif — Mi-Qro*\n'
+          '• Profil: ${_persona.labelId} ($_ayahsPerDay ayat/hari)\n'
+          '• Target: ${_goalTrack.labelId}\n'
+          '• Progres: ${est.completedAyahs}/${est.totalAyahs} ayat ($pct%)\n'
+          '• Estimasi Khatam: ${est.durationLabel(isId: true)} (${est.formattedDate(isId: true)})\n'
+          '• Skor Mutqin SRS: ${srs.overallMutqinPercent}% • Streak: ${srs.streakDays} hari\n'
+          '• Hari Aktif Program: $_totalCompletedDays hari\n'
+          '• Misi Hari Ini: $surahName ${mission.startAyah}–${mission.endAyah} (${mission.isFullyDone ? "Sah Lulus ✅" : "Sedang Berjalan"})\n'
+          '• Status Kontrol: $statusStr\n'
+          '— Dikirim dari Mi-Qro (https://mi-qro.vercel.app)';
+    }
+    return '📖 *Adaptive Hifz Progress Report — Mi-Qro*\n'
+        '• Track: ${_persona.labelEn} ($_ayahsPerDay ayahs/day)\n'
+        '• Goal: ${_goalTrack.labelEn}\n'
+        '• Progress: ${est.completedAyahs}/${est.totalAyahs} ayahs ($pct%)\n'
+        '• Est. Completion: ${est.durationLabel(isId: false)} (${est.formattedDate(isId: false)})\n'
+        '• Mutqin Score: ${srs.overallMutqinPercent}% • Streak: ${srs.streakDays} days\n'
+        '• Today\'s Mission: $surahName ${mission.startAyah}–${mission.endAyah}\n'
+        '• Control Status: $statusStr';
+  }
+}

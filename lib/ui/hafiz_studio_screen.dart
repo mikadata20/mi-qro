@@ -9,6 +9,7 @@ import '../core/app_state.dart';
 import '../core/hafiz_srs_service.dart';
 import '../core/highlighting_controller.dart';
 import 'kitabah_canvas_screen.dart';
+import 'widgets/hafiz_adaptive_program_tab.dart';
 
 enum _TikrarMaskLevel {
   visible, // 100% visible
@@ -96,7 +97,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     final app = AppState.instance;
     if (QuranMetadata.isValidSurah(app.lastSurah)) {
       _tikrarSurah = app.lastSurah;
@@ -718,12 +719,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         ],
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.center,
           indicatorColor: const Color(0xFF10B981),
           labelColor: const Color(0xFF34D399),
           unselectedLabelColor: const Color(0xFF94A3B8),
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
           tabs: [
-            Tab(text: _isId ? '📅 Jadwal 3-Track' : '📅 3-Track SRS'),
+            Tab(text: _isId ? '🧭 Program' : '🧭 Program'),
+            Tab(text: _isId ? '📅 3-Track SRS' : '📅 3-Track SRS'),
             Tab(text: _isId ? '🔁 Tikrar & Rabt' : '🔁 Tikrar & Rabt'),
             Tab(text: _isId ? '🎯 Ujian Tasmi\'' : '🎯 Tasmi\' Exam'),
           ],
@@ -735,6 +739,20 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           child: TabBarView(
             controller: _tabController,
             children: [
+              HafizAdaptiveProgramTab(
+                controller: widget.controller,
+                onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
+                onJumpToSrsTab: () => _tabController.animateTo(1),
+                onStartTikrarBlock: (surah, startAyah, endAyah) {
+                  setState(() {
+                    _tikrarSurah = surah;
+                    _tikrarStart = startAyah;
+                    _tikrarEnd = endAyah;
+                    _tikrarActiveAyah = startAyah;
+                  });
+                  _tabController.animateTo(2);
+                },
+              ),
               _buildSrsTab(),
               _buildTikrarTab(),
               _buildTasmiExamTab(),
@@ -1102,7 +1120,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       _tikrarEnd = u.endAyah;
                       _tikrarActiveAyah = u.startAyah;
                     });
-                    _tabController.animateTo(1);
+                    _tabController.animateTo(2);
                   },
                   icon: const Icon(Icons.repeat_rounded, size: 15),
                   label: const Text(
@@ -1939,7 +1957,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               _showSnack(_isId
                   ? '✅ ${weak.length} ayat ragu dimasukkan ke Jadwal Muroja\'ah!'
                   : '✅ Queued ${weak.length} ayahs into Muroja\'ah schedule!');
-              _tabController.animateTo(0);
+              _tabController.animateTo(1);
             },
             icon: const Icon(Icons.event_repeat_rounded, size: 18),
             label: Text(
