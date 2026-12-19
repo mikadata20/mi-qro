@@ -383,6 +383,39 @@ class _MakhrajVisualizerState extends State<MakhrajVisualizer>
     return result;
   }
 
+  static const Map<String, String> _makhrajAssets = {
+    'ا': 'assets/tajweed/makhraj/hamzah.mp3',
+    'ب': 'assets/tajweed/makhraj/ba.mp3',
+    'ت': 'assets/tajweed/makhraj/ta.mp3',
+    'ث': 'assets/tajweed/makhraj/tsa.mp3',
+    'ج': 'assets/tajweed/makhraj/jim.mp3',
+    'ح': 'assets/tajweed/makhraj/ha_pedas.mp3',
+    'خ': 'assets/tajweed/makhraj/kha.mp3',
+    'د': 'assets/tajweed/makhraj/dal.mp3',
+    'ذ': 'assets/tajweed/makhraj/dzal.mp3',
+    'ر': 'assets/tajweed/makhraj/ra.mp3',
+    'ز': 'assets/tajweed/makhraj/zai.mp3',
+    'س': 'assets/tajweed/makhraj/sin.mp3',
+    'ش': 'assets/tajweed/makhraj/syin.mp3',
+    'ص': 'assets/tajweed/makhraj/shad.mp3',
+    'ض': 'assets/tajweed/makhraj/dhad.mp3',
+    'ط': 'assets/tajweed/makhraj/tha.mp3',
+    'ظ': 'assets/tajweed/makhraj/zha.mp3',
+    'ع': 'assets/tajweed/makhraj/ain.mp3',
+    'غ': 'assets/tajweed/makhraj/ghain.mp3',
+    'ف': 'assets/tajweed/makhraj/fa.mp3',
+    'ق': 'assets/tajweed/makhraj/qaf.mp3',
+    'ك': 'assets/tajweed/makhraj/kaf.mp3',
+    'ل': 'assets/tajweed/makhraj/lam.mp3',
+    'م': 'assets/tajweed/makhraj/mim.mp3',
+    'ن': 'assets/tajweed/makhraj/nun.mp3',
+    'ه': 'assets/tajweed/makhraj/ha_besar.mp3',
+    'و': 'assets/tajweed/makhraj/waw.mp3',
+    'ي': 'assets/tajweed/makhraj/ya.mp3',
+  };
+
+  static String? _makhrajAssetForLetter(String letter) => _makhrajAssets[letter];
+
   @override
   Widget build(BuildContext context) {
     if (_letters.isEmpty) return const SizedBox.shrink();
@@ -431,9 +464,18 @@ class _MakhrajVisualizerState extends State<MakhrajVisualizer>
                     GestureDetector(
                       onTap: () {
                         setState(() => _selectedIdx = i);
-                        IqroAudioService.instance.speakArabic(
-                          '${_letters[i].letter}\u064e',
-                        );
+                        final info = _letters[i];
+                        final asset = _makhrajAssetForLetter(info.letter);
+                        if (asset != null) {
+                          IqroAudioService.instance.playMakhrajAsset(
+                            asset,
+                            fallbackArabic: info.letter,
+                          );
+                        } else {
+                          IqroAudioService.instance.speakArabic(
+                            '${info.letter}\u064e',
+                          );
+                        }
                       },
                       child: Container(
                         margin: const EdgeInsets.only(right: 6),

@@ -199,6 +199,7 @@ class IqroMistakeSheet extends StatelessWidget {
                           IqroAudioService.instance.speakArabic(
                             cell.arabic,
                             latinText: cell.latin,
+                            inQuran: jilid >= 4 && cell.inQuran,
                           );
                         },
                       ),

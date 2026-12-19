@@ -9,13 +9,14 @@ import 'iqro_tajweed_service.dart';
 import 'iqro_tts_stub.dart'
     if (dart.library.js_interop) 'iqro_tts_web.dart';
 
-/// Tap-to-speak audio service for Iqro' cells.
+/// Tap-to-speak authentic Arabic audio service for Iqro' cells & Lab Makhraj.
 ///
-/// Matches the reference dyazincahya/iqro-json behavior by speaking the
-/// Indonesian Latin transliteration (`id-ID` TTS at `0.8` rate, so connected
-/// words, `=` comparisons, Mad elongations, Sukun, and Tasydid sound natural),
-/// and automatically falls back to bundled offline Hijaiyah MP3 assets when
-/// `id-ID` TTS is unavailable on the device.
+/// - Quranic verses (Iqro' 4–6): authentic Qari Sheikh Mahmoud Khalil Al-Husary.
+/// - Hijaiyah letters & harakat/tanwin drills: bundled offline native Gulf Arabic
+///   MP3 recordings (`assets/iqro/audio/*.mp3`) and Saudi Arabic letter-name
+///   recordings (`assets/tajweed/makhraj/*.mp3`).
+/// - Connected Sukun/Tasydid/Alif-Lam phrases (non-Quran): strict `ar-SA` Arabic
+///   TTS when available, falling back to bundled offline Arabic MP3s (never `id-ID`).
 class IqroAudioService {
   IqroAudioService._() {
     _ttsChannel.setMethodCallHandler(_handleTtsMethodCall);
@@ -193,11 +194,14 @@ class IqroAudioService {
     }
   }
 
-  /// Speaks an Iqro' cell.
-  /// If [inQuran] is true, attempts to play authentic Qari audio from
-  /// QuranCDN / Tarteel QUL wbw files first. Otherwise or on failure, falls back to
-  /// `id-ID` TTS on [latinText] (matching the dyazincahya/iqro-json reference)
-  /// and bundled offline Hijaiyah syllable MP3s.
+  /// Speaks an Iqro' cell using authentic Arabic audio:
+  /// 1. If [inQuran] is true and matches a Quranic snippet, plays real Qari
+  ///    (Sheikh Mahmoud Khalil Al-Husary) via EveryAyah + timing clips.
+  /// 2. For connected phrases containing Sukun, Tasydid, or Alif-Lam (`ال`),
+  ///    tries strict native Arabic (`ar-SA`) TTS first so connected articulation
+  ///    is preserved, falling back to bundled offline Gulf Arabic MP3s.
+  /// 3. For standard Hijaiyah letters & harakat/tanwin drills (Iqro' 1–4),
+  ///    plays bundled offline Gulf Arabic syllable MP3s (`assets/iqro/audio/*.mp3`).
   Future<void> speakArabic(
     String arabicText, {
     String? latinText,
@@ -308,9 +312,27 @@ class IqroAudioService {
 
     if (gen != _playGeneration) return;
 
-    // Untuk latihan huruf/kata hijaiyah (selain potongan ayat Al-Qur'an):
-    // Prioritaskan selalu rekaman asli huruf hijaiyah MP3 offline (`assets/iqro/audio/*.mp3`),
-    // agar suaranya murni pelafalan makhraj huruf Arab asli, BUKAN suara robot!
+    // Untuk kalimat sambung Iqro' 4–6 yang memiliki Sukun (ْ), Tasydid (ّ), atau Alif-Lam (ال):
+    // Coba TTS Bahasa Arab murni ('ar-SA' / 'ar' — dijamin BUKAN logat Indonesia) agar bacaan
+    // sambung & tasydid terdengar utuh; jika TTS Arab tidak terpasang di perangkat, otomatis
+    // fallback ke rekaman MP3 huruf Arab asli offline (`assets/iqro/audio/*.mp3`).
+    final bool hasConnectedMarkers = arabicText.contains('\u0652') ||
+        arabicText.contains('\u06E1') ||
+        arabicText.contains('\u0651') ||
+        arabicText.contains('ال');
+
+    if (hasConnectedMarkers) {
+      final cleanArabic = _normalizeArabicForTts(arabicText);
+      if (cleanArabic.isNotEmpty) {
+        final spokeTts = await _trySpeakArabicTts(cleanArabic, gen);
+        if (spokeTts) return;
+        if (gen != _playGeneration) return;
+      }
+    }
+
+    // Untuk latihan huruf/harakat/tanwin hijaiyah (Iqro' 1–6):
+    // Prioritaskan selalu rekaman MP3 huruf Arab asli offline (`assets/iqro/audio/*.mp3`),
+    // murni pelafalan makhraj Arab asli (Gulf Classical Arabic), BUKAN logat Indonesia!
     final assets = _resolveAssetSequence(arabicText);
     if (assets.isNotEmpty) {
       isPlayingNotifier.value = true;
@@ -334,8 +356,8 @@ class IqroAudioService {
 
     if (gen != _playGeneration) return;
 
-    // Jika bukan potongan ayat Qur'an dan tidak tercakup oleh MP3 suku kata offline:
-    // Gunakan TTS Bahasa Arab asli (Locale 'ar-SA' / 'ar'), BUKAN suara robot bahasa Indonesia!
+    // Fallback terakhir jika teks tidak tercakup MP3 suku kata offline:
+    // TTS Bahasa Arab murni ('ar-SA' / 'ar'), tidak pernah logat Indonesia.
     final cleanArabic = _normalizeArabicForTts(arabicText);
     if (cleanArabic.isNotEmpty) {
       final spokeTts = await _trySpeakArabicTts(cleanArabic, gen);

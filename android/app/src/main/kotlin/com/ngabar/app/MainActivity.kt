@@ -684,16 +684,24 @@ class MainActivity : FlutterFragmentActivity() {
                                 result.success(false)
                                 return@ensureIqroTtsReady
                             }
-                            val locale = if (lang.startsWith("id")) {
-                                Locale("id", "ID")
+                            val isIndonesian = lang.startsWith("id")
+                            var langRes = if (isIndonesian) {
+                                tts.setLanguage(Locale("id", "ID"))
                             } else {
-                                Locale("ar", "SA")
+                                var res = tts.setLanguage(Locale("ar", "SA"))
+                                if (res == TextToSpeech.LANG_MISSING_DATA ||
+                                    res == TextToSpeech.LANG_NOT_SUPPORTED
+                                ) {
+                                    res = tts.setLanguage(Locale("ar"))
+                                }
+                                res
                             }
-                            var langRes = tts.setLanguage(locale)
+                            // Never speak Arabic text using an Indonesian/system fallback voice.
                             if (langRes == TextToSpeech.LANG_MISSING_DATA ||
                                 langRes == TextToSpeech.LANG_NOT_SUPPORTED
                             ) {
-                                langRes = tts.setLanguage(Locale("ar"))
+                                result.success(false)
+                                return@ensureIqroTtsReady
                             }
                             tts.setSpeechRate(rate)
                             tts.setPitch(1.0f)
