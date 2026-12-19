@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#061410" />
-  <title>Mi-Qro TV Cast • Layar Mushaf &amp; Tajwid</title>
+  <title>Mi-Qro TV Cast • Layar Mushaf, Tasmi', Tarawih & Tajwid</title>
+  <meta name="description" content="Layar 16:9 Smart TV & Proyektor untuk Mi-Qro — Mushaf AI, Ujian Hafalan Tasmi', Subtitle Tarawih Masjid, Laser Spotlight Tajwid, dan Meter Harakat." />
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <style>
     @font-face {
@@ -31,64 +31,57 @@
     }
 
     :root {
-      --bg1: #04110d;
-      --bg2: #0a241b;
-      --card: rgba(13, 35, 28, 0.78);
-      --border: rgba(52, 211, 153, 0.24);
+      --bg1: #04130e;
+      --bg2: #0a261c;
+      --surface: rgba(16, 42, 33, 0.72);
+      --border: rgba(52, 211, 153, 0.22);
       --fg: #f8fafc;
       --sub: #94a3b8;
       --accent: #10b981;
-      --gold: #f5c542;
+      --accent-soft: rgba(16, 185, 129, 0.16);
+      --gold: #f59e0b;
       --read: #34d399;
       --warn: #fbbf24;
       --err: #fb7185;
-      --active-bg: rgba(16, 185, 129, 0.28);
-      --active-ring: rgba(245, 197, 66, 0.85);
       --font-scale: 1;
     }
 
     body.theme-masjidGold {
-      --bg1: #0c0a09;
-      --bg2: #24190d;
-      --card: rgba(31, 23, 14, 0.82);
-      --border: rgba(245, 197, 66, 0.30);
-      --fg: #fefce8;
+      --bg1: #120c05;
+      --bg2: #24180a;
+      --surface: rgba(41, 27, 11, 0.78);
+      --border: rgba(245, 158, 11, 0.28);
+      --fg: #fef9c3;
       --sub: #d6c5a3;
       --accent: #f59e0b;
-      --gold: #fde047;
-      --read: #fcd34d;
-      --active-bg: rgba(245, 158, 11, 0.30);
-      --active-ring: rgba(253, 224, 71, 0.92);
+      --accent-soft: rgba(245, 158, 11, 0.16);
+      --read: #fde047;
     }
 
     body.theme-warmMushaf {
-      --bg1: #f7f1e3;
-      --bg2: #ede1c7;
-      --card: rgba(255, 252, 245, 0.92);
-      --border: rgba(180, 142, 74, 0.34);
+      --bg1: #f5ecd8;
+      --bg2: #eadcc0;
+      --surface: rgba(255, 251, 240, 0.88);
+      --border: rgba(120, 90, 40, 0.22);
       --fg: #1c1917;
       --sub: #57534e;
       --accent: #059669;
-      --gold: #b45309;
+      --accent-soft: rgba(5, 150, 105, 0.14);
       --read: #047857;
-      --warn: #d97706;
-      --err: #dc2626;
-      --active-bg: rgba(16, 185, 129, 0.18);
-      --active-ring: rgba(5, 150, 105, 0.85);
+      --warn: #b45309;
+      --err: #be123c;
     }
 
     body.theme-highContrast {
       --bg1: #000000;
-      --bg2: #0a0a0a;
-      --card: rgba(14, 14, 14, 0.95);
-      --border: rgba(255, 255, 255, 0.22);
+      --bg2: #09090b;
+      --surface: rgba(18, 18, 22, 0.94);
+      --border: rgba(250, 204, 21, 0.45);
       --fg: #ffffff;
-      --sub: #cbd5e1;
-      --accent: #22c55e;
-      --gold: #facc15;
+      --sub: #d4d4d8;
+      --accent: #facc15;
+      --accent-soft: rgba(250, 204, 21, 0.18);
       --read: #4ade80;
-      --active-bg: rgba(250, 204, 21, 0.25);
-      --active-ring: #facc15;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -96,35 +89,38 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      font-family: 'Cairo', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       color: var(--fg);
       background:
-        radial-gradient(ellipse at 18% 12%, rgba(16, 185, 129, 0.14), transparent 52%),
-        radial-gradient(ellipse at 85% 88%, rgba(245, 197, 66, 0.10), transparent 50%),
-        linear-gradient(155deg, var(--bg1) 0%, var(--bg2) 100%);
-      transition: background 0.4s ease, color 0.3s ease;
+        radial-gradient(ellipse at 18% 12%, var(--accent-soft), transparent 55%),
+        radial-gradient(ellipse at 85% 88%, rgba(245, 158, 11, 0.10), transparent 55%),
+        linear-gradient(155deg, var(--bg1), var(--bg2));
+      transition: background 0.45s ease, color 0.35s ease;
     }
 
-    .shell {
+    .app-shell {
       display: flex;
       flex-direction: column;
+      width: 100%;
       height: 100%;
-      padding: clamp(14px, 2.2vw, 32px) clamp(18px, 3.2vw, 48px);
-      gap: clamp(12px, 1.8vh, 22px);
+      padding: clamp(12px, 2vw, 26px) clamp(16px, 3vw, 44px);
     }
 
-    /* Top bar */
+    /* Top Bar */
     .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
+      min-width: 0;
     }
     .brand-icon {
       width: 40px;
@@ -134,34 +130,40 @@
       display: grid;
       place-items: center;
       font-size: 20px;
-      box-shadow: 0 6px 20px rgba(16, 185, 129, 0.30);
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(16, 185, 129, 0.32);
+      flex-shrink: 0;
     }
     .brand-title {
+      font-size: clamp(16px, 1.5vw, 21px);
       font-weight: 800;
-      font-size: clamp(15px, 1.4vw, 20px);
       letter-spacing: 0.2px;
+      line-height: 1.15;
     }
     .brand-sub {
-      font-size: clamp(11px, 0.95vw, 13px);
+      font-size: clamp(11px, 0.9vw, 13px);
       color: var(--sub);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-
-    .top-right {
+    .topbar-right {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
-    .pill {
+    .status-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 7px 14px;
+      padding: 6px 14px;
       border-radius: 999px;
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      font-size: clamp(11px, 1vw, 14px);
+      font-size: 13px;
       font-weight: 700;
-      backdrop-filter: blur(12px);
     }
     .dot {
       width: 9px;
@@ -173,177 +175,278 @@
     .dot.live {
       background: #10b981;
       box-shadow: 0 0 12px #10b981;
-      animation: pulse 1.8s infinite;
+      animation: pulseDot 1.8s infinite;
     }
-    @keyframes pulse {
+    @keyframes pulseDot {
       0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.32); opacity: 0.7; }
+      50% { transform: scale(1.32); opacity: 0.65; }
+    }
+    .clock-group {
+      text-align: right;
+      line-height: 1.1;
     }
     .clock {
-      font-variant-numeric: tabular-nums;
+      font-size: clamp(16px, 1.5vw, 22px);
       font-weight: 800;
-      font-size: clamp(14px, 1.35vw, 20px);
-      color: var(--fg);
-      opacity: 0.9;
+      font-variant-numeric: tabular-nums;
+    }
+    .date-sub {
+      font-size: 11px;
+      color: var(--sub);
+      font-weight: 700;
     }
     .btn {
       cursor: pointer;
       border: 1px solid var(--border);
-      background: var(--card);
+      background: var(--surface);
       color: var(--fg);
-      padding: 8px 14px;
-      border-radius: 12px;
-      font-family: inherit;
-      font-weight: 700;
+      border-radius: 11px;
+      padding: 7px 13px;
       font-size: 13px;
+      font-weight: 700;
+      font-family: inherit;
       transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease;
     }
-    .btn:hover {
-      border-color: var(--accent);
-      transform: translateY(-1px);
-    }
+    .btn:hover { transform: translateY(-1px); border-color: var(--accent); }
     .btn-accent {
       background: var(--accent);
-      color: #ffffff;
+      color: #032016;
       border-color: transparent;
     }
 
     /* Main Stage */
     .stage {
       flex: 1;
-      min-height: 0;
       display: flex;
       align-items: center;
       justify-content: center;
       position: relative;
+      overflow: hidden;
+      padding: 14px 0 4px;
     }
 
-    /* Pairing Lobby */
-    .pairing-card {
-      width: min(960px, 100%);
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      padding: clamp(22px, 3.2vw, 44px);
+    /* ============================================================
+       1. AMBIENT ISLAMIC KIOSK & PAIRING LOBBY
+       ============================================================ */
+    .kiosk-grid {
       display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: clamp(20px, 3vw, 44px);
-      align-items: center;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
-      backdrop-filter: blur(18px);
+      grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.85fr);
+      gap: clamp(18px, 2.8vw, 38px);
+      width: 100%;
+      max-width: 1220px;
+      align-items: stretch;
     }
-    @media (max-width: 780px) {
-      .pairing-card { grid-template-columns: 1fr; text-align: center; }
-      .steps { text-align: left; }
+    .kiosk-grid.hidden { display: none; }
+
+    .ambient-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      justify-content: space-between;
+    }
+
+    .prayer-hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: clamp(16px, 2.2vw, 26px);
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .prayer-hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .next-prayer-kicker {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--accent);
+    }
+    .next-prayer-name {
+      font-size: clamp(24px, 2.8vw, 36px);
+      font-weight: 900;
+      line-height: 1.15;
+    }
+    .countdown-box {
+      padding: 10px 18px;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      border: 1px solid var(--border);
+      text-align: center;
+    }
+    .countdown-val {
+      font-size: clamp(20px, 2.2vw, 30px);
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      line-height: 1.1;
+    }
+    .countdown-lbl {
+      font-size: 11px;
+      color: var(--sub);
+      font-weight: 700;
+    }
+    .prayer-strip {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+    .p-cell {
+      padding: 9px 6px;
+      border-radius: 13px;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      text-align: center;
+    }
+    .p-cell.next {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .p-name { font-size: 11.5px; color: var(--sub); font-weight: 700; }
+    .p-time { font-size: clamp(14px, 1.3vw, 18px); font-weight: 900; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+    .daily-ayah-card {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: clamp(16px, 2.2vw, 26px);
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+    .daily-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--gold);
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+    }
+    .daily-ar {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      direction: rtl;
+      font-size: clamp(24px, 2.6vw, 38px);
+      line-height: 1.9;
+      color: var(--fg);
+      text-align: right;
+    }
+    .daily-tr {
+      font-size: clamp(13px, 1.15vw, 16px);
+      color: var(--sub);
+      line-height: 1.5;
+    }
+
+    .pairing-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: clamp(18px, 2.2vw, 26px);
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      text-align: center;
+      gap: 12px;
     }
     .pairing-kicker {
       display: inline-block;
       padding: 4px 12px;
       border-radius: 999px;
-      background: rgba(16, 185, 129, 0.16);
+      background: var(--accent-soft);
       color: var(--accent);
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 800;
-      letter-spacing: 0.6px;
+      letter-spacing: 0.7px;
       text-transform: uppercase;
-      margin-bottom: 12px;
-    }
-    .pairing-title {
-      font-size: clamp(22px, 2.7vw, 36px);
-      font-weight: 800;
-      line-height: 1.2;
-      margin-bottom: 14px;
-    }
-    .code-box {
-      display: inline-flex;
-      align-items: center;
-      gap: 14px;
-      padding: 14px 26px;
-      border-radius: 20px;
-      background: rgba(16, 185, 129, 0.12);
-      border: 1.5px solid rgba(16, 185, 129, 0.45);
-      margin: 8px 0 20px;
-    }
-    .code-digits {
-      font-size: clamp(32px, 4.2vw, 54px);
-      font-weight: 900;
-      letter-spacing: 8px;
-      color: var(--gold);
-      font-variant-numeric: tabular-nums;
-    }
-    .steps {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      color: var(--sub);
-      font-size: clamp(13px, 1.15vw, 16px);
-    }
-    .steps li {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .step-num {
-      width: 24px;
-      height: 24px;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.22);
-      color: var(--accent);
-      display: grid;
-      place-items: center;
-      font-weight: 800;
-      font-size: 12px;
-      flex-shrink: 0;
-    }
-    .qr-panel {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
     }
     .qr-wrap {
+      width: clamp(150px, 16vw, 210px);
+      height: clamp(150px, 16vw, 210px);
       background: #ffffff;
-      padding: 16px;
-      border-radius: 22px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
-      width: clamp(190px, 22vw, 250px);
-      height: clamp(190px, 22vw, 250px);
+      border-radius: 18px;
+      padding: 10px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
       display: grid;
       place-items: center;
     }
-    .qr-wrap svg {
+    .qr-wrap svg { width: 100%; height: 100%; display: block; }
+    .code-box {
       width: 100%;
-      height: 100%;
-      display: block;
+      padding: 10px 14px;
+      border-radius: 16px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1.5px dashed var(--accent);
     }
-    .qr-hint {
+    .code-digits {
+      font-size: clamp(28px, 3vw, 42px);
+      font-weight: 900;
+      letter-spacing: 0.2em;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      padding-left: 0.2em;
+    }
+    .pairing-mini-steps {
       font-size: 12.5px;
       color: var(--sub);
-      text-align: center;
+      line-height: 1.45;
     }
+    .pairing-mini-steps strong { color: var(--fg); }
     .pairing-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 16px;
       flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      width: 100%;
     }
+    .demo-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: center;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      width: 100%;
+    }
+    .demo-chip {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: rgba(0, 0, 0, 0.22);
+      color: var(--sub);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-family: inherit;
+      transition: all 0.16s ease;
+    }
+    .demo-chip:hover { color: var(--fg); border-color: var(--accent); background: var(--accent-soft); }
 
-    /* Live Mushaf / Tarawih Stage */
+    /* ============================================================
+       2. LIVE MUSHAF / TASMI' / TARAWIH STAGE
+       ============================================================ */
     .live-stage {
-      width: min(1320px, 100%);
-      height: 100%;
       display: none;
       flex-direction: column;
+      align-items: center;
       justify-content: center;
+      width: 100%;
+      max-width: 1280px;
+      height: 100%;
       gap: clamp(14px, 2.2vh, 28px);
-      padding: clamp(16px, 2.4vw, 36px);
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.30);
-      backdrop-filter: blur(18px);
-      overflow-y: auto;
+      text-align: center;
     }
     .live-stage.visible { display: flex; }
 
@@ -351,10 +454,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      width: 100%;
+      padding: 10px 20px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
       flex-wrap: wrap;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
+      gap: 10px;
     }
     .surah-meta {
       display: flex;
@@ -364,200 +470,461 @@
     }
     .surah-ar {
       font-family: 'AmiriQuran', 'HafsSmart', serif;
-      font-size: clamp(22px, 2.4vw, 34px);
-      color: var(--gold);
-      line-height: 1.3;
+      font-size: clamp(20px, 2.1vw, 30px);
+      color: var(--accent);
+      line-height: 1.25;
     }
     .surah-en {
-      font-size: clamp(14px, 1.35vw, 20px);
+      font-size: clamp(14px, 1.3vw, 19px);
       font-weight: 800;
     }
     .badge {
-      padding: 5px 13px;
+      padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(16, 185, 129, 0.16);
-      border: 1px solid rgba(16, 185, 129, 0.35);
+      background: var(--accent-soft);
       color: var(--accent);
-      font-size: clamp(12px, 1vw, 15px);
+      font-size: 13px;
       font-weight: 800;
+      border: 1px solid var(--border);
+    }
+    .badge-gold {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+    .badge-tasmi {
+      background: rgba(16, 185, 129, 0.18);
+      color: #34d399;
+      border-color: rgba(52, 211, 153, 0.48);
     }
 
     .arabic-verse {
-      direction: rtl;
-      text-align: center;
       font-family: 'AmiriQuran', 'HafsSmart', serif;
-      font-size: calc(clamp(34px, 4.7vw, 68px) * var(--font-scale));
-      line-height: 2.05;
-      padding: 6px 12px;
-      word-spacing: 6px;
-      transition: opacity 0.25s ease;
+      direction: rtl;
+      unicode-bidi: isolate;
+      font-size: calc(clamp(38px, 5.2vw, 76px) * var(--font-scale));
+      line-height: 2.02;
+      padding: 8px 18px;
+      max-height: 55vh;
+      overflow-y: auto;
+      scrollbar-width: none;
     }
-    .w {
+    .arabic-verse::-webkit-scrollbar { display: none; }
+    .arabic-verse .w {
       display: inline-block;
-      padding: 0 8px;
-      margin: 2px 3px;
+      padding: 0 7px;
       border-radius: 14px;
-      transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+      position: relative;
+      transition: color 0.18s ease, background 0.18s ease, transform 0.22s ease, filter 0.25s ease, opacity 0.22s ease;
     }
-    .w.read { color: var(--read); }
-    .w.warn {
+    .arabic-verse .w.read { color: var(--read); }
+    .arabic-verse .w.warn {
       color: var(--warn);
-      text-decoration: underline wavy rgba(251, 191, 36, 0.75);
-      text-underline-offset: 10px;
+      background: rgba(251, 191, 36, 0.14);
     }
-    .w.err {
+    .arabic-verse .w.err {
       color: var(--err);
-      text-decoration: underline wavy rgba(251, 113, 133, 0.85);
-      text-underline-offset: 10px;
+      background: rgba(251, 113, 133, 0.16);
     }
-    .w.active {
-      background: var(--active-bg);
+    .arabic-verse .w.active {
       color: var(--fg);
-      box-shadow: 0 0 0 2px var(--active-ring), 0 8px 26px rgba(16, 185, 129, 0.26);
-      transform: translateY(-2px) scale(1.04);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 2px var(--accent), 0 8px 26px var(--accent-soft);
+      transform: scale(1.06);
     }
+
+    /* Asymmetric Tasmi' Dual-Screen Word States */
+    .arabic-verse .w.tasmi-hidden {
+      color: transparent;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1.5px dashed rgba(148, 163, 184, 0.34);
+      min-width: 1.5em;
+      margin: 4px 5px;
+      user-select: none;
+      text-shadow: 0 0 22px rgba(255, 255, 255, 0.28);
+    }
+    body.theme-warmMushaf .arabic-verse .w.tasmi-hidden {
+      background: rgba(120, 90, 40, 0.10);
+      border-color: rgba(120, 90, 40, 0.30);
+    }
+    .arabic-verse .w.tasmi-revealed {
+      color: var(--read);
+      animation: popReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes popReveal {
+      0% { transform: scale(0.84); opacity: 0.2; }
+      65% { transform: scale(1.08); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .arabic-verse .w.tasmi-hint {
+      color: #fef08a !important;
+      background: rgba(245, 158, 11, 0.24) !important;
+      border: 2px solid #f59e0b !important;
+      box-shadow: 0 0 28px rgba(245, 158, 11, 0.45);
+      transform: scale(1.08);
+      animation: hintGlow 1s ease-in-out infinite alternate;
+    }
+    @keyframes hintGlow {
+      from { box-shadow: 0 0 14px rgba(245, 158, 11, 0.35); }
+      to { box-shadow: 0 0 34px rgba(245, 158, 11, 0.72); }
+    }
+    .hint-tag {
+      position: absolute;
+      top: -22px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: 'Cairo', sans-serif;
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f59e0b;
+      color: #1c1002;
+      line-height: 1.3;
+    }
+
     .ayah-end {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 1.15em;
-      height: 1.15em;
-      padding: 0 0.2em;
-      margin-right: 6px;
-      border-radius: 999px;
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.44em;
+      font-weight: 800;
+      width: 2.1em;
+      height: 2.1em;
+      border-radius: 50%;
       border: 2px solid var(--gold);
       color: var(--gold);
-      font-family: 'Cairo', sans-serif;
-      font-size: 0.45em;
-      font-weight: 800;
+      margin-right: 10px;
       vertical-align: middle;
     }
 
     .translation-box {
-      text-align: center;
       max-width: 1020px;
-      margin: 0 auto;
-      padding: 14px 24px;
+      padding: 14px 26px;
       border-radius: 18px;
-      background: rgba(148, 163, 184, 0.08);
+      background: var(--surface);
       border: 1px solid var(--border);
-      font-size: calc(clamp(16px, 1.75vw, 26px) * var(--font-scale));
+      font-size: calc(clamp(16px, 1.75vw, 25px) * var(--font-scale));
       line-height: 1.55;
       color: var(--fg);
       opacity: 0.94;
     }
+    .live-stage.tarawih-mode .translation-box {
+      font-size: calc(clamp(20px, 2.2vw, 31px) * var(--font-scale));
+      border-color: var(--gold);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+    }
     .translation-box.hidden { display: none; }
 
-    /* Tajwid / Meter Harakat Classroom Mode */
-    .tajwid-stage {
-      width: min(1160px, 100%);
+    /* ============================================================
+       3. LASER SPOTLIGHT TAJWID WHITEBOARD VIEW
+       ============================================================ */
+    .spotlight-stage {
       display: none;
       flex-direction: column;
       align-items: center;
+      justify-content: center;
+      width: 100%;
+      max-width: 1140px;
+      height: 100%;
       gap: 20px;
-      padding: clamp(24px, 3vw, 44px);
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.30);
-      backdrop-filter: blur(18px);
+      text-align: center;
+    }
+    .spotlight-stage.visible { display: flex; }
+    .spotlight-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(18px, 3vw, 44px);
+      direction: rtl;
+      width: 100%;
+    }
+    .spot-ctx {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: clamp(32px, 3.6vw, 56px);
+      color: var(--sub);
+      opacity: 0.34;
+    }
+    .spot-focus {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: clamp(68px, 9.5vw, 146px);
+      line-height: 1.55;
+      padding: 12px 44px;
+      border-radius: 30px;
+      background: var(--surface);
+      border: 2.5px solid var(--accent);
+      box-shadow: 0 0 60px var(--accent-soft), 0 18px 46px rgba(0, 0, 0, 0.45);
+      color: var(--fg);
+      animation: popReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .spot-rule-card {
+      max-width: 780px;
+      padding: 16px 26px;
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: center;
+    }
+    .spot-rule-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .spot-rule-pill {
+      padding: 5px 15px;
+      border-radius: 999px;
+      font-weight: 900;
+      font-size: 15px;
+      color: #fff;
+      background: var(--accent);
+    }
+    .spot-rule-ar {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: 24px;
+      color: var(--gold);
+    }
+    .spot-rule-desc {
+      font-size: clamp(15px, 1.4vw, 20px);
+      color: var(--fg);
+      opacity: 0.92;
+      line-height: 1.5;
+    }
+
+    /* ============================================================
+       4. TAJWID / METER HARAKAT REAL-TIME CANVAS STAGE
+       ============================================================ */
+    .tajwid-stage {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      max-width: 1120px;
+      height: 100%;
+      gap: 14px;
       text-align: center;
     }
     .tajwid-stage.visible { display: flex; }
+    .tajwid-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
     .tajwid-ar {
-      direction: rtl;
       font-family: 'AmiriQuran', 'HafsSmart', serif;
-      font-size: clamp(46px, 6vw, 88px);
+      direction: rtl;
+      font-size: clamp(46px, 6vw, 84px);
       line-height: 1.65;
     }
+    .harakat-canvas-wrap {
+      width: 100%;
+      max-width: 960px;
+      height: clamp(160px, 24vh, 250px);
+      border-radius: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 8px;
+      position: relative;
+    }
+    #harakatCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
     .beat-row {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
       gap: 12px;
-      width: min(680px, 100%);
+      width: 100%;
+      max-width: 820px;
     }
     .beat-box {
-      flex: 1;
-      height: 76px;
-      border-radius: 16px;
+      height: 54px;
+      border-radius: 14px;
+      background: var(--surface);
       border: 2px solid var(--border);
-      background: rgba(255, 255, 255, 0.04);
       position: relative;
       overflow: hidden;
       display: grid;
       place-items: center;
-      font-size: 26px;
+      font-size: 20px;
       font-weight: 900;
+    }
+    .beat-box.in-zone {
+      border-color: var(--accent);
+      box-shadow: 0 0 18px var(--accent-soft);
     }
     .beat-fill {
       position: absolute;
-      left: 0;
-      top: 0;
-      bottom: 0;
+      inset: 0 auto 0 0;
       width: 0%;
-      background: linear-gradient(90deg, #10b981, #34d399);
-      transition: width 0.06s linear;
+      background: linear-gradient(90deg, var(--accent), #34d399);
+      opacity: 0.45;
+      transition: width 0.08s linear;
     }
-    .beat-num { position: relative; z-index: 2; }
+    .beat-num { position: relative; z-index: 1; }
     .tajwid-diag {
-      font-size: clamp(16px, 1.8vw, 24px);
+      padding: 10px 24px;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      font-size: clamp(16px, 1.5vw, 22px);
       font-weight: 800;
-      color: var(--gold);
-      padding: 10px 22px;
-      border-radius: 14px;
-      background: rgba(16, 185, 129, 0.14);
-      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: var(--fg);
     }
 
-    .hidden { display: none !important; }
+    /* ============================================================
+       5. AUTO-KHUSYUK DIM OVERLAY (RUKU' / SUJUD SERENE MODE)
+       ============================================================ */
+    .dim-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: radial-gradient(circle at 50% 40%, rgba(6, 30, 22, 0.96), rgba(1, 5, 4, 0.985));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.75s ease;
+    }
+    .dim-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .dim-bismillah {
+      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-size: clamp(28px, 3.4vw, 48px);
+      color: rgba(16, 185, 129, 0.32);
+    }
+    .dim-clock {
+      font-size: clamp(54px, 7vw, 108px);
+      font-weight: 900;
+      color: rgba(248, 250, 252, 0.36);
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .dim-sub {
+      font-size: clamp(14px, 1.3vw, 19px);
+      color: rgba(148, 163, 184, 0.42);
+      font-weight: 700;
+    }
+    .dim-wake-hint {
+      position: absolute;
+      bottom: 24px;
+      font-size: 12px;
+      color: rgba(148, 163, 184, 0.28);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.94);
+      color: #022014;
+      font-weight: 800;
+      font-size: 13.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.24s ease;
+      z-index: 120;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 900px) {
+      .kiosk-grid { grid-template-columns: 1fr; overflow-y: auto; }
+      .prayer-strip { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    }
   </style>
 </head>
-<body>
-  <div class="shell">
+<body class="theme-emeraldNight">
+  <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon">📺</div>
+        <div class="brand-icon">📖</div>
         <div>
-          <div class="brand-title">Mi-Qro TV Cast</div>
-          <div class="brand-sub" id="brandSub">Layar Presentasi Mushaf, Tarawih &amp; Tajwid</div>
+          <div class="brand-title" id="brandTitle">Mi-Qro TV Cast</div>
+          <div class="brand-sub" id="brandSub">Layar Smart TV &amp; Proyektor • Mushaf • Tasmi' • Tarawih • Tajwid</div>
         </div>
       </div>
-
-      <div class="top-right">
-        <div class="pill">
+      <div class="topbar-right">
+        <div class="status-pill">
           <span class="dot" id="statusDot"></span>
-          <span id="statusText">Menghubungkan relay...</span>
+          <span id="statusText">Menyambung relay...</span>
         </div>
-        <div class="clock" id="clock">--:--</div>
-        <button class="btn" id="fsBtn" title="Fullscreen (F)">⛶ Layar Penuh</button>
+        <div class="clock-group">
+          <div class="clock" id="clock">--:--</div>
+          <div class="date-sub" id="dateSub">---</div>
+        </div>
+        <button class="btn" id="fsBtn" title="Layar Penuh (F)">⛶ Penuh</button>
       </div>
     </header>
 
     <main class="stage">
-      <!-- 1. Pairing Lobby -->
-      <section class="pairing-card" id="pairingView">
-        <div>
-          <span class="pairing-kicker">Siap Dipasangkan • Tanpa Install App TV</span>
-          <h1 class="pairing-title">Hubungkan HP Mi-Qro ke Layar TV / Proyektor</h1>
-          <div class="code-box">
-            <span class="code-digits" id="codeDisplay">--- ---</span>
+      <!-- 1. Ambient Islamic Kiosk + Pairing Lobby -->
+      <section class="kiosk-grid" id="pairingView">
+        <div class="ambient-col">
+          <div class="prayer-hero">
+            <div class="prayer-hero-top">
+              <div>
+                <div class="next-prayer-kicker" id="cityLabel">Jadwal Sholat • Indonesia</div>
+                <div class="next-prayer-name" id="nextPrayerName">Menuju Sholat Berikutnya</div>
+              </div>
+              <div class="countdown-box">
+                <div class="countdown-val" id="nextCountdown">--:--:--</div>
+                <div class="countdown-lbl" id="nextPrayerTimeLabel">Menghitung waktu</div>
+              </div>
+            </div>
+            <div class="prayer-strip" id="prayerStrip"></div>
           </div>
-          <ol class="steps">
-            <li><span class="step-num">1</span><span>Buka aplikasi <strong>Mi-Qro</strong> di HP (Android / iOS / Web).</span></li>
-            <li><span class="step-num">2</span><span>Ketuk ikon <strong>Cast TV</strong> di bagian atas layar Beranda atau Mushaf.</span></li>
-            <li><span class="step-num">3</span><span>Pindai <strong>QR Code</strong> di samping atau masukkan <strong>6 digit kode</strong> di atas.</span></li>
-          </ol>
-          <div class="pairing-actions">
-            <button class="btn" id="newCodeBtn">↻ Ganti Kode</button>
-            <button class="btn btn-accent" id="demoBtn">▶ Pratinjau Tampilan TV</button>
+
+          <div class="daily-ayah-card">
+            <div class="daily-label">✦ Ayat Pilihan Hari Ini • <span id="dailyRef">Al-Insyirah 94:5–6</span></div>
+            <div class="daily-ar" id="dailyAr">فَإِنَّ مَعَ الْعُسْرِ يُسْرًا ۝ إِنَّ مَعَ الْعُسْرِ يُسْرًا</div>
+            <div class="daily-tr" id="dailyTr">"Maka sesungguhnya beserta kesulitan ada kemudahan. Sesungguhnya beserta kesulitan itu ada kemudahan."</div>
           </div>
         </div>
-        <div class="qr-panel">
+
+        <div class="pairing-panel">
+          <span class="pairing-kicker">Hubungkan HP Mi-Qro</span>
           <div class="qr-wrap" id="qrBox"></div>
-          <div class="qr-hint">Scan langsung dari menu <strong>Cast TV</strong> di HP Mi-Qro</div>
+          <div class="code-box">
+            <div class="code-digits" id="codeDisplay">--- ---</div>
+          </div>
+          <div class="pairing-mini-steps">
+            Ketuk ikon <strong>Cast TV</strong> di HP Mi-Qro lalu pindai QR atau ketik 6 digit kode di atas.
+          </div>
+          <div class="pairing-actions">
+            <button class="btn" id="copyKioskBtn" title="Salin link permanen untuk TV/Proyektor ini">🔖 Link Permanen</button>
+            <button class="btn" id="newCodeBtn">↻ Kode Baru</button>
+          </div>
+          <div class="demo-row">
+            <button class="demo-chip" data-demo="mushaf">▶ Mushaf</button>
+            <button class="demo-chip" data-demo="tasmi">🎯 Tasmi'</button>
+            <button class="demo-chip" data-demo="tarawih">🕌 Tarawih</button>
+            <button class="demo-chip" data-demo="spotlight">🔦 Spotlight</button>
+            <button class="demo-chip" data-demo="tajwid">〰 Harakat</button>
+          </div>
         </div>
       </section>
 
-      <!-- 2. Live Mushaf / Tarawih / Tadarus View -->
+      <!-- 2. Live Mushaf / Tasmi' / Tarawih View -->
       <section class="live-stage" id="mushafView">
         <div class="surah-bar">
           <div class="surah-meta">
@@ -565,6 +932,7 @@
             <span class="surah-en" id="surahEn">Al-Fatihah</span>
           </div>
           <div class="surah-meta">
+            <span class="badge badge-tasmi" id="modeBadge" style="display:none;">Mode Tasmi'</span>
             <span class="badge" id="ayahBadge">Ayat 1</span>
             <span class="badge" id="pageBadge">Hal. 1</span>
             <button class="btn" id="backLobbyBtn" style="padding:5px 11px;font-size:12px;">Kode TV</button>
@@ -574,16 +942,58 @@
         <div class="translation-box" id="translationBox"></div>
       </section>
 
-      <!-- 3. Tajwid / Meter Harakat Classroom View -->
+      <!-- 3. Laser Spotlight Tajwid Whiteboard View -->
+      <section class="spotlight-stage" id="spotlightView">
+        <div class="surah-bar" style="max-width:960px;">
+          <div class="surah-meta">
+            <span class="badge badge-gold">🔦 Papan Tulis Laser Tajwid</span>
+            <span class="surah-en" id="spotSurahRef">Al-Fatihah • Ayat 1</span>
+          </div>
+          <div class="surah-meta">
+            <button class="btn" id="spotBackBtn" style="padding:5px 11px;font-size:12px;">Kode TV</button>
+          </div>
+        </div>
+        <div class="spotlight-row">
+          <div class="spot-ctx" id="spotPrev"></div>
+          <div class="spot-focus" id="spotWord">ٱلرَّحْمَٰنِ</div>
+          <div class="spot-ctx" id="spotNext"></div>
+        </div>
+        <div class="spot-rule-card" id="spotRuleCard">
+          <div class="spot-rule-head">
+            <span class="spot-rule-pill" id="spotRuleName">Tajwid</span>
+            <span class="spot-rule-ar" id="spotRuleAr"></span>
+          </div>
+          <div class="spot-rule-desc" id="spotRuleDesc">Perhatikan makhraj huruf dan panjang harakat kata ini.</div>
+        </div>
+      </section>
+
+      <!-- 4. Tajwid Classroom Meter Harakat Real-Time Canvas View -->
       <section class="tajwid-stage" id="tajwidView">
-        <span class="badge" id="tajwidTitle">Ghunnah • 2 Harakat</span>
+        <div class="tajwid-top">
+          <span class="badge" id="tajwidTitle">Ghunnah • 2 Harakat</span>
+          <span class="badge badge-gold" id="tajwidMeta">Al-Asr 103:2 • Target 1.7–2.3 Harakat</span>
+          <span class="badge badge-tasmi" id="tajwidTempoBadge" style="display:none;">Tadwir</span>
+          <button class="btn" id="tajwidLobbyBtn" style="padding:5px 11px;font-size:12px;">Kode TV</button>
+        </div>
         <div class="tajwid-ar" id="tajwidAr">إِنَّ ٱلْإِنسَٰنَ</div>
-        <div style="color:var(--sub);font-weight:700;font-size:18px;" id="tajwidMeta">Al-Asr 103:2 • Target 1.7–2.3 Harakat</div>
+        <div class="harakat-canvas-wrap">
+          <canvas id="harakatCanvas"></canvas>
+        </div>
         <div class="beat-row" id="beatRow"></div>
         <div class="tajwid-diag" id="tajwidDiag">Siap mendengarkan bacaan...</div>
       </section>
     </main>
   </div>
+
+  <!-- 5. Auto-Khusyuk Dimming Overlay (Ruku' / Sujud) -->
+  <div class="dim-overlay" id="dimOverlay">
+    <div class="dim-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
+    <div class="dim-clock" id="dimClock">--:--</div>
+    <div class="dim-sub" id="dimSub">Mode Khusyuk Masjid • Layar menyala otomatis saat bacaan dilanjutkan</div>
+    <div class="dim-wake-hint">Ketuk layar atau tekan tombol apa saja untuk membangunkan</div>
+  </div>
+
+  <div class="toast" id="toast"></div>
 
   <script>
     (function () {
@@ -596,14 +1006,142 @@
         'wss://yabu.me'
       ];
 
-      // --- Clock ---
+      // --- Curated Daily Inspiration Ayahs for Idle Kiosk ---
+      const DAILY_AYAHS = [
+        {
+          ref: 'Al-Insyirah 94:5–6',
+          ar: 'فَإِنَّ مَعَ الْعُسْرِ يُسْرًا ۝ إِنَّ مَعَ الْعُسْرِ يُسْرًا',
+          tr: '"Maka sesungguhnya beserta kesulitan ada kemudahan. Sesungguhnya beserta kesulitan itu ada kemudahan."'
+        },
+        {
+          ref: 'Ar-Ra\'d 13:28',
+          ar: 'أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ',
+          tr: '"Ingatlah, hanya dengan mengingat Allah hati menjadi tenteram."'
+        },
+        {
+          ref: 'Al-Baqarah 2:286',
+          ar: 'لَا يُكَلِّفُ اللَّهُ نَفْسًا إِلَّا وُسْعَهَا',
+          tr: '"Allah tidak membebani seseorang melainkan sesuai dengan kesanggupannya."'
+        },
+        {
+          ref: 'Al-Muzzammil 73:4',
+          ar: 'وَرَتِّلِ الْقُرْآنَ تَرْتِيلًا',
+          tr: '"Dan bacalah Al-Qur\'an itu dengan perlahan-lahan (tartil)."'
+        },
+        {
+          ref: 'Al-Qamar 54:17',
+          ar: 'وَلَقَدْ يَسَّرْنَا الْقُرْآنَ لِلذِّكْرِ فَهَلْ مِن مُّدَّكِرٍ',
+          tr: '"Dan sungguh, telah Kami mudahkan Al-Qur\'an untuk peringatan, maka adakah orang yang mau mengambil pelajaran?"'
+        }
+      ];
+      let dailyIdx = Math.floor(Date.now() / 60000) % DAILY_AYAHS.length;
+      function renderDailyAyah() {
+        const d = DAILY_AYAHS[dailyIdx % DAILY_AYAHS.length];
+        document.getElementById('dailyRef').textContent = d.ref;
+        document.getElementById('dailyAr').textContent = d.ar;
+        document.getElementById('dailyTr').textContent = d.tr;
+      }
+      renderDailyAyah();
+      setInterval(() => { dailyIdx++; renderDailyAyah(); }, 25000);
+
+      // --- Prayer Schedule State (Default Jakarta WIB, auto-synced from HP) ---
+      let prayerData = {
+        city: 'Jakarta (WIB)',
+        nextName: '',
+        nextTime: '',
+        nextEpochMs: 0,
+        schedule: [
+          { name: 'Subuh', time: '04:22' },
+          { name: 'Dzuhur', time: '11:55' },
+          { name: 'Ashar', time: '15:18' },
+          { name: 'Maghrib', time: '18:04' },
+          { name: 'Isya', time: '19:19' }
+        ]
+      };
+
+      function resolveNextPrayerFromSchedule() {
+        const now = new Date();
+        const sched = prayerData.schedule || [];
+        let chosen = null;
+        for (const item of sched) {
+          const [hh, mm] = String(item.time || '00:00').split(':').map(Number);
+          const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh || 0, mm || 0, 0);
+          if (dt.getTime() > now.getTime()) {
+            chosen = { name: item.name, time: item.time, epochMs: dt.getTime() };
+            break;
+          }
+        }
+        if (!chosen && sched.length > 0) {
+          const [hh, mm] = String(sched[0].time || '04:30').split(':').map(Number);
+          const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, hh || 4, mm || 30, 0);
+          chosen = { name: sched[0].name, time: sched[0].time, epochMs: dt.getTime() };
+        }
+        return chosen;
+      }
+
+      function renderPrayerPanel() {
+        const cityEl = document.getElementById('cityLabel');
+        cityEl.textContent = 'Jadwal Sholat • ' + (prayerData.city || 'Indonesia');
+
+        const next = (prayerData.nextEpochMs && prayerData.nextEpochMs > Date.now())
+          ? { name: prayerData.nextName, time: prayerData.nextTime, epochMs: prayerData.nextEpochMs }
+          : resolveNextPrayerFromSchedule();
+
+        if (next) {
+          document.getElementById('nextPrayerName').textContent = 'Menuju ' + next.name;
+          document.getElementById('nextPrayerTimeLabel').textContent = 'Pukul ' + next.time;
+          const diffSec = Math.max(0, Math.floor((next.epochMs - Date.now()) / 1000));
+          const h = Math.floor(diffSec / 3600);
+          const m = Math.floor((diffSec % 3600) / 60);
+          const s = diffSec % 60;
+          const cd = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          document.getElementById('nextCountdown').textContent = '-' + cd;
+          document.getElementById('dimSub').textContent =
+            `Mode Khusyuk • Menuju ${next.name} (${next.time}) dalam ${h > 0 ? h + 'j ' : ''}${m}m`;
+        }
+
+        const strip = document.getElementById('prayerStrip');
+        const nextNameLower = (next?.name || '').toLowerCase();
+        strip.innerHTML = (prayerData.schedule || []).map((item) => {
+          const isNext = item.name.toLowerCase() === nextNameLower;
+          return `<div class="p-cell${isNext ? ' next' : ''}"><div class="p-name">${escapeHtml(item.name)}</div><div class="p-time">${escapeHtml(item.time)}</div></div>`;
+        }).join('');
+      }
+
+      function updatePrayerPayload(p) {
+        if (!p || typeof p !== 'object' || !Array.isArray(p.schedule) || p.schedule.length === 0) return;
+        prayerData = p;
+        renderPrayerPanel();
+      }
+
+      // --- Clock & Date ---
       function updateClock() {
         const d = new Date();
-        document.getElementById('clock').textContent =
-          String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        const hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        document.getElementById('clock').textContent = hhmm;
+        document.getElementById('dimClock').textContent = hhmm;
+        try {
+          const greg = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }).format(d);
+          let hijri = '';
+          try {
+            hijri = ' • ' + new Intl.DateTimeFormat('id-ID-u-ca-islamic', { day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+          } catch (_) {}
+          document.getElementById('dateSub').textContent = greg + hijri;
+        } catch (_) {}
+        renderPrayerPanel();
       }
       updateClock();
-      setInterval(updateClock, 10000);
+      setInterval(updateClock, 1000);
+
+      // --- Toast ---
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+      }
 
       // --- Fullscreen ---
       const fsBtn = document.getElementById('fsBtn');
@@ -616,10 +1154,20 @@
       }
       fsBtn.addEventListener('click', toggleFs);
       document.addEventListener('keydown', (e) => {
+        if (document.getElementById('dimOverlay').classList.contains('active')) {
+          setDimOverlay(false);
+          return;
+        }
         if (e.key === 'f' || e.key === 'F') toggleFs();
       });
 
-      // --- Pure-JS SHA-256 (works even on non-HTTPS LAN Smart TVs) ---
+      // --- Auto-Khusyuk Dimming ---
+      function setDimOverlay(dimmed) {
+        document.getElementById('dimOverlay').classList.toggle('active', !!dimmed);
+      }
+      document.getElementById('dimOverlay').addEventListener('click', () => setDimOverlay(false));
+
+      // --- Pure-JS SHA-256 ---
       function sha256Hex(ascii) {
         function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
         const maxWord = Math.pow(2, 32);
@@ -669,8 +1217,7 @@
         return h.map((v) => ((v >>> 0).toString(16).padStart(8, '0'))).join('');
       }
 
-      // --- Minimal self-contained QR Code SVG generator (Version 3, EC-L, byte mode <= 53 bytes) ---
-      // Uses standard QR Code specification so any phone camera / mobile_scanner reads it instantly.
+      // --- Self-contained QR Code SVG generator (Version 3-L) ---
       const QR = (function () {
         const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
         let x = 1;
@@ -704,8 +1251,7 @@
         }
         function buildSvg(text) {
           const bytes = Array.from(new TextEncoder().encode(text));
-          // Version 3-L: size 29x29, 55 data codewords, 15 EC codewords
-          const ver = 3, size = 29, dataCap = 55, ecLen = 15;
+          const size = 29, dataCap = 55, ecLen = 15;
           const bits = [];
           function pushBits(v, len) { for (let i = len - 1; i >= 0; i--) bits.push((v >>> i) & 1); }
           pushBits(0b0100, 4);
@@ -725,7 +1271,6 @@
           for (const cw of [...codewords, ...ec]) {
             for (let i = 7; i >= 0; i--) allBits.push((cw >>> i) & 1);
           }
-
           const mod = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
           const res = Array.from({ length: size }, () => new Uint8Array(size));
           function setM(r, c, v, isRes) {
@@ -745,7 +1290,6 @@
             }
           }
           finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
-          // Alignment pattern for v3 at (22, 22)
           for (let dr = -2; dr <= 2; dr++) {
             for (let dc = -2; dc <= 2; dc++) {
               const on = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
@@ -757,11 +1301,9 @@
             setM(i, 6, i % 2 === 0, true);
           }
           setM(size - 8, 8, 1, true);
-          // Reserve format areas
           for (let i = 0; i < 9; i++) { res[8][i] = 1; res[i][8] = 1; }
           for (let i = size - 8; i < size; i++) { res[8][i] = 1; res[i][8] = 1; }
 
-          // Place data bits with mask 0 ((r + c) % 2 === 0)
           let bi = 0, dir = -1;
           for (let col = size - 1; col > 0; col -= 2) {
             if (col === 6) col--;
@@ -771,14 +1313,12 @@
                 const c = col - dc;
                 if (!res[r][c]) {
                   const bit = bi < allBits.length ? allBits[bi++] : 0;
-                  const masked = ((r + c) % 2 === 0) ? (bit ^ 1) : bit;
-                  mod[r][c] = masked;
+                  mod[r][c] = ((r + c) % 2 === 0) ? (bit ^ 1) : bit;
                 }
               }
             }
             dir = -dir;
           }
-          // Format bits for EC-L (01) + Mask 0 (000) -> 0x77c4 (111011111000100)
           const fmt = 0x77c4;
           const fCoords1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
           const fCoords2 = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
@@ -787,7 +1327,6 @@
             mod[fCoords1[i][0]][fCoords1[i][1]] = bit;
             mod[fCoords2[i][0]][fCoords2[i][1]] = bit;
           }
-
           let rects = '';
           for (let r = 0; r < size; r++) {
             for (let c = 0; c < size; c++) {
@@ -799,28 +1338,32 @@
         return { buildSvg };
       })();
 
-      // --- Session Code Management ---
+      // --- Permanent Kiosk Code & Custom TV Name ---
       function generateCode() {
         return String(Math.floor(100000 + Math.random() * 900000));
       }
       const params = new URLSearchParams(location.search);
+      const customTvName = (params.get('name') || '').trim();
+      if (customTvName) {
+        document.getElementById('brandTitle').textContent = 'Mi-Qro TV • ' + customTvName;
+      }
       let castCode = (params.get('c') || '').replace(/\D/g, '');
       if (castCode.length !== 6) {
-        castCode = sessionStorage.getItem('miqro_cast_code') || generateCode();
+        castCode = localStorage.getItem('miqro_cast_code') || generateCode();
       }
-      sessionStorage.setItem('miqro_cast_code', castCode);
+      localStorage.setItem('miqro_cast_code', castCode);
 
       function renderCodeAndQr() {
         document.getElementById('codeDisplay').textContent =
           castCode.slice(0, 3) + ' ' + castCode.slice(3);
-        const qrPayload = 'miqro-cast:' + castCode;
-        document.getElementById('qrBox').innerHTML = QR.buildSvg(qrPayload);
+        document.getElementById('qrBox').innerHTML = QR.buildSvg('miqro-cast:' + castCode);
       }
       renderCodeAndQr();
 
-      // --- View Switching ---
+      // --- View Management ---
       const pairingView = document.getElementById('pairingView');
       const mushafView = document.getElementById('mushafView');
+      const spotlightView = document.getElementById('spotlightView');
       const tajwidView = document.getElementById('tajwidView');
       const statusDot = document.getElementById('statusDot');
       const statusText = document.getElementById('statusText');
@@ -828,18 +1371,23 @@
       function showView(name) {
         pairingView.classList.toggle('hidden', name !== 'pairing');
         mushafView.classList.toggle('visible', name === 'mushaf');
+        spotlightView.classList.toggle('visible', name === 'spotlight');
         tajwidView.classList.toggle('visible', name === 'tajwid');
       }
 
       function applySettings(msg) {
-        if (msg.theme) {
-          document.body.className = 'theme-' + msg.theme;
-        }
+        if (msg.theme) document.body.className = 'theme-' + msg.theme;
         if (typeof msg.fontScale === 'number') {
           document.documentElement.style.setProperty('--font-scale', String(msg.fontScale));
         }
         if (typeof msg.showTranslation === 'boolean') {
           document.getElementById('translationBox').classList.toggle('hidden', !msg.showTranslation);
+        }
+        if (typeof msg.dimmed === 'boolean') {
+          setDimOverlay(msg.dimmed);
+        }
+        if (msg.prayer) {
+          updatePrayerPayload(msg.prayer);
         }
       }
 
@@ -847,7 +1395,29 @@
         applySettings(msg);
         showView('mushaf');
         statusDot.classList.add('live');
-        statusText.textContent = 'Live Cast • Kode ' + castCode.slice(0, 3) + ' ' + castCode.slice(3);
+
+        const mode = msg.mode || 'mushaf';
+        mushafView.classList.toggle('tarawih-mode', mode === 'tarawih');
+
+        const modeBadge = document.getElementById('modeBadge');
+        if (mode === 'tasmi') {
+          const t = msg.tasmi || {};
+          const rev = t.revealedCount ?? 0;
+          const tot = t.totalWords ?? (msg.words?.length || 0);
+          const acc = t.accuracyPct ?? 100;
+          modeBadge.style.display = 'inline-flex';
+          modeBadge.className = 'badge badge-tasmi';
+          modeBadge.textContent = `🎯 Tasmi' • ${rev}/${tot} Kata • Akurasi ${acc}%`;
+          statusText.textContent = `Ujian Tasmi' Live • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+        } else if (mode === 'tarawih') {
+          modeBadge.style.display = 'inline-flex';
+          modeBadge.className = 'badge badge-gold';
+          modeBadge.textContent = '🕌 Mode Masjid / Tarawih';
+          statusText.textContent = `Live Masjid • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+        } else {
+          modeBadge.style.display = 'none';
+          statusText.textContent = `Live Cast • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+        }
 
         if (msg.surahAr) document.getElementById('surahAr').textContent = msg.surahAr;
         if (msg.surahEn) document.getElementById('surahEn').textContent = msg.surahEn;
@@ -860,26 +1430,41 @@
         const errSet = new Set(Array.isArray(msg.red) ? msg.red : []);
         const activeWord = typeof msg.activeWord === 'number' ? msg.activeWord : -1;
         const highlightOn = msg.showWordHighlight !== false;
+        const hintWord = (mode === 'tasmi' && msg.tasmi && typeof msg.tasmi.hintWord === 'number')
+          ? msg.tasmi.hintWord : -1;
 
         const verseEl = document.getElementById('arabicVerse');
         let html = '';
         for (let i = 0; i < words.length; i++) {
           let cls = 'w';
-          if (highlightOn) {
+          let extra = '';
+          if (mode === 'tasmi') {
+            if (i === hintWord) {
+              cls += ' tasmi-hint';
+              extra = '<span class="hint-tag">✨ Bantuan Ustadz</span>';
+            } else if (errSet.has(i)) {
+              cls += ' err';
+            } else if (warnSet.has(i)) {
+              cls += ' warn';
+            } else if (greenSet.has(i)) {
+              cls += ' tasmi-revealed';
+            } else {
+              cls += ' tasmi-hidden';
+            }
+          } else if (highlightOn) {
             if (i === activeWord) cls += ' active';
             else if (errSet.has(i)) cls += ' err';
             else if (warnSet.has(i)) cls += ' warn';
             else if (greenSet.has(i)) cls += ' read';
           }
-          html += `<span class="${cls}">${escapeHtml(words[i])}</span> `;
+          html += `<span class="${cls}">${extra}${escapeHtml(words[i])}</span> `;
         }
-        if (msg.ayah) {
-          html += `<span class="ayah-end">${msg.ayah}</span>`;
-        }
+        if (msg.ayah) html += `<span class="ayah-end">${msg.ayah}</span>`;
         verseEl.innerHTML = html;
 
         const trEl = document.getElementById('translationBox');
-        if (msg.translation && msg.showTranslation !== false) {
+        // In Tasmi' mode, hide translation so the examinee isn't given word clues
+        if (mode !== 'tasmi' && msg.translation && msg.showTranslation !== false) {
           trEl.textContent = msg.translation;
           trEl.classList.remove('hidden');
         } else {
@@ -887,27 +1472,211 @@
         }
       }
 
+      // --- Laser Spotlight Tajwid Renderer ---
+      function renderSpotlightPayload(msg) {
+        applySettings(msg);
+        showView('spotlight');
+        statusDot.classList.add('live');
+        statusText.textContent = `Spotlight Tajwid • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+
+        const ref = `${msg.surahEn || 'Surah'} • Ayat ${msg.ayah || 1}` +
+          (typeof msg.wordIndex === 'number' ? ` • Kata #${msg.wordIndex + 1}` : '');
+        document.getElementById('spotSurahRef').textContent = ref;
+        document.getElementById('spotPrev').textContent = msg.prevWord || '';
+        document.getElementById('spotWord').textContent = msg.word || '';
+        document.getElementById('spotNext').textContent = msg.nextWord || '';
+
+        const pill = document.getElementById('spotRuleName');
+        const arEl = document.getElementById('spotRuleAr');
+        const descEl = document.getElementById('spotRuleDesc');
+        if (msg.ruleName) {
+          pill.textContent = msg.ruleName;
+          pill.style.background = msg.ruleColor || 'var(--accent)';
+          arEl.textContent = msg.ruleAr || '';
+          descEl.textContent = msg.ruleDesc || '';
+        } else {
+          pill.textContent = 'Fokus Lafal & Makhraj';
+          pill.style.background = 'var(--accent)';
+          arEl.textContent = 'تَحْسِينُ الْقِرَاءَةِ';
+          descEl.textContent = 'Perhatikan kejelasan makhraj huruf, harakat, dan panjang mad kata yang disorot.';
+        }
+      }
+
+      // --- Meter Harakat Oscilloscope Canvas Renderer ---
+      let lastTajwidMsg = null;
+      function drawHarakatCanvas(msg) {
+        const canvas = document.getElementById('harakatCanvas');
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width < 10 || rect.height < 10) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const W = rect.width, H = rect.height;
+        const padL = 14, padR = 14, padT = 18, padB = 26;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const maxH = 6.5;
+        const xOf = (h) => padL + (Math.max(0, Math.min(maxH, h)) / maxH) * plotW;
+        const yOf = (a) => padT + (1 - Math.max(0, Math.min(1, a))) * plotH;
+
+        ctx.clearRect(0, 0, W, H);
+
+        // Target Zone green band
+        const tMin = Number(msg.targetMin ?? 1.7);
+        const tMax = Number(msg.targetMax ?? 2.3);
+        const zL = xOf(tMin), zR = xOf(tMax);
+        const gradZone = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+        gradZone.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
+        gradZone.addColorStop(1, 'rgba(16, 185, 129, 0.05)');
+        ctx.fillStyle = gradZone;
+        ctx.fillRect(zL, padT, zR - zL, plotH);
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(zL, padT); ctx.lineTo(zL, padT + plotH);
+        ctx.moveTo(zR, padT); ctx.lineTo(zR, padT + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Beat ticks 0..6
+        ctx.font = '700 12px Cairo, sans-serif';
+        ctx.textAlign = 'center';
+        for (let b = 0; b <= 6; b++) {
+          const bx = xOf(b);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(bx, padT); ctx.lineTo(bx, padT + plotH);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+          ctx.fillText(b === 0 ? '0' : `${b}H`, bx, H - 7);
+        }
+
+        // Qori Ghost Curve (dashed warm amber)
+        const ghost = Array.isArray(msg.ghostPoints) && msg.ghostPoints.length > 1
+          ? msg.ghostPoints
+          : buildFallbackGhost((tMin + tMax) / 2);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ghost.forEach((pt, idx) => {
+          const px = xOf(pt[0]), py = yOf(pt[1]);
+          if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // User Live Voice Envelope
+        const userPts = Array.isArray(msg.userPoints) ? msg.userPoints : [];
+        if (userPts.length > 1) {
+          const fillGrad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+          fillGrad.addColorStop(0, 'rgba(52, 211, 153, 0.55)');
+          fillGrad.addColorStop(1, 'rgba(16, 185, 129, 0.04)');
+          ctx.beginPath();
+          ctx.moveTo(xOf(userPts[0][0]), padT + plotH);
+          for (const pt of userPts) ctx.lineTo(xOf(pt[0]), yOf(pt[1]));
+          ctx.lineTo(xOf(userPts[userPts.length - 1][0]), padT + plotH);
+          ctx.closePath();
+          ctx.fillStyle = fillGrad;
+          ctx.fill();
+
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 3.2;
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          userPts.forEach((pt, idx) => {
+            const px = xOf(pt[0]), py = yOf(pt[1]);
+            if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+        }
+
+        // Live Harakat cursor
+        const curH = Number(msg.harakat || 0);
+        if (curH > 0.02) {
+          const cx = xOf(curH);
+          const inZone = curH >= tMin && curH <= tMax;
+          ctx.strokeStyle = inZone ? '#34d399' : (curH > tMax ? '#fb7185' : '#38bdf8');
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + plotH);
+          ctx.stroke();
+        }
+
+        // Legend top-right
+        ctx.textAlign = 'right';
+        ctx.font = '700 11px Cairo, sans-serif';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+        ctx.fillText('--- Bayangan Qori', W - padR - 110, padT + 10);
+        ctx.fillStyle = '#34d399';
+        ctx.fillText('━━ Suara Anda', W - padR, padT + 10);
+      }
+
+      function buildFallbackGhost(centerH) {
+        const pts = [];
+        for (let i = 0; i <= 24; i++) {
+          const u = i / 24;
+          let a = 0.76;
+          if (u < 0.1) a = (u / 0.1) * 0.76;
+          else if (u > 0.88) a = ((1 - u) / 0.12) * 0.72;
+          else a = 0.76 + 0.08 * Math.sin(u * Math.PI);
+          pts.push([u * centerH, a]);
+        }
+        return pts;
+      }
+
+      window.addEventListener('resize', () => {
+        if (lastTajwidMsg && tajwidView.classList.contains('visible')) {
+          drawHarakatCanvas(lastTajwidMsg);
+        }
+      });
+
       function renderTajwidPayload(msg) {
+        lastTajwidMsg = msg;
         applySettings(msg);
         showView('tajwid');
         statusDot.classList.add('live');
-        statusText.textContent = 'Kelas Tajwid Live • ' + castCode.slice(0, 3) + ' ' + castCode.slice(3);
+        statusText.textContent = `Kelas Tajwid Live • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
 
         document.getElementById('tajwidTitle').textContent = msg.title || 'Meter Harakat';
         document.getElementById('tajwidAr').textContent = msg.arabic || '';
         document.getElementById('tajwidMeta').textContent =
-          (msg.ref || '') + '  •  Target ' + (msg.targetMin ?? 1.7) + '–' + (msg.targetMax ?? 2.3) + ' Harakat';
+          `${msg.ref || ''} • Target ${msg.targetMin ?? 1.7}–${msg.targetMax ?? 2.3} Harakat`;
+
+        const tempoEl = document.getElementById('tajwidTempoBadge');
+        if (msg.tempoLabel) {
+          tempoEl.style.display = 'inline-flex';
+          tempoEl.textContent = 'Tempo ' + msg.tempoLabel;
+        } else {
+          tempoEl.style.display = 'none';
+        }
 
         const harakat = Number(msg.harakat || 0);
+        const tMin = Number(msg.targetMin ?? 1.7);
+        const tMax = Number(msg.targetMax ?? 2.3);
         const beatRow = document.getElementById('beatRow');
         let bHtml = '';
         for (let i = 0; i < 6; i++) {
           const fill = Math.max(0, Math.min(1, harakat - i)) * 100;
-          bHtml += `<div class="beat-box"><div class="beat-fill" style="width:${fill.toFixed(1)}%"></div><span class="beat-num">${i + 1}</span></div>`;
+          const inZ = (i + 1) >= Math.floor(tMin) && (i + 1) <= Math.ceil(tMax);
+          bHtml += `<div class="beat-box${inZ ? ' in-zone' : ''}"><div class="beat-fill" style="width:${fill.toFixed(1)}%"></div><span class="beat-num">${i + 1}</span></div>`;
         }
         beatRow.innerHTML = bHtml;
-        document.getElementById('tajwidDiag').textContent =
-          msg.status || (harakat.toFixed(2) + ' Harakat');
+
+        let diag = msg.status || (harakat.toFixed(2) + ' Harakat');
+        if (typeof msg.precisionScore === 'number') {
+          diag += `  •  Presisi ${msg.precisionScore}%`;
+          if (typeof msg.stabilityPct === 'number') diag += `  •  Stabilitas ${msg.stabilityPct}%`;
+        }
+        document.getElementById('tajwidDiag').textContent = diag;
+
+        requestAnimationFrame(() => drawHarakatCanvas(msg));
       }
 
       function escapeHtml(s) {
@@ -926,11 +1695,9 @@
 
       function updateRelayStatus() {
         if (isPaired) return;
-        if (connectedRelays > 0) {
-          statusText.textContent = 'Siap • ' + connectedRelays + ' Relay Aktif';
-        } else {
-          statusText.textContent = 'Menyambung relay...';
-        }
+        statusText.textContent = connectedRelays > 0
+          ? `Siap • ${connectedRelays} Relay Aktif`
+          : 'Menyambung relay...';
       }
 
       function closeAllSockets() {
@@ -950,10 +1717,7 @@
         const tag = sha256Hex('miqro-cast:' + castCode);
         const subId = 'cast_' + castCode;
         const since = Math.floor(Date.now() / 1000) - 20;
-
-        for (const url of RELAYS) {
-          openOne(url, tag, subId, since);
-        }
+        for (const url of RELAYS) openOne(url, tag, subId, since);
       }
 
       function openOne(url, tag, subId, since) {
@@ -985,13 +1749,19 @@
 
               if (msg.type === 'disconnect') {
                 isPaired = false;
+                setDimOverlay(false);
                 statusDot.classList.remove('live');
+                if (msg.prayer) updatePrayerPayload(msg.prayer);
                 updateRelayStatus();
                 showView('pairing');
                 return;
               }
               isPaired = true;
-              if (msg.type === 'tajwid') {
+              if (msg.type === 'dim') {
+                applySettings(msg);
+              } else if (msg.type === 'spotlight') {
+                renderSpotlightPayload(msg);
+              } else if (msg.type === 'tajwid') {
                 renderTajwidPayload(msg);
               } else if (msg.type === 'settings') {
                 applySettings(msg);
@@ -1005,11 +1775,10 @@
             updateRelayStatus();
             setTimeout(() => {
               if (sockets.includes(ws)) {
-                const idx = sockets.indexOf(ws);
-                if (idx >= 0) sockets.splice(idx, 1);
-                openOne(url, tag, subId, Math.floor(Date.now() / 1000) - 5);
+                sockets = sockets.filter((s) => s !== ws);
+                openOne(url, sha256Hex('miqro-cast:' + castCode), 'cast_' + castCode, Math.floor(Date.now() / 1000) - 5);
               }
-            }, 3500);
+            }, 4000);
           };
           ws.onerror = () => {};
         } catch (_) {}
@@ -1017,30 +1786,112 @@
 
       connectRelays();
 
-      // --- Buttons ---
+      // --- Lobby Controls & Interactive Demo Switcher ---
       document.getElementById('newCodeBtn').addEventListener('click', () => {
         castCode = generateCode();
-        sessionStorage.setItem('miqro_cast_code', castCode);
+        localStorage.setItem('miqro_cast_code', castCode);
+        const u = new URL(location.href);
+        u.searchParams.set('c', castCode);
+        history.replaceState(null, '', u.toString());
         renderCodeAndQr();
         connectRelays();
+        showToast('Kode TV diperbarui: ' + castCode);
       });
 
-      document.getElementById('backLobbyBtn').addEventListener('click', () => {
+      document.getElementById('copyKioskBtn').addEventListener('click', () => {
+        const kioskUrl = `${location.origin}/cast?c=${castCode}`;
+        history.replaceState(null, '', `/cast?c=${castCode}`);
+        navigator.clipboard?.writeText(kioskUrl).catch(() => {});
+        showToast('Link Kiosk Permanen disalin: ?c=' + castCode);
+      });
+
+      const returnToLobby = () => {
+        setDimOverlay(false);
         showView('pairing');
-      });
+      };
+      document.getElementById('backLobbyBtn').addEventListener('click', returnToLobby);
+      document.getElementById('spotBackBtn').addEventListener('click', returnToLobby);
+      document.getElementById('tajwidLobbyBtn').addEventListener('click', returnToLobby);
 
-      document.getElementById('demoBtn').addEventListener('click', () => {
-        renderMushafPayload({
-          surahAr: 'سُورَةُ الْفَاتِحَةِ',
-          surahEn: 'Al-Fatihah',
-          ayah: 1,
-          page: 1,
-          words: ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ'],
-          green: [0, 1],
-          activeWord: 2,
-          translation: 'Dengan nama Allah Yang Maha Pengasih, Maha Penyayang.',
-          showTranslation: true,
-          showWordHighlight: true
+      document.querySelectorAll('.demo-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.getAttribute('data-demo');
+          if (kind === 'mushaf') {
+            renderMushafPayload({
+              mode: 'mushaf',
+              surahAr: 'سُورَةُ الْفَاتِحَةِ',
+              surahEn: 'Al-Fatihah',
+              ayah: 1,
+              page: 1,
+              words: ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ'],
+              green: [0, 1],
+              activeWord: 2,
+              translation: 'Dengan nama Allah Yang Maha Pengasih, Maha Penyayang.',
+              showTranslation: true,
+              showWordHighlight: true,
+              dimmed: false
+            });
+          } else if (kind === 'tasmi') {
+            renderMushafPayload({
+              mode: 'tasmi',
+              surahAr: 'سُورَةُ الْإِخْلَاصِ',
+              surahEn: 'Al-Ikhlas',
+              ayah: 1,
+              page: 604,
+              words: ['قُلْ', 'هُوَ', 'ٱللَّهُ', 'أَحَدٌ'],
+              green: [0, 1],
+              tasmi: { revealedCount: 2, totalWords: 4, accuracyPct: 100, hintWord: 2 },
+              dimmed: false
+            });
+          } else if (kind === 'tarawih') {
+            renderMushafPayload({
+              mode: 'tarawih',
+              surahAr: 'سُورَةُ الرَّحْمَٰنِ',
+              surahEn: 'Ar-Rahman',
+              ayah: 13,
+              page: 531,
+              words: ['فَبِأَيِّ', 'ءَالَآءِ', 'رَبِّكُمَا', 'تُكَذِّبَانِ'],
+              green: [0, 1, 2],
+              activeWord: 3,
+              translation: 'Maka nikmat Tuhanmu yang manakah yang kamu dustakan?',
+              showTranslation: true,
+              showWordHighlight: true,
+              dimmed: false
+            });
+          } else if (kind === 'spotlight') {
+            renderSpotlightPayload({
+              surahEn: 'Al-Asr',
+              ayah: 2,
+              wordIndex: 0,
+              prevWord: '',
+              word: 'إِنَّ',
+              nextWord: 'ٱلْإِنسَٰنَ',
+              ruleName: 'Ghunnah Musyaddadah',
+              ruleAr: 'غُنَّةٌ مُشَدَّدَةٌ',
+              ruleDesc: 'Dengungkan huruf Nun bertasydid dengan ditahan lembut selama 2 harakat.',
+              ruleColor: '#10b981',
+              dimmed: false
+            });
+          } else if (kind === 'tajwid') {
+            renderTajwidPayload({
+              title: 'Ghunnah • 2 Harakat',
+              arabic: 'إِنَّ ٱلْإِنسَٰنَ',
+              ref: 'Al-Asr 103:2',
+              targetMin: 1.7,
+              targetMax: 2.3,
+              harakat: 2.04,
+              tempoLabel: 'Tadwir',
+              precisionScore: 98,
+              stabilityPct: 94,
+              status: '2.04 Harakat — Sangat Pas!',
+              ghostPoints: buildFallbackGhost(2.0),
+              userPoints: [
+                [0, 0.12], [0.25, 0.68], [0.55, 0.80], [0.95, 0.78],
+                [1.35, 0.82], [1.75, 0.74], [2.04, 0.42]
+              ],
+              dimmed: false
+            });
+          }
         });
       });
     })();

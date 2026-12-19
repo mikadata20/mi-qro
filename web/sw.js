@@ -1,7 +1,7 @@
 // Service Worker for ngabar
 // Provides complete offline caching, dynamic caching, and Cross-Origin Isolation (COOP/COEP) for WebAssembly.
 
-const CACHE_NAME = 'ngabar-pwa-v1.4.48';
+const CACHE_NAME = 'ngabar-pwa-v1.4.49';
 const PERMANENT_CACHE_NAME = 'ngabar-permanent-assets';
 
 const STATIC_PRECACHE = [
@@ -161,8 +161,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Navigation requests & entry bootstrap scripts: Network First, fallback to cached
+  // 1. Navigation requests, main Flutter bundle & entry bootstrap scripts: Network First, fallback to cached
   const isBootstrapOrVersion = url.pathname.endsWith('/flutter_bootstrap.js') ||
+    url.pathname.endsWith('/main.dart.js') ||
     url.pathname.endsWith('/version.json') ||
     url.pathname.endsWith('/manifest.json') ||
     url.pathname.endsWith('/pwa_install.js') ||

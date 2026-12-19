@@ -163,8 +163,15 @@
 
       // 2. Flutter Web Bootstrapper
       if (!window.registerAppServiceWorker && 'serviceWorker' in navigator) {
+        const hadController = !!navigator.serviceWorker.controller;
+        let swReloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (!hadController || swReloaded) return;
+          swReloaded = true;
+          window.location.reload();
+        });
         window.registerAppServiceWorker = function () {
-          navigator.serviceWorker.register('sw.js')
+          navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
             .then((reg) => { if (navigator.onLine) reg.update().catch(() => { }); })
             .catch((err) => console.warn('[PWA] ServiceWorker error:', err));
         };

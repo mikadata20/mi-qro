@@ -3,13 +3,17 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../audio/quran_audio_service.dart';
+import '../iqro/iqro_tajweed_service.dart';
 import '../maglis/maglis_core.dart';
 import '../maglis/network/maglis_config_manager.dart';
 import 'app_state.dart';
 import 'highlighting_controller.dart';
 import 'maglis_link_service.dart';
+import 'prayer_schedule_service.dart';
 import 'quran_translation_service.dart';
 
 /// Visual presentation themes available for the remote Mi-Qro TV Cast receiver.
@@ -58,30 +62,149 @@ enum TvCastTheme {
   });
 }
 
+/// Presentation modes on the remote Smart TV / Projector receiver.
+enum TvCastDisplayMode {
+  mushaf(
+    wireName: 'mushaf',
+    labelId: 'Mushaf',
+    labelEn: 'Mushaf',
+    descId: 'Tadarus & Karaoke Murottal Keluarga',
+    descEn: 'Recitation & Family Murottal Karaoke',
+  ),
+  tasmi(
+    wireName: 'tasmi',
+    labelId: "Tasmi'",
+    labelEn: "Tasmi'",
+    descId: 'Ujian Hafalan: TV disamarkan, terbuka kata demi kata',
+    descEn: 'Hifz Exam: TV masked, reveals word-by-word on recite',
+  ),
+  tarawih(
+    wireName: 'tarawih',
+    labelId: 'Tarawih',
+    labelEn: 'Masjid',
+    descId: 'Subtitle Imam Masjid + Auto-Redup Ruku\'/Sujud',
+    descEn: 'Live Imam Subtitle + Auto-Dim on Ruku/Sujud',
+  ),
+  spotlight(
+    wireName: 'spotlight',
+    labelId: 'Spotlight',
+    labelEn: 'Spotlight',
+    descId: 'Papan Tulis Laser Tajwid — zoom kata ke layar TV',
+    descEn: 'Tajweed Whiteboard — zoom any word onto TV',
+  );
+
+  final String wireName;
+  final String labelId;
+  final String labelEn;
+  final String descId;
+  final String descEn;
+
+  const TvCastDisplayMode({
+    required this.wireName,
+    required this.labelId,
+    required this.labelEn,
+    required this.descId,
+    required this.descEn,
+  });
+}
+
+/// Bookmarked TV / Projector Kiosk code for 1-tap instant reconnection.
+@immutable
+class SavedCastTv {
+  final String code;
+  final String name;
+  final int lastUsedMs;
+
+  const SavedCastTv({
+    required this.code,
+    required this.name,
+    required this.lastUsedMs,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'lastUsedMs': lastUsedMs,
+      };
+
+  static SavedCastTv? fromJson(Map<String, dynamic> m) {
+    final code = TvCastService.parseCastCode(m['code']?.toString() ?? '');
+    if (code == null) return null;
+    final name = (m['name']?.toString() ?? '').trim();
+    return SavedCastTv(
+      code: code,
+      name: name.isEmpty ? 'TV $code' : name,
+      lastUsedMs: (m['lastUsedMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// Serverless Smart TV & Projector Screen Cast sender (`Mi-Qro TV Cast`).
 ///
-/// Streams live Mushaf verses, AI word-by-word highlighting, translations,
-/// and Tajweed Meter Harakat drills to any TV/projector browser running
-/// `/cast` (`web/cast.html`) over the existing multi-relay Nostr WebSocket fleet.
+/// Supports 4 flagship modes over the existing multi-relay Nostr WebSocket fleet:
+/// 1. Mushaf & Family Murottal Karaoke (live AI word highlighting + translation)
+/// 2. Asymmetric Dual-Screen Tasmi' Exam (TV hides unread words; HP stays full + Fath hint)
+/// 3. Masjid / Tarawih Live Imam Subtitle + Auto-Khusyuk Dimming + 5-Waktu Prayer Schedule
+/// 4. Tajweed Whiteboard Laser Spotlight & Real-Time Meter Harakat Oscilloscope
 class TvCastService {
   TvCastService._();
   static final TvCastService instance = TvCastService._();
 
+  static const String _prefSavedTvsKey = 'miqro_saved_cast_tvs_v1';
+
   static String get receiverUrl => '${MaglisLinkService.baseUrl}/cast';
+
+  static String permanentKioskUrlFor(String code, {String? name}) {
+    final clean = parseCastCode(code) ?? code;
+    final base = '$receiverUrl?c=$clean';
+    final trimmed = name?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      return '$base&name=${Uri.encodeQueryComponent(trimmed)}';
+    }
+    return base;
+  }
 
   final ValueNotifier<bool> isConnectedNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isConnectingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<String?> roomCodeNotifier = ValueNotifier<String?>(null);
   final ValueNotifier<int> activeRelayCountNotifier = ValueNotifier<int>(0);
+
   final ValueNotifier<TvCastTheme> themeNotifier =
       ValueNotifier<TvCastTheme>(TvCastTheme.emeraldNight);
+  final ValueNotifier<TvCastDisplayMode> displayModeNotifier =
+      ValueNotifier<TvCastDisplayMode>(TvCastDisplayMode.mushaf);
   final ValueNotifier<double> fontScaleNotifier = ValueNotifier<double>(1.0);
   final ValueNotifier<bool> showTranslationNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> showWordHighlightNotifier =
       ValueNotifier<bool>(true);
 
+  // Saved Favorite TVs (Permanent Kiosk Codes)
+  final ValueNotifier<List<SavedCastTv>> savedTvsNotifier =
+      ValueNotifier<List<SavedCastTv>>(const []);
+  bool _favoritesLoaded = false;
+
+  // Asymmetric Tasmi' Dual-Screen state
+  final ValueNotifier<int?> tasmiHintWordIndexNotifier =
+      ValueNotifier<int?>(null);
+  final ValueNotifier<int> tasmiRevealedCountNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> tasmiTotalWordsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> tasmiAccuracyPctNotifier = ValueNotifier<int>(100);
+  bool _tasmiForceHidden = false;
+  Timer? _tasmiHintTimer;
+
+  // Tarawih Auto-Khusyuk Dimming state
+  final ValueNotifier<bool> autoDimEnabledNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<int> autoDimSecondsNotifier = ValueNotifier<int>(12);
+  final ValueNotifier<bool> isDimmedNotifier = ValueNotifier<bool>(false);
+  Timer? _autoDimTimer;
+
+  // Laser Spotlight Tajwid state
+  final ValueNotifier<int?> spotlightWordIndexNotifier =
+      ValueNotifier<int?>(null);
+
   bool get isConnected => isConnectedNotifier.value;
   String? get roomCode => roomCodeNotifier.value;
+  TvCastDisplayMode get displayMode => displayModeNotifier.value;
 
   HighlightingController? _controller;
   bool _controllerListening = false;
@@ -97,6 +220,90 @@ class TvCastService {
   Timer? _tajwidThrottleTimer;
   int _lastSentSurah = -1;
   int _lastSentAyah = -1;
+  int _lastWordProgressHash = -1;
+
+  /// Returns the currently active ayah's Uthmani words for Spotlight word chips.
+  List<String> get currentAyahWords {
+    final c = _controller;
+    final coord = c?.activeAyahCoordinate;
+    final int surah = (coord?.$1 ?? AppState.instance.lastSurah).clamp(1, 114);
+    final int ayah = (coord?.$2 ?? 1).clamp(1, 286);
+    return c?.repository.getVerse(surah, ayah)?.uthmaniWords ?? const [];
+  }
+
+  /// Current active `(surah, ayah)` pair.
+  (int, int) get currentCoordinate {
+    final coord = _controller?.activeAyahCoordinate;
+    final int surah = (coord?.$1 ?? AppState.instance.lastSurah).clamp(1, 114);
+    final int ayah = (coord?.$2 ?? 1).clamp(1, 286);
+    return (surah, ayah);
+  }
+
+  /// Loads saved favorite TV Kiosk codes from SharedPreferences.
+  Future<void> ensureFavoritesLoaded() async {
+    if (_favoritesLoaded) return;
+    _favoritesLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefSavedTvsKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw) as List<dynamic>;
+      final parsed = <SavedCastTv>[];
+      for (final item in list) {
+        if (item is Map<String, dynamic>) {
+          final tv = SavedCastTv.fromJson(item);
+          if (tv != null) parsed.add(tv);
+        }
+      }
+      parsed.sort((a, b) => b.lastUsedMs.compareTo(a.lastUsedMs));
+      savedTvsNotifier.value = parsed;
+    } catch (_) {}
+  }
+
+  Future<void> saveFavoriteTv(String rawCode, String name) async {
+    await ensureFavoritesLoaded();
+    final code = parseCastCode(rawCode);
+    if (code == null) return;
+    final cleanName = name.trim().isEmpty ? 'TV $code' : name.trim();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final next = List<SavedCastTv>.from(savedTvsNotifier.value)
+      ..removeWhere((t) => t.code == code);
+    next.insert(0, SavedCastTv(code: code, name: cleanName, lastUsedMs: nowMs));
+    if (next.length > 10) next.removeRange(10, next.length);
+    savedTvsNotifier.value = next;
+    await _persistFavorites(next);
+  }
+
+  Future<void> removeFavoriteTv(String code) async {
+    await ensureFavoritesLoaded();
+    final next = List<SavedCastTv>.from(savedTvsNotifier.value)
+      ..removeWhere((t) => t.code == code);
+    savedTvsNotifier.value = next;
+    await _persistFavorites(next);
+  }
+
+  bool isSavedFavorite(String? code) {
+    if (code == null) return false;
+    return savedTvsNotifier.value.any((t) => t.code == code);
+  }
+
+  String? savedNameFor(String? code) {
+    if (code == null) return null;
+    for (final t in savedTvsNotifier.value) {
+      if (t.code == code) return t.name;
+    }
+    return null;
+  }
+
+  Future<void> _persistFavorites(List<SavedCastTv> list) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefSavedTvsKey,
+        jsonEncode(list.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
 
   /// Binds the app's primary [HighlightingController] so live recitation,
   /// audio playback, and verse taps mirror automatically to the connected TV.
@@ -130,48 +337,95 @@ class TvCastService {
   void _onControllerUpdated() {
     if (!isConnected) return;
     final c = _controller;
-    if (c == null) return;
-    final coord = c.activeAyahCoordinate;
-    final int s = coord?.$1 ?? AppState.instance.lastSurah;
-    final int a = coord?.$2 ?? 1;
+    final coord = c?.activeAyahCoordinate;
+    final int curSurah = coord?.$1 ?? AppState.instance.lastSurah;
+    final int curAyah = coord?.$2 ?? 1;
+    final bool ayahChanged =
+        curSurah != _lastSentSurah || curAyah != _lastSentAyah;
 
-    // Flush immediately when ayah changes; throttle rapid word updates to 45ms.
-    if (s != _lastSentSurah || a != _lastSentAyah) {
+    if (ayahChanged) {
+      _tasmiForceHidden = false;
+      _tasmiHintTimer?.cancel();
+      tasmiHintWordIndexNotifier.value = null;
+      spotlightWordIndexNotifier.value = null;
+      if (displayModeNotifier.value == TvCastDisplayMode.spotlight) {
+        displayModeNotifier.value = TvCastDisplayMode.mushaf;
+      }
+      _wakeFromDimAndResetTimer();
       _throttleTimer?.cancel();
       unawaited(broadcastCurrentAyahNow());
       return;
     }
 
+    // Check if word progress changed to wake Tarawih Auto-Dim & clear manual Tasmi' hide
+    final int curHash = _computeWordProgressHash(curSurah, curAyah);
+    if (curHash != _lastWordProgressHash) {
+      _lastWordProgressHash = curHash;
+      if (_tasmiForceHidden) _tasmiForceHidden = false;
+      _wakeFromDimAndResetTimer();
+    }
+
+    // If teacher is holding a Laser Spotlight freeze, don't overwrite spotlight on minor ticks
+    if (displayModeNotifier.value == TvCastDisplayMode.spotlight &&
+        spotlightWordIndexNotifier.value != null) {
+      return;
+    }
+
     if (_throttleTimer?.isActive ?? false) return;
     _throttleTimer = Timer(const Duration(milliseconds: 45), () {
-      unawaited(broadcastCurrentAyahNow());
+      if (isConnected) {
+        unawaited(broadcastCurrentAyahNow());
+      }
     });
   }
 
-  /// Extracts a clean 6-digit TV Cast code from raw input or scanned QR URL.
-  static String? parseCastCode(String raw) {
-    final match = RegExp(r'\b(\d{6})\b').firstMatch(raw.trim());
-    return match?.group(1);
+  int _computeWordProgressHash(int surah, int ayah) {
+    final c = _controller;
+    if (c == null) return 0;
+    final words = c.repository.getVerse(surah, ayah)?.uthmaniWords ?? const [];
+    int h = (c.activeWordIndex ?? -1) * 31;
+    for (int i = 0; i < words.length; i++) {
+      final st = c.getWordStatus(ayah, i, surah: surah);
+      if (st != null) h = (h * 17 + i * 7 + st) & 0x7FFFFFFF;
+    }
+    return h;
   }
 
-  /// Connects to the TV Receiver displaying [rawCode] (6 digits).
+  /// Extracts a valid 6-digit Cast code from raw input, QR text (`miqro-cast:482915`),
+  /// or URL (`https://mi-qro.vercel.app/cast?c=482915`).
+  static String? parseCastCode(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final direct = trimmed.replaceAll(RegExp(r'\s+'), '');
+    if (RegExp(r'^\d{6}$').hasMatch(direct)) return direct;
+    final m = RegExp(r'\b(\d{6})\b').firstMatch(trimmed);
+    return m?.group(1);
+  }
+
+  /// Connects to the TV Receiver displaying [rawCode] over the multi-relay fleet.
   Future<bool> connect(String rawCode) async {
     final code = parseCastCode(rawCode);
     if (code == null) return false;
 
-    await disconnect(sendGoodbye: false);
-    isConnectingNotifier.value = true;
+    await ensureFavoritesLoaded();
+    unawaited(PrayerScheduleService.instance.ensureLoaded());
 
+    if (isConnected && roomCode == code) {
+      await broadcastCurrentAyahNow();
+      return true;
+    }
+
+    await disconnect(sendGoodbye: false);
+
+    isConnectingNotifier.value = true;
     _privHex = MaglisCrypto.randomHex32();
     _pubHex = MaglisCrypto.getPublicKey(_privHex!);
     _activeTag = sha256.convert(utf8.encode('miqro-cast:$code')).toString();
     _seq = 0;
-    _lastSentSurah = -1;
-    _lastSentAyah = -1;
 
-    final relays = MaglisConfigManager.defaultRelays;
     final completer = Completer<bool>();
     int failed = 0;
+    final relays = MaglisConfigManager.defaultRelays;
 
     for (final url in relays) {
       try {
@@ -185,9 +439,8 @@ class TvCastService {
           }
           _sockets[url] = channel;
           activeRelayCountNotifier.value = _sockets.length;
-          if (!completer.isCompleted) {
-            completer.complete(true);
-          }
+          if (!completer.isCompleted) completer.complete(true);
+
           final sub = channel.stream.listen(
             (_) {},
             onError: (_) => _dropSocket(url),
@@ -221,10 +474,18 @@ class TvCastService {
 
     roomCodeNotifier.value = code;
     isConnectedNotifier.value = true;
+    isDimmedNotifier.value = false;
     _attachControllerListeners();
 
-    // Immediately push current Mushaf verse + settings so the TV transitions live!
+    // Update lastUsedMs if this TV is already in favorites
+    final existingName = savedNameFor(code);
+    if (existingName != null) {
+      unawaited(saveFavoriteTv(code, existingName));
+    }
+
+    // Immediately push current Mushaf verse + settings + prayer schedule!
     await broadcastCurrentAyahNow();
+    _scheduleAutoDimIfNeeded();
     return true;
   }
 
@@ -243,10 +504,17 @@ class TvCastService {
     _throttleTimer = null;
     _tajwidThrottleTimer?.cancel();
     _tajwidThrottleTimer = null;
+    _tasmiHintTimer?.cancel();
+    _tasmiHintTimer = null;
+    _autoDimTimer?.cancel();
+    _autoDimTimer = null;
     _detachControllerListeners();
 
     if (sendGoodbye && isConnected) {
-      _publishPayload({'type': 'disconnect'});
+      _publishPayload({
+        'type': 'disconnect',
+        'prayer': _buildPrayerPayload(),
+      });
       await Future<void>.delayed(const Duration(milliseconds: 120));
     }
 
@@ -265,10 +533,48 @@ class TvCastService {
     _activeTag = null;
     _privHex = null;
     _pubHex = null;
+    tasmiHintWordIndexNotifier.value = null;
+    spotlightWordIndexNotifier.value = null;
+    isDimmedNotifier.value = false;
     activeRelayCountNotifier.value = 0;
     isConnectingNotifier.value = false;
     isConnectedNotifier.value = false;
     roomCodeNotifier.value = null;
+  }
+
+  // --- Display Mode, Theme & Remote Controls ---
+
+  void setDisplayMode(TvCastDisplayMode mode) {
+    if (displayModeNotifier.value == mode) return;
+    displayModeNotifier.value = mode;
+    _tasmiForceHidden = false;
+    _tasmiHintTimer?.cancel();
+    tasmiHintWordIndexNotifier.value = null;
+
+    if (mode != TvCastDisplayMode.tarawih) {
+      _autoDimTimer?.cancel();
+      if (isDimmedNotifier.value) {
+        isDimmedNotifier.value = false;
+      }
+    } else {
+      _scheduleAutoDimIfNeeded();
+    }
+
+    if (mode == TvCastDisplayMode.spotlight) {
+      final words = currentAyahWords;
+      if (words.isNotEmpty) {
+        final int idx = (_controller?.activeWordIndex ?? 0)
+            .clamp(0, words.length - 1);
+        spotlightWord(idx);
+        return;
+      }
+    } else {
+      spotlightWordIndexNotifier.value = null;
+    }
+
+    if (isConnected) {
+      unawaited(broadcastCurrentAyahNow());
+    }
   }
 
   void setTheme(TvCastTheme theme) {
@@ -299,24 +605,230 @@ class TvCastService {
     }
   }
 
+  // --- Asymmetric Dual-Screen Tasmi' Controls ---
+
+  /// Reveals the next hidden word on the TV in golden hint glow for 4 seconds
+  /// ("Bantu 1 Kata / Fath") while the Ustadz's phone stays fully visible.
+  String? triggerTasmiFathHint() {
+    if (!isConnected) return null;
+    if (displayModeNotifier.value != TvCastDisplayMode.tasmi) {
+      displayModeNotifier.value = TvCastDisplayMode.tasmi;
+    }
+    final (surah, ayah) = currentCoordinate;
+    final words = currentAyahWords;
+    if (words.isEmpty) return null;
+
+    final c = _controller;
+    int nextHidden = 0;
+    if (!_tasmiForceHidden && c != null) {
+      for (int i = 0; i < words.length; i++) {
+        final st = c.getWordStatus(ayah, i, surah: surah);
+        if (st == 1) {
+          nextHidden = i + 1;
+        }
+      }
+    }
+    if (nextHidden >= words.length) {
+      nextHidden = words.length - 1;
+    }
+
+    tasmiHintWordIndexNotifier.value = nextHidden;
+    _tasmiHintTimer?.cancel();
+    _tasmiHintTimer = Timer(const Duration(seconds: 4), () {
+      tasmiHintWordIndexNotifier.value = null;
+      if (isConnected && displayModeNotifier.value == TvCastDisplayMode.tasmi) {
+        unawaited(broadcastCurrentAyahNow());
+      }
+    });
+
+    unawaited(broadcastCurrentAyahNow());
+    return words[nextHidden];
+  }
+
+  /// Re-hides all words of the current ayah on the TV for a fresh Tasmi' attempt.
+  void resetTasmiVerse() {
+    _tasmiForceHidden = true;
+    _tasmiHintTimer?.cancel();
+    tasmiHintWordIndexNotifier.value = null;
+    if (isConnected) {
+      unawaited(broadcastCurrentAyahNow());
+    }
+  }
+
+  // --- Tarawih / Masjid Auto-Khusyuk Dimming Controls ---
+
+  void setAutoDimEnabled(bool enabled) {
+    autoDimEnabledNotifier.value = enabled;
+    if (!enabled) {
+      _autoDimTimer?.cancel();
+      if (isDimmedNotifier.value) setDimmed(false);
+    } else {
+      _scheduleAutoDimIfNeeded();
+    }
+  }
+
+  void setAutoDimSeconds(int seconds) {
+    autoDimSecondsNotifier.value = seconds.clamp(5, 60);
+    _scheduleAutoDimIfNeeded();
+  }
+
+  void setDimmed(bool dimmed) {
+    if (isDimmedNotifier.value == dimmed) return;
+    isDimmedNotifier.value = dimmed;
+    if (!dimmed) {
+      _scheduleAutoDimIfNeeded();
+    } else {
+      _autoDimTimer?.cancel();
+    }
+    if (isConnected) {
+      _publishPayload({
+        'type': 'dim',
+        'dimmed': dimmed,
+        'prayer': _buildPrayerPayload(),
+        'theme': themeNotifier.value.wireName,
+      });
+    }
+  }
+
+  void _wakeFromDimAndResetTimer() {
+    if (isDimmedNotifier.value) {
+      isDimmedNotifier.value = false;
+    }
+    _scheduleAutoDimIfNeeded();
+  }
+
+  void _scheduleAutoDimIfNeeded() {
+    _autoDimTimer?.cancel();
+    if (!isConnected) return;
+    if (displayModeNotifier.value != TvCastDisplayMode.tarawih) return;
+    if (!autoDimEnabledNotifier.value) return;
+    if (isDimmedNotifier.value) return;
+
+    _autoDimTimer = Timer(
+      Duration(seconds: autoDimSecondsNotifier.value),
+      () {
+        if (isConnected &&
+            displayModeNotifier.value == TvCastDisplayMode.tarawih &&
+            autoDimEnabledNotifier.value) {
+          setDimmed(true);
+        }
+      },
+    );
+  }
+
+  // --- Laser Spotlight Tajwid Controls ---
+
+  /// Zooms a specific word of the active ayah giant center-screen on the TV
+  /// with automatic Tajweed rule detection and optional Qori audio playback.
+  void spotlightWord(int wordIndex, {bool playQori = false}) {
+    if (!isConnected) return;
+    final (surah, ayah) = currentCoordinate;
+    final words = currentAyahWords;
+    if (words.isEmpty) return;
+    final int idx = wordIndex.clamp(0, words.length - 1);
+    final String word = words[idx];
+    final String prevWord = idx > 0 ? words[idx - 1] : '';
+    final String nextWord = idx + 1 < words.length ? words[idx + 1] : '';
+
+    // Detect Tajweed rule on the word itself or with its following word (for Ikhfa/Idgham)
+    final rule = IqroTajweedService.instance.detectRule(word) ??
+        (nextWord.isNotEmpty
+            ? IqroTajweedService.instance.detectRule('$word $nextWord')
+            : null);
+
+    final bool isId = AppState.instance.isIndonesian;
+    spotlightWordIndexNotifier.value = idx;
+    if (displayModeNotifier.value != TvCastDisplayMode.spotlight) {
+      displayModeNotifier.value = TvCastDisplayMode.spotlight;
+    }
+    if (isDimmedNotifier.value) {
+      isDimmedNotifier.value = false;
+    }
+
+    _publishPayload({
+      'type': 'spotlight',
+      'surah': surah,
+      'ayah': ayah,
+      'surahAr': 'سُورَةُ ${QuranMetadata.getSurahNameArabic(surah)}',
+      'surahEn': QuranMetadata.getSurahNameEnglish(surah),
+      'wordIndex': idx,
+      'totalWords': words.length,
+      'word': word,
+      'prevWord': prevWord,
+      'nextWord': nextWord,
+      if (rule != null) ...{
+        'ruleName': isId ? rule.nameId : rule.nameEn,
+        'ruleAr': rule.nameAr,
+        'ruleDesc': isId ? rule.descriptionId : rule.descriptionEn,
+        'ruleColor': '#${(rule.badgeColorValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+      },
+      'theme': themeNotifier.value.wireName,
+      'dimmed': false,
+    });
+
+    if (playQori) {
+      unawaited(QuranAudioService.instance.playWord(
+        surah: surah,
+        ayah: ayah,
+        wordIndex: idx,
+      ));
+    }
+  }
+
+  /// Exits Laser Spotlight and returns the TV to live Mushaf view.
+  void clearSpotlight() {
+    spotlightWordIndexNotifier.value = null;
+    if (displayModeNotifier.value == TvCastDisplayMode.spotlight) {
+      displayModeNotifier.value = TvCastDisplayMode.mushaf;
+    }
+    if (isConnected) {
+      unawaited(broadcastCurrentAyahNow());
+    }
+  }
+
   void _publishSettings() {
     _publishPayload({
       'type': 'settings',
+      'mode': displayModeNotifier.value.wireName,
       'theme': themeNotifier.value.wireName,
       'fontScale': fontScaleNotifier.value,
       'showTranslation': showTranslationNotifier.value,
       'showWordHighlight': showWordHighlightNotifier.value,
+      'dimmed': isDimmedNotifier.value,
+      'prayer': _buildPrayerPayload(),
     });
   }
 
-  /// Broadcasts the currently active Mushaf ayah, word highlight states, and
-  /// translation to the connected TV Receiver.
+  Map<String, dynamic> _buildPrayerPayload() {
+    try {
+      final snap = PrayerScheduleService.instance.computeSchedule();
+      final bool isId = AppState.instance.isIndonesian;
+      String fmt(DateTime dt) =>
+          '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      return {
+        'city': snap.city.name,
+        'nextName': snap.nextSlot.label(isId: isId),
+        'nextTime': fmt(snap.nextSlotTime),
+        'nextEpochMs': snap.nextSlotTime.millisecondsSinceEpoch,
+        'schedule': [
+          {'name': isId ? 'Subuh' : 'Fajr', 'time': fmt(snap.fajr)},
+          {'name': isId ? 'Dzuhur' : 'Dhuhr', 'time': fmt(snap.dhuhr)},
+          {'name': isId ? 'Ashar' : 'Asr', 'time': fmt(snap.asr)},
+          {'name': 'Maghrib', 'time': fmt(snap.maghrib)},
+          {'name': isId ? 'Isya' : 'Isha', 'time': fmt(snap.isha)},
+        ],
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Broadcasts the currently active Mushaf / Tasmi' / Tarawih ayah, word
+  /// highlight states, prayer schedule, and translation to the connected TV.
   Future<void> broadcastCurrentAyahNow() async {
     if (!isConnected) return;
     final c = _controller;
-    final coord = c?.activeAyahCoordinate;
-    final int surah = (coord?.$1 ?? AppState.instance.lastSurah).clamp(1, 114);
-    final int ayah = (coord?.$2 ?? 1).clamp(1, 286);
+    final (surah, ayah) = currentCoordinate;
 
     final verse = c?.repository.getVerse(surah, ayah);
     final List<String> words = verse?.uthmaniWords ?? const [];
@@ -326,7 +838,7 @@ class TvCastService {
     final List<int> red = [];
     int? activeWord = c?.activeWordIndex;
 
-    if (c != null && words.isNotEmpty) {
+    if (c != null && words.isNotEmpty && !_tasmiForceHidden) {
       for (int i = 0; i < words.length; i++) {
         final int? st = c.getWordStatus(ayah, i, surah: surah);
         if (st == 1) {
@@ -337,11 +849,23 @@ class TvCastService {
           red.add(i);
         }
       }
-      // If reciting live without an audio word index, highlight the leading unread word
-      if (activeWord == null && green.isNotEmpty && green.length < words.length) {
+      if (activeWord == null &&
+          green.isNotEmpty &&
+          green.length < words.length) {
         activeWord = green.last;
       }
     }
+
+    // Compute live Tasmi' dual-screen metrics
+    final int revealedCount = green.length;
+    final int errorCount = red.length + yellow.length;
+    final int attempted = revealedCount + errorCount;
+    final int accuracyPct = attempted > 0
+        ? ((revealedCount * 100) / attempted).round().clamp(0, 100)
+        : 100;
+    tasmiRevealedCountNotifier.value = revealedCount;
+    tasmiTotalWordsNotifier.value = words.length;
+    tasmiAccuracyPctNotifier.value = accuracyPct;
 
     String? translation = QuranTranslationService.instance
         .getCachedTranslation(surah, ayah);
@@ -349,37 +873,13 @@ class TvCastService {
     _lastSentSurah = surah;
     _lastSentAyah = ayah;
 
-    _publishPayload({
-      'type': 'mushaf',
-      'surah': surah,
-      'ayah': ayah,
-      'page': AppState.instance.currentMushafPage.value,
-      'surahAr': 'سُورَةُ ${QuranMetadata.getSurahNameArabic(surah)}',
-      'surahEn': QuranMetadata.getSurahNameEnglish(surah),
-      'words': words,
-      'green': green,
-      'yellow': yellow,
-      'red': red,
-      if (activeWord != null) 'activeWord': activeWord,
-      if (translation != null && translation.isNotEmpty)
-        'translation': translation,
-      'theme': themeNotifier.value.wireName,
-      'fontScale': fontScaleNotifier.value,
-      'showTranslation': showTranslationNotifier.value,
-      'showWordHighlight': showWordHighlightNotifier.value,
-    });
+    final modeWire = displayModeNotifier.value == TvCastDisplayMode.spotlight
+        ? TvCastDisplayMode.mushaf.wireName
+        : displayModeNotifier.value.wireName;
 
-    // If translation wasn't cached yet, fetch asynchronously and push once ready
-    if (translation == null && showTranslationNotifier.value) {
-      final fetched =
-          await QuranTranslationService.instance.getTranslation(surah, ayah);
-      if (fetched != null &&
-          fetched.isNotEmpty &&
-          isConnected &&
-          _lastSentSurah == surah &&
-          _lastSentAyah == ayah) {
-        _publishPayload({
+    Map<String, dynamic> buildMsg(String? tr) => {
           'type': 'mushaf',
+          'mode': modeWire,
           'surah': surah,
           'ayah': ayah,
           'page': AppState.instance.currentMushafPage.value,
@@ -390,17 +890,42 @@ class TvCastService {
           'yellow': yellow,
           'red': red,
           if (activeWord != null) 'activeWord': activeWord,
-          'translation': fetched,
+          if (tr != null && tr.isNotEmpty) 'translation': tr,
+          if (modeWire == 'tasmi')
+            'tasmi': {
+              'revealedCount': revealedCount,
+              'totalWords': words.length,
+              'accuracyPct': accuracyPct,
+              'errorCount': errorCount,
+              if (tasmiHintWordIndexNotifier.value != null)
+                'hintWord': tasmiHintWordIndexNotifier.value,
+            },
+          'dimmed': isDimmedNotifier.value,
+          'prayer': _buildPrayerPayload(),
           'theme': themeNotifier.value.wireName,
           'fontScale': fontScaleNotifier.value,
           'showTranslation': showTranslationNotifier.value,
           'showWordHighlight': showWordHighlightNotifier.value,
-        });
+        };
+
+    _publishPayload(buildMsg(translation));
+
+    // If translation wasn't cached yet, fetch asynchronously and push once ready
+    if (translation == null && showTranslationNotifier.value) {
+      final fetched =
+          await QuranTranslationService.instance.getTranslation(surah, ayah);
+      if (fetched != null &&
+          fetched.isNotEmpty &&
+          isConnected &&
+          _lastSentSurah == surah &&
+          _lastSentAyah == ayah) {
+        _publishPayload(buildMsg(fetched));
       }
     }
   }
 
-  /// Broadcasts live Tajweed / Meter Harakat classroom state to the TV Receiver.
+  /// Broadcasts live Tajweed / Meter Harakat classroom state — including
+  /// real-time user voice envelope & Qori Ghost Curve points — to the TV Receiver.
   void broadcastTajweedDrill({
     required String title,
     required String arabic,
@@ -409,9 +934,18 @@ class TvCastService {
     required double targetMax,
     required double harakat,
     required String status,
+    List<List<double>>? userPoints,
+    List<List<double>>? ghostPoints,
+    int? precisionScore,
+    int? stabilityPct,
+    String? tempoLabel,
     bool immediate = false,
   }) {
     if (!isConnected) return;
+    if (isDimmedNotifier.value) {
+      isDimmedNotifier.value = false;
+    }
+
     void send() {
       _publishPayload({
         'type': 'tajwid',
@@ -422,7 +956,13 @@ class TvCastService {
         'targetMax': targetMax,
         'harakat': double.parse(harakat.toStringAsFixed(2)),
         'status': status,
+        if (userPoints != null) 'userPoints': userPoints,
+        if (ghostPoints != null) 'ghostPoints': ghostPoints,
+        if (precisionScore != null) 'precisionScore': precisionScore,
+        if (stabilityPct != null) 'stabilityPct': stabilityPct,
+        if (tempoLabel != null) 'tempoLabel': tempoLabel,
         'theme': themeNotifier.value.wireName,
+        'dimmed': false,
       });
     }
 
@@ -433,7 +973,7 @@ class TvCastService {
     }
 
     if (_tajwidThrottleTimer?.isActive ?? false) return;
-    _tajwidThrottleTimer = Timer(const Duration(milliseconds: 85), send);
+    _tajwidThrottleTimer = Timer(const Duration(milliseconds: 90), send);
   }
 
   void _publishPayload(Map<String, dynamic> payload) {

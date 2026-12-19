@@ -273,6 +273,33 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
     );
   }
 
+  List<List<double>> _downsampleCurve(
+    List<_EnvelopePoint> src,
+    int maxPoints,
+  ) {
+    if (src.isEmpty) return const [];
+    final int n = src.length;
+    if (n <= maxPoints) {
+      return [
+        for (final p in src)
+          [
+            double.parse(p.harakat.toStringAsFixed(2)),
+            double.parse(p.amp.toStringAsFixed(2)),
+          ],
+      ];
+    }
+    final List<List<double>> out = [];
+    final double step = (n - 1) / (maxPoints - 1);
+    for (int i = 0; i < maxPoints; i++) {
+      final p = src[(i * step).round().clamp(0, n - 1)];
+      out.add([
+        double.parse(p.harakat.toStringAsFixed(2)),
+        double.parse(p.amp.toStringAsFixed(2)),
+      ]);
+    }
+    return out;
+  }
+
   void _broadcastTajweedToTv({
     required double harakat,
     required String status,
@@ -280,6 +307,10 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
   }) {
     if (!TvCastService.instance.isConnected) return;
     final d = _drill;
+    final ghost = _ghostCurveCache.putIfAbsent(
+      d.id,
+      () => _buildQoriGhostCurve(d),
+    );
     TvCastService.instance.broadcastTajweedDrill(
       title: _isId ? d.titleId : d.titleEn,
       arabic: d.exampleAr,
@@ -288,6 +319,11 @@ class _MadHarakatArenaState extends State<MadHarakatArena> {
       targetMax: d.targetMax,
       harakat: harakat,
       status: status,
+      userPoints: _downsampleCurve(_userPoints, 42),
+      ghostPoints: _downsampleCurve(ghost, 28),
+      precisionScore: _diagnosis?.precisionScore,
+      stabilityPct: _diagnosis?.stabilityPct,
+      tempoLabel: _tempo.label,
       immediate: immediate,
     );
   }
