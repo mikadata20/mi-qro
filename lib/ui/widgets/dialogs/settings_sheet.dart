@@ -19,6 +19,7 @@ import 'dev_admin_sheet.dart';
 import 'dialog_service.dart';
 import 'subscription_paywall_sheet.dart';
 import 'translation_language_sheet.dart';
+import '../quran_widget_setup_sheet.dart';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. SETTINGS TILE & DIVIDER
@@ -601,6 +602,41 @@ class SettingsSheet extends StatelessWidget {
                             onTap: () => showDeviceLayoutPickerSheet(context),
                           );
                         },
+                      ),
+                      SettingDivider(c: c),
+
+                      // 2.0b Home Screen & Lock Screen / Standby Quran Widgets
+                      SettingTile(
+                        icon: Icons.widgets_rounded,
+                        title: isId
+                            ? 'Widget Layar Utama & Standby'
+                            : 'Home & Standby Screen Widgets',
+                        subtitle: isId
+                            ? 'Kurva sholat, jadwal 5 waktu & ayat harian di layar awal / kunci'
+                            : 'Sun-arc countdown, 5-prayer schedule & daily ayah widgets',
+                        c: c,
+                        trailing: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: isDark ? 0.18 : 0.10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: isDark ? 0.38 : 0.24),
+                            ),
+                          ),
+                          child: Text(
+                            isId ? '4 Gaya' : '4 Styles',
+                            style: const TextStyle(
+                              color: Color(0xFF10B981),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        onTap: () => QuranWidgetSetupSheet.show(context),
                       ),
                       ValueListenableBuilder<DeviceLayoutPreference>(
                         valueListenable: app.deviceLayoutNotifier,

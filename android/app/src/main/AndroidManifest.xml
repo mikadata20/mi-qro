@@ -93,6 +93,60 @@
             android:name=".HafizReminderReceiver"
             android:exported="false" />
 
+        <!-- Mi-Qro Home Screen & Lock Screen (Standby) Widgets -->
+        <receiver
+            android:name=".QuranArcWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quran_arc_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ngabar.app.WIDGET_ROLLOVER_REFRESH" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quran_arc_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuranScheduleWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quran_schedule_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quran_schedule_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuranAyahWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quran_ayah_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.ngabar.app.WIDGET_NEXT_AYAH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quran_ayah_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuranCompactBarWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quran_compact_bar_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quran_compact_bar_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.ngabar.fileprovider"

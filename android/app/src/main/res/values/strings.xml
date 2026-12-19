@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mi-Qro</string>
+
+    <!-- Quran & Prayer Home Screen / Lock Screen (Standby) Widgets -->
+    <string name="widget_quran_arc_label">Mi-Qro • Kurva Waktu Sholat</string>
+    <string name="widget_quran_arc_desc">Lintasan matahari 5 waktu sholat dengan hitung mundur langsung (4×2)</string>
+
+    <string name="widget_quran_schedule_label">Mi-Qro • Jadwal Sholat Lengkap</string>
+    <string name="widget_quran_schedule_desc">Hitung mundur sholat berikutnya dan daftar 5 waktu lengkap (4×2)</string>
+
+    <string name="widget_quran_ayah_label">Mi-Qro • Ayat Al-Qur\'an Harian</string>
+    <string name="widget_quran_ayah_desc">Ayat Al-Qur\'an pilihan harian dengan terjemahan dan tombol ganti ayat (2×1)</string>
+
+    <string name="widget_quran_compact_bar_label">Mi-Qro • Bar Sholat Standby</string>
+    <string name="widget_quran_compact_bar_desc">Bar ringkas 5 waktu sholat untuk layar utama &amp; layar kunci / standby (4×1)</string>
 </resources>

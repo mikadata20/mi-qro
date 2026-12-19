@@ -1749,14 +1749,14 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                         onPressed: () {
                           final e = TajweedMakhrajAtlas.byChar(activePair.letterA);
                           setState(() => _selectedMakhrajEntryId = e.id);
-                          unawaited(_iqroAudio.speakArabic(
-                            e.speakText,
-                            inQuran: false,
+                          unawaited(_iqroAudio.playMakhrajAsset(
+                            e.audioAssetPath,
+                            fallbackArabic: e.speakText,
                           ));
                         },
                         icon: const Icon(Icons.volume_up_rounded, size: 17),
                         label: Text(
-                          '${activePair.letterA}َ  (${_isId ? "Dengar" : "Play"})',
+                          '${activePair.letterA}  ${TajweedMakhrajAtlas.byChar(activePair.letterA).name}',
                           style: const TextStyle(fontWeight: FontWeight.w900),
                         ),
                       ),
@@ -1767,14 +1767,14 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                         onPressed: () {
                           final e = TajweedMakhrajAtlas.byChar(activePair.letterB);
                           setState(() => _selectedMakhrajEntryId = e.id);
-                          unawaited(_iqroAudio.speakArabic(
-                            e.speakText,
-                            inQuran: false,
+                          unawaited(_iqroAudio.playMakhrajAsset(
+                            e.audioAssetPath,
+                            fallbackArabic: e.speakText,
                           ));
                         },
                         icon: const Icon(Icons.volume_up_rounded, size: 17),
                         label: Text(
-                          '${activePair.letterB}َ  (${_isId ? "Dengar" : "Play"})',
+                          '${activePair.letterB}  ${TajweedMakhrajAtlas.byChar(activePair.letterB).name}',
                           style: const TextStyle(fontWeight: FontWeight.w900),
                         ),
                       ),

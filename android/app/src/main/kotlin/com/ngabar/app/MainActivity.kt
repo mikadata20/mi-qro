@@ -66,6 +66,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
     private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
     private val HAFIZ_REMINDER_CHANNEL = "com.ngabar.app/hafiz_reminder"
+    private val QURAN_WIDGET_CHANNEL = "com.ngabar.app/quran_widget"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -746,6 +747,49 @@ class MainActivity : FlutterFragmentActivity() {
                         body,
                     )
                     result.success(ok)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Home Screen & Lock Screen (Standby) Quran & Prayer Widgets Channel
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, QURAN_WIDGET_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "syncConfig" -> {
+                    try {
+                        val cityName = call.argument<String>("cityName") ?: "Jakarta"
+                        val lat = (call.argument<Number>("lat") ?: -6.2088).toDouble()
+                        val lng = (call.argument<Number>("lng") ?: 106.8456).toDouble()
+                        val tz = (call.argument<Number>("tz") ?: 7.0).toDouble()
+                        val isIndonesian = call.argument<Boolean>("isIndonesian") ?: true
+                        QuranWidgetEngine.saveConfig(
+                            applicationContext,
+                            cityName = cityName,
+                            latitude = lat,
+                            longitude = lng,
+                            timezoneHours = tz,
+                            isIndonesian = isIndonesian
+                        )
+                        QuranWidgetEngine.updateAllWidgets(applicationContext)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "refreshAll" -> {
+                    try {
+                        QuranWidgetEngine.updateAllWidgets(applicationContext)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "canPinWidgets" -> {
+                    result.success(QuranWidgetEngine.canPinWidgets(applicationContext))
+                }
+                "pinWidget" -> {
+                    val type = call.argument<String>("type") ?: "arc"
+                    result.success(QuranWidgetEngine.requestPinWidget(applicationContext, type))
                 }
                 else -> result.notImplemented()
             }

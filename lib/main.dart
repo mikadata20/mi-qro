@@ -31,6 +31,7 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'core/app_state.dart';
 import 'core/hafiz_reminder_service.dart';
 import 'core/quran_study_service.dart';
+import 'core/quran_widget_service.dart';
 import 'core/app_voice_search_controller.dart';
 import 'core/subscription_service.dart';
 import 'core/highlighting_controller.dart';
@@ -215,6 +216,7 @@ void main() async {
       await PitchMaqamAnalyzer.instance.loadPreferences();
       await MushafStudyLensService.instance.loadPreferences();
       unawaited(HafizReminderService.instance.init());
+      unawaited(QuranWidgetService.instance.init());
       runApp(const QuranApp());
     },
     (error, stack) {

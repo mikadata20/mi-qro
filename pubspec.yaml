@@ -1,7 +1,7 @@
 name: the_great_quran
 description: "ngabar — Real-time recitation tracker"
 publish_to: 'none'
-version: 1.4.8+133
+version: 1.4.9+134
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -73,6 +73,7 @@ flutter:
     - assets/iqro/iqro_data.json
     - assets/iqro/iqro_quran_snippets.json
     - assets/iqro/audio/
+    - assets/tajweed/makhraj/
     - assets/audio/
     - assets/audio/maqam/
 

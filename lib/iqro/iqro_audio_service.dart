@@ -143,6 +143,56 @@ class IqroAudioService {
     } catch (_) {}
   }
 
+  /// Plays an authentic bundled Arabic Makhraj MP3 asset (e.g. `assets/tajweed/makhraj/mim.mp3`
+  /// pronouncing "Mīm" / "Kāf" in native Saudi Arabic — never Indonesian syllables).
+  /// Falls back to native `ar-SA` Arabic TTS only if the asset fails to load.
+  Future<void> playMakhrajAsset(
+    String assetPath, {
+    String? fallbackArabic,
+  }) async {
+    final int gen = ++_playGeneration;
+    _completeActiveTts();
+    HapticFeedback.selectionClick();
+
+    if (kIsWeb) {
+      stopWebLatinTts();
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await _ttsChannel.invokeMethod('stop');
+      } catch (_) {}
+    }
+    try {
+      await QuranAudioService.instance.stop();
+    } catch (_) {}
+    try {
+      await _player?.stop();
+    } catch (_) {}
+
+    if (gen != _playGeneration) return;
+
+    isPlayingNotifier.value = true;
+    final player = _ensurePlayer();
+    try {
+      await player.setAudioSource(AudioSource.asset(assetPath));
+      await player.setSpeed(1.0);
+      if (gen != _playGeneration) return;
+      await player.play();
+      return;
+    } catch (e) {
+      debugPrint('[IqroAudioService] Makhraj asset playback error ($assetPath): $e');
+    } finally {
+      if (gen == _playGeneration) {
+        isPlayingNotifier.value = false;
+      }
+    }
+
+    if (gen != _playGeneration) return;
+    final cleanArabic = _normalizeArabicForTts(fallbackArabic ?? '');
+    if (cleanArabic.isNotEmpty) {
+      await _trySpeakArabicTts(cleanArabic, gen);
+    }
+  }
+
   /// Speaks an Iqro' cell.
   /// If [inQuran] is true, attempts to play authentic Qari audio from
   /// QuranCDN / Tarteel QUL wbw files first. Otherwise or on failure, falls back to

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_glass"
+    android:orientation="vertical"
+    android:paddingLeft="13dp"
+    android:paddingTop="10dp"
+    android:paddingRight="11dp"
+    android:paddingBottom="10dp">
+
+    <!-- Header: Quran Icon + Surah:Ayah Reference + Refresh -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:contentDescription="Quran"
+            android:src="@drawable/ic_widget_book" />
+
+        <TextView
+            android:id="@+id/widget_ayah_ref"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Al-Baqarah 2:152"
+            android:textColor="#FFFFFFFF"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/widget_ayah_refresh"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:contentDescription="Ganti Ayat"
+            android:padding="3dp"
+            android:src="@drawable/ic_widget_refresh" />
+    </LinearLayout>
+
+    <!-- Arabic Snippet -->
+    <TextView
+        android:id="@+id/widget_ayah_ar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:gravity="end"
+        android:maxLines="1"
+        android:text="فَٱذْكُرُونِىٓ أَذْكُرْكُمْ"
+        android:textColor="#FDE68A"
+        android:textSize="14sp" />
+
+    <!-- Translation Quote -->
+    <TextView
+        android:id="@+id/widget_ayah_text"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="3dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.15"
+        android:maxLines="4"
+        android:text="Ingatlah kepada-Ku, niscaya Aku ingat kepadamu."
+        android:textColor="#E6FFFFFF"
+        android:textSize="12sp" />
+
+</LinearLayout>
