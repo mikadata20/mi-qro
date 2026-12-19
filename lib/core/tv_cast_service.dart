@@ -877,6 +877,10 @@ class TvCastService {
         ? TvCastDisplayMode.mushaf.wireName
         : displayModeNotifier.value.wireName;
 
+    final nextVerse = modeWire != 'tasmi'
+        ? c?.repository.getVerse(surah, ayah + 1)
+        : null;
+
     Map<String, dynamic> buildMsg(String? tr) => {
           'type': 'mushaf',
           'mode': modeWire,
@@ -890,6 +894,11 @@ class TvCastService {
           'yellow': yellow,
           'red': red,
           if (activeWord != null) 'activeWord': activeWord,
+          if (nextVerse != null && nextVerse.uthmaniWords.isNotEmpty)
+            'nextAyah': {
+              'ayah': nextVerse.ayah,
+              'text': nextVerse.uthmaniWords.join(' '),
+            },
           if (tr != null && tr.isNotEmpty) 'translation': tr,
           if (modeWire == 'tasmi')
             'tasmi': {

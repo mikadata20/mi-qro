@@ -1453,13 +1453,12 @@ class _MushafViewState extends State<MushafView>
     final safeLeft = math.max(padding.left, viewPadding.left);
     final safeRight = math.max(padding.right, viewPadding.right);
 
-    final double headerTop = safeTop > 0 ? safeTop + 4.0 : 8.0;
+    final double headerTop = safeTop > 0 ? safeTop + 2.0 : 4.0;
     final double topPadding = widget.showBottomPageNumber
-        ? (headerTop + 32.0)
-        : (safeTop > 0 ? safeTop + 4.0 : 8.0);
-    // Reserve clean bottom clearance for the compact centered Mic dock on all screen sizes
-    final double pageLabelBottom = safeBottom + 56.0;
-    final double bottomPadding = safeBottom + 72.0;
+        ? (headerTop + 26.0)
+        : (safeTop > 0 ? safeTop + 2.0 : 4.0);
+    // Reserve tight bottom clearance just above the compact centered Mic dock
+    final double bottomPadding = safeBottom + 54.0;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1487,24 +1486,29 @@ class _MushafViewState extends State<MushafView>
             final double usableWidth = math.max(
               0.0,
               constraints.maxWidth -
-                  (layout.isTv ? 28.0 : 0.0) -
-                  (showSplitKitab ? (splitKitabWidth + 18.0) : 0.0),
+                  (layout.isTv ? 20.0 : 0.0) -
+                  (showSplitKitab ? (splitKitabWidth + 14.0) : 0.0),
             );
 
             final bool isWideScreen = usableWidth > 650;
             final double spineWidth = twoPageMode
-                ? math.max(12.0, layout.verticalHingeWidth)
+                ? math.max(8.0, layout.verticalHingeWidth)
                 : 0.0;
             final double maxHalfWidth =
-                math.max(0.0, (usableWidth - spineWidth - 8.0) / 2.0);
+                math.max(0.0, (usableWidth - spineWidth - 4.0) / 2.0);
             final double singlePageWidth = twoPageMode
-                ? math.min(usableHeight * 0.72, maxHalfWidth)
+                ? math.min(usableHeight * 0.80, maxHalfWidth)
                 : (isWideScreen
-                    ? math.min(usableWidth, usableHeight * 0.72)
+                    ? math.min(usableWidth, usableHeight * 0.82)
                     : usableWidth);
             final double pageContainerWidth = twoPageMode
                 ? (singlePageWidth * 2.0 + spineWidth)
                 : singlePageWidth;
+
+            final double pageLabelBottom =
+                (!twoPageMode && constraints.maxWidth >= 360.0)
+                    ? (safeBottom + 16.0)
+                    : (safeBottom + 46.0);
 
             final viewportSize = Size(
               singlePageWidth,
@@ -1519,17 +1523,17 @@ class _MushafViewState extends State<MushafView>
             }
 
             final double mushafAreaWidth = showSplitKitab
-                ? math.max(singlePageWidth, constraints.maxWidth - splitKitabWidth - 18.0)
+                ? math.max(singlePageWidth, constraints.maxWidth - splitKitabWidth - 14.0)
                 : constraints.maxWidth;
             final double horizontalMargin =
                 math.max(0.0, (mushafAreaWidth - pageContainerWidth) / 2.0);
             final double pageLabelLeft = twoPageMode
-                ? (horizontalMargin + 16.0)
+                ? (horizontalMargin + 12.0)
                 : (isWideScreen && mushafAreaWidth > pageContainerWidth
-                    ? (horizontalMargin + 16.0)
-                    : (safeLeft + 16.0));
+                    ? (horizontalMargin + 12.0)
+                    : (safeLeft + 10.0));
             final double pageLabelRight =
-                twoPageMode ? (horizontalMargin + 16.0) : (safeRight + 16.0);
+                twoPageMode ? (horizontalMargin + 12.0) : (safeRight + 10.0);
 
             void openOrToggleKitabPanel() {
               final lens = MushafStudyLensService.instance;
@@ -1660,10 +1664,10 @@ class _MushafViewState extends State<MushafView>
                   if (widget.showBottomPageNumber)
                     Positioned(
                       top: headerTop,
-                      left: math.max(safeLeft + 10.0, horizontalMargin + 8.0),
+                      left: math.max(safeLeft + 6.0, horizontalMargin + 4.0),
                       right: showSplitKitab
-                          ? (splitKitabWidth + 24.0)
-                          : math.max(safeRight + 10.0, horizontalMargin + 8.0),
+                          ? (splitKitabWidth + 20.0)
+                          : math.max(safeRight + 6.0, horizontalMargin + 4.0),
                       child: Directionality(
                         textDirection: TextDirection.ltr,
                         child: _MushafStudyHeaderBar(
@@ -2341,17 +2345,17 @@ class _MushafStudyHeaderBar extends StatelessWidget {
         }) {
           return Container(
             key: key,
-            height: 30,
+            height: 25.5,
             padding: padding,
             decoration: BoxDecoration(
               color: customBg ?? bg,
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(9.5),
               border: Border.all(color: customBorder ?? border),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-                  blurRadius: 7,
-                  offset: const Offset(0, 2),
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.05),
+                  blurRadius: 6,
+                  offset: const Offset(0, 1.5),
                 ),
               ],
             ),

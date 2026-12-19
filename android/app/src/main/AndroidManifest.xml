@@ -89,6 +89,10 @@
             android:foregroundServiceType="mediaProjection"
             android:exported="false" />
 
+        <receiver
+            android:name=".HafizReminderReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.ngabar.fileprovider"

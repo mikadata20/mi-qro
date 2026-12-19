@@ -1472,8 +1472,8 @@ class _AyahWordLayout {
     final defaultStyle = TextStyle(
       fontFamily: QuranTypography.quranWordsFont,
       fontSize: fontSize,
-      height: 2.6,
-      wordSpacing: 5.0,
+      height: 1.92,
+      wordSpacing: 3.0,
     );
 
     final painter = TextPainter(

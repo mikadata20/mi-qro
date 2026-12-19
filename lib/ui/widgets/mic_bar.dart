@@ -1039,13 +1039,13 @@ class BottomActionBar extends StatelessWidget {
     final bool isNarrow = !layout.isWide && maxW < 360.0;
 
     final double maxCap = isTv ? 380.0 : 296.0;
-    final double targetWidth = math.min(maxW - 20.0, maxCap);
-    final double dockHeight = isTv ? 46.0 : 40.0;
-    final double outerHeight = dockHeight + 10.0;
-    final double orbWidth = isTv ? 56.0 : (isNarrow ? 46.0 : 50.0);
-    final double orbHeight = dockHeight + 8.0;
-    final double btnHeight = isTv ? 36.0 : 32.0;
-    final double btnWidth = isTv ? 40.0 : (isNarrow ? 32.0 : 34.0);
+    final double targetWidth = math.min(maxW - 16.0, maxCap);
+    final double dockHeight = isTv ? 44.0 : 38.0;
+    final double outerHeight = dockHeight + 8.0;
+    final double orbWidth = isTv ? 54.0 : (isNarrow ? 44.0 : 48.0);
+    final double orbHeight = dockHeight + 6.0;
+    final double btnHeight = isTv ? 34.0 : 30.0;
+    final double btnWidth = isTv ? 38.0 : (isNarrow ? 30.0 : 33.0);
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
@@ -1054,7 +1054,7 @@ class BottomActionBar extends StatelessWidget {
         : Colors.black.withValues(alpha: 0.08);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0, left: 10.0, right: 10.0),
+      padding: const EdgeInsets.only(bottom: 4.0, left: 8.0, right: 8.0),
       child: Center(
         child: SizedBox(
           width: targetWidth,

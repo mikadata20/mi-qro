@@ -20,6 +20,7 @@ import 'widgets/dialogs/ayah_detail_sheet.dart';
 import 'widgets/dialogs/dialog_service.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
 import '../core/app_state.dart';
+import 'widgets/hafiz_live_tasmi_bar.dart';
 import 'widgets/mic_bar.dart';
 import '../mushaf/mushaf_view.dart';
 import '../verse_list/verse_list_view.dart';
@@ -1096,6 +1097,25 @@ class _TrackingScreenState extends State<TrackingScreen>
                     children: [
                       // Main Verse Content (Mushaf View or Verse List View - preserved across auto-scroll toggles)
                       if (verseContentChild != null) verseContentChild,
+
+                      // Live AI Blur Tasmi' Mission Verification Bar (auto-appears in Blur Mode on today's mission Surah)
+                      if (!app.isIqroMode &&
+                          !app.isPrayerMode &&
+                          !widget.isVoiceSearching)
+                        Positioned(
+                          top: MediaQuery.paddingOf(context).top + 48.0,
+                          left: 12,
+                          right: 12,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: app.blurModeNotifier,
+                            builder: (context, isBlur, _) {
+                              if (!isBlur) return const SizedBox.shrink();
+                              return HafizLiveTasmiBar(
+                                controller: widget.controller,
+                              );
+                            },
+                          ),
+                        ),
 
                       // Real-Time Mad & Ghunnah Duration Meter
                       if (widget.isRecording && !app.isIqroMode && !app.isPrayerMode)

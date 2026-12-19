@@ -3,13 +3,18 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../audio/quran_audio_service.dart';
 import '../core/app_state.dart';
+import '../core/hafiz_program_service.dart';
 import '../core/hafiz_srs_service.dart';
 import '../core/highlighting_controller.dart';
+import '../core/quran_study_service.dart' show QuranJuzCatalog;
 import 'kitabah_canvas_screen.dart';
 import 'widgets/hafiz_adaptive_program_tab.dart';
+import 'widgets/hafiz_khatam_map_tab.dart';
+import 'widgets/hafiz_practice_drills_view.dart';
 
 enum _TikrarMaskLevel {
   visible, // 100% visible
@@ -35,25 +40,39 @@ class _TasmiQuestion {
 /// 2. **Tikrar & Rabt** automated repetition + progressive blur + 1-word Smart Hint.
 /// 3. **Ujian Tasmi' Acak** random continuation exam + Rapor Mutqin.
 class HafizStudioScreen extends StatefulWidget {
+  static const int tabProgram = 0;
+  static const int tabKhatamMap = 1;
+  static const int tabSrs = 2;
+  static const int tabPractice = 3;
+  static const int tabExam = 4;
+
   final HighlightingController controller;
   final Future<void> Function(int surah, int ayah)? onOpenBlurAtAyah;
+  final int initialTabIndex;
+  final (int surah, int start, int end)? initialTikrarBlock;
 
   const HafizStudioScreen({
     super.key,
     required this.controller,
     this.onOpenBlurAtAyah,
+    this.initialTabIndex = 0,
+    this.initialTikrarBlock,
   });
 
   static Future<void> show(
     BuildContext context, {
     required HighlightingController controller,
     Future<void> Function(int surah, int ayah)? onOpenBlurAtAyah,
+    int initialTabIndex = 0,
+    (int surah, int start, int end)? initialTikrarBlock,
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => HafizStudioScreen(
           controller: controller,
           onOpenBlurAtAyah: onOpenBlurAtAyah,
+          initialTabIndex: initialTabIndex,
+          initialTikrarBlock: initialTikrarBlock,
         ),
       ),
     );
@@ -69,7 +88,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   final HafizSrsService _srs = HafizSrsService.instance;
   final QuranAudioService _audio = QuranAudioService.instance;
 
-  // ── Tab 2: Tikrar & Rabt state ──
+  // ── Tab 3: Guided Practice Tools state (0=Tikrar&Rabt, 1=Isi Kata, 2=Sambung Ayat) ──
+  int _practiceMode = 0;
   int _tikrarSurah = 67; // Default Al-Mulk
   int _tikrarStart = 1;
   int _tikrarEnd = 5;
@@ -83,8 +103,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   _TikrarMaskLevel _tikrarMask = _TikrarMaskLevel.visible;
   int _tikrarHintWords = 0;
 
-  // ── Tab 3: Ujian Tasmi' state ──
-  String _examScope = 'juz30'; // 'my_hafalan' | 'juz30' | 'custom_surah'
+  // ── Tab 4: 4-Tier Ujian Tasmi' state ──
+  // 'today_mission' | 'juz_cert' | 'my_hafalan' | 'custom_surah'
+  String _examScope = 'juz_cert';
+  int _examJuz = 30;
   int _examCustomSurah = 67;
   int _examCount = 5;
   List<_TasmiQuestion> _examQuestions = [];
@@ -93,19 +115,34 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   bool _examFinished = false;
   bool _examAnswerRevealed = false;
   int _examHintWords = 0;
+  String? _examPostFeedback;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
-    final app = AppState.instance;
-    if (QuranMetadata.isValidSurah(app.lastSurah)) {
-      _tikrarSurah = app.lastSurah;
+    _tabController = TabController(
+      length: 5,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 4),
+    );
+    final initBlock = widget.initialTikrarBlock;
+    if (initBlock != null && QuranMetadata.isValidSurah(initBlock.$1)) {
+      _tikrarSurah = initBlock.$1;
       final maxA = QuranMetadata.getAyahCount(_tikrarSurah).clamp(1, 286);
-      _tikrarStart = app.lastAyah.clamp(1, maxA);
-      _tikrarEnd = (_tikrarStart + 3).clamp(_tikrarStart, maxA);
+      _tikrarStart = initBlock.$2.clamp(1, maxA);
+      _tikrarEnd = initBlock.$3.clamp(_tikrarStart, maxA);
       _tikrarActiveAyah = _tikrarStart;
       _examCustomSurah = _tikrarSurah;
+    } else {
+      final app = AppState.instance;
+      if (QuranMetadata.isValidSurah(app.lastSurah)) {
+        _tikrarSurah = app.lastSurah;
+        final maxA = QuranMetadata.getAyahCount(_tikrarSurah).clamp(1, 286);
+        _tikrarStart = app.lastAyah.clamp(1, maxA);
+        _tikrarEnd = (_tikrarStart + 3).clamp(_tikrarStart, maxA);
+        _tikrarActiveAyah = _tikrarStart;
+        _examCustomSurah = _tikrarSurah;
+      }
     }
     unawaited(_srs.ensureLoaded());
   }
@@ -224,6 +261,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       }
 
       if (_tikrarSessionId == sessionId && mounted) {
+        unawaited(HafizProgramService.instance.setStepDone(tikrar: true));
         setState(() {
           _tikrarRunning = false;
           _tikrarInRabtPhase = false;
@@ -231,8 +269,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           _tikrarHintWords = 0;
         });
         _showSnack(_isId
-            ? '✨ Sesi Tikrar & Rabt selesai! Sekarang coba uji hafalan tanpa melihat.'
-            : '✨ Tikrar & Rabt complete! Now try reciting from memory.');
+            ? '✨ Sesi Tikrar & Rabt selesai! Langkah 2 hari ini otomatis tercentang.'
+            : '✨ Tikrar & Rabt complete! Step 2 marked done.');
       }
     } catch (_) {
       if (_tikrarSessionId == sessionId && mounted) {
@@ -252,35 +290,69 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     }
   }
 
+  void _launchJuzExam(int juz) {
+    setState(() {
+      _examScope = 'juz_cert';
+      _examJuz = juz.clamp(1, 30);
+      _examCount = 7;
+      _examRunning = false;
+      _examFinished = false;
+      _examPostFeedback = null;
+    });
+    _tabController.animateTo(HafizStudioScreen.tabExam);
+    _startTasmiExam();
+  }
+
   void _startTasmiExam() {
     final rng = math.Random();
-    final List<int> candidateSurahs = [];
+    final List<(int surah, int start, int end)> candidateSegments = [];
+    final prog = HafizProgramService.instance;
 
-    if (_examScope == 'my_hafalan' && _srs.units.isNotEmpty) {
-      for (final u in _srs.units) {
-        if (!candidateSurahs.contains(u.surah)) {
-          candidateSurahs.add(u.surah);
-        }
+    if (_examScope == 'today_mission' && prog.isEnrolled) {
+      final m = prog.todayMission;
+      final maxA = QuranMetadata.getAyahCount(m.surah).clamp(1, 286);
+      // Expand by 1 ayah if mission is only 1-2 ayahs so we can build a prompt+continuation
+      final eA = math.min(maxA, math.max(m.endAyah, m.startAyah + 2));
+      candidateSegments.add((m.surah, m.startAyah, eA));
+    } else if (_examScope == 'my_hafalan' && _srs.units.isNotEmpty) {
+      // Prioritize weaker SRS units first so exam strengthens weak spots!
+      final sorted = List<HafizMemoryUnit>.from(_srs.units)
+        ..sort((a, b) => a.effectiveStrength.compareTo(b.effectiveStrength));
+      for (final u in sorted) {
+        candidateSegments.add((u.surah, u.startAyah, u.endAyah));
       }
     } else if (_examScope == 'custom_surah') {
-      candidateSurahs.add(_examCustomSurah);
+      final maxA = QuranMetadata.getAyahCount(_examCustomSurah).clamp(1, 286);
+      candidateSegments.add((_examCustomSurah, 1, maxA));
     } else {
-      // Juz 30 (An-Naba' 78 .. An-Nas 114)
-      for (int s = 78; s <= 114; s++) {
-        candidateSurahs.add(s);
-      }
+      // Juz Certification Exam (Juz 1..30)
+      candidateSegments.addAll(HafizProgramService.segmentsForJuz(_examJuz));
     }
 
     final questions = <_TasmiQuestion>[];
     final usedKeys = <String>{};
     int guard = 0;
+    final int targetQuestions =
+        _examScope == 'today_mission' ? math.min(_examCount, 3) : _examCount;
 
-    while (questions.length < _examCount && guard < 120) {
+    while (questions.length < targetQuestions &&
+        candidateSegments.isNotEmpty &&
+        guard < 160) {
       guard++;
-      final surah = candidateSurahs[rng.nextInt(candidateSurahs.length)];
-      final totalAyahs = QuranMetadata.getAyahCount(surah);
-      if (totalAyahs < 3) continue;
-      final promptAyah = 1 + rng.nextInt(math.max(1, totalAyahs - 2));
+      final seg = candidateSegments[rng.nextInt(candidateSegments.length)];
+      final surah = seg.$1;
+      final totalAyahs = QuranMetadata.getAyahCount(surah).clamp(1, 286);
+      final segStart = seg.$2.clamp(1, totalAyahs);
+      final segEnd = seg.$3.clamp(segStart, totalAyahs);
+      if (segEnd - segStart < 1) {
+        // Fallback: if segment is 1 ayah and not last ayah of surah, test continuation
+        if (segStart >= totalAyahs) continue;
+      }
+      final maxPrompt = math.max(segStart, math.min(segEnd - 1, totalAyahs - 1));
+      final span = math.max(1, maxPrompt - segStart + 1);
+      final promptAyah = segStart + rng.nextInt(span);
+      if (promptAyah >= totalAyahs) continue;
+
       final key = '$surah:$promptAyah';
       if (usedKeys.contains(key)) continue;
       usedKeys.add(key);
@@ -294,8 +366,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
 
     if (questions.isEmpty) {
       _showSnack(_isId
-          ? 'Tambahkan hafalan terlebih dahulu atau pilih Juz 30.'
-          : 'Add memorized units first or select Juz 30.');
+          ? 'Tambahkan hafalan terlebih dahulu atau pilih Ujian Juz.'
+          : 'Add memorized units first or select a Juz Exam.');
       return;
     }
 
@@ -306,6 +378,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       _examFinished = false;
       _examAnswerRevealed = false;
       _examHintWords = 0;
+      _examPostFeedback = null;
     });
 
     final first = questions.first;
@@ -336,10 +409,42 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         continuous: false,
       ));
     } else {
+      final totalScore = _examQuestions.fold<int>(
+        0,
+        (sum, q) => sum + (q.score ?? 0),
+      );
+      final avg = (totalScore / _examQuestions.length).round().clamp(0, 100);
       setState(() {
         _examRunning = false;
         _examFinished = true;
       });
+      unawaited(_finalizeExamResult(avg));
+    }
+  }
+
+  Future<void> _finalizeExamResult(int avg) async {
+    final prog = HafizProgramService.instance;
+    if (_examScope == 'juz_cert') {
+      await prog.recordJuzExamResult(juz: _examJuz, scorePercent: avg);
+      if (mounted) {
+        setState(() {
+          _examPostFeedback = avg >= 85
+              ? (_isId
+                  ? '🏅 Lencana Syahadah Juz $_examJuz terbuka di Peta 30 Juz!'
+                  : '🏅 Juz $_examJuz Certification badge unlocked on your 30-Juz Map!')
+              : (_isId
+                  ? '🎯 Target lulus Ujian Juz adalah ≥85%. Ulangi ayat ragu di bawah lalu coba lagi!'
+                  : '🎯 Juz certification requires ≥85%. Drill weak verses below and retry!');
+        });
+      }
+    } else if (_examScope == 'today_mission' && prog.isEnrolled) {
+      final msg = await prog.recordTodayTasmiResult(avg, isId: _isId);
+      await prog.recordGeneralExamResult(scorePercent: avg);
+      if (mounted) {
+        setState(() => _examPostFeedback = msg);
+      }
+    } else {
+      await prog.recordGeneralExamResult(scorePercent: avg);
     }
   }
 
@@ -727,9 +832,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
           tabs: [
             Tab(text: _isId ? '🧭 Program' : '🧭 Program'),
+            Tab(text: _isId ? '🗺️ Peta 30 Juz' : '🗺️ 30-Juz Map'),
             Tab(text: _isId ? '📅 3-Track SRS' : '📅 3-Track SRS'),
-            Tab(text: _isId ? '🔁 Tikrar & Rabt' : '🔁 Tikrar & Rabt'),
-            Tab(text: _isId ? '🎯 Ujian Tasmi\'' : '🎯 Tasmi\' Exam'),
+            Tab(text: _isId ? '🔁 Latihan' : '🔁 Practice'),
+            Tab(text: _isId ? '🎯 Ujian' : '🎯 Exam'),
           ],
         ),
       ),
@@ -742,7 +848,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               HafizAdaptiveProgramTab(
                 controller: widget.controller,
                 onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
-                onJumpToSrsTab: () => _tabController.animateTo(1),
+                onJumpToSrsTab: () =>
+                    _tabController.animateTo(HafizStudioScreen.tabSrs),
                 onStartTikrarBlock: (surah, startAyah, endAyah) {
                   setState(() {
                     _tikrarSurah = surah;
@@ -750,8 +857,22 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     _tikrarEnd = endAyah;
                     _tikrarActiveAyah = startAyah;
                   });
-                  _tabController.animateTo(2);
+                  _tabController.animateTo(HafizStudioScreen.tabPractice);
                 },
+              ),
+              HafizKhatamMapTab(
+                controller: widget.controller,
+                onStartJuzExam: _launchJuzExam,
+                onStartTikrarBlock: (surah, startAyah, endAyah) {
+                  setState(() {
+                    _tikrarSurah = surah;
+                    _tikrarStart = startAyah;
+                    _tikrarEnd = endAyah;
+                    _tikrarActiveAyah = startAyah;
+                  });
+                  _tabController.animateTo(HafizStudioScreen.tabPractice);
+                },
+                onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
               ),
               _buildSrsTab(),
               _buildTikrarTab(),
@@ -1120,7 +1241,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       _tikrarEnd = u.endAyah;
                       _tikrarActiveAyah = u.startAyah;
                     });
-                    _tabController.animateTo(2);
+                    _tabController.animateTo(HafizStudioScreen.tabPractice);
                   },
                   icon: const Icon(Icons.repeat_rounded, size: 15),
                   label: const Text(
@@ -1274,47 +1395,144 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 ],
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Text(
-                    _isId ? 'Ulang/Ayat:' : 'Repeat:',
-                    style: const TextStyle(
-                        color: Color(0xFF94A3B8),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(width: 8),
-                  for (final r in const [3, 5, 7])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text('${r}×'),
-                        selected: _tikrarRepeatTarget == r,
-                        selectedColor: const Color(0xFF10B981),
-                        onSelected: _tikrarRunning
-                            ? null
-                            : (_) => setState(() => _tikrarRepeatTarget = r),
+              // Quick Load Today's Mission + Practice Mode Switcher (3 Guided Tools)
+              if (HafizProgramService.instance.isEnrolled) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    avatar: const Icon(
+                      Icons.today_rounded,
+                      size: 15,
+                      color: Color(0xFF34D399),
+                    ),
+                    backgroundColor: const Color(0xFF132D24),
+                    side: BorderSide(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.40),
+                    ),
+                    label: Text(
+                      () {
+                        final m = HafizProgramService.instance.todayMission;
+                        return _isId
+                            ? 'Muat Misi Hari Ini (${_surahLatin(m.surah)} ${m.startAyah}–${m.endAyah})'
+                            : 'Load Today\'s Mission (${_surahLatin(m.surah)} ${m.startAyah}–${m.endAyah})';
+                      }(),
+                      style: const TextStyle(
+                        color: Color(0xFF34D399),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                  const Spacer(),
-                  FilterChip(
-                    label: Text(
-                      _isId ? 'Rabt' : 'Rabt',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    selected: _tikrarAutoRabt,
-                    selectedColor: const Color(0xFFF59E0B),
-                    onSelected: _tikrarRunning
+                    onPressed: _tikrarRunning
                         ? null
-                        : (v) => setState(() => _tikrarAutoRabt = v),
+                        : () {
+                            final m = HafizProgramService.instance.todayMission;
+                            setState(() {
+                              _tikrarSurah = m.surah;
+                              _tikrarStart = m.startAyah;
+                              _tikrarEnd = m.endAyah;
+                              _tikrarActiveAyah = m.startAyah;
+                            });
+                          },
                   ),
-                ],
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (_practiceMode == 0)
+                Row(
+                  children: [
+                    Text(
+                      _isId ? 'Ulang/Ayat:' : 'Repeat:',
+                      style: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(width: 8),
+                    for (final r in const [3, 5, 7])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text('${r}×'),
+                          selected: _tikrarRepeatTarget == r,
+                          selectedColor: const Color(0xFF10B981),
+                          onSelected: _tikrarRunning
+                              ? null
+                              : (_) => setState(() => _tikrarRepeatTarget = r),
+                        ),
+                      ),
+                    const Spacer(),
+                    FilterChip(
+                      label: Text(
+                        _isId ? 'Rabt' : 'Rabt',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      selected: _tikrarAutoRabt,
+                      selectedColor: const Color(0xFFF59E0B),
+                      onSelected: _tikrarRunning
+                          ? null
+                          : (v) => setState(() => _tikrarAutoRabt = v),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Guided Practice Tool Selector: Tikrar & Rabt | Isi Kata (Cloze) | Sambung Ayat
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _practiceModeChip(
+                0,
+                Icons.repeat_rounded,
+                _isId ? 'Tikrar & Rabt' : 'Tikrar & Rabt',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                1,
+                Icons.extension_rounded,
+                _isId ? 'Isi Kata Rumpang' : 'Fill-in-Blank',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                2,
+                Icons.link_rounded,
+                _isId ? 'Sambung Awal–Akhir' : 'Verse Link',
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
+        if (_practiceMode == 1)
+          HafizPracticeDrillsView(
+            controller: widget.controller,
+            surah: _tikrarSurah,
+            startAyah: _tikrarStart,
+            endAyah: _tikrarEnd,
+            isRabtMode: false,
+            onDrillCompleted: () => _showSnack(
+              _isId
+                  ? '✅ Latihan Isi Kata selesai! Langkah 2 tercentang.'
+                  : '✅ Fill-in-Blank complete! Step 2 marked done.',
+            ),
+          )
+        else if (_practiceMode == 2)
+          HafizPracticeDrillsView(
+            controller: widget.controller,
+            surah: _tikrarSurah,
+            startAyah: _tikrarStart,
+            endAyah: _tikrarEnd,
+            isRabtMode: true,
+            onDrillCompleted: () => _showSnack(
+              _isId
+                  ? '✅ Latihan Sambung Awal–Akhir selesai! Langkah 2 tercentang.'
+                  : '✅ Verse Transition drill complete! Step 2 marked done.',
+            ),
+          )
+        else
         // Active Ayah Stage with Progressive Mask + Smart 1-Word Hint
         Container(
           padding: const EdgeInsets.all(18),
@@ -1463,6 +1681,35 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     );
   }
 
+  Widget _practiceModeChip(int index, IconData icon, String label) {
+    final sel = _practiceMode == index;
+    return ChoiceChip(
+      avatar: Icon(
+        icon,
+        size: 16,
+        color: sel ? const Color(0xFF022014) : const Color(0xFF94A3B8),
+      ),
+      label: Text(
+        label,
+        style: TextStyle(
+          color: sel ? const Color(0xFF022014) : Colors.white,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      selected: sel,
+      selectedColor: const Color(0xFF10B981),
+      backgroundColor: const Color(0xFF0E1F19),
+      side: BorderSide(
+        color: sel ? const Color(0xFF10B981) : Colors.white12,
+      ),
+      onSelected: (_) {
+        if (_tikrarRunning) _stopTikrarRunner();
+        setState(() => _practiceMode = index);
+      },
+    );
+  }
+
   Widget _buildMaskedWordChip(String word, {required bool visible}) {
     if (visible) {
       return Text(
@@ -1515,8 +1762,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             children: [
               Text(
                 _isId
-                    ? '🎯 Simulasi Ujian Tasmi\' (Sambung Ayat Acak)'
-                    : '🎯 Random Tasmi\' Memorization Exam',
+                    ? '🎯 Ujian Tasmi\' Berjenjang (4 Tingkat)'
+                    : '🎯 4-Tier Tasmi\' Memorization Exam',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 15.5,
@@ -1526,13 +1773,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               const SizedBox(height: 6),
               Text(
                 _isId
-                    ? 'Qori membacakan 1 ayat pancingan acak, lalu Anda menyambung 2 ayat berikutnya tanpa melihat Mushaf. Di akhir ujian langsung keluar Rapor Mutqin.'
-                    : 'The Qori recites 1 random prompt ayah, and you continue the next 2 ayahs from memory. Get a full Mutqin Report at the end.',
+                    ? 'Pilih jenjang ujian: Misi Hari Ini, Sertifikasi 1 Juz (1–30), Muroja\'ah Hafalan Saya (prioritas ayat lemah), atau 1 Surat Penuh.'
+                    : 'Choose exam tier: Today\'s Mission, 1-Juz Certification (1–30), My Memorized SRS (weakest first), or Single Surah.',
                 style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
               ),
               const SizedBox(height: 14),
               Text(
-                _isId ? 'Rentang Ujian:' : 'Exam Scope:',
+                _isId ? 'Jenjang Ujian:' : 'Exam Tier:',
                 style: const TextStyle(
                     color: Color(0xFFCBD5E1),
                     fontSize: 12,
@@ -1543,23 +1790,33 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (HafizProgramService.instance.isEnrolled)
+                    ChoiceChip(
+                      label: Text(_isId ? '1. Misi Hari Ini' : '1. Today'),
+                      selected: _examScope == 'today_mission',
+                      selectedColor: const Color(0xFF10B981),
+                      onSelected: (_) =>
+                          setState(() => _examScope = 'today_mission'),
+                    ),
                   ChoiceChip(
-                    label: Text(_isId ? 'Juz 30 (An-Naba\'–An-Nas)' : 'Juz 30'),
-                    selected: _examScope == 'juz30',
+                    label: Text(_isId
+                        ? '2. Sertifikasi Juz $_examJuz'
+                        : '2. Juz $_examJuz Exam'),
+                    selected: _examScope == 'juz_cert',
                     selectedColor: const Color(0xFF10B981),
-                    onSelected: (_) => setState(() => _examScope = 'juz30'),
+                    onSelected: (_) => setState(() => _examScope = 'juz_cert'),
                   ),
                   ChoiceChip(
                     label: Text(_isId
-                        ? 'Hafalan Saya (${_srs.units.length})'
-                        : 'My Memorized (${_srs.units.length})'),
+                        ? '3. Hafalan Saya (${_srs.units.length})'
+                        : '3. My SRS (${_srs.units.length})'),
                     selected: _examScope == 'my_hafalan',
                     selectedColor: const Color(0xFF10B981),
                     onSelected: (_) =>
                         setState(() => _examScope = 'my_hafalan'),
                   ),
                   ChoiceChip(
-                    label: Text(_isId ? '1 Surat Khusus' : 'Single Surah'),
+                    label: Text(_isId ? '4. 1 Surat Khusus' : '4. Single Surah'),
                     selected: _examScope == 'custom_surah',
                     selectedColor: const Color(0xFF10B981),
                     onSelected: (_) =>
@@ -1567,6 +1824,38 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   ),
                 ],
               ),
+              if (_examScope == 'juz_cert') ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: _examJuz,
+                  dropdownColor: const Color(0xFF13261F),
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
+                    labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                    filled: true,
+                    fillColor: const Color(0xFF13261F),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  items: List.generate(30, (i) {
+                    final j = i + 1;
+                    final info = QuranJuzCatalog.getJuz(j);
+                    final rec = HafizProgramService.instance.juzExamRecord(j);
+                    final badge = rec != null && rec.isPassed
+                        ? ' ✅ (${rec.bestScore}%)'
+                        : '';
+                    return DropdownMenuItem(
+                      value: j,
+                      child: Text('Juz $j • ${info.nameLatin}$badge'),
+                    );
+                  }),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _examJuz = v);
+                  },
+                ),
+              ],
               if (_examScope == 'custom_surah') ...[
                 const SizedBox(height: 10),
                 DropdownButtonFormField<int>(
@@ -1603,9 +1892,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(width: 10),
-                  for (final n in const [3, 5, 7])
+                  for (final n in const [3, 5, 7, 10])
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         label: Text('$n'),
                         selected: _examCount == n,
@@ -1619,6 +1908,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF10B981),
+                  foregroundColor: const Color(0xFF022014),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
@@ -1626,7 +1916,11 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 onPressed: _startTasmiExam,
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: Text(
-                  _isId ? 'Mulai Ujian Tasmi\'' : 'Start Tasmi\' Exam',
+                  _examScope == 'juz_cert'
+                      ? (_isId
+                          ? 'Mulai Ujian Sertifikasi Juz $_examJuz'
+                          : 'Start Juz $_examJuz Exam')
+                      : (_isId ? 'Mulai Ujian Tasmi\'' : 'Start Tasmi\' Exam'),
                   style: const TextStyle(
                       fontSize: 14, fontWeight: FontWeight.w900),
                 ),
@@ -1896,9 +2190,71 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   fontWeight: FontWeight.w800,
                 ),
               ),
+              if (_examPostFeedback != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: gradeColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Text(
+                    _examPostFeedback!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
+        if (_examScope == 'juz_cert') ...[
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              foregroundColor: const Color(0xFF022014),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            onPressed: () async {
+              final text = HafizProgramService.instance
+                  .buildJuzExamCertificateText(
+                juz: _examJuz,
+                scorePercent: avg,
+                isId: _isId,
+              );
+              try {
+                await SharePlus.instance.share(
+                  ShareParams(
+                    text: text,
+                    subject: _isId
+                        ? 'Syahadah Ujian Juz $_examJuz Mi-Qro'
+                        : 'Mi-Qro Juz $_examJuz Exam Certificate',
+                  ),
+                );
+              } catch (_) {
+                await Clipboard.setData(ClipboardData(text: text));
+                _showSnack(_isId
+                    ? '📋 Syahadah Ujian Juz $_examJuz disalin!'
+                    : '📋 Juz $_examJuz certificate copied!');
+              }
+            },
+            icon: const Icon(Icons.workspace_premium_rounded, size: 18),
+            label: Text(
+              _isId
+                  ? 'Bagikan Syahadah Juz $_examJuz ke Ustadz / WA'
+                  : 'Share Juz $_examJuz Report',
+              style: const TextStyle(fontWeight: FontWeight.w900),
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         if (weak.isNotEmpty) ...[
           Text(
@@ -1932,6 +2288,30 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                           fontWeight: FontWeight.w700),
                     ),
                   ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: Size.zero,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        _tikrarSurah = q.surah;
+                        _tikrarStart = q.targetAyahs.first;
+                        _tikrarEnd = q.targetAyahs.last;
+                        _tikrarActiveAyah = q.targetAyahs.first;
+                        _practiceMode = 0;
+                      });
+                      _tabController.animateTo(HafizStudioScreen.tabPractice);
+                    },
+                    child: Text(
+                      _isId ? 'Latih' : 'Drill',
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                   Text(
                     '${q.score ?? 0}%',
                     style: TextStyle(
@@ -1957,7 +2337,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               _showSnack(_isId
                   ? '✅ ${weak.length} ayat ragu dimasukkan ke Jadwal Muroja\'ah!'
                   : '✅ Queued ${weak.length} ayahs into Muroja\'ah schedule!');
-              _tabController.animateTo(1);
+              _tabController.animateTo(HafizStudioScreen.tabSrs);
             },
             icon: const Icon(Icons.event_repeat_rounded, size: 18),
             label: Text(
@@ -1978,6 +2358,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           onPressed: () => setState(() {
             _examFinished = false;
             _examRunning = false;
+            _examPostFeedback = null;
           }),
           icon: const Icon(Icons.refresh_rounded, size: 18),
           label: Text(_isId ? 'Ujian Baru' : 'New Exam'),

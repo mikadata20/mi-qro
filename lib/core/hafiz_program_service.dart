@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_state.dart';
 import 'hafiz_srs_service.dart';
 import 'highlighting_controller.dart';
+import 'prayer_flow_models.dart';
+import 'quran_study_service.dart' show QuranJuzCatalog, QuranJuzInfo;
 
 /// User daily-schedule personas calibrated to realistic Indonesian lifestyles.
 enum HafizPersona {
@@ -293,6 +296,70 @@ class TodayHafizMission {
   bool get isFullyDone => tasmiDone;
 }
 
+/// Persistent certification / best-score record for a single Juz (1..30) exam.
+@immutable
+class HafizJuzExamRecord {
+  final int juz;
+  final int bestScore;
+  final int attempts;
+  final int lastExamAtMs;
+
+  const HafizJuzExamRecord({
+    required this.juz,
+    required this.bestScore,
+    required this.attempts,
+    required this.lastExamAtMs,
+  });
+
+  bool get isPassed => bestScore >= 85;
+  bool get isMumtaz => bestScore >= 92;
+
+  Map<String, dynamic> toJson() => {
+        'juz': juz,
+        'bestScore': bestScore,
+        'attempts': attempts,
+        'lastExamAtMs': lastExamAtMs,
+      };
+
+  static HafizJuzExamRecord fromJson(Map<String, dynamic> m) =>
+      HafizJuzExamRecord(
+        juz: ((m['juz'] as num?)?.toInt() ?? 1).clamp(1, 30),
+        bestScore: ((m['bestScore'] as num?)?.toInt() ?? 0).clamp(0, 100),
+        attempts: ((m['attempts'] as num?)?.toInt() ?? 0).clamp(0, 9999),
+        lastExamAtMs: (m['lastExamAtMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Live mastery & memorization breakdown for a single Juz (1..30).
+@immutable
+class HafizJuzProgressSnapshot {
+  final int juz;
+  final QuranJuzInfo info;
+  final int totalAyahs;
+  final int memorizedAyahs;
+  final int avgMutqin;
+  final List<(int surah, int start, int end)> segments;
+  final HafizJuzExamRecord? examRecord;
+
+  const HafizJuzProgressSnapshot({
+    required this.juz,
+    required this.info,
+    required this.totalAyahs,
+    required this.memorizedAyahs,
+    required this.avgMutqin,
+    required this.segments,
+    required this.examRecord,
+  });
+
+  double get ratio =>
+      totalAyahs <= 0 ? 0.0 : (memorizedAyahs / totalAyahs).clamp(0.0, 1.0);
+  int get percent => (ratio * 100).round().clamp(0, 100);
+  bool get isFullyMemorized => totalAyahs > 0 && memorizedAyahs >= totalAyahs;
+  bool get isPassedExam => examRecord?.isPassed ?? false;
+  bool get isMumtaz => examRecord?.isMumtaz ?? false;
+  bool get needsMurojaah => memorizedAyahs > 0 && avgMutqin > 0 && avgMutqin < 65;
+}
+
 /// Persistent **Adaptive Hifz Program & Anti-Dropout Engine**.
 ///
 /// Tailors daily Quran memorization plans to real-world schedules (Santri,
@@ -332,6 +399,14 @@ class HafizProgramService extends ChangeNotifier {
   int? _tasmiScore;
   bool _sholatAppliedDone = false;
 
+  // 30-Juz Exam & Certification records (Tahap 2)
+  final Map<int, HafizJuzExamRecord> _juzExamRecords = {};
+  int _totalExamsTaken = 0;
+  int _lastExamScore = 0;
+
+  // 60-day daily discipline & AI score log ('yyyy-MM-dd' -> score 0..100) (Tahap 3)
+  final Map<String, int> _dailyActivityScores = {};
+
   bool get isLoaded => _loaded;
   bool get isEnrolled => _isEnrolled;
   HafizPersona get persona => _persona;
@@ -344,6 +419,66 @@ class HafizProgramService extends ChangeNotifier {
   bool get downshiftActive => _downshiftActive;
   int get qadhaBonusDaysLeft => _qadhaBonusAyahsRemainingDays;
   int get consecutiveLowScores => _consecutiveLowScores;
+  int get passedJuzCount =>
+      _juzExamRecords.values.where((r) => r.isPassed).length;
+  int get totalExamsTaken => _totalExamsTaken;
+  int get lastExamScore => _lastExamScore;
+
+  HafizJuzExamRecord? juzExamRecord(int juz) => _juzExamRecords[juz];
+
+  int? scoreForDay(DateTime d) => _dailyActivityScores[_dayKey(d)];
+
+  int get completedDaysLast7 {
+    final now = DateTime.now();
+    int count = 0;
+    for (int i = 0; i < 7; i++) {
+      final k = _dayKey(now.subtract(Duration(days: i)));
+      if ((_dailyActivityScores[k] ?? 0) > 0) count++;
+    }
+    return count;
+  }
+
+  int get weeklyAvgScore {
+    final now = DateTime.now();
+    int sum = 0;
+    int count = 0;
+    for (int i = 0; i < 7; i++) {
+      final sc = _dailyActivityScores[_dayKey(now.subtract(Duration(days: i)))];
+      if (sc != null && sc > 0) {
+        sum += sc;
+        count++;
+      }
+    }
+    return count == 0 ? 0 : (sum / count).round().clamp(0, 100);
+  }
+
+  int get completedDaysLast28 {
+    final now = DateTime.now();
+    int count = 0;
+    for (int i = 0; i < 28; i++) {
+      final k = _dayKey(now.subtract(Duration(days: i)));
+      if ((_dailyActivityScores[k] ?? 0) > 0) count++;
+    }
+    return count;
+  }
+
+  int get disciplinePercent28 =>
+      ((completedDaysLast28 / 28.0) * 100).round().clamp(0, 100);
+
+  void _recordDailyActivity(int score) {
+    final clamped = score.clamp(1, 100);
+    final prev = _dailyActivityScores[_todayKey] ?? 0;
+    if (clamped > prev) {
+      _dailyActivityScores[_todayKey] = clamped;
+    }
+    // Keep only last 60 days so SharedPreferences payload stays tiny
+    if (_dailyActivityScores.length > 60) {
+      final keys = _dailyActivityScores.keys.toList()..sort();
+      while (keys.length > 60) {
+        _dailyActivityScores.remove(keys.removeAt(0));
+      }
+    }
+  }
 
   String _dayKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -561,6 +696,26 @@ class HafizProgramService extends ChangeNotifier {
           _tasmiScore = (m['tasmiScore'] as num?)?.toInt();
           _sholatAppliedDone = (m['sholatAppliedDone'] as bool?) ?? false;
         }
+        final rawExams = m['juzExams'] as List<dynamic>?;
+        _juzExamRecords.clear();
+        if (rawExams != null) {
+          for (final item in rawExams.whereType<Map<String, dynamic>>()) {
+            final rec = HafizJuzExamRecord.fromJson(item);
+            _juzExamRecords[rec.juz] = rec;
+          }
+        }
+        _totalExamsTaken = (m['totalExamsTaken'] as num?)?.toInt() ?? 0;
+        _lastExamScore = (m['lastExamScore'] as num?)?.toInt() ?? 0;
+        _dailyActivityScores.clear();
+        final rawDaily = m['dailyActivity'];
+        if (rawDaily is Map) {
+          for (final e in rawDaily.entries) {
+            final v = (e.value as num?)?.toInt();
+            if (v != null && v > 0) {
+              _dailyActivityScores[e.key.toString()] = v.clamp(1, 100);
+            }
+          }
+        }
       }
     } catch (_) {}
     notifyListeners();
@@ -591,6 +746,10 @@ class HafizProgramService extends ChangeNotifier {
           'tasmiDone': _tasmiDone,
           'tasmiScore': _tasmiScore,
           'sholatAppliedDone': _sholatAppliedDone,
+          'juzExams': _juzExamRecords.values.map((r) => r.toJson()).toList(),
+          'totalExamsTaken': _totalExamsTaken,
+          'lastExamScore': _lastExamScore,
+          'dailyActivity': _dailyActivityScores,
         }),
       );
     } catch (_) {}
@@ -660,6 +819,7 @@ class HafizProgramService extends ChangeNotifier {
       _totalCompletedDays++;
       _sabaqFreezeClearedToday = true;
       _sabaqFreezeClearedDay = _todayKey;
+      _recordDailyActivity(clamped);
 
       final srs = HafizSrsService.instance;
       await srs.ensureLoaded();
@@ -679,6 +839,7 @@ class HafizProgramService extends ChangeNotifier {
     if (clamped >= 90) {
       _tasmiDone = true;
       _consecutiveLowScores = 0;
+      _recordDailyActivity(clamped);
       if (_downshiftActive) {
         _downshiftActive = false; // Automatically recover pace once strong again!
       }
@@ -792,8 +953,58 @@ class HafizProgramService extends ChangeNotifier {
     _tasmiScore = 95;
     _lastCompletedDay = _todayKey;
     _totalCompletedDays++;
+    _recordDailyActivity(95);
     notifyListeners();
     await _persist();
+  }
+
+  /// Auto-configures a 2-Rakaat Sunnah/Muroja'ah Prayer Flow using today's
+  /// memorized block (Rakaat 1) + weak SRS review or repeat (Rakaat 2),
+  /// marks Sholat Lock-In done, and launches Prayer Mode!
+  Future<void> launchTodayMissionInPrayerMode() async {
+    await ensureLoaded();
+    final mission = todayMission;
+    final srs = HafizSrsService.instance;
+    await srs.ensureLoaded();
+
+    final r1 = RakaatConfig(
+      includeFatihah: true,
+      hasSurah: true,
+      surahNumber: mission.surah,
+      startAyah: mission.startAyah,
+      endAyah: mission.endAyah,
+      showBasmalah: mission.startAyah == 1,
+    ).normalized();
+
+    // Rakaat 2: weakest due SRS unit (if different from R1), else repeat today's block for 3x lock-in
+    RakaatConfig r2 = r1;
+    final others = srs.units
+        .where((u) =>
+            u.surah != mission.surah || u.startAyah != mission.startAyah)
+        .toList()
+      ..sort((a, b) => a.effectiveStrength.compareTo(b.effectiveStrength));
+    if (others.isNotEmpty) {
+      final u = others.first;
+      r2 = RakaatConfig(
+        includeFatihah: true,
+        hasSurah: true,
+        surahNumber: u.surah,
+        startAyah: u.startAyah,
+        endAyah: u.endAyah,
+        showBasmalah: u.startAyah == 1,
+      ).normalized();
+    }
+
+    final currentCfg = AppState.instance.prayerFlowConfig.normalized();
+    final hafizPrayerCfg = currentCfg.copyWith(
+      enabled: true,
+      rakaatCount: 2,
+      rakaats: [r1, r2],
+      prayerSlot: PrayerSlotKind.sunnah,
+    );
+    await AppState.instance.setPrayerFlowConfig(hafizPrayerCfg);
+    await setStepDone(sholatApplied: true);
+    await AppState.instance.setPrayerMode(true);
   }
 
   /// Builds a clean WhatsApp/Telegram Weekly Report for Ustadz, Parents, or Majlis partner.
@@ -820,9 +1031,10 @@ class HafizProgramService extends ChangeNotifier {
           '• Profil: ${_persona.labelId} ($_ayahsPerDay ayat/hari)\n'
           '• Target: ${_goalTrack.labelId}\n'
           '• Progres: ${est.completedAyahs}/${est.totalAyahs} ayat ($pct%)\n'
+          '• Syahadah Juz Lulus: $passedJuzCount / 30 Juz\n'
+          '• Disiplin 7 Hr: $completedDaysLast7/7 hari • 28 Hr: $disciplinePercent28%\n'
           '• Estimasi Khatam: ${est.durationLabel(isId: true)} (${est.formattedDate(isId: true)})\n'
           '• Skor Mutqin SRS: ${srs.overallMutqinPercent}% • Streak: ${srs.streakDays} hari\n'
-          '• Hari Aktif Program: $_totalCompletedDays hari\n'
           '• Misi Hari Ini: $surahName ${mission.startAyah}–${mission.endAyah} (${mission.isFullyDone ? "Sah Lulus ✅" : "Sedang Berjalan"})\n'
           '• Status Kontrol: $statusStr\n'
           '— Dikirim dari Mi-Qro (https://mi-qro.vercel.app)';
@@ -831,9 +1043,209 @@ class HafizProgramService extends ChangeNotifier {
         '• Track: ${_persona.labelEn} ($_ayahsPerDay ayahs/day)\n'
         '• Goal: ${_goalTrack.labelEn}\n'
         '• Progress: ${est.completedAyahs}/${est.totalAyahs} ayahs ($pct%)\n'
+        '• Certified Juz: $passedJuzCount / 30 Juz\n'
+        '• 7-Day Discipline: $completedDaysLast7/7 days • 28d: $disciplinePercent28%\n'
         '• Est. Completion: ${est.durationLabel(isId: false)} (${est.formattedDate(isId: false)})\n'
         '• Mutqin Score: ${srs.overallMutqinPercent}% • Streak: ${srs.streakDays} days\n'
         '• Today\'s Mission: $surahName ${mission.startAyah}–${mission.endAyah}\n'
         '• Control Status: $statusStr';
+  }
+
+  // =========================================================================
+  // 30-JUZ KHATAM MAP ENGINE & JUZ EXAM CERTIFICATION (TAHAP 2)
+  // =========================================================================
+
+  /// Returns exact `(surah, startAyah, endAyah)` segments composing Juz [juz] (1..30).
+  static List<(int surah, int start, int end)> segmentsForJuz(int juz) {
+    final clamped = juz.clamp(1, 30);
+    final current = QuranJuzCatalog.fallbackAll[clamped - 1];
+    final int startSurah = current.startSurah;
+    final int startAyah = current.startAyah;
+
+    late final int endSurah;
+    late final int endAyah;
+    if (clamped < 30) {
+      final next = QuranJuzCatalog.fallbackAll[clamped];
+      if (next.startAyah > 1) {
+        endSurah = next.startSurah;
+        endAyah = next.startAyah - 1;
+      } else {
+        endSurah = (next.startSurah - 1).clamp(1, 114);
+        endAyah = QuranMetadata.getAyahCount(endSurah).clamp(1, 286);
+      }
+    } else {
+      endSurah = 114;
+      endAyah = QuranMetadata.getAyahCount(114).clamp(1, 286);
+    }
+
+    final result = <(int, int, int)>[];
+    for (int s = startSurah; s <= endSurah; s++) {
+      final maxA = QuranMetadata.getAyahCount(s).clamp(1, 286);
+      final sStart = (s == startSurah) ? startAyah.clamp(1, maxA) : 1;
+      final sEnd = (s == endSurah) ? endAyah.clamp(sStart, maxA) : maxA;
+      result.add((s, sStart, sEnd));
+    }
+    return result;
+  }
+
+  /// Computes live 30-Juz memorization & Mutqin snapshots merging both SRS units
+  /// and active Program track progress.
+  List<HafizJuzProgressSnapshot> computeAllJuzProgress() {
+    final srs = HafizSrsService.instance;
+    // Map ayah key (surah * 1000 + ayah) -> best Mutqin strength (0..100)
+    final Map<int, int> memorizedStrength = {};
+
+    for (final u in srs.units) {
+      final strength = u.effectiveStrength;
+      for (int a = u.startAyah; a <= u.endAyah; a++) {
+        final key = u.surah * 1000 + a;
+        final prev = memorizedStrength[key];
+        if (prev == null || strength > prev) {
+          memorizedStrength[key] = strength;
+        }
+      }
+    }
+
+    // Also reflect completed curriculum ayahs in the active track
+    if (_isEnrolled && _completedAyahsInTrack > 0) {
+      int rem = _completedAyahsInTrack;
+      for (final seg in _goalTrack.orderedSegments) {
+        if (rem <= 0) break;
+        final len = (seg.$3 - seg.$2 + 1).clamp(1, 286);
+        final take = rem < len ? rem : len;
+        for (int i = 0; i < take; i++) {
+          final key = seg.$1 * 1000 + (seg.$2 + i);
+          memorizedStrength.putIfAbsent(key, () => 85);
+        }
+        rem -= take;
+      }
+    }
+
+    final List<HafizJuzProgressSnapshot> list = [];
+    for (int j = 1; j <= 30; j++) {
+      final info = QuranJuzCatalog.getJuz(j);
+      final segs = segmentsForJuz(j);
+      int total = 0;
+      int mem = 0;
+      int strengthSum = 0;
+      for (final seg in segs) {
+        for (int a = seg.$2; a <= seg.$3; a++) {
+          total++;
+          final st = memorizedStrength[seg.$1 * 1000 + a];
+          if (st != null) {
+            mem++;
+            strengthSum += st;
+          }
+        }
+      }
+      final avgM = mem > 0 ? (strengthSum / mem).round().clamp(0, 100) : 0;
+      list.add(
+        HafizJuzProgressSnapshot(
+          juz: j,
+          info: info,
+          totalAyahs: total,
+          memorizedAyahs: mem,
+          avgMutqin: avgM,
+          segments: segs,
+          examRecord: _juzExamRecords[j],
+        ),
+      );
+    }
+    return list;
+  }
+
+  /// Total unique memorized ayahs across all 30 Juz (out of 6,236).
+  int get totalMemorizedAyahs30Juz {
+    final snaps = computeAllJuzProgress();
+    return snaps.fold<int>(0, (sum, s) => sum + s.memorizedAyahs);
+  }
+
+  /// Records a Juz-level Tasmi' exam result and updates certification badge.
+  Future<void> recordJuzExamResult({
+    required int juz,
+    required int scorePercent,
+  }) async {
+    await ensureLoaded();
+    final j = juz.clamp(1, 30);
+    final score = scorePercent.clamp(0, 100);
+    final prev = _juzExamRecords[j];
+    _juzExamRecords[j] = HafizJuzExamRecord(
+      juz: j,
+      bestScore: prev == null ? score : (score > prev.bestScore ? score : prev.bestScore),
+      attempts: (prev?.attempts ?? 0) + 1,
+      lastExamAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _totalExamsTaken++;
+    _lastExamScore = score;
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Records a non-Juz Tasmi' exam attempt in statistics.
+  Future<void> recordGeneralExamResult({required int scorePercent}) async {
+    await ensureLoaded();
+    _totalExamsTaken++;
+    _lastExamScore = scorePercent.clamp(0, 100);
+    notifyListeners();
+    await _persist();
+  }
+
+  /// Imports an already-memorized Juz (e.g. Juz 30 or Juz 1) into 3-Track SRS
+  /// cleanly chunked so existing hafiz can immediately track & review it.
+  Future<int> importMemorizedJuz(int juz, {int initialStrength = 82}) async {
+    await ensureLoaded();
+    final srs = HafizSrsService.instance;
+    await srs.ensureLoaded();
+    final segs = segmentsForJuz(juz);
+    int added = 0;
+    for (final seg in segs) {
+      final surah = seg.$1;
+      int cursor = seg.$2;
+      final end = seg.$3;
+      // Chunk long surahs into ~20-ayah review blocks; keep short surahs whole
+      while (cursor <= end) {
+        final chunkEnd = (end - cursor + 1 <= 24)
+            ? end
+            : (cursor + 19).clamp(cursor, end);
+        final before = srs.units.length;
+        await srs.addUnit(
+          surah: surah,
+          startAyah: cursor,
+          endAyah: chunkEnd,
+          initialStrength: initialStrength,
+        );
+        if (srs.units.length > before) added++;
+        cursor = chunkEnd + 1;
+      }
+    }
+    notifyListeners();
+    return added;
+  }
+
+  /// Builds a shareable Syahadah / Juz Exam Certificate text for WhatsApp Ustadz/Parents.
+  String buildJuzExamCertificateText({
+    required int juz,
+    required int scorePercent,
+    required bool isId,
+  }) {
+    final info = QuranJuzCatalog.getJuz(juz);
+    final grade = scorePercent >= 92
+        ? 'Mumtaz (Mutqin)'
+        : (scorePercent >= 85
+            ? 'Jayyid Jiddan'
+            : (isId ? 'Perlu Muroja\'ah' : 'Needs Review'));
+    if (isId) {
+      return '🏅 *Syahadah Ujian Juz $juz (${info.nameLatin}) — Mi-Qro*\n'
+          '• Nilai Ujian Tasmi\': *$scorePercent%* ($grade)\n'
+          '• Status: ${scorePercent >= 85 ? "✅ LULUS UJIAN JUZ" : "🔁 Latihan Muroja\'ah"}\n'
+          '• Total Juz Lulus: $passedJuzCount / 30 Juz\n'
+          '• Total Hafalan Terdata: $totalMemorizedAyahs30Juz / 6.236 ayat\n'
+          '— Diverifikasi melalui Program Hafiz Mi-Qro (https://mi-qro.vercel.app)';
+    }
+    return '🏅 *Juz $juz (${info.nameLatin}) Tasmi\' Exam Report — Mi-Qro*\n'
+        '• Score: *$scorePercent%* ($grade)\n'
+        '• Status: ${scorePercent >= 85 ? "✅ PASSED" : "🔁 Review Needed"}\n'
+        '• Certified Juz: $passedJuzCount / 30 Juz\n'
+        '— Verified via Mi-Qro Hafiz Studio (https://mi-qro.vercel.app)';
   }
 }

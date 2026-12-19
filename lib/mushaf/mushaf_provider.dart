@@ -44,7 +44,7 @@ class MushafProvider {
   static const QvpViewLayout mushafLayout = QvpViewLayout(
     padTop: 0,
     padBottom: 0,
-    padSide: 4,
+    padSide: 1.5,
     lineSpacing: 1.0,
     fillHeight: true,
     maxAspectSlack: 0.0,

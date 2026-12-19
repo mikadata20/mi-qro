@@ -8,6 +8,9 @@ import '../../audio/quran_audio_service.dart';
 import '../../audio/quran_timing_service.dart';
 import '../../audio/screen_recording_service.dart';
 import '../../core/app_state.dart';
+import '../../core/hafiz_program_service.dart';
+import '../../core/hafiz_reminder_service.dart';
+import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/platform_utils.dart';
 import '../../core/prayer_schedule_service.dart';
@@ -31,6 +34,8 @@ import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
 import '../widgets/dialogs/tv_cast_sheet.dart';
+import '../widgets/hafiz_reminder_sheet.dart';
+import '../widgets/home_hafiz_mission_card.dart';
 import '../widgets/prayer_posture_widget.dart';
 import 'home_tabs.dart';
 import 'home_visuals.dart';
@@ -66,6 +71,9 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     unawaited(IqroProgressService.instance.ensureLoaded());
     unawaited(PrayerScheduleService.instance.ensureLoaded());
+    unawaited(HafizProgramService.instance.ensureLoaded());
+    unawaited(HafizSrsService.instance.ensureLoaded());
+    unawaited(HafizReminderService.instance.ensureLoaded());
   }
 
   String _getSurahName(int surahNum, bool isArabic) {
@@ -243,12 +251,39 @@ class _HomeScreenState extends State<HomeScreen> {
     app.showBlurBanner(true);
   }
 
-  Future<void> _openHafizStudio() async {
+  Future<void> _openHafizStudio({
+    int initialTabIndex = 0,
+    (int surah, int start, int end)? tikrarBlock,
+  }) async {
     await HafizStudioScreen.show(
       context,
       controller: widget.controller,
       onOpenBlurAtAyah: (surah, ayah) =>
           _openBlurHafalan(surah: surah, ayah: ayah),
+      initialTabIndex: initialTabIndex,
+      initialTikrarBlock: tikrarBlock,
+    );
+  }
+
+  Future<void> _startHafizTalqin(int surah, int startAyah, int endAyah) async {
+    await HafizProgramService.instance.setStepDone(talqin: true);
+    unawaited(
+      QuranAudioService.instance.play(
+        surah: surah,
+        ayah: startAyah,
+        continuous: false,
+      ),
+    );
+    final surahName = _getSurahName(surah, false);
+    AppState.instance.showBanner(
+      AppBannerInfo(
+        id: 'hafiz_talqin_${surah}_$startAyah',
+        messageAr: 'استماع التلقين • $surahName $startAyah–$endAyah',
+        messageEn: '🎧 Playing Talqin Qori: $surahName $startAyah–$endAyah',
+        messageId: '🎧 Memutar Talqin Qori: $surahName ayat $startAyah–$endAyah',
+        icon: Icons.headphones_rounded,
+        customDuration: const Duration(seconds: 3),
+      ),
     );
   }
 
@@ -1082,6 +1117,10 @@ class _HomeScreenState extends State<HomeScreen> {
         ScreenRecordingService.instance.isRecordingNotifier,
         SubscriptionService.instance.isPremiumNotifier,
         PrayerScheduleService.instance.cityNotifier,
+        HafizProgramService.instance,
+        HafizSrsService.instance,
+        HafizReminderService.instance,
+        HafizReminderService.instance.dueSlotNotifier,
       ]),
       builder: (context, _) {
         final p = HomePalette.of(app.isDarkMode);
@@ -1865,7 +1904,29 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
 
-        SizedBox(height: wideLandscape ? 14 : 7),
+        SizedBox(height: wideLandscape ? 14 : 9),
+
+        // 3b. Daily Hafiz Mission Dashboard & Smart Reminder Card
+        HomeHafizMissionCard(
+          p: p,
+          controller: widget.controller,
+          onOpenProgramSetup: () => unawaited(_openHafizStudio(initialTabIndex: 0)),
+          onOpenHafizStudio: ({initialTabIndex = 0, tikrarBlock}) =>
+              _openHafizStudio(
+                initialTabIndex: initialTabIndex,
+                tikrarBlock: tikrarBlock,
+              ),
+          onStartTalqinAudio: _startHafizTalqin,
+          onOpenBlurAtAyah: (surah, ayah) =>
+              _openBlurHafalan(surah: surah, ayah: ayah),
+          onOpenReminderSheet: () =>
+              unawaited(HafizReminderSheet.show(context)),
+          onOpenPrayerMode: () => unawaited(
+            HafizProgramService.instance.launchTodayMissionInPrayerMode(),
+          ),
+        ),
+
+        SizedBox(height: wideLandscape ? 14 : 9),
 
         // 4. Main "Al-Quran" Card with 2x3 Feature Grid
         HomeGlowCard(

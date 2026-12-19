@@ -29,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'core/app_state.dart';
+import 'core/hafiz_reminder_service.dart';
 import 'core/quran_study_service.dart';
 import 'core/app_voice_search_controller.dart';
 import 'core/subscription_service.dart';
@@ -213,6 +214,7 @@ void main() async {
       await QuranAudioService.instance.loadPreferences();
       await PitchMaqamAnalyzer.instance.loadPreferences();
       await MushafStudyLensService.instance.loadPreferences();
+      unawaited(HafizReminderService.instance.init());
       runApp(const QuranApp());
     },
     (error, stack) {

@@ -65,6 +65,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val COMPASS_CHANNEL = "com.ngabar.app/compass"
     private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
     private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
+    private val HAFIZ_REMINDER_CHANNEL = "com.ngabar.app/hafiz_reminder"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -708,6 +709,43 @@ class MainActivity : FlutterFragmentActivity() {
                         iqroTts?.stop()
                     } catch (_: Throwable) {}
                     result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Program Hafiz Smart Reminder Channel (Android AlarmManager + NotificationCompat)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HAFIZ_REMINDER_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "scheduleReminders" -> {
+                    try {
+                        @Suppress("UNCHECKED_CAST")
+                        val list = (call.argument<List<*>>("reminders") ?: emptyList<Any>())
+                            .mapNotNull { it as? Map<String, Any?> }
+                        HafizReminderReceiver.scheduleBatch(applicationContext, list)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "cancelAll" -> {
+                    try {
+                        HafizReminderReceiver.cancelAll(applicationContext)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "testNotification" -> {
+                    val title = call.argument<String>("title") ?: "Pengingat Hafalan Mi-Qro"
+                    val body = call.argument<String>("body") ?: "Alhamdulillah, pengingat Program Hafiz aktif!"
+                    val ok = HafizReminderReceiver.showNotificationNow(
+                        applicationContext,
+                        8198,
+                        title,
+                        body,
+                    )
+                    result.success(ok)
                 }
                 else -> result.notImplemented()
             }

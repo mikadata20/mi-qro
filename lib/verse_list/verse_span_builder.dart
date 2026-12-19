@@ -73,8 +73,8 @@ class VerseSpanBuilder {
             style: TextStyle(
               fontFamily: QuranTypography.quranWordsFont,
               fontSize: targetFontSize,
-              height: 2.6,
-              wordSpacing: 5.0,
+              height: 1.92,
+              wordSpacing: 3.0,
               color: colors.text,
             ),
           ),
@@ -85,8 +85,8 @@ class VerseSpanBuilder {
     final TextStyle defaultStyle = TextStyle(
       fontFamily: QuranTypography.quranWordsFont,
       fontSize: targetFontSize,
-      height: 2.6,
-      wordSpacing: 5.0,
+      height: 1.92,
+      wordSpacing: 3.0,
       color: colors.text,
     );
 

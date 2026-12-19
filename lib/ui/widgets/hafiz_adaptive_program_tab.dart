@@ -8,9 +8,11 @@ import '../../audio/murojaah_audio_mode_sheet.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_program_service.dart';
+import '../../core/hafiz_reminder_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/prayer_schedule_service.dart';
+import 'hafiz_reminder_sheet.dart';
 
 /// Tab 0 of [HafizStudioScreen]: **Program Hafiz Adaptif**
 ///
@@ -42,6 +44,7 @@ class HafizAdaptiveProgramTab extends StatefulWidget {
 class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
   final HafizProgramService _prog = HafizProgramService.instance;
   final HafizSrsService _srs = HafizSrsService.instance;
+  final HafizReminderService _rem = HafizReminderService.instance;
   final PrayerScheduleService _prayer = PrayerScheduleService.instance;
 
   bool _editingPlan = false;
@@ -65,6 +68,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
       }
     }));
     unawaited(_prayer.ensureLoaded());
+    unawaited(_rem.ensureLoaded());
   }
 
   void _syncDraftFromService() {
@@ -311,7 +315,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_prog, _srs, _prayer.cityNotifier]),
+      listenable: Listenable.merge([_prog, _srs, _rem, _prayer.cityNotifier]),
       builder: (context, _) {
         if (!_prog.isEnrolled || _editingPlan) {
           return _buildSetupWizard();
@@ -895,6 +899,103 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+
+        // 2b. Smart Daily Reminder Bar (Prayer-Anchored + Streak Rescue + .ics)
+        InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            unawaited(HafizReminderSheet.show(context));
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0E1F19),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _rem.enabled
+                    ? emerald.withValues(alpha: 0.50)
+                    : const Color(0xFFF59E0B).withValues(alpha: 0.40),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: (_rem.enabled ? emerald : const Color(0xFFF59E0B))
+                        .withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    _rem.enabled
+                        ? Icons.notifications_active_rounded
+                        : Icons.notification_add_rounded,
+                    color: _rem.enabled ? emerald : const Color(0xFFFBBF24),
+                    size: 19,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _isId
+                            ? 'Pengingat Harian & Streak Rescue'
+                            : 'Daily Reminders & Streak Rescue',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        _rem.enabled
+                            ? _rem.nextReminderSummary(isId: _isId)
+                            : (_isId
+                                ? 'Belum aktif — ketuk untuk atur alarm ba\'da sholat'
+                                : 'Off — tap to enable prayer-anchored reminders'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _rem.enabled
+                              ? const Color(0xFF34D399)
+                              : const Color(0xFFFDE68A),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: (_rem.enabled ? emerald : const Color(0xFFF59E0B))
+                        .withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(
+                    _rem.enabled
+                        ? (_isId ? 'Atur' : 'Edit')
+                        : (_isId ? 'Aktifkan' : 'Enable'),
+                    style: TextStyle(
+                      color: _rem.enabled ? emerald : const Color(0xFFFBBF24),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 14),
 
         // 3. Misi Hari Ini (3-Step Guided Flow + Sholat Lock-In)
@@ -1105,20 +1206,14 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
               ),
               const SizedBox(height: 10),
 
-              // Bonus Sunnah: Lock-in during Prayer (Sholat)
+              // Bonus Sunnah: Lock-in during Prayer (Sholat) -> Auto-loads Rakaat 1-2 in Prayer Mode!
               InkWell(
                 borderRadius: BorderRadius.circular(13),
                 onTap: () async {
-                  HapticFeedback.selectionClick();
-                  await _prog.setStepDone(sholatApplied: true);
-                  if (widget.onOpenBlurAtAyah != null && mounted) {
-                    Navigator.pop(context);
-                    unawaited(widget.onOpenBlurAtAyah!(
-                        mission.surah, mission.startAyah));
-                  } else {
-                    _showSnack(_isId
-                        ? '🕌 Siap! Baca $surahName ${mission.startAyah}–${mission.endAyah} di sholat berikutnya.'
-                        : '🕌 Ready to recite $surahName ${mission.startAyah}–${mission.endAyah} in prayer.');
+                  HapticFeedback.mediumImpact();
+                  await _prog.launchTodayMissionInPrayerMode();
+                  if (mounted && Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
                   }
                 },
                 child: Container(
@@ -1144,14 +1239,19 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                       Expanded(
                         child: Text(
                           _isId
-                              ? 'Sunnah Pengunci (3× Lebih Kuat): Baca hafalan ini saat Sholat Maghrib / Isya / Sunnah!'
-                              : '3× Memory Lock: Recite today\'s verses in your next Prayer!',
+                              ? 'Sunnah Pengunci (3× Lebih Kuat): Pasang otomatis di Raka\'at 1–2 Mode Sholat!'
+                              : '3× Memory Lock: Auto-load into Rakaat 1–2 Prayer Mode!',
                           style: const TextStyle(
                             color: Color(0xFFFEF3C7),
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
+                      ),
+                      const Icon(
+                        Icons.chevron_right_rounded,
+                        color: Color(0xFFFBBF24),
+                        size: 18,
                       ),
                     ],
                   ),
@@ -1160,6 +1260,10 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             ],
           ),
         ),
+        const SizedBox(height: 14),
+
+        // 3b. 28-Day Consistency Heatmap & Weekly Discipline Stats (Tahap 3)
+        _buildDisciplineHeatmapCard(),
         const SizedBox(height: 14),
 
         // 4. Kontrol Disiplin, Mode Sibuk & Rapor Ustadz/Keluarga
@@ -1664,6 +1768,135 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDisciplineHeatmapCard() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    // 28 days ending today (4 rows x 7 cols)
+    final days = List<DateTime>.generate(
+      28,
+      (i) => today.subtract(Duration(days: 27 - i)),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1F19),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.calendar_month_rounded,
+                color: Color(0xFF34D399),
+                size: 18,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  _isId
+                      ? 'Kalender Konsistensi 28 Hari'
+                      : '28-Day Discipline Heatmap',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              Text(
+                '${_prog.disciplinePercent28}%',
+                style: const TextStyle(
+                  color: Color(0xFF34D399),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _miniMetric(
+                  _isId ? '7 Hari Terakhir' : 'Last 7 Days',
+                  '${_prog.completedDaysLast7}/7 ${_isId ? "hr" : "d"}',
+                  const Color(0xFF34D399),
+                ),
+              ),
+              Expanded(
+                child: _miniMetric(
+                  _isId ? 'Rata-rata AI' : 'Avg AI Score',
+                  _prog.weeklyAvgScore > 0 ? '${_prog.weeklyAvgScore}%' : '—',
+                  const Color(0xFFFBBF24),
+                ),
+              ),
+              Expanded(
+                child: _miniMetric(
+                  _isId ? 'Ujian Lulus' : 'Juz Passed',
+                  '${_prog.passedJuzCount}/30 Juz',
+                  const Color(0xFF38BDF8),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 28,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: 1.35,
+            ),
+            itemBuilder: (_, idx) {
+              final d = days[idx];
+              final isToday = idx == 27;
+              final score = _prog.scoreForDay(d);
+              Color bg;
+              if (score != null && score >= 90) {
+                bg = const Color(0xFF10B981);
+              } else if (score != null && score > 0) {
+                bg = const Color(0xFFF59E0B);
+              } else {
+                bg = Colors.white.withValues(alpha: 0.07);
+              }
+              return Tooltip(
+                message:
+                    '${d.day}/${d.month}: ${score != null ? "$score%" : (_isId ? "Belum setor" : "No record")}',
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(7),
+                    border: isToday
+                        ? Border.all(color: Colors.white, width: 1.6)
+                        : null,
+                  ),
+                  child: Text(
+                    '${d.day}',
+                    style: TextStyle(
+                      color: score != null
+                          ? const Color(0xFF022014)
+                          : const Color(0xFF64748B),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
