@@ -342,6 +342,8 @@ class _MushafViewState extends State<MushafView>
           qvpPage: _currentPageObject,
         ),
       );
+    } else {
+      MushafTraceService.instance.setLoupeActive(false);
     }
     _staticRepaintTrigger.value++;
     _underlayRepaintTrigger.value++;
@@ -1761,30 +1763,53 @@ class _MushafViewState extends State<MushafView>
                       child: const MushafTraceCompletionToast(),
                     ),
 
-                  // Mushaf Tulis: Sleek Floating Calligraphy Toolbar at Bottom
+                  // Mushaf Tulis: Kotak Lup Ayat (Spacious Vector Writing Box) + Floating Calligraphy Dock
                   if (isTraceMode)
                     Positioned(
                       left: math.max(0.0, safeLeft),
                       right: math.max(0.0, safeRight),
                       bottom: safeBottom + 2.0,
-                      child: MushafTraceFloatingDock(
-                        currentPage: _currentPage,
-                        qvpPage: _currentPageObject,
-                        isZoomed: _isTraceZoomed,
-                        onPrevPage: _prevPage,
-                        onNextPage: _nextPage,
-                        onToggleFocusZoom: () {
-                          _traceHostKey.currentState?.toggleFocusZoom();
-                        },
-                        onExportPng: () {
-                          final state = _traceHostKey.currentState;
-                          if (state != null) {
-                            unawaited(state.exportPagePng(context));
-                          }
-                        },
-                        onClose: () {
-                          HapticFeedback.selectionClick();
-                          app.setMushafTraceMode(false);
+                      child: AnimatedBuilder(
+                        animation: MushafTraceService.instance,
+                        builder: (context, _) {
+                          final trace = MushafTraceService.instance;
+                          final screenH = MediaQuery.sizeOf(context).height;
+                          final loupeH = (screenH * 0.39).clamp(210.0, 320.0);
+                          final activePageObj = _currentPageObject;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (trace.isLoupeActive &&
+                                  activePageObj != null &&
+                                  !activePageObj.isDisposed)
+                                MushafTraceLoupePanel(
+                                  page: activePageObj,
+                                  viewCtrl: _qvpViewCtrl,
+                                  panelHeight: loupeH,
+                                ),
+                              MushafTraceFloatingDock(
+                                currentPage: _currentPage,
+                                qvpPage: activePageObj,
+                                isZoomed: _isTraceZoomed,
+                                onPrevPage: _prevPage,
+                                onNextPage: _nextPage,
+                                onToggleFocusZoom: () {
+                                  _traceHostKey.currentState?.toggleFocusZoom();
+                                },
+                                onExportPng: () {
+                                  final state = _traceHostKey.currentState;
+                                  if (state != null) {
+                                    unawaited(state.exportPagePng(context));
+                                  }
+                                },
+                                onClose: () {
+                                  HapticFeedback.selectionClick();
+                                  trace.setLoupeActive(false);
+                                  app.setMushafTraceMode(false);
+                                },
+                              ),
+                            ],
+                          );
                         },
                       ),
                     ),
@@ -1944,12 +1969,18 @@ class _MushafViewState extends State<MushafView>
     final bool hasSpinner = pageNum == _spinnerPageNum;
     final bool isTraceActive =
         AppState.instance.isMushafTraceMode && isCurrentPage && !isSecondarySlot;
+    final double loupeReservedBottom =
+        (isTraceActive && MushafTraceService.instance.isLoupeActive)
+            ? ((MediaQuery.sizeOf(context).height * 0.39).clamp(210.0, 320.0) +
+                98.0)
+            : 0.0;
     return _MushafPageItem(
       key: ValueKey<String>('p_${pageNum}_${isSecondarySlot ? "L" : "R"}'),
       pageNum: pageNum,
       isCurrent: isCurrentPage,
       showSpinner: hasSpinner,
       isTraceMode: isTraceActive,
+      loupeReservedBottom: loupeReservedBottom,
       traceHostKey: isTraceActive ? _traceHostKey : null,
       onTraceZoomChanged: isTraceActive
           ? (zoomed) {
@@ -1984,6 +2015,7 @@ class _MushafPageItem extends StatefulWidget {
   final bool isCurrent;
   final bool showSpinner;
   final bool isTraceMode;
+  final double loupeReservedBottom;
   final GlobalKey<MushafTraceInteractiveHostState>? traceHostKey;
   final ValueChanged<bool>? onTraceZoomChanged;
   final QvpViewController viewCtrl;
@@ -2005,6 +2037,7 @@ class _MushafPageItem extends StatefulWidget {
     required this.isCurrent,
     this.showSpinner = false,
     this.isTraceMode = false,
+    this.loupeReservedBottom = 0.0,
     this.traceHostKey,
     this.onTraceZoomChanged,
     required this.viewCtrl,
@@ -2216,6 +2249,7 @@ class _MushafPageItemState extends State<_MushafPageItem> {
             page: page,
             viewCtrl: widget.viewCtrl,
             isDark: AppState.instance.isDarkMode,
+            loupeReservedBottom: widget.loupeReservedBottom,
             onZoomChanged: widget.onTraceZoomChanged,
             child: qvpView,
           )

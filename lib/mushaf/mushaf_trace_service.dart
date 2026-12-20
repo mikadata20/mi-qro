@@ -158,6 +158,7 @@ class MushafTraceService extends ChangeNotifier {
   ];
 
   static const List<double> widthPresets = [1.4, 2.2, 3.2];
+  static const List<double> loupeZoomPresets = [2.4, 3.2, 4.2];
 
   bool _initialized = false;
   SharedPreferences? _prefs;
@@ -171,6 +172,18 @@ class MushafTraceService extends ChangeNotifier {
   bool _stylusOnly = false;
   bool _guideLinesEnabled = true;
   bool _isPeeking = false;
+
+  // ── Smart RTL Loupe (Kotak Lup Ayat) state ─────────────────────────────────
+  bool _loupeActive = false;
+  double _loupeZoom = 3.2;
+  bool _loupeAutoAdvance = true;
+
+  /// Active Kotak Bidik Lup rectangle in `QvpPage` layout coordinate space.
+  final ValueNotifier<Rect?> loupeRectNotifier = ValueNotifier<Rect?>(null);
+
+  /// Current Surah:Ayah focused inside the Kotak Lup.
+  final ValueNotifier<({int surah, int ayah})?> loupeAyahNotifier =
+      ValueNotifier<({int surah, int ayah})?>(null);
 
   /// Saved strokes per Mushaf page (1..604) in QvpPage layout coordinate space.
   final Map<int, List<MushafTraceStroke>> _pageStrokes = {};
@@ -217,6 +230,63 @@ class MushafTraceService extends ChangeNotifier {
   bool get guideLinesEnabled => _guideLinesEnabled;
   bool get isPeeking => _isPeeking;
   int get totalCompletedAyahs => _completedAyahs.length;
+
+  bool get isLoupeActive => _loupeActive;
+  double get loupeZoom => _loupeZoom;
+  bool get loupeAutoAdvance => _loupeAutoAdvance;
+
+  void setLoupeActive(bool active) {
+    if (_loupeActive == active) return;
+    _loupeActive = active;
+    if (!active) {
+      loupeRectNotifier.value = null;
+      loupeAyahNotifier.value = null;
+    }
+    notifyListeners();
+  }
+
+  void toggleLoupe() {
+    HapticFeedback.selectionClick();
+    setLoupeActive(!_loupeActive);
+  }
+
+  void setLoupeZoom(double zoom) {
+    final clamped = zoom.clamp(2.0, 5.0);
+    if ((clamped - _loupeZoom).abs() < 0.01) return;
+    _loupeZoom = clamped;
+    notifyListeners();
+  }
+
+  void cycleLoupeZoom() {
+    HapticFeedback.selectionClick();
+    int bestIdx = 0;
+    double bestDist = double.infinity;
+    for (int i = 0; i < loupeZoomPresets.length; i++) {
+      final d = (loupeZoomPresets[i] - _loupeZoom).abs();
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    _loupeZoom = loupeZoomPresets[(bestIdx + 1) % loupeZoomPresets.length];
+    notifyListeners();
+  }
+
+  void toggleLoupeAutoAdvance() {
+    HapticFeedback.selectionClick();
+    _loupeAutoAdvance = !_loupeAutoAdvance;
+    notifyListeners();
+  }
+
+  void updateLoupeRect(Rect? rect, {QvpPage? page}) {
+    loupeRectNotifier.value = rect;
+    if (rect != null && page != null && !page.isDisposed) {
+      final hit = findAyahAtPoint(page, rect.center);
+      if (hit != null) {
+        loupeAyahNotifier.value = hit;
+      }
+    }
+  }
 
   /// Effective ink opacity for the underlying vector Mushaf text in Trace Mode.
   double get mushafInkOpacity {
@@ -931,6 +1001,295 @@ class MushafTraceService extends ChangeNotifier {
       nextAyah: nextAyah,
       completedKeysOnPage: completedKeys,
     );
+  }
+
+  // ── Smart RTL Loupe Geometry Helpers (QvpPage layout space) ───────────────
+
+  /// Groups every ayah on [page] into ordered printed lines (top-to-bottom),
+  /// including its end-of-ayah medallion bounds when present.
+  List<({int surah, int ayah, List<Rect> lineRects, Rect bounds})>
+      pageAyahLineGroups(QvpPage? page) {
+    if (page == null || page.isDisposed) return const [];
+    final l = page.currentLayout ?? page.readLayout();
+    if (l == null) return const [];
+
+    final orderedKeys = <(int, int)>[];
+    final perAyahLineRects = <(int, int), Map<int, Rect>>{};
+
+    for (final w in page.words) {
+      try {
+        final b = page.wordBoxView(w.index, layout: l);
+        if (b.x1 <= b.x0 || b.y1 <= b.y0) continue;
+        final rect = Rect.fromLTRB(b.x0, b.y0, b.x1, b.y1);
+        final key = (w.surah, w.ayah);
+        if (!perAyahLineRects.containsKey(key)) {
+          orderedKeys.add(key);
+          perAyahLineRects[key] = {};
+        }
+        final map = perAyahLineRects[key]!;
+        final prev = map[w.line];
+        map[w.line] = prev == null ? rect : prev.expandToInclude(rect);
+      } catch (_) {}
+    }
+
+    // Include ayah medallions so the Loupe covers the end marker cleanly too
+    try {
+      for (final m in page.ayahMarksView()) {
+        final key = (m.surah, m.ayah);
+        final map = perAyahLineRects[key];
+        if (map == null || map.isEmpty) continue;
+        final markRect = Rect.fromCircle(
+          center: Offset(m.cx, m.cy),
+          radius: math.max(m.r, 5.5),
+        );
+        // Attach medallion to the line closest vertically to m.cy
+        int? bestLine;
+        double bestDy = double.infinity;
+        for (final entry in map.entries) {
+          final dy = (entry.value.center.dy - m.cy).abs();
+          if (dy < bestDy) {
+            bestDy = dy;
+            bestLine = entry.key;
+          }
+        }
+        if (bestLine != null) {
+          map[bestLine] = map[bestLine]!.expandToInclude(markRect);
+        }
+      }
+    } catch (_) {}
+
+    final result =
+        <({int surah, int ayah, List<Rect> lineRects, Rect bounds})>[];
+    for (final key in orderedKeys) {
+      final map = perAyahLineRects[key]!;
+      if (map.isEmpty) continue;
+      final sortedLines = map.keys.toList()..sort();
+      final lineRects = [for (final ln in sortedLines) map[ln]!];
+      var union = lineRects.first;
+      for (int i = 1; i < lineRects.length; i++) {
+        union = union.expandToInclude(lineRects[i]);
+      }
+      result.add((
+        surah: key.$1,
+        ayah: key.$2,
+        lineRects: lineRects,
+        bounds: union,
+      ));
+    }
+    return result;
+  }
+
+  /// Resolves the Surah:Ayah closest to [layoutPt] on [page].
+  ({int surah, int ayah})? findAyahAtPoint(QvpPage page, Offset layoutPt) {
+    final boxes = _getWordBoxes(page);
+    if (boxes.isEmpty) return null;
+    _WordHitBox? best;
+    double bestDistSq = double.infinity;
+    for (final b in boxes) {
+      if (b.rect.inflate(4.0).contains(layoutPt)) {
+        return (surah: b.surah, ayah: b.ayah);
+      }
+      final dx = (b.rect.center.dx - layoutPt.dx);
+      final dy = (b.rect.center.dy - layoutPt.dy) * 2.2; // prefer same row
+      final dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = b;
+      }
+    }
+    if (best == null) return null;
+    return (surah: best.surah, ayah: best.ayah);
+  }
+
+  /// Computes a clamped layout-space Loupe rectangle centered at [center]
+  /// for a Loupe viewport of [loupeViewportSize] and [mushafScale].
+  Rect computeLoupeRectForCenter(
+    QvpPage page,
+    Offset center, {
+    required Size loupeViewportSize,
+    required double mushafScale,
+    double? zoomOverride,
+  }) {
+    final l = page.currentLayout ?? page.readLayout();
+    final double contentW = l?.contentW ?? page.width;
+    final double contentH = l?.contentH ?? page.height;
+    final double effScale = math.max(0.25, mushafScale) * (zoomOverride ?? _loupeZoom);
+
+    final double viewW = (loupeViewportSize.width / effScale)
+        .clamp(28.0, math.max(40.0, contentW));
+    final double viewH = (loupeViewportSize.height / effScale)
+        .clamp(22.0, math.max(30.0, contentH));
+
+    // Allow generous horizontal & vertical margin so edge letters stay comfortable
+    final double padX = viewW * 0.14;
+    final double padY = viewH * 0.16;
+
+    final double minLeft = -padX;
+    final double maxLeft = math.max(minLeft, contentW - viewW + padX);
+    final double minTop = -padY;
+    final double maxTop = math.max(minTop, contentH - viewH + padY);
+
+    final double left = (center.dx - viewW * 0.5).clamp(minLeft, maxLeft);
+    final double top = (center.dy - viewH * 0.5).clamp(minTop, maxTop);
+    return Rect.fromLTWH(left, top, viewW, viewH);
+  }
+
+  /// Computes the ideal RTL starting Loupe rectangle for the target ayah
+  /// (aligning the RIGHT edge of the Loupe with the rightmost start of that ayah).
+  Rect? computeAyahStartRect(
+    QvpPage page, {
+    required Size loupeViewportSize,
+    required double mushafScale,
+    int? targetSurah,
+    int? targetAyah,
+    bool pickNextAfterTarget = false,
+  }) {
+    final groups = pageAyahLineGroups(page);
+    if (groups.isEmpty) return null;
+
+    ({int surah, int ayah, List<Rect> lineRects, Rect bounds})? chosen;
+
+    if (targetSurah != null && targetAyah != null) {
+      final idx = groups.indexWhere(
+        (g) => g.surah == targetSurah && g.ayah == targetAyah,
+      );
+      if (idx >= 0) {
+        if (pickNextAfterTarget) {
+          chosen = groups[(idx + 1) % groups.length];
+        } else {
+          chosen = groups[idx];
+        }
+      }
+    }
+
+    if (chosen == null) {
+      final prog = pageProgress(page);
+      if (prog.nextAyah != null) {
+        final idx = groups.indexWhere(
+          (g) =>
+              g.surah == prog.nextAyah!.surah && g.ayah == prog.nextAyah!.ayah,
+        );
+        if (idx >= 0) chosen = groups[idx];
+      }
+    }
+    chosen ??= groups.first;
+
+    final firstLine = chosen.lineRects.first;
+    final l = page.currentLayout ?? page.readLayout();
+    final double contentW = l?.contentW ?? page.width;
+    final double effScale = math.max(0.25, mushafScale) * _loupeZoom;
+    final double viewW = (loupeViewportSize.width / effScale)
+        .clamp(28.0, math.max(40.0, contentW));
+
+    // If the entire first line of the ayah fits inside the Loupe, center it cleanly;
+    // otherwise align its RIGHT start near the right side (10% breathing margin).
+    final double centerX = firstLine.width <= viewW * 0.86
+        ? firstLine.center.dx
+        : (firstLine.right + viewW * 0.08 - viewW * 0.5);
+    final double centerY = firstLine.center.dy;
+
+    loupeAyahNotifier.value = (surah: chosen.surah, ayah: chosen.ayah);
+    return computeLoupeRectForCenter(
+      page,
+      Offset(centerX, centerY),
+      loupeViewportSize: loupeViewportSize,
+      mushafScale: mushafScale,
+    );
+  }
+
+  /// Glides the Kotak Lup in RTL reading order:
+  /// - [direction] == +1: advance LEFT along the current printed line, and
+  ///   when reaching the left margin, wrap cleanly to the RIGHT start of the next line down!
+  /// - [direction] == -1: step RIGHT (backwards), wrapping to the LEFT end of the previous line up.
+  Rect computeRtlStepRect(
+    QvpPage page,
+    Rect currentRect, {
+    required int direction,
+    required Size loupeViewportSize,
+    required double mushafScale,
+  }) {
+    final l = page.currentLayout ?? page.readLayout();
+    final double contentW = l?.contentW ?? page.width;
+    final double stepX = currentRect.width * 0.62;
+
+    // Collect all printed row vertical bands on the page for smart line wrapping
+    final rowRects = <int, Rect>{};
+    if (l != null) {
+      for (final w in page.words) {
+        try {
+          final b = page.wordBoxView(w.index, layout: l);
+          if (b.x1 <= b.x0 || b.y1 <= b.y0) continue;
+          final r = Rect.fromLTRB(b.x0, b.y0, b.x1, b.y1);
+          final prev = rowRects[w.line];
+          rowRects[w.line] = prev == null ? r : prev.expandToInclude(r);
+        } catch (_) {}
+      }
+    }
+    final sortedLineNums = rowRects.keys.toList()..sort();
+
+    int curRowIdx = -1;
+    double bestDy = double.infinity;
+    for (int i = 0; i < sortedLineNums.length; i++) {
+      final dy = (rowRects[sortedLineNums[i]]!.center.dy - currentRect.center.dy)
+          .abs();
+      if (dy < bestDy) {
+        bestDy = dy;
+        curRowIdx = i;
+      }
+    }
+
+    final Rect? curRow = curRowIdx >= 0 ? rowRects[sortedLineNums[curRowIdx]] : null;
+    final double rowLeft = curRow?.left ?? 0.0;
+    final double rowRight = curRow?.right ?? contentW;
+
+    if (direction > 0) {
+      // RTL Forward -> move LEFT
+      final bool nearLeftEdge = currentRect.left <= rowLeft + currentRect.width * 0.10;
+      if (nearLeftEdge && curRowIdx >= 0 && curRowIdx + 1 < sortedLineNums.length) {
+        // Wrap smoothly to the RIGHT start of the next printed line!
+        final nextRow = rowRects[sortedLineNums[curRowIdx + 1]]!;
+        final double nextCenterX = nextRow.width <= currentRect.width * 0.88
+            ? nextRow.center.dx
+            : (nextRow.right + currentRect.width * 0.08 - currentRect.width * 0.5);
+        return computeLoupeRectForCenter(
+          page,
+          Offset(nextCenterX, nextRow.center.dy),
+          loupeViewportSize: loupeViewportSize,
+          mushafScale: mushafScale,
+        );
+      }
+      final double nextCenterX =
+          math.max(rowLeft + currentRect.width * 0.42, currentRect.center.dx - stepX);
+      return computeLoupeRectForCenter(
+        page,
+        Offset(nextCenterX, curRow?.center.dy ?? currentRect.center.dy),
+        loupeViewportSize: loupeViewportSize,
+        mushafScale: mushafScale,
+      );
+    } else {
+      // RTL Back -> move RIGHT
+      final bool nearRightEdge = currentRect.right >= rowRight - currentRect.width * 0.10;
+      if (nearRightEdge && curRowIdx > 0) {
+        final prevRow = rowRects[sortedLineNums[curRowIdx - 1]]!;
+        final double prevCenterX = prevRow.width <= currentRect.width * 0.88
+            ? prevRow.center.dx
+            : (prevRow.left - currentRect.width * 0.08 + currentRect.width * 0.5);
+        return computeLoupeRectForCenter(
+          page,
+          Offset(prevCenterX, prevRow.center.dy),
+          loupeViewportSize: loupeViewportSize,
+          mushafScale: mushafScale,
+        );
+      }
+      final double nextCenterX =
+          math.min(rowRight - currentRect.width * 0.42, currentRect.center.dx + stepX);
+      return computeLoupeRectForCenter(
+        page,
+        Offset(nextCenterX, curRow?.center.dy ?? currentRect.center.dy),
+        loupeViewportSize: loupeViewportSize,
+        mushafScale: mushafScale,
+      );
+    }
   }
 
   /// Helper title string for an ayah completion toast.

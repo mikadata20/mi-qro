@@ -271,10 +271,184 @@ class MushafTracePainters {
     path.lineTo(pts.last.dx, pts.last.dy);
     canvas.drawPath(path, paint);
   }
+  /// Draws the glowing draggable Kotak Bidik Lup (target frame) on the full
+  /// Mushaf overview so the user sees the exact magnified region in real time.
+  static void paintLoupeTargetFrame(
+    Canvas canvas, {
+    required Rect targetRect,
+    required double zoomFactor,
+    required bool isDark,
+  }) {
+    final Color accent =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final Color emerald =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+
+    final rrect = RRect.fromRectAndRadius(targetRect, const Radius.circular(4.0));
+
+    // Soft translucent cyan wash inside the target frame
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..color = accent.withValues(alpha: isDark ? 0.14 : 0.09),
+    );
+
+    // Crisp glowing outline
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.35
+        ..color = accent.withValues(alpha: 0.92),
+    );
+
+    // 4 high-contrast corner L-brackets (viewfinder feel)
+    final bracketPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..color = emerald;
+    final double arm = math.min(9.0, math.min(targetRect.width, targetRect.height) * 0.28);
+
+    // Top-left
+    canvas.drawLine(targetRect.topLeft, targetRect.topLeft + Offset(arm, 0), bracketPaint);
+    canvas.drawLine(targetRect.topLeft, targetRect.topLeft + Offset(0, arm), bracketPaint);
+    // Top-right
+    canvas.drawLine(targetRect.topRight, targetRect.topRight + Offset(-arm, 0), bracketPaint);
+    canvas.drawLine(targetRect.topRight, targetRect.topRight + Offset(0, arm), bracketPaint);
+    // Bottom-left
+    canvas.drawLine(targetRect.bottomLeft, targetRect.bottomLeft + Offset(arm, 0), bracketPaint);
+    canvas.drawLine(targetRect.bottomLeft, targetRect.bottomLeft + Offset(0, -arm), bracketPaint);
+    // Bottom-right
+    canvas.drawLine(targetRect.bottomRight, targetRect.bottomRight + Offset(-arm, 0), bracketPaint);
+    canvas.drawLine(targetRect.bottomRight, targetRect.bottomRight + Offset(0, -arm), bracketPaint);
+
+    // Tiny magnification pill tag at top-right corner of the frame
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '${zoomFactor.toStringAsFixed(1)}×',
+        style: const TextStyle(
+          fontFamily: 'cairo',
+          fontSize: 6.5,
+          fontWeight: FontWeight.w900,
+          color: Colors.white,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final pillRect = Rect.fromLTWH(
+      targetRect.right - tp.width - 7.0,
+      targetRect.top - tp.height - 4.5,
+      tp.width + 7.0,
+      tp.height + 3.5,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(pillRect, const Radius.circular(3.5)),
+      Paint()..color = accent,
+    );
+    tp.paint(canvas, Offset(pillRect.left + 3.5, pillRect.top + 1.8));
+  }
+
+  /// Renders razor-sharp native vector Quran calligraphy, MTQ guide lines,
+  /// completed ayah halos, and live user strokes inside the Kotak Lup viewport
+  /// at ANY magnification (zero bitmap blur, 120fps).
+  static void paintLoupeVectorCalligraphy(
+    Canvas canvas,
+    Size viewportSize, {
+    required QvpPage page,
+    required Rect visibleLayoutRect,
+    required Color baseInkColor,
+    required bool isDark,
+    required MushafTraceService trace,
+  }) {
+    if (page.isDisposed ||
+        visibleLayoutRect.width <= 1.0 ||
+        visibleLayoutRect.height <= 1.0) {
+      return;
+    }
+
+    final l = page.currentLayout ?? page.readLayout();
+    if (l == null) return;
+
+    final double sx = viewportSize.width / visibleLayoutRect.width;
+    final double sy = viewportSize.height / visibleLayoutRect.height;
+    final double scale = math.min(sx, sy);
+
+    // Center the layout rect cleanly inside the Loupe viewport
+    final double drawW = visibleLayoutRect.width * scale;
+    final double drawH = visibleLayoutRect.height * scale;
+    final double padX = (viewportSize.width - drawW) * 0.5;
+    final double padY = (viewportSize.height - drawH) * 0.5;
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & viewportSize);
+    canvas.translate(
+      padX - visibleLayoutRect.left * scale,
+      padY - visibleLayoutRect.top * scale,
+    );
+    canvas.scale(scale, scale);
+
+    // 1. MTQ guide lines, kursi baseline & ayah spotlight wash
+    paintGuideUnderlay(
+      canvas,
+      page,
+      l,
+      isDark: isDark,
+      trace: trace,
+    );
+
+    // 2. Ultra-sharp native vector Arabic calligraphy glyphs in the visible vertical band
+    final double opacity = trace.mushafInkOpacity;
+    if (opacity > 0.001) {
+      final inkPaint = Paint()
+        ..color = baseInkColor.withValues(alpha: opacity)
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+
+      try {
+        final draws = page.layoutDrawList(
+          bandTop: math.max(0.0, visibleLayoutRect.top - 28.0),
+          bandBottom: visibleLayoutRect.bottom + 28.0,
+        );
+        final places = page.layoutPlacements();
+        final double ls = l.scale;
+        int curPlacement = -1;
+        bool open = false;
+        for (final d in draws) {
+          if (d.placement != curPlacement) {
+            if (open) canvas.restore();
+            canvas.save();
+            final q = d.placement < places.length
+                ? places[d.placement]
+                : QvpPlacement.identity;
+            canvas.translate(l.offsetX + q.dx * ls, l.offsetY + q.dy * ls);
+            canvas.scale(ls * q.kx, ls * q.ky);
+            open = true;
+            curPlacement = d.placement;
+          }
+          canvas.drawPath(page.path(d.path), inkPaint);
+        }
+        if (open) canvas.restore();
+      } catch (_) {}
+    }
+
+    // 3. Saved + live user calligraphy strokes & golden completion halos
+    paintStrokesAndMedals(
+      canvas,
+      page: page,
+      trace: trace,
+      isDark: isDark,
+    );
+
+    canvas.restore();
+  }
 }
 
 /// High-FPS isolated CustomPainter that renders saved + live strokes aligned
-/// directly over [QvpPageView] using [viewCtrl]'s live fit transform.
+/// directly over [QvpPageView] using [viewCtrl]'s live fit transform, plus
+/// the glowing Kotak Bidik Lup target frame when Loupe Mode is active.
 class _MushafTraceStrokePainter extends CustomPainter {
   final QvpPage page;
   final QvpViewController viewCtrl;
@@ -286,7 +460,12 @@ class _MushafTraceStrokePainter extends CustomPainter {
     required this.viewCtrl,
     required this.trace,
     required this.isDark,
-  }) : super(repaint: trace.canvasRevision);
+  }) : super(
+          repaint: Listenable.merge([
+            trace.canvasRevision,
+            trace.loupeRectNotifier,
+          ]),
+        );
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -303,6 +482,17 @@ class _MushafTraceStrokePainter extends CustomPainter {
       trace: trace,
       isDark: isDark,
     );
+    if (trace.isLoupeActive) {
+      final loupeRect = trace.loupeRectNotifier.value;
+      if (loupeRect != null) {
+        MushafTracePainters.paintLoupeTargetFrame(
+          canvas,
+          targetRect: loupeRect,
+          zoomFactor: trace.loupeZoom,
+          isDark: isDark,
+        );
+      }
+    }
     canvas.restore();
   }
 
@@ -319,6 +509,7 @@ class MushafTraceInteractiveHost extends StatefulWidget {
   final QvpPage page;
   final QvpViewController viewCtrl;
   final bool isDark;
+  final double loupeReservedBottom;
   final ValueChanged<bool>? onZoomChanged;
   final Widget child;
 
@@ -327,6 +518,7 @@ class MushafTraceInteractiveHost extends StatefulWidget {
     required this.page,
     required this.viewCtrl,
     required this.isDark,
+    this.loupeReservedBottom = 0.0,
     this.onZoomChanged,
     required this.child,
   });
@@ -374,6 +566,9 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
     }
   }
 
+  // Loupe overview drag & auto-shift state
+  int? _loupeDragPointerId;
+
   @override
   void initState() {
     super.initState();
@@ -388,12 +583,18 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
         });
         _notifyZoomIfChanged();
       });
+    MushafTraceService.instance.loupeRectNotifier.addListener(_onLoupeRectMoved);
     unawaited(
       MushafTraceService.instance.ensurePageLoaded(
         widget.page.page,
         qvpPage: widget.page,
       ),
     );
+  }
+
+  void _onLoupeRectMoved() {
+    if (!mounted || !MushafTraceService.instance.isLoupeActive) return;
+    setState(() {});
   }
 
   @override
@@ -404,6 +605,7 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
       _panOffset = Offset.zero;
       _pointers.clear();
       _drawingPointerId = null;
+      _loupeDragPointerId = null;
       _isPinching = false;
       _notifyZoomIfChanged();
       unawaited(
@@ -417,6 +619,7 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
 
   @override
   void dispose() {
+    MushafTraceService.instance.loupeRectNotifier.removeListener(_onLoupeRectMoved);
     _zoomAnimCtrl.dispose();
     super.dispose();
   }
@@ -467,12 +670,38 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
     );
   }
 
+  double _computeLoupeOverviewShiftY() {
+    final trace = MushafTraceService.instance;
+    if (!trace.isLoupeActive ||
+        widget.loupeReservedBottom <= 0 ||
+        _viewportSize.height <= 0 ||
+        widget.viewCtrl.scale <= 0) {
+      return 0.0;
+    }
+    final rect = trace.loupeRectNotifier.value;
+    if (rect == null) return 0.0;
+    final double visibleH =
+        math.max(120.0, _viewportSize.height - widget.loupeReservedBottom);
+    final double targetCenterY =
+        widget.viewCtrl.offsetY + rect.center.dy * widget.viewCtrl.scale;
+    final double comfortableMaxY = visibleH * 0.66;
+    if (targetCenterY <= comfortableMaxY) return 0.0;
+    final double desiredShift = comfortableMaxY - targetCenterY;
+    final double maxShift = -widget.loupeReservedBottom;
+    return desiredShift.clamp(maxShift, 0.0);
+  }
+
   Offset? _widgetToLayout(Offset widgetPos) {
     final double qScale = widget.viewCtrl.scale;
     if (qScale <= 0) return null;
+    final trace = MushafTraceService.instance;
+    final double shiftY = trace.isLoupeActive ? _computeLoupeOverviewShiftY() : 0.0;
+    final double effZoom = trace.isLoupeActive ? 1.0 : _zoomScale;
+    final Offset effPan =
+        trace.isLoupeActive ? Offset(0.0, shiftY) : _panOffset;
     // Invert outer zoom/pan transform first
-    final double unzoomedX = (widgetPos.dx - _panOffset.dx) / _zoomScale;
-    final double unzoomedY = (widgetPos.dy - _panOffset.dy) / _zoomScale;
+    final double unzoomedX = (widgetPos.dx - effPan.dx) / effZoom;
+    final double unzoomedY = (widgetPos.dy - effPan.dy) / effZoom;
     // Invert QvpPageView fit transform to exact QvpPage layout space
     return Offset(
       (unzoomedX - widget.viewCtrl.offsetX) / qScale,
@@ -480,9 +709,41 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
     );
   }
 
+  void _repositionLoupeToLayoutPt(Offset layoutPt) {
+    final trace = MushafTraceService.instance;
+    final cur = trace.loupeRectNotifier.value;
+    if (cur == null) return;
+    final l = widget.page.currentLayout ?? widget.page.readLayout();
+    final double contentW = l?.contentW ?? widget.page.width;
+    final double contentH = l?.contentH ?? widget.page.height;
+    final double padX = cur.width * 0.14;
+    final double padY = cur.height * 0.16;
+    final double minLeft = -padX;
+    final double maxLeft = math.max(minLeft, contentW - cur.width + padX);
+    final double minTop = -padY;
+    final double maxTop = math.max(minTop, contentH - cur.height + padY);
+    final double left = (layoutPt.dx - cur.width * 0.5).clamp(minLeft, maxLeft);
+    final double top = (layoutPt.dy - cur.height * 0.5).clamp(minTop, maxTop);
+    trace.updateLoupeRect(
+      Rect.fromLTWH(left, top, cur.width, cur.height),
+      page: widget.page,
+    );
+  }
+
   void _onPointerDown(PointerDownEvent e) {
     _pointers[e.pointer] = e.localPosition;
     final trace = MushafTraceService.instance;
+
+    // When Kotak Lup is open, touching/dragging the top Mushaf repositions the
+    // glowing Kotak Bidik target frame directly to any ayah/word!
+    if (trace.isLoupeActive) {
+      final layoutPt = _widgetToLayout(e.localPosition);
+      if (layoutPt != null) {
+        _loupeDragPointerId = e.pointer;
+        _repositionLoupeToLayoutPt(layoutPt);
+      }
+      return;
+    }
 
     if (_pointers.length >= 2) {
       // Entering 2-finger pinch/pan mode: cancel accidental stray stroke if started < 160ms ago
@@ -524,6 +785,16 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
     if (!_pointers.containsKey(e.pointer)) return;
     _pointers[e.pointer] = e.localPosition;
 
+    if (MushafTraceService.instance.isLoupeActive) {
+      if (_loupeDragPointerId == e.pointer) {
+        final layoutPt = _widgetToLayout(e.localPosition);
+        if (layoutPt != null) {
+          _repositionLoupeToLayoutPt(layoutPt);
+        }
+      }
+      return;
+    }
+
     if (_isPinching && _pointers.length >= 2) {
       _updatePinch();
       return;
@@ -542,6 +813,10 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
 
   void _onPointerUpOrCancel(PointerEvent e) {
     _pointers.remove(e.pointer);
+
+    if (_loupeDragPointerId == e.pointer) {
+      _loupeDragPointerId = null;
+    }
 
     if (_drawingPointerId == e.pointer) {
       _drawingPointerId = null;
@@ -631,13 +906,19 @@ class MushafTraceInteractiveHostState extends State<MushafTraceInteractiveHost>
 
   @override
   Widget build(BuildContext context) {
-    final matrix = Matrix4.identity()
-      ..translateByDouble(_panOffset.dx, _panOffset.dy, 0.0, 1.0)
-      ..scaleByDouble(_zoomScale, _zoomScale, 1.0, 1.0);
-
+    final trace = MushafTraceService.instance;
     return LayoutBuilder(
       builder: (context, constraints) {
         _viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
+        final double shiftY =
+            trace.isLoupeActive ? _computeLoupeOverviewShiftY() : 0.0;
+        final double effZoom = trace.isLoupeActive ? 1.0 : _zoomScale;
+        final Offset effPan =
+            trace.isLoupeActive ? Offset(0.0, shiftY) : _panOffset;
+        final matrix = Matrix4.identity()
+          ..translateByDouble(effPan.dx, effPan.dy, 0.0, 1.0)
+          ..scaleByDouble(effZoom, effZoom, 1.0, 1.0);
+
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _onPointerDown,
@@ -1001,6 +1282,17 @@ class MushafTraceFloatingDock extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
+                        // Smart RTL Loupe Box (Kotak Lup Ayat) Toggle Chip
+                        _MiniChip(
+                          icon: Icons.zoom_in_rounded,
+                          label: isId ? 'Lup Ayat' : 'Loupe',
+                          active: trace.isLoupeActive,
+                          activeColor: const Color(0xFF0EA5E9),
+                          fg: fg,
+                          isDark: isDark,
+                          onTap: trace.toggleLoupe,
+                        ),
+                        const SizedBox(width: 5),
                         // Sound Mode Cycle Chip
                         _MiniChip(
                           icon: soundIcon,
@@ -1168,19 +1460,19 @@ class MushafTraceFloatingDock extends StatelessWidget {
                         // 5 Aesthetic Ink Color Dots
                         for (final col in palette)
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                            padding: const EdgeInsets.symmetric(horizontal: 2.0),
                             child: GestureDetector(
                               onTap: () => trace.setPenColor(col),
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 140),
                                 width: activeColor.toARGB32() == col.toARGB32() &&
                                         trace.nib != MushafTraceNib.eraser
-                                    ? 22
-                                    : 18,
+                                    ? 20
+                                    : 16,
                                 height: activeColor.toARGB32() == col.toARGB32() &&
                                         trace.nib != MushafTraceNib.eraser
-                                    ? 22
-                                    : 18,
+                                    ? 20
+                                    : 16,
                                 decoration: BoxDecoration(
                                   color: col,
                                   shape: BoxShape.circle,
@@ -1209,20 +1501,20 @@ class MushafTraceFloatingDock extends StatelessWidget {
                             borderRadius: BorderRadius.circular(10),
                             onTap: trace.cycleStrokeWidth,
                             child: Container(
-                              width: 26,
-                              height: 26,
+                              width: 24,
+                              height: 24,
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: isDark
                                     ? Colors.white.withValues(alpha: 0.08)
                                     : Colors.black.withValues(alpha: 0.05),
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(7),
                               ),
                               child: Text(
                                 trace.strokeWidthLabel,
                                 style: TextStyle(
                                   fontFamily: 'cairo',
-                                  fontSize: 11,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w900,
                                   color: fg,
                                 ),
@@ -1254,20 +1546,34 @@ class MushafTraceFloatingDock extends StatelessWidget {
                               : null,
                         ),
 
-                        // Focus Zoom (2.15x on Next Ayah / Reset)
+                        // Kotak Lup Ayat (Spacious Magnified Writing Box)
                         _ToolIconBtn(
-                          icon: isZoomed
-                              ? Icons.zoom_out_map_rounded
-                              : Icons.center_focus_strong_rounded,
-                          tooltip: isZoomed
-                              ? (isId ? 'Reset Zoom' : 'Reset Zoom')
-                              : (isId ? 'Fokus Zoom Ayat' : 'Focus Zoom Ayah'),
-                          active: isZoomed,
+                          icon: Icons.zoom_in_rounded,
+                          tooltip: isId
+                              ? 'Kotak Lup Ayat (Tulis Luas)'
+                              : 'Ayah Loupe Writing Box',
+                          active: trace.isLoupeActive,
                           activeColor: const Color(0xFF0EA5E9),
                           fg: fg,
                           isDark: isDark,
-                          onTap: onToggleFocusZoom,
+                          onTap: trace.toggleLoupe,
                         ),
+
+                        // Focus Zoom (2.15x on Next Ayah / Reset) when Loupe is closed
+                        if (!trace.isLoupeActive)
+                          _ToolIconBtn(
+                            icon: isZoomed
+                                ? Icons.zoom_out_map_rounded
+                                : Icons.center_focus_strong_rounded,
+                            tooltip: isZoomed
+                                ? 'Reset Zoom'
+                                : (isId ? 'Fokus Zoom Ayat' : 'Focus Zoom Ayah'),
+                            active: isZoomed,
+                            activeColor: const Color(0xFF0EA5E9),
+                            fg: fg,
+                            isDark: isDark,
+                            onTap: onToggleFocusZoom,
+                          ),
 
                         // Export HD PNG
                         _ToolIconBtn(
@@ -1426,18 +1732,18 @@ class _ToolIconBtn extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: Container(
-          width: 30,
-          height: 30,
+          width: 28,
+          height: 28,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active
                 ? activeColor.withValues(alpha: isDark ? 0.24 : 0.14)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
           ),
           child: Icon(
             icon,
-            size: 18,
+            size: 17.5,
             color: active ? activeColor : fg,
           ),
         ),
@@ -1454,9 +1760,838 @@ class _ChipDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: 1,
-      height: 16,
-      margin: const EdgeInsets.symmetric(horizontal: 5),
+      height: 15,
+      margin: const EdgeInsets.symmetric(horizontal: 4),
       color: color,
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Smart RTL Calligraphy Loupe Writing Box (Kotak Lup Ayat)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Spacious, ultra-sharp native vector magnified writing pad designed for both
+/// stylus AND finger (jemari) calligraphy tracing, featuring:
+/// - 1:1 live stroke sync with the full Mushaf page above
+/// - GoodNotes-inspired **RTL Auto-Advance** left margin (glides right → left & wraps lines!)
+/// - Auto-jump to the next ayah upon ayah completion + chime & Qari recitation
+/// - 1-finger / stylus zero-latency Qalam writing & 2-finger smooth pan/pinch zoom
+/// - Quick Qari listen preview, zoom presets (2.4× / 3.2× / 4.2×), and bottom palm rest.
+class MushafTraceLoupePanel extends StatefulWidget {
+  final QvpPage page;
+  final QvpViewController viewCtrl;
+  final double panelHeight;
+
+  const MushafTraceLoupePanel({
+    super.key,
+    required this.page,
+    required this.viewCtrl,
+    required this.panelHeight,
+  });
+
+  @override
+  State<MushafTraceLoupePanel> createState() => _MushafTraceLoupePanelState();
+}
+
+class _MushafTraceLoupePanelState extends State<MushafTraceLoupePanel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _glideCtrl;
+  Rect? _glideFrom;
+  Rect? _glideTo;
+  Size _canvasSize = Size.zero;
+
+  // Multi-touch pointer tracking inside the Kotak Lup
+  final Map<int, Offset> _pointers = {};
+  int? _drawingPointerId;
+  DateTime? _strokeStartTime;
+  bool _isTwoFingerMoving = false;
+  Rect? _gestureStartRect;
+  Offset _gestureStartFocal = Offset.zero;
+  double _gestureStartDist = 1.0;
+  double _gestureStartZoom = 3.2;
+
+  Timer? _autoAdvanceTimer;
+  Timer? _ayahAdvanceTimer;
+  double _lastZoomSeen = 3.2;
+
+  @override
+  void initState() {
+    super.initState();
+    final trace = MushafTraceService.instance;
+    _lastZoomSeen = trace.loupeZoom;
+    _glideCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    )..addListener(() {
+        final from = _glideFrom;
+        final to = _glideTo;
+        if (from == null || to == null) return;
+        final t = Curves.easeOutCubic.transform(_glideCtrl.value);
+        final rect = Rect.lerp(from, to, t);
+        if (rect != null) {
+          trace.updateLoupeRect(rect, page: widget.page);
+        }
+      });
+
+    trace.addListener(_onTraceSettingsChanged);
+    trace.lastCompletedAyahNotifier.addListener(_onAyahCompleted);
+  }
+
+  @override
+  void didUpdateWidget(MushafTraceLoupePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.page.page != widget.page.page) {
+      _cancelTimers();
+      _pointers.clear();
+      _drawingPointerId = null;
+      _isTwoFingerMoving = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _snapToStartAyah(animate: false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelTimers();
+    final trace = MushafTraceService.instance;
+    trace.removeListener(_onTraceSettingsChanged);
+    trace.lastCompletedAyahNotifier.removeListener(_onAyahCompleted);
+    _glideCtrl.dispose();
+    super.dispose();
+  }
+
+  void _cancelTimers() {
+    _autoAdvanceTimer?.cancel();
+    _autoAdvanceTimer = null;
+    _ayahAdvanceTimer?.cancel();
+    _ayahAdvanceTimer = null;
+  }
+
+  double get _mushafScale =>
+      widget.viewCtrl.scale > 0.1 ? widget.viewCtrl.scale : 1.0;
+
+  void _onTraceSettingsChanged() {
+    if (!mounted) return;
+    final trace = MushafTraceService.instance;
+    if ((trace.loupeZoom - _lastZoomSeen).abs() > 0.01) {
+      _lastZoomSeen = trace.loupeZoom;
+      final cur = trace.loupeRectNotifier.value;
+      if (cur != null && !_canvasSize.isEmpty) {
+        final resized = trace.computeLoupeRectForCenter(
+          widget.page,
+          cur.center,
+          loupeViewportSize: _canvasSize,
+          mushafScale: _mushafScale,
+        );
+        _glideToRect(resized);
+      }
+    }
+  }
+
+  void _onAyahCompleted() {
+    if (!mounted) return;
+    final trace = MushafTraceService.instance;
+    if (!trace.isLoupeActive || !trace.loupeAutoAdvance) return;
+    final evt = trace.lastCompletedAyahNotifier.value;
+    if (evt == null || evt.page != widget.page.page) return;
+
+    // Give the user a moment to enjoy the golden halo + chime, then smoothly
+    // glide the Kotak Lup to the start of the next untraced ayah!
+    _ayahAdvanceTimer?.cancel();
+    _ayahAdvanceTimer = Timer(const Duration(milliseconds: 1150), () {
+      if (!mounted || !trace.isLoupeActive || _canvasSize.isEmpty) return;
+      final nextRect = trace.computeAyahStartRect(
+        widget.page,
+        loupeViewportSize: _canvasSize,
+        mushafScale: _mushafScale,
+        targetSurah: evt.surah,
+        targetAyah: evt.ayah,
+        pickNextAfterTarget: true,
+      );
+      if (nextRect != null) {
+        _glideToRect(nextRect);
+      }
+    });
+  }
+
+  void _ensureInitialRect(Size canvasSize) {
+    if (canvasSize.isEmpty) return;
+    final sizeChanged = (_canvasSize.width - canvasSize.width).abs() > 2.0 ||
+        (_canvasSize.height - canvasSize.height).abs() > 2.0;
+    _canvasSize = canvasSize;
+    final trace = MushafTraceService.instance;
+    if (trace.loupeRectNotifier.value == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _snapToStartAyah(animate: false);
+      });
+    } else if (sizeChanged) {
+      final cur = trace.loupeRectNotifier.value!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final resized = trace.computeLoupeRectForCenter(
+          widget.page,
+          cur.center,
+          loupeViewportSize: _canvasSize,
+          mushafScale: _mushafScale,
+        );
+        trace.updateLoupeRect(resized, page: widget.page);
+      });
+    }
+  }
+
+  void _snapToStartAyah({
+    bool animate = true,
+    int? targetSurah,
+    int? targetAyah,
+    bool pickNextAfterTarget = false,
+  }) {
+    if (_canvasSize.isEmpty || widget.page.isDisposed) return;
+    final trace = MushafTraceService.instance;
+    final target = trace.computeAyahStartRect(
+      widget.page,
+      loupeViewportSize: _canvasSize,
+      mushafScale: _mushafScale,
+      targetSurah: targetSurah,
+      targetAyah: targetAyah,
+      pickNextAfterTarget: pickNextAfterTarget,
+    );
+    if (target == null) return;
+    if (animate && trace.loupeRectNotifier.value != null) {
+      _glideToRect(target);
+    } else {
+      trace.updateLoupeRect(target, page: widget.page);
+    }
+  }
+
+  void _glideToRect(Rect target) {
+    final trace = MushafTraceService.instance;
+    final cur = trace.loupeRectNotifier.value;
+    if (cur == null) {
+      trace.updateLoupeRect(target, page: widget.page);
+      return;
+    }
+    _glideFrom = cur;
+    _glideTo = target;
+    _glideCtrl.forward(from: 0.0);
+  }
+
+  void _stepRtl(int direction) {
+    if (_canvasSize.isEmpty || widget.page.isDisposed) return;
+    final trace = MushafTraceService.instance;
+    final cur = trace.loupeRectNotifier.value;
+    if (cur == null) {
+      _snapToStartAyah(animate: false);
+      return;
+    }
+    HapticFeedback.selectionClick();
+    final next = trace.computeRtlStepRect(
+      widget.page,
+      cur,
+      direction: direction,
+      loupeViewportSize: _canvasSize,
+      mushafScale: _mushafScale,
+    );
+    _glideToRect(next);
+  }
+
+  void _jumpNextAyah() {
+    HapticFeedback.selectionClick();
+    final curAyah = MushafTraceService.instance.loupeAyahNotifier.value;
+    _snapToStartAyah(
+      animate: true,
+      targetSurah: curAyah?.surah,
+      targetAyah: curAyah?.ayah,
+      pickNextAfterTarget: curAyah != null,
+    );
+  }
+
+  Offset? _loupeLocalToLayout(Offset localPos) {
+    final rect = MushafTraceService.instance.loupeRectNotifier.value;
+    if (rect == null || _canvasSize.isEmpty || rect.width <= 1 || rect.height <= 1) {
+      return null;
+    }
+    final double sx = _canvasSize.width / rect.width;
+    final double sy = _canvasSize.height / rect.height;
+    final double scale = math.min(sx, sy);
+    final double padX = (_canvasSize.width - rect.width * scale) * 0.5;
+    final double padY = (_canvasSize.height - rect.height * scale) * 0.5;
+    return Offset(
+      rect.left + (localPos.dx - padX) / scale,
+      rect.top + (localPos.dy - padY) / scale,
+    );
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    _pointers[e.pointer] = e.localPosition;
+    // Cancel pending auto-advance immediately when user touches down (e.g. adding harakat/dots!)
+    _autoAdvanceTimer?.cancel();
+    final trace = MushafTraceService.instance;
+
+    if (_pointers.length >= 2) {
+      if (_drawingPointerId != null) {
+        final started = _strokeStartTime;
+        if (started != null &&
+            DateTime.now().difference(started).inMilliseconds < 160) {
+          trace.cancelActiveStroke();
+        } else {
+          trace.endStroke(pageNum: widget.page.page, qvpPage: widget.page);
+        }
+        _drawingPointerId = null;
+      }
+      _startTwoFingerGesture();
+      return;
+    }
+
+    if (trace.stylusOnly &&
+        e.kind != PointerDeviceKind.stylus &&
+        e.kind != PointerDeviceKind.invertedStylus &&
+        e.kind != PointerDeviceKind.mouse) {
+      return;
+    }
+
+    final layoutPt = _loupeLocalToLayout(e.localPosition);
+    if (layoutPt == null) return;
+    _drawingPointerId = e.pointer;
+    _strokeStartTime = DateTime.now();
+    trace.beginStroke(
+      pageNum: widget.page.page,
+      layoutPoint: layoutPt,
+      isDark: AppState.instance.isDarkMode,
+      qvpPage: widget.page,
+    );
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (!_pointers.containsKey(e.pointer)) return;
+    _pointers[e.pointer] = e.localPosition;
+
+    if (_isTwoFingerMoving && _pointers.length >= 2) {
+      _updateTwoFingerGesture();
+      return;
+    }
+
+    if (_drawingPointerId == e.pointer) {
+      final layoutPt = _loupeLocalToLayout(e.localPosition);
+      if (layoutPt == null) return;
+      MushafTraceService.instance.appendStrokePoint(
+        pageNum: widget.page.page,
+        layoutPoint: layoutPt,
+        qvpPage: widget.page,
+      );
+    }
+  }
+
+  void _onPointerUpOrCancel(PointerEvent e) {
+    final lastLocalPos = _pointers.remove(e.pointer);
+    final trace = MushafTraceService.instance;
+
+    if (_drawingPointerId == e.pointer) {
+      _drawingPointerId = null;
+      trace.endStroke(pageNum: widget.page.page, qvpPage: widget.page);
+
+      // GoodNotes-inspired RTL Auto-Advance:
+      // If stroke ended inside the left 18% advance strip, smoothly glide left
+      // after a brief 320ms beat (gives time to add dots/harakat before gliding!).
+      if (trace.loupeAutoAdvance &&
+          trace.nib != MushafTraceNib.eraser &&
+          lastLocalPos != null &&
+          _canvasSize.width > 0 &&
+          lastLocalPos.dx <= _canvasSize.width * 0.18) {
+        _autoAdvanceTimer?.cancel();
+        _autoAdvanceTimer = Timer(const Duration(milliseconds: 340), () {
+          if (mounted && _drawingPointerId == null && trace.isLoupeActive) {
+            _stepRtl(1);
+          }
+        });
+      }
+    }
+
+    if (_pointers.length < 2) {
+      _isTwoFingerMoving = false;
+    }
+  }
+
+  void _startTwoFingerGesture() {
+    final pts = _pointers.values.take(2).toList();
+    if (pts.length < 2) return;
+    _isTwoFingerMoving = true;
+    _gestureStartRect = MushafTraceService.instance.loupeRectNotifier.value;
+    _gestureStartFocal = (pts[0] + pts[1]) * 0.5;
+    _gestureStartDist = math.max(12.0, (pts[0] - pts[1]).distance);
+    _gestureStartZoom = MushafTraceService.instance.loupeZoom;
+  }
+
+  void _updateTwoFingerGesture() {
+    final startRect = _gestureStartRect;
+    if (startRect == null || _canvasSize.isEmpty) return;
+    final pts = _pointers.values.take(2).toList();
+    if (pts.length < 2) return;
+
+    final trace = MushafTraceService.instance;
+    final focal = (pts[0] + pts[1]) * 0.5;
+    final dist = math.max(12.0, (pts[0] - pts[1]).distance);
+
+    final double nextZoom =
+        (_gestureStartZoom * (dist / _gestureStartDist)).clamp(2.0, 5.0);
+    if ((nextZoom - trace.loupeZoom).abs() > 0.04) {
+      _lastZoomSeen = nextZoom;
+      trace.setLoupeZoom(nextZoom);
+    }
+
+    final double scaleX = _canvasSize.width / startRect.width;
+    final double scaleY = _canvasSize.height / startRect.height;
+    final double effScale = math.min(scaleX, scaleY);
+    final Offset deltaLayout = Offset(
+      -(focal.dx - _gestureStartFocal.dx) / effScale,
+      -(focal.dy - _gestureStartFocal.dy) / effScale,
+    );
+
+    final nextRect = trace.computeLoupeRectForCenter(
+      widget.page,
+      startRect.center + deltaLayout,
+      loupeViewportSize: _canvasSize,
+      mushafScale: _mushafScale,
+      zoomOverride: nextZoom,
+    );
+    trace.updateLoupeRect(nextRect, page: widget.page);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trace = MushafTraceService.instance;
+    final app = AppState.instance;
+    final isDark = app.isDarkMode;
+    final isId = app.isIndonesian;
+
+    final Color cardBg = app.colors.surface;
+    final Color headerBg =
+        isDark ? const Color(0xF5111827) : const Color(0xF8F8FAFC);
+    final Color border = isDark
+        ? const Color(0xFF38BDF8).withValues(alpha: 0.45)
+        : const Color(0xFF0284C7).withValues(alpha: 0.38);
+    final Color fg =
+        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+    final Color accent =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final Color emerald =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+        child: Container(
+          height: widget.panelHeight,
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: border, width: 1.6),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.55 : 0.16),
+                blurRadius: 22,
+                offset: const Offset(0, -4),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              // ── Header Control Bar (38px) ──────────────────────────────────
+              Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: headerBg,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.10)
+                          : Colors.black.withValues(alpha: 0.08),
+                    ),
+                  ),
+                ),
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([trace, trace.loupeAyahNotifier]),
+                  builder: (context, _) {
+                    final curAyah = trace.loupeAyahNotifier.value;
+                    final String ayahLabel = curAyah != null
+                        ? MushafTraceService.formatAyahRef(
+                            curAyah.surah,
+                            curAyah.ayah,
+                            isId,
+                          )
+                        : (isId ? 'Kotak Lup Ayat' : 'Ayah Loupe');
+
+                    return Row(
+                      children: [
+                        // Live Ayah Badge + Quick Qari Listen
+                        Flexible(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.zoom_in_rounded,
+                                  size: 15,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  ayahLabel,
+                                  style: TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: fg,
+                                  ),
+                                ),
+                                if (curAyah != null) ...[
+                                  const SizedBox(width: 4),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      unawaited(
+                                        QuranAudioService.instance.play(
+                                          surah: curAyah.surah,
+                                          ayah: curAyah.ayah,
+                                          continuous: false,
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        color: emerald.withValues(
+                                          alpha: isDark ? 0.22 : 0.12,
+                                        ),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        Icons.volume_up_rounded,
+                                        size: 13,
+                                        color: emerald,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(width: 6),
+                                // RTL Forward Step (← Lanjut)
+                                _LoupeActionPill(
+                                  icon: Icons.arrow_back_rounded,
+                                  label: isId ? 'Lanjut' : 'Next',
+                                  color: emerald,
+                                  filled: true,
+                                  isDark: isDark,
+                                  onTap: () => _stepRtl(1),
+                                ),
+                                const SizedBox(width: 4),
+                                // RTL Back Step (→)
+                                _LoupeActionPill(
+                                  icon: Icons.arrow_forward_rounded,
+                                  label: '',
+                                  color: fg.withValues(alpha: 0.78),
+                                  filled: false,
+                                  isDark: isDark,
+                                  onTap: () => _stepRtl(-1),
+                                ),
+                                const SizedBox(width: 4),
+                                // Next Ayah Jump
+                                _LoupeActionPill(
+                                  icon: Icons.skip_next_rounded,
+                                  label: isId ? 'Ayat' : 'Ayah',
+                                  color: accent,
+                                  filled: false,
+                                  isDark: isDark,
+                                  onTap: _jumpNextAyah,
+                                ),
+                                const SizedBox(width: 4),
+                                // Auto-Advance Toggle
+                                _LoupeActionPill(
+                                  icon: Icons.auto_awesome_rounded,
+                                  label: 'Auto',
+                                  color: trace.loupeAutoAdvance
+                                      ? emerald
+                                      : fg.withValues(alpha: 0.55),
+                                  filled: trace.loupeAutoAdvance,
+                                  isDark: isDark,
+                                  onTap: trace.toggleLoupeAutoAdvance,
+                                ),
+                                const SizedBox(width: 4),
+                                // Zoom Level Cycle (2.4x / 3.2x / 4.2x)
+                                _LoupeActionPill(
+                                  icon: Icons.search_rounded,
+                                  label: '${trace.loupeZoom.toStringAsFixed(1)}×',
+                                  color: accent,
+                                  filled: false,
+                                  isDark: isDark,
+                                  onTap: trace.cycleLoupeZoom,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        // Close Loupe button
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => trace.setLoupeActive(false),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.06),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(Icons.close_rounded, size: 15, color: fg),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+
+              // ── Giant Ultra-Sharp Vector Calligraphy Writing Pad ───────────
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final canvasSize =
+                        Size(constraints.maxWidth, constraints.maxHeight);
+                    _ensureInitialRect(canvasSize);
+
+                    return Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: _onPointerDown,
+                      onPointerMove: _onPointerMove,
+                      onPointerUp: _onPointerUpOrCancel,
+                      onPointerCancel: _onPointerUpOrCancel,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Native vector Mushaf calligraphy + guide lines + live strokes
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _LoupeVectorCanvasPainter(
+                                page: widget.page,
+                                trace: trace,
+                                baseInkColor: app.colors.text,
+                                isDark: isDark,
+                              ),
+                            ),
+                          ),
+
+                          // RTL Auto-Advance Left Margin Strip (GoodNotes-style, flipped RTL!)
+                          AnimatedBuilder(
+                            animation: trace,
+                            builder: (context, _) {
+                              if (!trace.loupeAutoAdvance) {
+                                return const SizedBox.shrink();
+                              }
+                              return Align(
+                                alignment: Alignment.centerLeft,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: canvasSize.width * 0.18,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.centerLeft,
+                                        end: Alignment.centerRight,
+                                        colors: [
+                                          accent.withValues(
+                                            alpha: isDark ? 0.17 : 0.11,
+                                          ),
+                                          accent.withValues(alpha: 0.0),
+                                        ],
+                                      ),
+                                      border: Border(
+                                        right: BorderSide(
+                                          color: accent.withValues(
+                                            alpha: isDark ? 0.25 : 0.22,
+                                          ),
+                                          width: 1.0,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Center(
+                                      child: Icon(
+                                        Icons.keyboard_double_arrow_left_rounded,
+                                        size: 20,
+                                        color: accent.withValues(
+                                          alpha: isDark ? 0.45 : 0.36,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+
+                          // Subtle RTL Writing Direction Hint Watermark at Bottom-Right
+                          Positioned(
+                            right: 10,
+                            bottom: 4,
+                            child: IgnorePointer(
+                              child: Text(
+                                isId
+                                    ? '← Tulis kanan ke kiri • 2 jari geser/zoom'
+                                    : '← Write right-to-left • 2 fingers pan/zoom',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: fg.withValues(alpha: 0.36),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // ── Subtle Ergonomic Palm-Rest Cushion Strip (8px) ─────────────
+              Container(
+                height: 8,
+                decoration: BoxDecoration(
+                  color: headerBg,
+                  border: Border(
+                    top: BorderSide(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : Colors.black.withValues(alpha: 0.05),
+                    ),
+                  ),
+                ),
+                child: Center(
+                  child: Container(
+                    width: 36,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: fg.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoupeVectorCanvasPainter extends CustomPainter {
+  final QvpPage page;
+  final MushafTraceService trace;
+  final Color baseInkColor;
+  final bool isDark;
+
+  _LoupeVectorCanvasPainter({
+    required this.page,
+    required this.trace,
+    required this.baseInkColor,
+    required this.isDark,
+  }) : super(
+          repaint: Listenable.merge([
+            trace.canvasRevision,
+            trace.loupeRectNotifier,
+            trace,
+          ]),
+        );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = trace.loupeRectNotifier.value;
+    if (rect == null || page.isDisposed) return;
+    MushafTracePainters.paintLoupeVectorCalligraphy(
+      canvas,
+      size,
+      page: page,
+      visibleLayoutRect: rect,
+      baseInkColor: baseInkColor,
+      isDark: isDark,
+      trace: trace,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LoupeVectorCanvasPainter old) =>
+      old.page != page ||
+      old.baseInkColor != baseInkColor ||
+      old.isDark != isDark;
+}
+
+class _LoupeActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool filled;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _LoupeActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.filled,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: label.isEmpty ? 6 : 7,
+          vertical: 3.5,
+        ),
+        decoration: BoxDecoration(
+          color: filled
+              ? color.withValues(alpha: isDark ? 0.24 : 0.14)
+              : (isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : Colors.black.withValues(alpha: 0.045)),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: filled
+                ? color.withValues(alpha: 0.50)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            if (label.isNotEmpty) ...[
+              const SizedBox(width: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
