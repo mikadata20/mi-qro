@@ -11,6 +11,7 @@ import '../../../core/quran_translation_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
 import 'translation_language_sheet.dart';
 import 'dialog_base.dart';
+import 'quran_tafsir_chat_sheet.dart';
 
 /// Modal bottom sheet presenting authentic international Translation and Tafsir
 /// for any selected Quranic Ayah, with audio audition and sharing affordances.
@@ -382,6 +383,54 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                   ),
                 ),
                 const Spacer(),
+                // Tanya Tafsir Chatbot Button
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).pop();
+                    QuranTafsirChatSheet.show(
+                      context,
+                      contextSurah: widget.surah,
+                      contextAyah: widget.ayah,
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981)
+                          .withValues(alpha: isDark ? 0.22 : 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 13.5,
+                          color: Color(0xFF10B981),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          app.isIndonesian ? 'Tanya AI' : 'Ask Tafsir',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 // International Language Button
                 InkWell(
                   onTap: _openLanguagePicker,

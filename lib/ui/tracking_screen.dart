@@ -19,6 +19,7 @@ import '../core/quran_translation_service.dart';
 import '../core/subscription_service.dart';
 import 'widgets/dialogs/ayah_detail_sheet.dart';
 import 'widgets/dialogs/dialog_service.dart';
+import 'widgets/dialogs/quran_tafsir_chat_sheet.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
 import '../core/app_state.dart';
 import 'widgets/hafiz_live_tasmi_bar.dart';
@@ -2605,6 +2606,51 @@ class _MushafLiveTranslationSubtitleState
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w800,
                                     ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            QuranTafsirChatSheet.show(
+                              context,
+                              contextSurah: surah,
+                              contextAyah: ayah,
+                            );
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: headerAccent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: headerAccent.withValues(alpha: 0.42),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 11.5,
+                                  color: headerAccent,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  widget.app.isIndonesian ? 'Tafsir' : 'Ask',
+                                  style: const TextStyle(
+                                    color: headerAccent,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
                               ],
