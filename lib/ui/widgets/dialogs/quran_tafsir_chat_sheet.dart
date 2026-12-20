@@ -946,7 +946,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
             ],
           ),
 
-          // Verified Local Uthmani Arabic Text
+          // Verified Local Uthmani Arabic Text (HafsSmart PUA glyphs from recite_quran)
           if (card.arabicText.isNotEmpty) ...[
             const SizedBox(height: 10),
             Directionality(
@@ -955,10 +955,11 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                 card.arabicText,
                 textAlign: TextAlign.right,
                 style: TextStyle(
-                  fontFamily: 'AmiriQuran',
+                  fontFamily: QuranTypography.quranWordsFont,
+                  fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
                   color: c.text,
-                  fontSize: 21,
-                  height: 1.9,
+                  fontSize: 24,
+                  height: 2.0,
                 ),
               ),
             ),
@@ -1223,7 +1224,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
             ],
           ),
 
-          // Authentic Verbatim Arabic Matn (shown when expanded or compact)
+          // Authentic Verbatim Arabic Matn (Standard Unicode Arabic -> full Amiri font)
           if (hadith.arab.isNotEmpty && isExpanded) ...[
             const SizedBox(height: 9),
             Directionality(
@@ -1232,10 +1233,11 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                 hadith.arab,
                 textAlign: TextAlign.right,
                 style: TextStyle(
-                  fontFamily: 'AmiriQuran',
+                  fontFamily: 'Amiri',
+                  fontFamilyFallback: const ['AmiriQuran', 'cairo'],
                   color: c.text,
-                  fontSize: 18.5,
-                  height: 1.85,
+                  fontSize: 19,
+                  height: 1.9,
                 ),
               ),
             ),
