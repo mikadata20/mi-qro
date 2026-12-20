@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1038,8 +1039,10 @@ class BottomActionBar extends StatelessWidget {
     final bool isTv = layout.isTv;
     final bool isNarrow = !layout.isWide && maxW < 360.0;
     final bool showTracePen = !isIqroMode && app.isMushafMode;
+    final bool showTranslateBtn = !isIqroMode;
+    final bool hasExtraButtons = showTracePen || showTranslateBtn;
 
-    final double maxCap = isTv ? 420.0 : (showTracePen ? 340.0 : 296.0);
+    final double maxCap = isTv ? 420.0 : (hasExtraButtons ? 348.0 : 296.0);
     final double targetWidth = math.min(maxW - 16.0, maxCap);
     final double dockHeight = isTv ? 44.0 : 38.0;
     final double outerHeight = dockHeight + 8.0;
@@ -1048,8 +1051,10 @@ class BottomActionBar extends StatelessWidget {
     final double btnHeight = isTv ? 34.0 : 30.0;
     final double btnWidth = isTv
         ? 38.0
-        : (isNarrow ? (showTracePen ? 28.0 : 30.0) : (showTracePen ? 31.0 : 33.0));
-    final double itemGap = showTracePen ? (isNarrow ? 4.0 : 6.0) : 8.0;
+        : (isNarrow
+            ? (hasExtraButtons ? 28.0 : 30.0)
+            : (hasExtraButtons ? 31.0 : 33.0));
+    final double itemGap = hasExtraButtons ? (isNarrow ? 4.0 : 5.5) : 8.0;
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
@@ -1244,7 +1249,74 @@ class BottomActionBar extends StatelessWidget {
                     SizedBox(width: orbWidth + 8),
                     const Spacer(),
 
-                    // Right 1: Search Ayat Voice
+                    // Right 1 (Right beside Mic): Translation Toggle
+                    if (showTranslateBtn) ...[
+                      ListenableBuilder(
+                        listenable: Listenable.merge([
+                          app.mushafTranslationPinnedNotifier,
+                          app.mushafLiveSubtitleNotifier,
+                          app.showInlineTranslationNotifier,
+                          app.mushafModeNotifier,
+                          QuranAudioService.instance.isPlayingNotifier,
+                        ]),
+                        builder: (context, _) {
+                          final bool isMushaf = app.isMushafMode;
+                          final bool isAudioPlaying =
+                              QuranAudioService.instance.isPlaying ||
+                                  QuranAudioService
+                                      .instance.isPlayingNotifier.value;
+                          final bool isLiveActive =
+                              isRecording || isAudioPlaying;
+                          final bool isTransOn = isMushaf
+                              ? (app.mushafTranslationPinnedNotifier.value ||
+                                  (isLiveActive &&
+                                      app.mushafLiveSubtitleNotifier.value))
+                              : app.showInlineTranslationNotifier.value;
+                          return _buildActionButton(
+                            key: const ValueKey(
+                              'footer_translation_toggle_button',
+                            ),
+                            child: Icon(
+                              Icons.translate_rounded,
+                              size: 19.5,
+                              color: isTransOn
+                                  ? const Color(0xFF10B981)
+                                  : _btnFg(isDark),
+                            ),
+                            tooltip: isId
+                                ? (isTransOn
+                                    ? 'Sembunyikan Terjemahan'
+                                    : 'Tampilkan Terjemahan')
+                                : (isAr
+                                    ? 'الترجمة'
+                                    : (isTransOn
+                                        ? 'Hide Translation'
+                                        : 'Show Translation')),
+                            isActive: isTransOn,
+                            isDark: isDark,
+                            borderlessWhenInactive: true,
+                            width: btnWidth,
+                            height: btnHeight,
+                            dockHeight: dockHeight,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (isMushaf) {
+                                unawaited(
+                                  app.toggleMushafTranslationOverlay(
+                                    isLiveActive: isLiveActive,
+                                  ),
+                                );
+                              } else {
+                                unawaited(app.toggleInlineTranslation());
+                              }
+                            },
+                          );
+                        },
+                      ),
+                      SizedBox(width: itemGap),
+                    ],
+
+                    // Right 2: Search Ayat Voice
                     _buildActionButton(
                       child: SizedBox(
                         width: 22,
@@ -1953,6 +2025,50 @@ class BottomActionBar extends StatelessWidget {
                                   app.toggleMushafTraceMode();
                                 },
                               ),
+                            ),
+                          if (!isIqroMode)
+                            ListenableBuilder(
+                              listenable: Listenable.merge([
+                                app.mushafTranslationPinnedNotifier,
+                                app.mushafLiveSubtitleNotifier,
+                                app.showInlineTranslationNotifier,
+                                app.mushafModeNotifier,
+                                QuranAudioService.instance.isPlayingNotifier,
+                              ]),
+                              builder: (context, _) {
+                                final bool isMushaf = app.isMushafMode;
+                                final bool isAudioPlaying =
+                                    QuranAudioService.instance.isPlaying ||
+                                        QuranAudioService
+                                            .instance.isPlayingNotifier.value;
+                                final bool isLiveActive =
+                                    isRecording || isAudioPlaying;
+                                final bool isTransOn = isMushaf
+                                    ? (app.mushafTranslationPinnedNotifier
+                                            .value ||
+                                        (isLiveActive &&
+                                            app.mushafLiveSubtitleNotifier
+                                                .value))
+                                    : app.showInlineTranslationNotifier.value;
+                                return buildRailBtn(
+                                  icon: Icons.translate_rounded,
+                                  label: isId ? 'Arti' : 'Trans',
+                                  isActive: isTransOn,
+                                  activeColor: const Color(0xFF10B981),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    if (isMushaf) {
+                                      unawaited(
+                                        app.toggleMushafTranslationOverlay(
+                                          isLiveActive: isLiveActive,
+                                        ),
+                                      );
+                                    } else {
+                                      unawaited(app.toggleInlineTranslation());
+                                    }
+                                  },
+                                );
+                              },
                             ),
                           if (onVoiceSearchTap != null)
                             buildRailBtn(

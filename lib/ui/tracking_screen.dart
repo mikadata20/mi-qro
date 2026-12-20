@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -2401,7 +2402,15 @@ class _MushafLiveTranslationSubtitle extends StatefulWidget {
 
 class _MushafLiveTranslationSubtitleState
     extends State<_MushafLiveTranslationSubtitle> {
+  final ScrollController _scrollController = ScrollController();
   String? _lastReqKey;
+  String? _lastShownKey;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   void _ensureLoaded(int surah, int ayah) {
     final svc = QuranTranslationService.instance;
@@ -2412,6 +2421,19 @@ class _MushafLiveTranslationSubtitleState
     unawaited(svc.getTranslation(surah, ayah));
   }
 
+  void _stepAyah(int surah, int ayah, int delta) {
+    final target = delta > 0
+        ? QuranMetadata.getNextAyah(surah, ayah)
+        : QuranMetadata.getPreviousAyah(surah, ayah);
+    if (target == null) return;
+    HapticFeedback.selectionClick();
+    widget.controller.setManualAyah(target.$1, target.$2);
+    final page = MushafProvider.instance.getPageForAyah(target.$1, target.$2);
+    if (page != null && page != widget.app.currentMushafPage.value) {
+      widget.app.currentMushafPage.value = page;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final svc = QuranTranslationService.instance;
@@ -2419,6 +2441,7 @@ class _MushafLiveTranslationSubtitleState
     return ListenableBuilder(
       listenable: Listenable.merge([
         widget.app.mushafLiveSubtitleNotifier,
+        widget.app.mushafTranslationPinnedNotifier,
         widget.app.currentMushafPage,
         widget.controller.activeAyah,
         widget.controller.globalRevision,
@@ -2427,22 +2450,53 @@ class _MushafLiveTranslationSubtitleState
         svc.translationCacheRevision,
       ]),
       builder: (context, _) {
-        if (!widget.app.mushafLiveSubtitleNotifier.value) {
-          return const SizedBox.shrink();
-        }
-        final bool isAudioPlaying = audio.isPlaying || audio.isPlayingNotifier.value;
-        if (!widget.isRecording && !isAudioPlaying) {
+        final bool isAudioPlaying =
+            audio.isPlaying || audio.isPlayingNotifier.value;
+        final bool isPinned = widget.app.mushafTranslationPinnedNotifier.value;
+        final bool showForLive = (widget.isRecording || isAudioPlaying) &&
+            widget.app.mushafLiveSubtitleNotifier.value;
+
+        if (!isPinned && !showForLive) {
           return const SizedBox.shrink();
         }
 
-        final int surah = isAudioPlaying
-            ? (audio.activeSurah ?? widget.controller.targetSurah)
-            : (widget.controller.targetSurah > 0
-                ? widget.controller.targetSurah
-                : widget.app.lastSurah);
-        final int ayah = isAudioPlaying
-            ? (audio.activeAyah ?? widget.controller.activeAyah.value ?? 1)
-            : (widget.controller.activeAyah.value ?? widget.app.lastAyah);
+        final int currentPage = widget.app.currentMushafPage.value > 0
+            ? widget.app.currentMushafPage.value
+            : 1;
+
+        int surah;
+        int ayah;
+        if (isAudioPlaying) {
+          surah = audio.activeSurah ?? widget.controller.targetSurah;
+          ayah = audio.activeAyah ?? widget.controller.activeAyah.value ?? 1;
+        } else if (widget.isRecording) {
+          surah = widget.controller.targetSurah > 0
+              ? widget.controller.targetSurah
+              : widget.app.lastSurah;
+          ayah = widget.controller.activeAyah.value ?? widget.app.lastAyah;
+        } else {
+          // Idle pinned mode: prefer selected ayah if it lives on the current page,
+          // otherwise automatically follow the first ayah of whichever page the user turns to!
+          final selSurah = widget.controller.targetSurah > 0
+              ? widget.controller.targetSurah
+              : widget.app.lastSurah;
+          final selAyah =
+              widget.controller.activeAyah.value ?? widget.app.lastAyah;
+          final bool selOnPage = MushafProvider.instance.isAyahOnPage(
+            pageNumber: currentPage,
+            surah: selSurah,
+            ayah: selAyah,
+          );
+          if (selOnPage) {
+            surah = selSurah;
+            ayah = selAyah;
+          } else {
+            final firstOnPage =
+                MushafProvider.instance.getFirstAyahOnPage(currentPage);
+            surah = firstOnPage?.$1 ?? selSurah;
+            ayah = firstOnPage?.$2 ?? selAyah;
+          }
+        }
         if (surah < 1 || ayah < 1) return const SizedBox.shrink();
 
         final text = svc.getCachedTranslation(surah, ayah);
@@ -2458,13 +2512,27 @@ class _MushafLiveTranslationSubtitleState
 
         // Dynamically place subtitle at TOP when the active ayah is in the lower half
         // of the Mushaf page, and at BOTTOM when in the upper half — never covering the ayah!
-        final int activePage = MushafProvider.instance.getPageForAyah(surah, ayah) ??
-            (widget.app.currentMushafPage.value > 0
-                ? widget.app.currentMushafPage.value
-                : 1);
+        final int activePage =
+            MushafProvider.instance.getPageForAyah(surah, ayah) ?? currentPage;
         final double yFrac = MushafProvider.instance
             .getAyahVerticalFraction(activePage, surah, ayah);
         final bool placeAtTop = yFrac >= 0.52;
+
+        // High-contrast 100% opaque surface so the card stands out crisply against
+        // both light cream Mushaf pages and dark slate Mushaf pages with ZERO bleed-through.
+        final bool isDark = widget.app.isDarkMode;
+        final Color cardBg = isDark
+            ? const Color(0xFF172634)
+            : const Color(0xFF102420);
+        final Color cardBorder = isDark
+            ? const Color(0xFFFBBF24).withValues(alpha: 0.65)
+            : const Color(0xFFF59E0B).withValues(alpha: 0.62);
+        const Color headerAccent = Color(0xFFFBBF24);
+        const Color bodyTextColor = Color(0xFFF8FAFC);
+        final Color iconMuted = Colors.white.withValues(alpha: 0.78);
+
+        final double maxBodyHeight =
+            math.min(250.0, MediaQuery.sizeOf(context).height * 0.34);
 
         return AnimatedAlign(
           duration: const Duration(milliseconds: 280),
@@ -2479,90 +2547,165 @@ class _MushafLiveTranslationSubtitleState
             ),
             child: Directionality(
               textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
-              child: GestureDetector(
-                onTap: () {
-                  AyahDetailSheet.show(
-                    context,
-                    surah: surah,
-                    ayah: ayah,
-                    arabicText: verse?.uthmaniWords.join(' ') ?? '',
-                  );
-                },
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.fromLTRB(12, 7, 10, 8),
-                  decoration: BoxDecoration(
-                    color: widget.app.isDarkMode
-                        ? const Color(0xFF0A1713).withValues(alpha: 0.92)
-                        : Colors.white.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: widget.c.gold.withValues(alpha: 0.45),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.22),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 480),
+                padding: const EdgeInsets.fromLTRB(13, 9, 10, 11),
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: cardBorder, width: 1.3),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: isDark ? 0.58 : 0.30,
                       ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.translate_rounded,
-                              size: 13, color: widget.c.gold),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              '${ed.flag} $surahName • $surah:$ayah',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: widget.c.gold,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w800,
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              AyahDetailSheet.show(
+                                context,
+                                surah: surah,
+                                ayah: ayah,
+                                arabicText:
+                                    verse?.uthmaniWords.join(' ') ?? '',
+                              );
+                            },
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.translate_rounded,
+                                  size: 14,
+                                  color: headerAccent,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '${ed.flag} $surahName • $surah:$ayah',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: headerAccent,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (!widget.isRecording && !isAudioPlaying) ...[
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _stepAyah(surah, ayah, -1),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 2,
+                              ),
+                              child: Icon(
+                                Icons.chevron_left_rounded,
+                                size: 17,
+                                color: iconMuted,
                               ),
                             ),
                           ),
-                          GestureDetector(
-                            onTap: () => unawaited(
-                                widget.app.toggleMushafLiveSubtitle()),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _stepAyah(surah, ayah, 1),
                             child: Padding(
-                              padding: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 2,
+                              ),
                               child: Icon(
-                                Icons.close_rounded,
-                                size: 15,
-                                color: widget.c.textSecondary,
+                                Icons.chevron_right_rounded,
+                                size: 17,
+                                color: iconMuted,
                               ),
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 3),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        child: Text(
-                          text ??
-                              (widget.app.isIndonesian
-                                  ? 'Memuat terjemahan...'
-                                  : 'Loading translation...'),
-                          key: ValueKey('sub_${ed.id}_${surah}_$ayah'),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: widget.c.text,
-                            fontSize: 12.2,
-                            height: 1.38,
-                            fontWeight: FontWeight.w500,
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            widget.app.mushafTranslationPinnedNotifier.value =
+                                false;
+                            if (widget.isRecording || isAudioPlaying) {
+                              unawaited(widget.app.toggleMushafLiveSubtitle());
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: iconMuted,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Builder(
+                      builder: (context) {
+                        final shownKey = '${ed.id}_${surah}_$ayah';
+                        if (_lastShownKey != shownKey) {
+                          _lastShownKey = shownKey;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted &&
+                                _scrollController.hasClients &&
+                                _scrollController.offset > 0) {
+                              _scrollController.jumpTo(0);
+                            }
+                          });
+                        }
+                        return ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: maxBodyHeight),
+                          child: Scrollbar(
+                            controller: _scrollController,
+                            thumbVisibility: false,
+                            radius: const Radius.circular(6),
+                            child: SingleChildScrollView(
+                              controller: _scrollController,
+                              physics: const BouncingScrollPhysics(),
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 200),
+                                child: SizedBox(
+                                  key: ValueKey('sub_$shownKey'),
+                                  width: double.infinity,
+                                  child: Text(
+                                    text ??
+                                        (widget.app.isIndonesian
+                                            ? 'Memuat terjemahan...'
+                                            : 'Loading translation...'),
+                                    style: const TextStyle(
+                                      color: bodyTextColor,
+                                      fontSize: 13.0,
+                                      height: 1.48,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
             ),

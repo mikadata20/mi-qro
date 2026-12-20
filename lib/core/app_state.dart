@@ -574,6 +574,9 @@ class AppState extends ChangeNotifier {
     if (isMushafTraceMode == val) return;
     isMushafTraceMode = val;
     mushafTraceModeNotifier.value = val;
+    if (val) {
+      mushafTranslationPinnedNotifier.value = false;
+    }
     notifyListeners();
   }
 
@@ -591,6 +594,9 @@ class AppState extends ChangeNotifier {
     if (value && isMushafTraceMode) {
       isMushafTraceMode = false;
       mushafTraceModeNotifier.value = false;
+    }
+    if (value) {
+      mushafTranslationPinnedNotifier.value = false;
     }
     isHomeMode = value;
     homeModeNotifier.value = value;
@@ -613,6 +619,8 @@ class AppState extends ChangeNotifier {
       ValueNotifier<bool>(true);
   final ValueNotifier<bool> mushafLiveSubtitleNotifier =
       ValueNotifier<bool>(true);
+  final ValueNotifier<bool> mushafTranslationPinnedNotifier =
+      ValueNotifier<bool>(false);
   final ValueNotifier<int> currentMushafPage = ValueNotifier<int>(1);
   bool wasInVerseListBeforeMaglis = false;
   bool hasSeenMaglisExplanation = false;
@@ -985,9 +993,38 @@ class AppState extends ChangeNotifier {
   Future<void> toggleMushafLiveSubtitle() async {
     final next = !mushafLiveSubtitleNotifier.value;
     mushafLiveSubtitleNotifier.value = next;
+    if (!next) {
+      mushafTranslationPinnedNotifier.value = false;
+    }
     notifyListeners();
     final prefs = await _getPrefs();
     await prefs.setBool('mushafLiveSubtitle', next);
+  }
+
+  /// Toggles the floating Mushaf translation card from the dock/rail button.
+  /// Works immediately both during idle reading AND during live audio/mic tracking.
+  Future<void> toggleMushafTranslationOverlay({
+    required bool isLiveActive,
+  }) async {
+    if (isLiveActive) {
+      final currentlyVisible = mushafTranslationPinnedNotifier.value ||
+          mushafLiveSubtitleNotifier.value;
+      final next = !currentlyVisible;
+      mushafLiveSubtitleNotifier.value = next;
+      mushafTranslationPinnedNotifier.value = next;
+      notifyListeners();
+      final prefs = await _getPrefs();
+      await prefs.setBool('mushafLiveSubtitle', next);
+    } else {
+      final next = !mushafTranslationPinnedNotifier.value;
+      mushafTranslationPinnedNotifier.value = next;
+      if (next && !mushafLiveSubtitleNotifier.value) {
+        mushafLiveSubtitleNotifier.value = true;
+        final prefs = await _getPrefs();
+        await prefs.setBool('mushafLiveSubtitle', true);
+      }
+      notifyListeners();
+    }
   }
 
   void setMushafMode(bool value) async {
