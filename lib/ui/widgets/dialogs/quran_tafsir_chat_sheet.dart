@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/quran_tafsir_chat_service.dart';
+import '../../../core/related_hadith_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
 import 'dialog_base.dart';
 
@@ -57,6 +58,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
   TafsirDepthMode _depth = TafsirDepthMode.wajiz;
   bool _isThinking = false;
   final Set<String> _expandedRawTafsirs = {};
+  final Set<String> _expandedHadiths = {};
 
   @override
   void initState() {
@@ -439,19 +441,21 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     final starters = isId
         ? const [
             'Jelaskan Ayat Kursi (Al-Baqarah 255)',
+            'Hadits keutamaan membaca Al-Qur\'an',
             'Ayat penenang saat hati gelisah & sedih',
             'Ayat tentang sabar menghadapi ujian',
             'Ayat tentang rezeki & tawakal',
             'Ayat berbakti kepada orang tua',
-            'Doa Sapu Jagat & artinya',
+            'HR. Bukhari 1',
           ]
         : const [
             'Explain Ayat Al-Kursi (2:255)',
+            'Hadith on virtues of reciting the Quran',
             'Verses for anxiety and peace of heart',
             'Verses about patience during trials',
             'Verses about sustenance and tawakkul',
             'Honoring parents in the Quran',
-            'Selected Quranic duas',
+            'HR. Bukhari 1',
           ];
 
     return SingleChildScrollView(
@@ -500,11 +504,11 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                   isId
                       ? '• Teks Arab & terjemahan diambil 100% langsung dari Mushaf resmi (AI dilarang mengarang ayat).\n'
                           '• Penjelasan bersumber dari Tafsir Kemenag RI & Ibnu Katsir, dilengkapi tombol "Lihat Naskah Asli".\n'
-                          '• Berjalan lancar secara Offline maupun Online.\n'
+                          '• Dilengkapi Hadits Shahih Bukhari & Muslim terkait (dataset gadingnst/hadith-api) secara Offline & Online.\n'
                           '• Asisten ini adalah alat bantu telaah tafsir, bukan pengganti fatwa Ustadz/Ulama.'
                       : '• Arabic script & translation are rendered 100% from verified local Mushaf data.\n'
                           '• Grounded strictly on authentic Tafsir (Kemenag RI & Ibn Kathir) with original source inspection.\n'
-                          '• Works seamlessly both Offline and Online.\n'
+                          '• Enriched with verbatim Sahih Bukhari & Muslim narrations (gadingnst/hadith-api) Offline & Online.\n'
                           '• Designed as a study aid, not a substitute for qualified Islamic scholars.',
                   style: TextStyle(
                     color: c.textSecondary,
@@ -772,6 +776,48 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
               isDark: isDark,
               isId: isId,
             ),
+          ],
+
+          // Related Authentic Hadith Cards (Visually separated Amber/Gold section below Quran cards)
+          if (msg.hadiths.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(
+                  Icons.history_edu_rounded,
+                  size: 14.5,
+                  color: isDark
+                      ? const Color(0xFFFBBF24)
+                      : const Color(0xFFB45309),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  msg.hadiths.every((h) => h.isSahihain)
+                      ? (isId
+                          ? 'Hadits Shahih Terkait'
+                          : 'Related Sahih Hadiths')
+                      : (isId ? 'Hadits Terkait' : 'Related Hadiths'),
+                  style: TextStyle(
+                    color: isDark
+                        ? const Color(0xFFFBBF24)
+                        : const Color(0xFFB45309),
+                    fontSize: 11.4,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+            ),
+            for (final hadith in msg.hadiths) ...[
+              const SizedBox(height: 7),
+              _buildRelatedHadithCard(
+                msg.id,
+                hadith,
+                c: c,
+                isDark: isDark,
+                isId: isId,
+              ),
+            ],
           ],
 
           // Source pills
@@ -1081,6 +1127,214 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     );
   }
 
+  Widget _buildRelatedHadithCard(
+    String msgId,
+    RelatedHadithCard hadith, {
+    required ThemeColors c,
+    required bool isDark,
+    required bool isId,
+  }) {
+    final expandKey = '${msgId}_h_${hadith.book}_${hadith.number}';
+    final bool isLong =
+        hadith.translationId.length > 340 || hadith.arab.length > 260;
+    final bool isExpanded = !isLong || _expandedHadiths.contains(expandKey);
+    final Color amberAccent =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+    final Color gradeColor = hadith.isSahihain
+        ? const Color(0xFF10B981)
+        : const Color(0xFFF59E0B);
+
+    final String shownTranslation = isExpanded
+        ? hadith.translationId
+        : '${hadith.translationId.substring(0, hadith.translationId.length.clamp(0, 260)).trimRight()}…';
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF1C1917).withValues(alpha: 0.72)
+            : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFF59E0B).withValues(alpha: isDark ? 0.42 : 0.36),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header: Book + Number & Transparent Grade Pill
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  hadith.displayRef,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: amberAccent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: gradeColor.withValues(alpha: isDark ? 0.20 : 0.13),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: gradeColor.withValues(alpha: 0.48),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      hadith.isSahihain
+                          ? Icons.verified_rounded
+                          : Icons.info_outline_rounded,
+                      size: 11.5,
+                      color: gradeColor,
+                    ),
+                    const SizedBox(width: 3.5),
+                    Text(
+                      hadith.grade,
+                      style: TextStyle(
+                        color: gradeColor,
+                        fontSize: 10.2,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          // Authentic Verbatim Arabic Matn (shown when expanded or compact)
+          if (hadith.arab.isNotEmpty && isExpanded) ...[
+            const SizedBox(height: 9),
+            Directionality(
+              textDirection: TextDirection.rtl,
+              child: SelectableText(
+                hadith.arab,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontFamily: 'AmiriQuran',
+                  color: c.text,
+                  fontSize: 18.5,
+                  height: 1.85,
+                ),
+              ),
+            ),
+          ],
+
+          // Authentic Verbatim Indonesian Translation
+          if (shownTranslation.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              '“$shownTranslation”',
+              style: TextStyle(
+                color: c.textSecondary,
+                fontSize: 12.1,
+                height: 1.5,
+              ),
+            ),
+          ],
+
+          // Expand / Collapse toggle for longer narrations
+          if (isLong) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  if (_expandedHadiths.contains(expandKey)) {
+                    _expandedHadiths.remove(expandKey);
+                  } else {
+                    _expandedHadiths.add(expandKey);
+                  }
+                });
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isExpanded
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      size: 15,
+                      color: amberAccent,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      isExpanded
+                          ? (isId ? 'Ringkas Hadits' : 'Collapse Hadith')
+                          : (isId
+                              ? 'Baca Matn Arab & Terjemahan Lengkap'
+                              : 'Read Full Arabic Matn & Translation'),
+                      style: TextStyle(
+                        color: amberAccent,
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+
+          // Transparent attribution footer
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(
+                hadith.isOfflineCurated
+                    ? Icons.offline_pin_outlined
+                    : Icons.cloud_done_outlined,
+                size: 11.5,
+                color: c.muted,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  hadith.isOfflineCurated
+                      ? (isId
+                          ? 'Offline Shahihain • gadingnst/hadith-api (MIT)'
+                          : 'Offline Sahihain • gadingnst/hadith-api (MIT)')
+                      : 'gadingnst/hadith-api (MIT)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: c.muted,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildComposerBar(ThemeColors c, bool isDark, bool isId) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -1141,8 +1395,8 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                     style: TextStyle(color: c.text, fontSize: 13.5),
                     decoration: InputDecoration(
                       hintText: isId
-                          ? 'Tanya surah, ayat, tema, atau tajwid...'
-                          : 'Ask about a verse, topic, or tajweed...',
+                          ? 'Tanya surah, ayat, tema, tajwid, atau hadits...'
+                          : 'Ask about a verse, topic, tajweed, or hadith...',
                       hintStyle: TextStyle(
                         color: c.muted.withValues(alpha: 0.8),
                         fontSize: 13,

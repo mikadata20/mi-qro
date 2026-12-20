@@ -8,6 +8,7 @@ import 'app_state.dart';
 import 'highlighting_controller.dart';
 import 'mushaf_study_lens_service.dart';
 import 'quran_translation_service.dart';
+import 'related_hadith_service.dart';
 import 'voice_surah_command_service.dart';
 
 /// Depth level for Tafsir explanations.
@@ -86,6 +87,7 @@ class TafsirChatMessage {
   final bool isUser;
   final String text;
   final List<TafsirVerseCard> verses;
+  final List<RelatedHadithCard> hadiths;
   final List<String> sources;
   final TafsirAnswerOrigin origin;
   final bool hasFatwaGuardrail;
@@ -97,6 +99,7 @@ class TafsirChatMessage {
     required this.isUser,
     required this.text,
     this.verses = const [],
+    this.hadiths = const [],
     this.sources = const [],
     this.origin = TafsirAnswerOrigin.offlineVerified,
     this.hasFatwaGuardrail = false,
@@ -109,6 +112,7 @@ class TafsirChatMessage {
         'isUser': isUser,
         'text': text,
         'verses': verses.map((v) => v.toJson()).toList(),
+        'hadiths': hadiths.map((h) => h.toJson()).toList(),
         'sources': sources,
         'origin': origin.name,
         'hasFatwaGuardrail': hasFatwaGuardrail,
@@ -125,6 +129,12 @@ class TafsirChatMessage {
                 ?.whereType<Map>()
                 .map((m) =>
                     TafsirVerseCard.fromJson(Map<String, dynamic>.from(m)))
+                .toList() ??
+            const [],
+        hadiths: (j['hadiths'] as List?)
+                ?.whereType<Map>()
+                .map((m) =>
+                    RelatedHadithCard.fromJson(Map<String, dynamic>.from(m)))
                 .toList() ??
             const [],
         sources: (j['sources'] as List?)?.map((e) => e.toString()).toList() ??
@@ -672,6 +682,10 @@ class QuranTafsirChatService {
 
     final bool fatwaSensitive = isFatwaOrSensitiveQuery(question);
     final bool wantsTajwid = isTajwidQuery(question);
+    final explicitHadithRef =
+        RelatedHadithService.parseExplicitHadithRef(question);
+    final bool isExplicitHadith =
+        RelatedHadithService.isExplicitHadithQuery(question);
 
     // ── STEP 1: Resolve Grounded Verses (Verified Surah:Ayah targets) ──
     final List<(int surah, int ayah)> targetRefs = [];
@@ -684,14 +698,16 @@ class QuranTafsirChatService {
       if (seenRefs.add(k)) targetRefs.add((s, clampedA));
     }
 
-    // 1a. Explicit Surah:Ayah mentioned in user question
-    final explicitRef = extractVerseReference(question);
+    // 1a. Explicit Surah:Ayah mentioned in user question (skip if explicit Hadith ref like "HR. Bukhari 1")
+    final explicitRef =
+        explicitHadithRef == null ? extractVerseReference(question) : null;
     if (explicitRef != null) {
       addRef(explicitRef.$1, explicitRef.$2);
     }
 
     // 1b. Contextual ayah ("ayat ini", "tafsirnya", "tajwid", "ringkas", "mendalam", "tadabbur")
-    final bool refersToContext = contextSurah != null &&
+    final bool refersToContext = explicitHadithRef == null &&
+        contextSurah != null &&
         contextAyah != null &&
         (explicitRef == null) &&
         RegExp(
@@ -704,7 +720,9 @@ class QuranTafsirChatService {
     }
 
     // 1c. Offline Curated Authentic Thematic Catalog match
-    final matchedTopics = QuranThematicCatalog.matchTopics(question, limit: 2);
+    final matchedTopics = explicitHadithRef == null
+        ? QuranThematicCatalog.matchTopics(question, limit: 2)
+        : const <QuranThematicTopic>[];
     if (targetRefs.isEmpty && matchedTopics.isNotEmpty) {
       for (final ref in matchedTopics.first.verses.take(3)) {
         addRef(ref.$1, ref.$2);
@@ -712,7 +730,7 @@ class QuranTafsirChatService {
     }
 
     // 1d. Full-text Quran translation search (offline cached surahs + online Kemenag index)
-    if (targetRefs.isEmpty) {
+    if (targetRefs.isEmpty && !isExplicitHadith) {
       final cleanSearch = question
           .toLowerCase()
           .replaceAll(
@@ -738,13 +756,14 @@ class QuranTafsirChatService {
 
     // 1e. Fallback to active Mushaf context if user asked a short generic question
     if (targetRefs.isEmpty &&
+        !isExplicitHadith &&
         contextSurah != null &&
         contextAyah != null &&
         question.split(' ').length <= 4) {
       addRef(contextSurah, contextAyah);
     }
 
-    // ── STEP 2: Hydrate Authentic Verified Verse Cards (Local Mushaf + Kemenag + Ibnu Katsir) ──
+    // ── STEP 2: Hydrate Authentic Verified Verse Cards + Related Shahih Hadiths ──
     final List<TafsirVerseCard> cards = [];
     for (final (s, a) in targetRefs.take(3)) {
       cards.add(await _hydrateVerifiedVerseCard(
@@ -754,14 +773,42 @@ class QuranTafsirChatService {
       ));
     }
 
-    // ── STEP 3: If no grounded verse matched at all -> Adab "La Adri" (Wallahu a'lam) ──
+    final List<RelatedHadithCard> relatedHadiths =
+        await RelatedHadithService.instance.findRelatedHadiths(
+      query: question,
+      verses: targetRefs,
+      topicIds: matchedTopics.map((t) => t.id).toList(),
+      allowOnlineSearch: allowOnlineRag,
+      limit: 2,
+    );
+
+    // ── STEP 2b: Pure Hadith Lookup (e.g. "HR. Bukhari 1" or "hadits tentang niat") ──
+    if (cards.isEmpty && relatedHadiths.isNotEmpty) {
+      final bookNames = relatedHadiths.map((h) => h.bookName).toSet().join(' & ');
+      final hadithOnlyMsg = TafsirChatMessage(
+        id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+        isUser: false,
+        text: isId
+            ? 'Berikut rujukan hadits asli ($bookNames) dari dataset gadingnst/hadith-api — ditampilkan apa adanya tanpa karangan AI:'
+            : 'Here is the authentic narration ($bookNames) fetched verbatim from the gadingnst/hadith-api dataset:',
+        hadiths: relatedHadiths,
+        sources: ['$bookNames (gadingnst/hadith-api)'],
+        origin: TafsirAnswerOrigin.offlineVerified,
+        hasFatwaGuardrail: fatwaSensitive,
+        timestamp: DateTime.now(),
+      );
+      _appendMessage(hadithOnlyMsg);
+      return hadithOnlyMsg;
+    }
+
+    // ── STEP 3: If no grounded verse or hadith matched -> Adab "La Adri" (Wallahu a'lam) ──
     if (cards.isEmpty) {
       final noMatchMsg = TafsirChatMessage(
         id: 'a_${DateTime.now().microsecondsSinceEpoch}',
         isUser: false,
         text: isId
-            ? 'Wallahu a\'lam, saya belum menemukan ayat atau naskah tafsir rujukan yang tepat untuk pertanyaan tersebut.\n\nAgar bebas halusinasi, asisten ini hanya menjawab berdasarkan Mushaf resmi dan kitab tafsir mu\'tabar. Coba sebutkan nama surah & ayat (mis. "Al-Mulk ayat 6" atau "Ayat Kursi"), atau tema seperti "sabar", "rezeki", "orang tua", atau "doa".'
-            : 'Wallahu a\'lam, I could not find a verified Quran verse or authentic tafsir reference matching that question.\n\nTo guarantee zero hallucination, try naming a Surah & Ayah (e.g. "Al-Mulk 6", "Ayat Kursi") or a theme like "patience", "parents", or "gratitude".',
+            ? 'Wallahu a\'lam, saya belum menemukan ayat, tafsir, atau hadits rujukan yang tepat untuk pertanyaan tersebut.\n\nAgar bebas halusinasi, asisten ini hanya menjawab berdasarkan Mushaf resmi, kitab tafsir mu\'tabar, dan Hadits Shahih Bukhari/Muslim. Coba sebutkan nama surah & ayat (mis. "Al-Mulk ayat 6", "Ayat Kursi"), nomor hadits (mis. "HR. Bukhari 1"), atau tema seperti "sabar", "rezeki", "orang tua", atau "doa".'
+            : 'Wallahu a\'lam, I could not find a verified Quran verse, tafsir, or authentic hadith reference matching that question.\n\nTo guarantee zero hallucination, try naming a Surah & Ayah (e.g. "Al-Mulk 6", "Ayat Kursi"), a hadith number (e.g. "HR. Bukhari 1"), or a theme like "patience", "parents", or "gratitude".',
         sources: const ['Prinsip Adab Ilmu (La Adri)'],
         origin: TafsirAnswerOrigin.offlineVerified,
         hasFatwaGuardrail: fatwaSensitive,
@@ -772,7 +819,8 @@ class QuranTafsirChatService {
     }
 
     // ── STEP 4: Build Sources List & Check Local Offline Cache ──
-    final List<String> sources = _collectSources(cards, wantsTajwid, isId);
+    final List<String> sources =
+        _collectSources(cards, relatedHadiths, wantsTajwid, isId);
     final cacheKey = _buildCacheKey(
       question: question,
       cards: cards,
@@ -788,6 +836,7 @@ class QuranTafsirChatService {
         isUser: false,
         text: tajwidAnswer,
         verses: cards,
+        hadiths: relatedHadiths,
         sources: sources,
         origin: TafsirAnswerOrigin.offlineVerified,
         hasFatwaGuardrail: fatwaSensitive,
@@ -806,6 +855,7 @@ class QuranTafsirChatService {
         isUser: false,
         text: cachedRag.answer,
         verses: cards,
+        hadiths: relatedHadiths,
         sources: sources,
         origin: TafsirAnswerOrigin.cachedOffline,
         hasFatwaGuardrail: fatwaSensitive,
@@ -841,6 +891,7 @@ class QuranTafsirChatService {
           isUser: false,
           text: ragAnswer,
           verses: cards,
+          hadiths: relatedHadiths,
           sources: sources,
           origin: TafsirAnswerOrigin.onlineStrictRag,
           hasFatwaGuardrail: fatwaSensitive,
@@ -864,6 +915,7 @@ class QuranTafsirChatService {
       isUser: false,
       text: offlineText,
       verses: cards,
+      hadiths: relatedHadiths,
       sources: sources,
       origin: TafsirAnswerOrigin.offlineVerified,
       hasFatwaGuardrail: fatwaSensitive,
@@ -1135,6 +1187,7 @@ class QuranTafsirChatService {
 
   List<String> _collectSources(
     List<TafsirVerseCard> cards,
+    List<RelatedHadithCard> hadiths,
     bool wantsTajwid,
     bool isId,
   ) {
@@ -1147,6 +1200,12 @@ class QuranTafsirChatService {
     }
     if (cards.any((c) => c.tafsirIbnKathir?.isNotEmpty == true)) {
       set.add('Tafsir Ibnu Katsir');
+    }
+    if (hadiths.isNotEmpty) {
+      final hasOnlySahihain = hadiths.every((h) => h.isSahihain);
+      set.add(hasOnlySahihain
+          ? 'Hadits Shahih Bukhari & Muslim (hadith-api)'
+          : '${hadiths.map((h) => h.bookName).toSet().join(' & ')} (hadith-api)');
     }
     if (wantsTajwid) {
       set.add('Analisis Tajwid Lokal');
