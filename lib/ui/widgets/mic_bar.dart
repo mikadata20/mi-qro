@@ -1037,15 +1037,19 @@ class BottomActionBar extends StatelessWidget {
     final bool isId = app.isIndonesian;
     final bool isTv = layout.isTv;
     final bool isNarrow = !layout.isWide && maxW < 360.0;
+    final bool showTracePen = !isIqroMode && app.isMushafMode;
 
-    final double maxCap = isTv ? 380.0 : 296.0;
+    final double maxCap = isTv ? 420.0 : (showTracePen ? 340.0 : 296.0);
     final double targetWidth = math.min(maxW - 16.0, maxCap);
     final double dockHeight = isTv ? 44.0 : 38.0;
     final double outerHeight = dockHeight + 8.0;
     final double orbWidth = isTv ? 54.0 : (isNarrow ? 44.0 : 48.0);
     final double orbHeight = dockHeight + 6.0;
     final double btnHeight = isTv ? 34.0 : 30.0;
-    final double btnWidth = isTv ? 38.0 : (isNarrow ? 30.0 : 33.0);
+    final double btnWidth = isTv
+        ? 38.0
+        : (isNarrow ? (showTracePen ? 28.0 : 30.0) : (showTracePen ? 31.0 : 33.0));
+    final double itemGap = showTracePen ? (isNarrow ? 4.0 : 6.0) : 8.0;
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
@@ -1122,7 +1126,7 @@ class BottomActionBar extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    SizedBox(width: itemGap),
                     // Left 2: Play Murottal
                     ListenableBuilder(
                       listenable: Listenable.merge([
@@ -1201,6 +1205,40 @@ class BottomActionBar extends StatelessWidget {
                         );
                       },
                     ),
+                    if (showTracePen) ...[
+                      SizedBox(width: itemGap),
+                      // Left 3: Mushaf Tulis (Traceable Quran Pen)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: app.mushafTraceModeNotifier,
+                        builder: (context, isTracing, _) {
+                          return _buildActionButton(
+                            key: const ValueKey('footer_mushaf_trace_pen_button'),
+                            child: Icon(
+                              Icons.draw_rounded,
+                              size: 19.5,
+                              color: isTracing
+                                  ? const Color(0xFF0EA5E9)
+                                  : _btnFg(isDark),
+                            ),
+                            tooltip: isId
+                                ? 'Mushaf Tulis (Tebalkan Ayat)'
+                                : (isAr
+                                    ? 'مصحف الكتابة'
+                                    : 'Traceable Mushaf'),
+                            isActive: isTracing,
+                            isDark: isDark,
+                            borderlessWhenInactive: true,
+                            width: btnWidth,
+                            height: btnHeight,
+                            dockHeight: dockHeight,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              app.toggleMushafTraceMode();
+                            },
+                          );
+                        },
+                      ),
+                    ],
 
                     const Spacer(),
                     SizedBox(width: orbWidth + 8),
@@ -1252,7 +1290,7 @@ class BottomActionBar extends StatelessWidget {
                       dockHeight: dockHeight,
                       onTap: onVoiceSearchTap ?? () {},
                     ),
-                    const SizedBox(width: 8),
+                    SizedBox(width: itemGap),
                     // Right 2: Search Ayat (Pilih Surah / Ayat)
                     _buildActionButton(
                       child: Icon(
@@ -1902,6 +1940,20 @@ class BottomActionBar extends StatelessWidget {
                                 context,
                               ),
                             ),
+                          if (showSpreadToggle)
+                            ValueListenableBuilder<bool>(
+                              valueListenable: app.mushafTraceModeNotifier,
+                              builder: (context, isTracing, _) => buildRailBtn(
+                                icon: Icons.draw_rounded,
+                                label: isId ? 'Tulis' : 'Trace',
+                                isActive: isTracing,
+                                activeColor: const Color(0xFF0EA5E9),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  app.toggleMushafTraceMode();
+                                },
+                              ),
+                            ),
                           if (onVoiceSearchTap != null)
                             buildRailBtn(
                               icon: Icons.search_rounded,
@@ -2237,6 +2289,7 @@ class BottomActionBar extends StatelessWidget {
   }
 
   Widget _buildActionButton({
+    Key? key,
     required Widget child,
     required String tooltip,
     required bool isActive,
@@ -2249,6 +2302,7 @@ class BottomActionBar extends StatelessWidget {
   }) {
     final bool showBox = isActive || !borderlessWhenInactive;
     return Tooltip(
+      key: key,
       message: tooltip,
       waitDuration: const Duration(milliseconds: 350),
       child: Semantics(

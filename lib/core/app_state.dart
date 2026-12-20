@@ -566,6 +566,19 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('tajweedColoring', val);
   }
 
+  // ── Mushaf Trace Mode (Mushaf Tulis / Traceable Quran) ─────────────────────
+  bool isMushafTraceMode = false;
+  final ValueNotifier<bool> mushafTraceModeNotifier = ValueNotifier<bool>(false);
+
+  void setMushafTraceMode(bool val) {
+    if (isMushafTraceMode == val) return;
+    isMushafTraceMode = val;
+    mushafTraceModeNotifier.value = val;
+    notifyListeners();
+  }
+
+  void toggleMushafTraceMode() => setMushafTraceMode(!isMushafTraceMode);
+
   // ── Home Dashboard Navigation ──────────────────────────────────────────────
   bool isHomeMode = true;
   final ValueNotifier<bool> homeModeNotifier = ValueNotifier<bool>(true);
@@ -575,6 +588,10 @@ class AppState extends ChangeNotifier {
 
   void setHomeMode(bool value) {
     if (isHomeMode == value) return;
+    if (value && isMushafTraceMode) {
+      isMushafTraceMode = false;
+      mushafTraceModeNotifier.value = false;
+    }
     isHomeMode = value;
     homeModeNotifier.value = value;
     notifyListeners();
@@ -975,6 +992,10 @@ class AppState extends ChangeNotifier {
 
   void setMushafMode(bool value) async {
     if (isMushafMode != value) {
+      if (!value && isMushafTraceMode) {
+        isMushafTraceMode = false;
+        mushafTraceModeNotifier.value = false;
+      }
       isMushafMode = value;
       mushafModeNotifier.value = isMushafMode;
       notifyListeners();

@@ -110,6 +110,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.homeModeNotifier,
       app.deviceLayoutNotifier,
       app.mushafPageLayoutNotifier,
+      app.mushafTraceModeNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -120,6 +121,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.prayerModeNotifier,
       app.deviceLayoutNotifier,
       app.mushafPageLayoutNotifier,
+      app.mushafTraceModeNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
       app.sambungAyatNotifier,
@@ -1128,6 +1130,7 @@ class _TrackingScreenState extends State<TrackingScreen>
 
                       // Live Translation Subtitle Bar in Mushaf Mode (dynamically dodges the active ayah so it NEVER covers what is being read!)
                       if (app.isMushafMode &&
+                          !app.isMushafTraceMode &&
                           !app.isIqroMode &&
                           !app.isPrayerMode &&
                           !widget.isVoiceSearching)
@@ -1157,7 +1160,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                         ),
 
                       // Bottom Action Bar (Compact icon dock with centered Mic orb cleanly below Mushaf)
-                      if (!app.isPrayerMode)
+                      if (!app.isPrayerMode && !(app.isMushafMode && app.isMushafTraceMode))
                         AnimatedPositioned(
                           duration: const Duration(milliseconds: 280),
                           curve: Curves.easeOutCubic,

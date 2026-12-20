@@ -18,6 +18,8 @@ import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
 import 'mushaf_kitab_panel.dart';
 import 'mushaf_overlays.dart';
 import 'mushaf_provider.dart';
+import 'mushaf_trace_overlay.dart';
+import 'mushaf_trace_service.dart';
 
 export 'mushaf_provider.dart';
 
@@ -95,6 +97,9 @@ class _MushafViewState extends State<MushafView>
   (int surah, int ayah)? _navigationTargetAyah;
   Timer? _savePositionDebounce;
   Timer? _khatamDwellTimer;
+  final GlobalKey<MushafTraceInteractiveHostState> _traceHostKey =
+      GlobalKey<MushafTraceInteractiveHostState>();
+  bool _isTraceZoomed = false;
 
   // Auto-advance state during live recitation
   int? _lastAdvancedSurah;
@@ -262,6 +267,8 @@ class _MushafViewState extends State<MushafView>
     app.modeNotifier.addListener(_onVisualSettingsChanged);
     app.deviceLayoutNotifier.addListener(_onLayoutPreferencesChanged);
     app.mushafPageLayoutNotifier.addListener(_onLayoutPreferencesChanged);
+    app.mushafTraceModeNotifier.addListener(_onTraceModeChanged);
+    MushafTraceService.instance.addListener(_onTraceSettingsChanged);
     QuranStudyService.instance.bookmarksRevision
         .addListener(_onBookmarksChanged);
     final lens = MushafStudyLensService.instance;
@@ -323,6 +330,29 @@ class _MushafViewState extends State<MushafView>
 
   void _onStudyKitabPanelChanged() {
     if (!mounted) return;
+    setState(() {});
+  }
+
+  void _onTraceModeChanged() {
+    if (!mounted) return;
+    if (AppState.instance.isMushafTraceMode) {
+      unawaited(
+        MushafTraceService.instance.ensurePageLoaded(
+          _currentPage,
+          qvpPage: _currentPageObject,
+        ),
+      );
+    }
+    _staticRepaintTrigger.value++;
+    _underlayRepaintTrigger.value++;
+    _overlayRepaintTrigger.value++;
+    setState(() {});
+  }
+
+  void _onTraceSettingsChanged() {
+    if (!mounted || !AppState.instance.isMushafTraceMode) return;
+    _staticRepaintTrigger.value++;
+    _underlayRepaintTrigger.value++;
     setState(() {});
   }
 
@@ -451,6 +481,9 @@ class _MushafViewState extends State<MushafView>
     lens.concealedBlocksRevision.removeListener(_onStudyLensChanged);
     lens.activeLensWordNotifier.removeListener(_onStudyLensChanged);
     lens.kitabPanelOpenNotifier.removeListener(_onStudyKitabPanelChanged);
+    AppState.instance.mushafTraceModeNotifier
+        .removeListener(_onTraceModeChanged);
+    MushafTraceService.instance.removeListener(_onTraceSettingsChanged);
     _khatamDwellTimer?.cancel();
     AppModalRouteObserver.instance.activeModalsNotifier
         .removeListener(_onModalStateChanged);
@@ -1004,6 +1037,14 @@ class _MushafViewState extends State<MushafView>
     _syncVisuals();
     _notifyUnderlayIfRelevant();
     _syncAudioOverlayState();
+    if (AppState.instance.isMushafTraceMode && primary != null) {
+      unawaited(
+        MushafTraceService.instance.ensurePageLoaded(
+          primaryNum,
+          qvpPage: primary,
+        ),
+      );
+    }
 
     if (notify && mounted && (!primaryCached || !secondaryCached)) {
       setState(() {});
@@ -1294,6 +1335,16 @@ class _MushafViewState extends State<MushafView>
   void _paintUnderlay(
       ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) {
     if (page.isDisposed) return;
+    if (AppState.instance.isMushafTraceMode) {
+      MushafTracePainters.paintGuideUnderlay(
+        canvas,
+        page,
+        layout,
+        isDark: AppState.instance.isDarkMode,
+        trace: MushafTraceService.instance,
+      );
+      return;
+    }
     MushafOverlays.paintAyahHighlights(
       canvas,
       page,
@@ -1347,6 +1398,7 @@ class _MushafViewState extends State<MushafView>
   }) {
     if (page.isDisposed) return;
     final app = AppState.instance;
+    if (app.isMushafTraceMode) return;
     final c = app.colors;
 
     final lens = MushafStudyLensService.instance;
@@ -1457,8 +1509,11 @@ class _MushafViewState extends State<MushafView>
     final double topPadding = widget.showBottomPageNumber
         ? (headerTop + 26.0)
         : (safeTop > 0 ? safeTop + 2.0 : 4.0);
+    final bool isTraceMode = app.isMushafTraceMode;
     // Reserve tight bottom clearance just above the compact centered Mic dock
-    final double bottomPadding = safeBottom + 54.0;
+    // (or above the 2-row Mushaf Tulis calligraphy dock when Trace Mode is ON)
+    final double bottomPadding =
+        isTraceMode ? (safeBottom + 94.0) : (safeBottom + 54.0);
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1468,7 +1523,7 @@ class _MushafViewState extends State<MushafView>
         onKeyEvent: _controlRLByKeyboard,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final bool twoPageMode =
+            final bool twoPageMode = !isTraceMode &&
                 layout.shouldShowTwoPageMushaf(app.mushafPageLayoutMode);
             if (_twoPageMode != twoPageMode) {
               _switchPagerLayoutMode(twoPageMode);
@@ -1576,7 +1631,9 @@ class _MushafViewState extends State<MushafView>
                       itemCount:
                           twoPageMode ? _spreadCount : QuranMetadata.maxPage,
                       padEnds: false,
-                      physics: const ClampingScrollPhysics(),
+                      physics: isTraceMode
+                          ? const NeverScrollableScrollPhysics()
+                          : const ClampingScrollPhysics(),
                       onPageChanged: _onPageChangedFromScroll,
                       itemBuilder: (context, index) => twoPageMode
                           ? _buildSpreadItem(
@@ -1683,18 +1740,56 @@ class _MushafViewState extends State<MushafView>
                     ),
 
                   // Floating Al-Jazeerah Smart Word Lens (Latin + Meaning + Tajwid + Pen 3x)
-                  Positioned(
-                    left: showSplitKitab ? 12.0 : math.max(0.0, safeLeft),
-                    right: showSplitKitab
-                        ? (splitKitabWidth + 20.0)
-                        : math.max(0.0, safeRight),
-                    bottom: bottomPadding + 4.0,
-                    child: MushafSmartWordLensCard(
-                      onOpenKitabTap: openOrToggleKitabPanel,
+                  if (!isTraceMode)
+                    Positioned(
+                      left: showSplitKitab ? 12.0 : math.max(0.0, safeLeft),
+                      right: showSplitKitab
+                          ? (splitKitabWidth + 20.0)
+                          : math.max(0.0, safeRight),
+                      bottom: bottomPadding + 4.0,
+                      child: MushafSmartWordLensCard(
+                        onOpenKitabTap: openOrToggleKitabPanel,
+                      ),
                     ),
-                  ),
 
-                  if (widget.showBottomPageNumber)
+                  // Mushaf Tulis: Floating Celebration + Translation Toast on Ayah Completion
+                  if (isTraceMode)
+                    Positioned(
+                      top: topPadding + 4.0,
+                      left: math.max(0.0, safeLeft),
+                      right: math.max(0.0, safeRight),
+                      child: const MushafTraceCompletionToast(),
+                    ),
+
+                  // Mushaf Tulis: Sleek Floating Calligraphy Toolbar at Bottom
+                  if (isTraceMode)
+                    Positioned(
+                      left: math.max(0.0, safeLeft),
+                      right: math.max(0.0, safeRight),
+                      bottom: safeBottom + 2.0,
+                      child: MushafTraceFloatingDock(
+                        currentPage: _currentPage,
+                        qvpPage: _currentPageObject,
+                        isZoomed: _isTraceZoomed,
+                        onPrevPage: _prevPage,
+                        onNextPage: _nextPage,
+                        onToggleFocusZoom: () {
+                          _traceHostKey.currentState?.toggleFocusZoom();
+                        },
+                        onExportPng: () {
+                          final state = _traceHostKey.currentState;
+                          if (state != null) {
+                            unawaited(state.exportPagePng(context));
+                          }
+                        },
+                        onClose: () {
+                          HapticFeedback.selectionClick();
+                          app.setMushafTraceMode(false);
+                        },
+                      ),
+                    ),
+
+                  if (widget.showBottomPageNumber && !isTraceMode)
                     ValueListenableBuilder<int>(
                       valueListenable: AppState.instance.currentMushafPage,
                       builder: (context, currentPage, _) {
@@ -1847,11 +1942,22 @@ class _MushafViewState extends State<MushafView>
   }) {
     final bool isCurrentPage = isActiveOverride ?? (pageNum == _currentPage);
     final bool hasSpinner = pageNum == _spinnerPageNum;
+    final bool isTraceActive =
+        AppState.instance.isMushafTraceMode && isCurrentPage && !isSecondarySlot;
     return _MushafPageItem(
       key: ValueKey<String>('p_${pageNum}_${isSecondarySlot ? "L" : "R"}'),
       pageNum: pageNum,
       isCurrent: isCurrentPage,
       showSpinner: hasSpinner,
+      isTraceMode: isTraceActive,
+      traceHostKey: isTraceActive ? _traceHostKey : null,
+      onTraceZoomChanged: isTraceActive
+          ? (zoomed) {
+              if (mounted && _isTraceZoomed != zoomed) {
+                setState(() => _isTraceZoomed = zoomed);
+              }
+            }
+          : null,
       viewCtrl: isSecondarySlot ? _secondaryViewCtrl : _qvpViewCtrl,
       onWordTap: (ctx, page, wordIdx) => _onWordTap(ctx, page, wordIdx),
       onDecorationTap: (dec) => _onDecorationTap(dec),
@@ -1877,6 +1983,9 @@ class _MushafPageItem extends StatefulWidget {
   final int pageNum;
   final bool isCurrent;
   final bool showSpinner;
+  final bool isTraceMode;
+  final GlobalKey<MushafTraceInteractiveHostState>? traceHostKey;
+  final ValueChanged<bool>? onTraceZoomChanged;
   final QvpViewController viewCtrl;
   final void Function(BuildContext context, QvpPage page, int wordIndex) onWordTap;
   final void Function(QvpDecorationInfo dec) onDecorationTap;
@@ -1895,6 +2004,9 @@ class _MushafPageItem extends StatefulWidget {
     required this.pageNum,
     required this.isCurrent,
     this.showSpinner = false,
+    this.isTraceMode = false,
+    this.traceHostKey,
+    this.onTraceZoomChanged,
     required this.viewCtrl,
     required this.onWordTap,
     required this.onDecorationTap,
@@ -2069,31 +2181,47 @@ class _MushafPageItemState extends State<_MushafPageItem> {
       );
     }
 
+    final Color effectiveInk = widget.isTraceMode
+        ? c.text.withValues(alpha: MushafTraceService.instance.mushafInkOpacity)
+        : c.text;
+
+    final Widget qvpView = QvpPageView(
+      page: page,
+      controller: widget.isCurrent ? widget.viewCtrl : null,
+      panZoomEnabled: false,
+      selectionEnabled: false,
+      layout: MushafProvider.mushafLayout,
+      hitMaxDistance: 28.0,
+      paper: null,
+      paperShadow: false,
+      defaultInk: effectiveInk,
+      onSwipe: null, // Critical: let outer PageView drive horizontal motion
+      onWordTap: (word, _) => widget.onWordTap(context, page!, word.index),
+      onDecorationTap: (dec, _) => widget.onDecorationTap(dec),
+      staticUnderlay: widget.staticUnderlay,
+      underlay: widget.underlay,
+      staticOverlay: widget.staticOverlay,
+      overlay: widget.overlay,
+      staticRepaintListenable: widget.staticRepaintListenable,
+      underlayRepaintListenable: widget.underlayRepaintListenable,
+      overlayRepaintListenable: widget.overlayRepaintListenable,
+    );
+
     return Stack(
       clipBehavior: Clip.hardEdge,
       children: [
-        QvpPageView(
-          page: page,
-          controller: widget.isCurrent ? widget.viewCtrl : null,
-          panZoomEnabled: false,
-          selectionEnabled: false,
-          layout: MushafProvider.mushafLayout,
-          hitMaxDistance: 28.0,
-          paper: null,
-          paperShadow: false,
-          defaultInk: c.text,
-          onSwipe: null, // Critical: let outer PageView drive horizontal motion
-          onWordTap: (word, _) => widget.onWordTap(context, page!, word.index),
-          onDecorationTap: (dec, _) => widget.onDecorationTap(dec),
-          staticUnderlay: widget.staticUnderlay,
-          underlay: widget.underlay,
-          staticOverlay: widget.staticOverlay,
-          overlay: widget.overlay,
-          staticRepaintListenable: widget.staticRepaintListenable,
-          underlayRepaintListenable: widget.underlayRepaintListenable,
-          overlayRepaintListenable: widget.overlayRepaintListenable,
-        ),
-        if (widget.isCurrent && widget.showSpinner)
+        if (widget.isTraceMode)
+          MushafTraceInteractiveHost(
+            key: widget.traceHostKey,
+            page: page,
+            viewCtrl: widget.viewCtrl,
+            isDark: AppState.instance.isDarkMode,
+            onZoomChanged: widget.onTraceZoomChanged,
+            child: qvpView,
+          )
+        else
+          qvpView,
+        if (widget.isCurrent && widget.showSpinner && !widget.isTraceMode)
           ValueListenableBuilder<({Offset center, double radius})?>(
             valueListenable: widget.spinnerMark,
             builder: (context, spinnerMark, _) => spinnerMark == null
