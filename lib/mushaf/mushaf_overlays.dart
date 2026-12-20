@@ -17,6 +17,15 @@ class MushafOverlays {
     ..style = PaintingStyle.stroke
     ..strokeWidth = 0.8;
   static final Paint _highlightFillPaint = Paint()..style = PaintingStyle.fill;
+  static final Paint _backlightOuterGlowPaint = Paint()
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  static final Paint _backlightInnerGlowPaint = Paint()
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  static final Paint _backlightBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..isAntiAlias = true;
 
   static final Paint _ringPaint = Paint()..style = PaintingStyle.stroke;
   static final Paint _goldPaint = Paint()..style = PaintingStyle.fill;
@@ -236,6 +245,8 @@ class MushafOverlays {
     required HighlightingController controller,
     required AppState app,
     required bool isRecording,
+    ({int surah, int ayah, int seq})? spotlightAyah,
+    double spotlightAnim = 1.0,
   }) {
     if (page.isDisposed) return;
 
@@ -251,10 +262,23 @@ class MushafOverlays {
     final activeWords = wordsByAyah[(activeSurah, activeAyah)];
     if (activeWords == null || activeWords.isEmpty) return;
 
+    final bool isDark = app.isDarkMode;
     final palette = QuranHighlightPalette.fromTheme(
       colors: app.colors,
-      isDark: app.isDarkMode,
+      isDark: isDark,
     );
+
+    final bool isSpotlight = spotlightAyah != null &&
+        spotlightAyah.surah == activeSurah &&
+        spotlightAyah.ayah == activeAyah;
+
+    // Smooth breathing radiance pulse while spotlight animation runs,
+    // settling into a persistent high-contrast luminous backlight.
+    final double glowBoost = isSpotlight
+        ? (spotlightAnim < 0.999
+            ? (0.78 + 0.22 * math.sin(spotlightAnim * math.pi * 6.0))
+            : 0.90)
+        : 0.0;
 
     // 2. Resolve Active / Waited Lead Word on this page with zero FFI calls.
     int? activeWordPageIdx;
@@ -283,16 +307,78 @@ class MushafOverlays {
     }
 
     // 3. Render continuous line boxes for the active ayah:
+    // - When spotlighted (found via search/voice/jump), emit a multi-layer radiant
+    //   backlight bloom + high-contrast fill + luminous rim (especially vivid in Dark Mode).
     // - Waited word has leadWordBand.
     // - All other words of the active ayah have activeAyahBand.
-    // - Evaluated words do NOT have green/yellow/red background bands.
     final lines = cache.lineGeometriesFor(page, activeSurah, activeAyah);
     if (lines.isEmpty) return;
+
+    final Color effectiveBandColor = isSpotlight
+        ? (isDark
+            ? const Color(0xFFF59E0B).withValues(alpha: 0.34 * glowBoost)
+            : const Color(0xFFFDE047).withValues(alpha: 0.50 * glowBoost))
+        : (isDark
+            ? const Color(0xFFFBBF24).withValues(alpha: 0.19)
+            : palette.activeAyahBand);
+
+    // Pre-configure luminous glow paints once per ayah
+    if (isSpotlight) {
+      _backlightOuterGlowPaint
+        ..color = isDark
+            ? const Color(0xFFFBBF24).withValues(alpha: 0.46 * glowBoost)
+            : const Color(0xFFF59E0B).withValues(alpha: 0.34 * glowBoost)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          isDark ? 11.5 : 7.0,
+        );
+      _backlightInnerGlowPaint
+        ..color = isDark
+            ? const Color(0xFFFDE68A).withValues(alpha: 0.32 * glowBoost)
+            : const Color(0xFFFEF08A).withValues(alpha: 0.38 * glowBoost)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          isDark ? 4.8 : 3.2,
+        );
+      _backlightBorderPaint
+        ..color = isDark
+            ? const Color(0xFFFDE047).withValues(alpha: 0.92 * glowBoost)
+            : const Color(0xFFD97706).withValues(alpha: 0.80 * glowBoost)
+        ..strokeWidth = isDark ? 1.45 : 1.2;
+    } else if (isDark) {
+      _backlightOuterGlowPaint
+        ..color = const Color(0xFFFBBF24).withValues(alpha: 0.16)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5);
+      _backlightBorderPaint
+        ..color = const Color(0xFFFBBF24).withValues(alpha: 0.42)
+        ..strokeWidth = 0.85;
+    }
 
     for (final line in lines) {
       final rects = line.wordRects;
       final k = rects.length;
       if (k == 0) continue;
+
+      // Paint luminous outer backlight halo behind each line of the ayah
+      if (isSpotlight) {
+        final RRect outerHalo = RRect.fromRectAndRadius(
+          line.outerRRect.outerRect.inflate(isDark ? 3.8 : 2.8),
+          const Radius.circular(5.0),
+        );
+        canvas.drawRRect(outerHalo, _backlightOuterGlowPaint);
+
+        final RRect innerHalo = RRect.fromRectAndRadius(
+          line.outerRRect.outerRect.inflate(isDark ? 1.8 : 1.2),
+          const Radius.circular(3.5),
+        );
+        canvas.drawRRect(innerHalo, _backlightInnerGlowPaint);
+      } else if (isDark) {
+        final RRect subtleHalo = RRect.fromRectAndRadius(
+          line.outerRRect.outerRect.inflate(1.6),
+          const Radius.circular(3.0),
+        );
+        canvas.drawRRect(subtleHalo, _backlightOuterGlowPaint);
+      }
 
       // Fast path: if the awaited word is not on this line, draw the entire ayah line in 1 call.
       int activeWordIdx = -1;
@@ -306,8 +392,25 @@ class MushafOverlays {
       }
 
       if (activeWordIdx == -1) {
-        _highlightFillPaint.color = palette.activeAyahBand;
-        canvas.drawRRect(line.outerRRect, _highlightFillPaint);
+        _highlightFillPaint.color = effectiveBandColor;
+        canvas.drawRRect(
+          isSpotlight
+              ? RRect.fromRectAndRadius(
+                  line.outerRRect.outerRect.inflate(isDark ? 0.9 : 0.6),
+                  const Radius.circular(3.2),
+                )
+              : line.outerRRect,
+          _highlightFillPaint,
+        );
+        if (isSpotlight || isDark) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              line.outerRRect.outerRect.inflate(isSpotlight ? 0.9 : 0.3),
+              Radius.circular(isSpotlight ? 3.2 : 2.0),
+            ),
+            _backlightBorderPaint,
+          );
+        }
         continue;
       }
 
@@ -331,7 +434,7 @@ class MushafOverlays {
           ),
           _highlightFillPaint,
         );
-        _highlightFillPaint.color = palette.activeAyahBand;
+        _highlightFillPaint.color = effectiveBandColor;
         canvas.drawRRect(
           RRect.fromRectAndCorners(
             Rect.fromLTRB(left, top, splitX, bottom),
@@ -342,7 +445,7 @@ class MushafOverlays {
         );
       } else if (activeWordIdx == k - 1) {
         final splitX = rects[k - 1].rect.right;
-        _highlightFillPaint.color = palette.activeAyahBand;
+        _highlightFillPaint.color = effectiveBandColor;
         canvas.drawRRect(
           RRect.fromRectAndCorners(
             Rect.fromLTRB(splitX, top, right, bottom),
@@ -363,7 +466,7 @@ class MushafOverlays {
       } else {
         final splitRight = rects[activeWordIdx].rect.right;
         final splitLeft = rects[activeWordIdx].rect.left;
-        _highlightFillPaint.color = palette.activeAyahBand;
+        _highlightFillPaint.color = effectiveBandColor;
         canvas.drawRRect(
           RRect.fromRectAndCorners(
             Rect.fromLTRB(splitRight, top, right, bottom),
@@ -377,7 +480,7 @@ class MushafOverlays {
           Rect.fromLTRB(splitLeft, top, splitRight, bottom),
           _highlightFillPaint,
         );
-        _highlightFillPaint.color = palette.activeAyahBand;
+        _highlightFillPaint.color = effectiveBandColor;
         canvas.drawRRect(
           RRect.fromRectAndCorners(
             Rect.fromLTRB(left, top, splitLeft, bottom),
@@ -385,6 +488,16 @@ class MushafOverlays {
             bottomLeft: _highlightCornerRadius,
           ),
           _highlightFillPaint,
+        );
+      }
+
+      if (isSpotlight || isDark) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            line.outerRRect.outerRect.inflate(isSpotlight ? 0.9 : 0.3),
+            Radius.circular(isSpotlight ? 3.2 : 2.0),
+          ),
+          _backlightBorderPaint,
         );
       }
     }

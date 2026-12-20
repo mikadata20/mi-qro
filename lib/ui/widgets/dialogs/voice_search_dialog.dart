@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart';
 import '../../../core/app_state.dart';
 import '../../../core/tv_voice_remote_service.dart';
+import '../../../core/voice_surah_command_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
 import '../../../verse_list/verse_span_builder.dart';
 import 'dialog_base.dart';
@@ -75,6 +78,16 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   bool _isCountdownPaused = false;
   int _activeGraceSeconds = 4;
 
+  // ── Spoken Surah & Ayah Command Tab (0 = Baca Ayat, 1 = Sebut Surah & Ayat) ──
+  int _searchModeTab = 0;
+  final TextEditingController _commandTextCtrl = TextEditingController();
+  Timer? _autoJumpTimer;
+  VoiceJumpTarget? _commandMatch;
+  bool _commandListening = false;
+  String _commandPartial = '';
+  String? _commandError;
+  double _commandRms = 0.0;
+
   /// Balanced grace countdown duration based on the number of candidate Ayahs:
   /// - 1 Ayah: 3s
   /// - 2 Ayahs: 4s
@@ -114,6 +127,13 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     _currentResult = widget.searchResultNotifier?.value;
     widget.searchResultNotifier?.addListener(_onSearchResultChanged);
 
+    final cmdSvc = VoiceSurahCommandService.instance;
+    cmdSvc.isListeningNotifier.addListener(_onCommandServiceChanged);
+    cmdSvc.partialTextNotifier.addListener(_onCommandServiceChanged);
+    cmdSvc.rmsNotifier.addListener(_onCommandServiceChanged);
+    cmdSvc.errorCodeNotifier.addListener(_onCommandServiceChanged);
+    cmdSvc.matchedTargetNotifier.addListener(_onCommandServiceChanged);
+
     if (_currentResult != null && _currentResult!.candidates.isNotEmpty) {
       if (_currentResult!.isUnique && _currentResult!.topMatch != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,10 +152,109 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
 
   @override
   void dispose() {
+    _autoJumpTimer?.cancel();
+    _commandTextCtrl.dispose();
+    final cmdSvc = VoiceSurahCommandService.instance;
+    cmdSvc.isListeningNotifier.removeListener(_onCommandServiceChanged);
+    cmdSvc.partialTextNotifier.removeListener(_onCommandServiceChanged);
+    cmdSvc.rmsNotifier.removeListener(_onCommandServiceChanged);
+    cmdSvc.errorCodeNotifier.removeListener(_onCommandServiceChanged);
+    cmdSvc.matchedTargetNotifier.removeListener(_onCommandServiceChanged);
+    if (_searchModeTab == 1) {
+      unawaited(cmdSvc.stopListening());
+    }
     widget.searchResultNotifier?.removeListener(_onSearchResultChanged);
     _pulseCtrl.dispose();
     _countdownCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCommandServiceChanged() {
+    if (!mounted || _hasSelected) return;
+    final svc = VoiceSurahCommandService.instance;
+    setState(() {
+      _commandListening = svc.isListeningNotifier.value;
+      _commandPartial = svc.partialTextNotifier.value;
+      _commandError = svc.errorCodeNotifier.value;
+      _commandRms = svc.rmsNotifier.value;
+      if (svc.matchedTargetNotifier.value != null) {
+        _commandMatch = svc.matchedTargetNotifier.value;
+      }
+    });
+  }
+
+  Future<void> _switchSearchMode(int tab) async {
+    if (_searchModeTab == tab || _hasSelected) return;
+    HapticFeedback.selectionClick();
+    _autoJumpTimer?.cancel();
+
+    setState(() {
+      _searchModeTab = tab;
+      _commandError = null;
+      _commandMatch = null;
+      _commandPartial = '';
+    });
+
+    if (tab == 1) {
+      // Pause Arabic recitation stream and release hardware mic cleanly
+      _countdownCtrl.stop();
+      widget.onHoldChanged?.call(true);
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      if (!mounted || _searchModeTab != 1 || _hasSelected) return;
+      await _startSurahCommandListening();
+    } else {
+      await VoiceSurahCommandService.instance.stopListening();
+      if (!mounted || _hasSelected) return;
+      widget.onHoldChanged?.call(false);
+    }
+  }
+
+  Future<void> _startSurahCommandListening() async {
+    if (!mounted || _hasSelected) return;
+    _autoJumpTimer?.cancel();
+    setState(() {
+      _commandError = null;
+      _commandMatch = null;
+      _commandPartial = '';
+    });
+    final locale = AppState.instance.isIndonesian
+        ? 'id-ID'
+        : (AppState.instance.isArabic ? 'ar-SA' : 'en-US');
+    await VoiceSurahCommandService.instance.startListening(
+      locale: locale,
+      onFinalTarget: (target) {
+        if (!mounted || _hasSelected || _searchModeTab != 1) return;
+        setState(() => _commandMatch = target);
+        _scheduleAutoJumpToCommandTarget(target);
+      },
+    );
+  }
+
+  void _scheduleAutoJumpToCommandTarget(VoiceJumpTarget target) {
+    _autoJumpTimer?.cancel();
+    _autoJumpTimer = Timer(const Duration(milliseconds: 520), () {
+      if (!mounted || _hasSelected) return;
+      _commitCommandTarget(target);
+    });
+  }
+
+  void _commitCommandTarget(VoiceJumpTarget target) {
+    if (_hasSelected) return;
+    HapticFeedback.mediumImpact();
+    _autoJumpTimer?.cancel();
+    unawaited(VoiceSurahCommandService.instance.stopListening());
+    if (target.page != null) {
+      AppState.instance.saveMushafPage(target.page!);
+    }
+    _selectCandidate(target.surah, target.ayah);
+  }
+
+  void _onTypedCommandChanged(String value) {
+    final parsed = VoiceSurahCommandParser.parse(value);
+    setState(() {
+      _commandMatch = parsed;
+      _commandError = null;
+    });
   }
 
   void _onSearchResultChanged() {
@@ -303,30 +422,70 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   Widget _buildContent(ThemeColors c, bool isId) {
     final bool hasCandidates =
         _currentResult != null && _currentResult!.candidates.isNotEmpty;
+    final bool isDark = AppState.instance.isDarkMode;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // ── Top Close Button ──
-        Align(
-          alignment: AlignmentDirectional.topEnd,
-          child: IconButton(
-            icon: Icon(Icons.close_rounded, color: c.muted, size: 20),
-            tooltip: isId ? 'Batal' : 'Cancel',
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            onPressed: () {
-              _cancelSearch();
-            },
-          ),
+        // ── Top Bar: 2-Mode Switcher (Baca Ayat | Surah & Ayat) + Close Button ──
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: c.border.withValues(alpha: 0.35),
+                    width: 0.8,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    _buildModeTabPill(
+                      index: 0,
+                      icon: Icons.graphic_eq_rounded,
+                      label: isId ? 'Baca Ayat' : 'Recite Verse',
+                      c: c,
+                      isDark: isDark,
+                    ),
+                    _buildModeTabPill(
+                      index: 1,
+                      icon: Icons.record_voice_over_rounded,
+                      label: isId ? 'Surah & Ayat' : 'Surah & Ayah',
+                      c: c,
+                      isDark: isDark,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              icon: Icon(Icons.close_rounded, color: c.muted, size: 20),
+              tooltip: isId ? 'Batal' : 'Cancel',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              onPressed: () {
+                _cancelSearch();
+              },
+            ),
+          ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
 
-        // ── Hero Section (Listening or Candidates) ──
-        if (!hasCandidates) ...[
-          const SizedBox(height: 8),
+        // ── Tab 1: Spoken Surah & Ayah Command Mode ──
+        if (_searchModeTab == 1)
+          _buildSurahCommandBody(c, isId, isDark)
+        // ── Tab 0: Arabic Verse Recitation Mode ──
+        else if (!hasCandidates) ...[
+          const SizedBox(height: 6),
           _buildHeroListening(c, isId),
           const SizedBox(height: 8),
         ] else ...[
@@ -338,6 +497,470 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
           const SizedBox(height: 6),
         ],
       ],
+    );
+  }
+
+  Widget _buildModeTabPill({
+    required int index,
+    required IconData icon,
+    required String label,
+    required ThemeColors c,
+    required bool isDark,
+  }) {
+    final bool active = _searchModeTab == index;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(_switchSearchMode(index)),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? (isDark ? const Color(0xFF10B981) : c.primary)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8.5),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.25),
+                      blurRadius: 6,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: active ? Colors.white : c.textSecondary,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? Colors.white : c.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSurahCommandBody(ThemeColors c, bool isId, bool isDark) {
+    final bool nativeSupported =
+        VoiceSurahCommandService.instance.isNativeSupported;
+    final Color accentGold = const Color(0xFFFBBF24);
+
+    String statusLabel;
+    if (_commandMatch != null && !_commandListening) {
+      statusLabel = isId
+          ? 'Ketemu! Membuka Mushaf...'
+          : 'Found! Opening Mushaf...';
+    } else if (_commandListening) {
+      statusLabel = _commandPartial.isNotEmpty
+          ? (isId ? 'Mendengar ucapan...' : 'Hearing command...')
+          : (isId ? 'Sebut nama surah & ayat...' : 'Say surah name & ayah...');
+    } else if (_commandError == 'not_understood' || _commandError == 'no_match') {
+      statusLabel = isId
+          ? 'Belum cocok — tap mic untuk ulangi'
+          : 'Not recognized — tap mic to retry';
+    } else if (_commandError == 'timeout') {
+      statusLabel = isId
+          ? 'Tidak ada suara — tap mic untuk mulai'
+          : 'No speech detected — tap mic to retry';
+    } else if (_commandError == 'network') {
+      statusLabel = isId
+          ? 'Butuh koneksi/paket suara — atau ketik di bawah'
+          : 'Speech service offline — or type below';
+    } else if (!nativeSupported) {
+      statusLabel = isId
+          ? 'Ketik nama surah & ayat di bawah'
+          : 'Type surah name & ayah below';
+    } else {
+      statusLabel = isId
+          ? 'Tap mic lalu sebut surah & ayat'
+          : 'Tap mic and say surah & ayah';
+    }
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            isId
+                ? 'Sebut Nama Surah & Nomor Ayat'
+                : 'Speak Surah Name & Ayah Number',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: c.text,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isId
+                ? 'Contoh: "Al-Baqarah ayat 255", "Yasin ayat 12", "Ayat Kursi", "Juz 30"'
+                : 'Example: "Al-Baqarah ayah 255", "Yasin 12", "Juz 30"',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: c.textSecondary,
+              fontSize: 11.5,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Interactive Pulsing Mic Button (tap to start/retry/stop)
+          Center(
+            child: GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                if (_commandListening) {
+                  unawaited(VoiceSurahCommandService.instance.stopListening());
+                } else {
+                  unawaited(_startSurahCommandListening());
+                }
+              },
+              child: SizedBox(
+                width: 96,
+                height: 96,
+                child: AnimatedBuilder(
+                  animation: _pulseCtrl,
+                  builder: (_, __) {
+                    final double activeBoost = _commandListening
+                        ? (_pulseCtrl.value * 0.14 + _commandRms * 0.14)
+                        : 0.0;
+                    final Color micColor = _commandMatch != null
+                        ? accentGold
+                        : (_commandListening
+                            ? const Color(0xFF10B981)
+                            : c.primary);
+                    return Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (_commandListening)
+                          Transform.scale(
+                            scale: 1.0 + activeBoost,
+                            child: Container(
+                              width: 84,
+                              height: 84,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: micColor.withValues(alpha: 0.14),
+                              ),
+                            ),
+                          ),
+                        Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: _commandListening
+                                  ? [
+                                      const Color(0xFF10B981),
+                                      const Color(0xFF059669),
+                                    ]
+                                  : [
+                                      micColor.withValues(alpha: 0.24),
+                                      micColor.withValues(alpha: 0.12),
+                                    ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            border: Border.all(
+                              color: micColor.withValues(alpha: 0.65),
+                              width: 1.6,
+                            ),
+                            boxShadow: _commandListening
+                                ? [
+                                    BoxShadow(
+                                      color: const Color(0xFF10B981)
+                                          .withValues(alpha: 0.42),
+                                      blurRadius: 16,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Icon(
+                            _commandListening
+                                ? Icons.mic_rounded
+                                : Icons.mic_none_rounded,
+                            color: _commandListening ? Colors.white : micColor,
+                            size: 28,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Status badge
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: (_commandMatch != null
+                        ? accentGold
+                        : (_commandListening
+                            ? const Color(0xFF10B981)
+                            : c.primary))
+                    .withValues(alpha: isDark ? 0.16 : 0.10),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: (_commandMatch != null
+                          ? accentGold
+                          : const Color(0xFF10B981))
+                      .withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                statusLabel,
+                style: TextStyle(
+                  color: _commandMatch != null
+                      ? (isDark ? accentGold : const Color(0xFFB45309))
+                      : (isDark ? const Color(0xFF34D399) : c.primary),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+
+          // Live recognized transcript box
+          if (_commandPartial.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.05)
+                    : Colors.black.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.border.withValues(alpha: 0.3)),
+              ),
+              child: Text(
+                '“$_commandPartial”',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: c.text,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          ],
+
+          // Matched Target Preview Card (Glowing Gold Accent)
+          if (_commandMatch != null) ...[
+            const SizedBox(height: 12),
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => _commitCommandTarget(_commandMatch!),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFFF59E0B).withValues(alpha: 0.18)
+                        : const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFFBBF24),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFFBBF24)
+                            .withValues(alpha: isDark ? 0.30 : 0.22),
+                        blurRadius: 12,
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF59E0B),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.auto_stories_rounded,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _commandMatch!.displayLabel(isIndonesian: isId),
+                              style: TextStyle(
+                                color: isDark
+                                    ? const Color(0xFFFDE68A)
+                                    : const Color(0xFF92400E),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              '${_commandMatch!.surahNameAr} • ${isId ? "Buka di Mushaf" : "Open in Mushaf"}',
+                              style: TextStyle(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.8)
+                                    : const Color(0xFF78350F),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        color: isDark
+                            ? const Color(0xFFFDE047)
+                            : const Color(0xFFB45309),
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+
+          // Quick-type fallback input (works offline & on Desktop/Web too)
+          const SizedBox(height: 14),
+          Container(
+            height: 42,
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.black.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: c.border.withValues(alpha: 0.35),
+                width: 0.9,
+              ),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _commandTextCtrl,
+                    onChanged: _onTypedCommandChanged,
+                    onSubmitted: (val) {
+                      final parsed = VoiceSurahCommandParser.parse(val);
+                      if (parsed != null) {
+                        _commitCommandTarget(parsed);
+                      }
+                    },
+                    style: TextStyle(color: c.text, fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText: isId
+                          ? 'Atau ketik: Baqarah 255, Yasin 12...'
+                          : 'Or type: Baqarah 255, Yasin 12...',
+                      hintStyle: TextStyle(
+                        color: c.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+                if (_commandMatch != null)
+                  IconButton(
+                    icon: const Icon(
+                      Icons.send_rounded,
+                      size: 18,
+                      color: Color(0xFF10B981),
+                    ),
+                    onPressed: () => _commitCommandTarget(_commandMatch!),
+                  ),
+              ],
+            ),
+          ),
+
+          // Quick example chips
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final sample in const [
+                'Al-Baqarah 255',
+                'Yasin 12',
+                'Al-Mulk 1',
+                'Al-Kahfi 10',
+                'Juz 30',
+              ])
+                GestureDetector(
+                  onTap: () {
+                    final target = VoiceSurahCommandParser.parse(sample);
+                    if (target != null) _commitCommandTarget(target);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : Colors.black.withValues(alpha: 0.045),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: c.border.withValues(alpha: 0.35),
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Text(
+                      sample,
+                      style: TextStyle(
+                        color: c.textSecondary,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

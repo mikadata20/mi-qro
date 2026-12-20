@@ -164,6 +164,7 @@ class _MushafViewState extends State<MushafView>
 
   // Audio spinner animation & fine-grained layer repaint triggers
   late final AnimationController _spinnerController;
+  late final AnimationController _spotlightController;
   final ValueNotifier<int> _underlayRepaintTrigger = ValueNotifier<int>(0);
   final ValueNotifier<int> _staticRepaintTrigger = ValueNotifier<int>(0);
   final ValueNotifier<int> _overlayRepaintTrigger = ValueNotifier<int>(0);
@@ -240,6 +241,11 @@ class _MushafViewState extends State<MushafView>
       vsync: this,
       duration: const Duration(milliseconds: 1000),
     );
+    _spotlightController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 5200),
+      value: 1.0,
+    );
 
     final app = AppState.instance;
     // NOTE: _spinnerController is deliberately NOT in these merges. Each layer
@@ -248,6 +254,8 @@ class _MushafViewState extends State<MushafView>
     // and dynamic overlay (active audio rings, tooltips).
     _underlayRepaintListenable = Listenable.merge([
       _underlayRepaintTrigger,
+      _spotlightController,
+      app.mushafSpotlightAyahNotifier,
       app.modeNotifier,
       app.blurModeNotifier,
     ]);
@@ -261,6 +269,7 @@ class _MushafViewState extends State<MushafView>
 
     widget.controller.addListener(_onControllerProgress);
     widget.controller.activeAyah.addListener(_onActiveAyahChanged);
+    app.mushafSpotlightAyahNotifier.addListener(_onSpotlightAyahTriggered);
     app.currentMushafPage.addListener(_onExternalPageChanged);
     app.themeNotifier.addListener(_onVisualSettingsChanged);
     app.blurModeNotifier.addListener(_onVisualSettingsChanged);
@@ -356,6 +365,17 @@ class _MushafViewState extends State<MushafView>
     _staticRepaintTrigger.value++;
     _underlayRepaintTrigger.value++;
     setState(() {});
+  }
+
+  void _onSpotlightAyahTriggered() {
+    if (!mounted) return;
+    final spot = AppState.instance.mushafSpotlightAyahNotifier.value;
+    if (spot != null) {
+      _spotlightController.forward(from: 0.0);
+    } else {
+      _spotlightController.value = 1.0;
+    }
+    _underlayRepaintTrigger.value++;
   }
 
   @override
@@ -465,6 +485,7 @@ class _MushafViewState extends State<MushafView>
     _clearPageVisuals(_currentPageObject, isSecondary: false);
     _clearPageVisuals(_secondaryPageObject, isSecondary: true);
     _spinnerController.dispose();
+    _spotlightController.dispose();
     _spinnerMark.dispose();
     _qvpViewCtrl.dispose();
     _secondaryViewCtrl.dispose();
@@ -496,6 +517,7 @@ class _MushafViewState extends State<MushafView>
     widget.controller.removeListener(_onControllerProgress);
     widget.controller.activeAyah.removeListener(_onActiveAyahChanged);
     final app = AppState.instance;
+    app.mushafSpotlightAyahNotifier.removeListener(_onSpotlightAyahTriggered);
     app.currentMushafPage.removeListener(_onExternalPageChanged);
     app.themeNotifier.removeListener(_onVisualSettingsChanged);
     app.blurModeNotifier.removeListener(_onVisualSettingsChanged);
@@ -1354,6 +1376,8 @@ class _MushafViewState extends State<MushafView>
       controller: widget.controller,
       app: AppState.instance,
       isRecording: widget.isRecording,
+      spotlightAyah: AppState.instance.mushafSpotlightAyahNotifier.value,
+      spotlightAnim: _spotlightController.value,
     );
   }
 

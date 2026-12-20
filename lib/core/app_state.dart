@@ -621,6 +621,10 @@ class AppState extends ChangeNotifier {
       ValueNotifier<bool>(true);
   final ValueNotifier<bool> mushafTranslationPinnedNotifier =
       ValueNotifier<bool>(false);
+  final ValueNotifier<({int surah, int ayah, int seq})?>
+      mushafSpotlightAyahNotifier =
+      ValueNotifier<({int surah, int ayah, int seq})?>(null);
+  int _mushafSpotlightSeq = 0;
   final ValueNotifier<int> currentMushafPage = ValueNotifier<int>(1);
   bool wasInVerseListBeforeMaglis = false;
   bool hasSeenMaglisExplanation = false;
@@ -1024,6 +1028,23 @@ class AppState extends ChangeNotifier {
         await prefs.setBool('mushafLiveSubtitle', true);
       }
       notifyListeners();
+    }
+  }
+
+  /// Triggers a high-contrast luminous backlight glow on the found/selected ayah in Mushaf.
+  void triggerMushafAyahSpotlight(int surah, int ayah) {
+    if (surah < 1 || ayah < 1) return;
+    _mushafSpotlightSeq++;
+    mushafSpotlightAyahNotifier.value = (
+      surah: surah,
+      ayah: ayah,
+      seq: _mushafSpotlightSeq,
+    );
+  }
+
+  void clearMushafAyahSpotlight() {
+    if (mushafSpotlightAyahNotifier.value != null) {
+      mushafSpotlightAyahNotifier.value = null;
     }
   }
 

@@ -2073,18 +2073,25 @@ class _OrchestratorState extends State<_Orchestrator>
       }
       _voiceSearchCtrl.clear();
       if (result != null && _ctrl != null) {
+        final app = AppState.instance;
+        if (app.isHomeMode) app.setHomeMode(false);
+        if (app.isIqroMode) app.setIqroMode(false);
+        if (app.isPrayerMode) app.setPrayerMode(false);
+        if (!app.isMushafMode) app.setMushafMode(true);
+
         await _ctrl!.setTargetSurah(
           result.surah,
           preserveOtherSurahStates: true,
           clearTargetSurah: false,
         );
         _ctrl!.setManualAyah(result.surah, result.ayah);
-        AppState.instance.saveLastPosition(result.surah, result.ayah);
+        app.saveLastPosition(result.surah, result.ayah);
         final mappedPage =
             MushafProvider.instance.getPageForAyah(result.surah, result.ayah);
         if (mappedPage != null) {
-          AppState.instance.saveMushafPage(mappedPage);
+          app.saveMushafPage(mappedPage);
         }
+        app.triggerMushafAyahSpotlight(result.surah, result.ayah);
       } else {
         // Fallback: resume previous state if no Ayah was found
         _ctrl?.resumeTracking();
@@ -2100,9 +2107,14 @@ class _OrchestratorState extends State<_Orchestrator>
 
   void _onVoiceSearchHoldChanged(bool isPaused) {
     _isVoiceSearchPaused = isPaused;
-    if (!isPaused) {
+    if (isPaused) {
+      // Release hardware microphone cleanly so Android SpeechRecognizer (Surah & Ayah mode)
+      // can capture audio without AudioRecord contention.
+      unawaited(_audio.stop());
+    } else if (_isVoiceSearching) {
       _engine.resetBuffer();
       _audio.clearBuffer();
+      unawaited(_startVoiceSearchAudioStream(resetTvFailoverCursor: false));
     }
   }
 

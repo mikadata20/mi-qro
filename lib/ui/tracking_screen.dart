@@ -841,18 +841,23 @@ class _TrackingScreenState extends State<TrackingScreen>
           if (!mounted) return;
 
           final targetAyah = ayah ?? 1;
+          final app = AppState.instance;
+          if (app.isHomeMode) app.setHomeMode(false);
+          if (app.isIqroMode) app.setIqroMode(false);
+          if (app.isPrayerMode) app.setPrayerMode(false);
           await widget.controller.setTargetSurah(
             n,
             preserveOtherSurahStates: true,
             clearTargetSurah: false,
           );
           widget.controller.setManualAyah(n, targetAyah);
-          AppState.instance.saveLastPosition(n, targetAyah);
+          app.saveLastPosition(n, targetAyah);
           final mappedPage =
               MushafView.getPageForAyah(n, targetAyah);
           if (mappedPage != null) {
-            AppState.instance.saveMushafPage(mappedPage);
+            app.saveMushafPage(mappedPage);
           }
+          app.triggerMushafAyahSpotlight(n, targetAyah);
           unawaited(QuranTimingService.instance.ensureSurahLoaded(n));
           unawaited(QuranAudioService.ensureAyahDownloaded(n, 1));
 

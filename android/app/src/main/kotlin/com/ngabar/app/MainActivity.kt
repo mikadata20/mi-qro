@@ -28,6 +28,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.DisplayMetrics
@@ -67,6 +70,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
     private val HAFIZ_REMINDER_CHANNEL = "com.ngabar.app/hafiz_reminder"
     private val QURAN_WIDGET_CHANNEL = "com.ngabar.app/quran_widget"
+    private val SPEECH_COMMAND_CHANNEL = "com.ngabar.app/speech_command"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -85,6 +89,9 @@ class MainActivity : FlutterFragmentActivity() {
     private var screenRecordChannel: MethodChannel? = null
     private var iqroTtsChannel: MethodChannel? = null
     private var tvRemoteChannel: MethodChannel? = null
+    private var speechCommandChannel: MethodChannel? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var speechRecognizerActive: Boolean = false
     private var tvModeOverrideFromFlutter: Boolean = false
     private var tvScoStartedByBridge: Boolean = false
     private var iqroTts: TextToSpeech? = null
@@ -158,6 +165,7 @@ class MainActivity : FlutterFragmentActivity() {
         iqroTtsReady = false
         iqroTtsInitializing = false
         pendingTtsCallbacks.clear()
+        destroySpeechCommandRecognizer()
         if (isFinishing && ScreenRecordService.isCurrentlyRecording) {
             try {
                 val stopIntent = Intent(this, ScreenRecordService::class.java).apply {
@@ -801,6 +809,141 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        // Spoken Surah & Ayah Command Recognizer Channel (Native Android SpeechRecognizer)
+        val scChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SPEECH_COMMAND_CHANNEL)
+        speechCommandChannel = scChannel
+        scChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isAvailable" -> {
+                    result.success(SpeechRecognizer.isRecognitionAvailable(this))
+                }
+                "startListening" -> {
+                    val locale = call.argument<String>("locale") ?: "id-ID"
+                    Handler(Looper.getMainLooper()).post {
+                        val started = startSpeechCommandListening(locale)
+                        result.success(started)
+                    }
+                }
+                "stopListening" -> {
+                    Handler(Looper.getMainLooper()).post {
+                        stopSpeechCommandListening()
+                        result.success(true)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun startSpeechCommandListening(locale: String): Boolean {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechCommandChannel?.invokeMethod("onError", mapOf("code" to -1, "message" to "unavailable"))
+            return false
+        }
+        try {
+            stopSpeechCommandListening()
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = recognizer
+            speechRecognizerActive = true
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    speechCommandChannel?.invokeMethod("onReady", null)
+                }
+
+                override fun onBeginningOfSpeech() {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val norm = ((rmsdB + 2.0f) / 12.0f).coerceIn(0.0f, 1.0f).toDouble()
+                    speechCommandChannel?.invokeMethod("onRms", norm)
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    speechCommandChannel?.invokeMethod("onEndOfSpeech", null)
+                }
+
+                override fun onError(error: Int) {
+                    speechRecognizerActive = false
+                    val msg = when (error) {
+                        SpeechRecognizer.ERROR_AUDIO -> "audio"
+                        SpeechRecognizer.ERROR_CLIENT -> "client"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "permission"
+                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network"
+                        SpeechRecognizer.ERROR_NO_MATCH -> "no_match"
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "busy"
+                        SpeechRecognizer.ERROR_SERVER -> "server"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "timeout"
+                        else -> "error_$error"
+                    }
+                    speechCommandChannel?.invokeMethod("onError", mapOf("code" to error, "message" to msg))
+                }
+
+                override fun onResults(results: Bundle?) {
+                    speechRecognizerActive = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.filter { it.isNotBlank() }
+                        ?: emptyList()
+                    speechCommandChannel?.invokeMethod(
+                        "onResult",
+                        mapOf(
+                            "text" to (matches.firstOrNull() ?: ""),
+                            "candidates" to matches
+                        )
+                    )
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.filter { it.isNotBlank() }
+                        ?: emptyList()
+                    if (matches.isNotEmpty()) {
+                        speechCommandChannel?.invokeMethod(
+                            "onPartial",
+                            mapOf(
+                                "text" to matches.first(),
+                                "candidates" to matches
+                            )
+                        )
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 6)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            }
+            recognizer.startListening(intent)
+            return true
+        } catch (t: Throwable) {
+            speechRecognizerActive = false
+            speechCommandChannel?.invokeMethod("onError", mapOf("code" to -2, "message" to (t.message ?: "failed")))
+            return false
+        }
+    }
+
+    private fun stopSpeechCommandListening() {
+        speechRecognizerActive = false
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Throwable) {}
+        speechRecognizer = null
+    }
+
+    private fun destroySpeechCommandRecognizer() {
+        Handler(Looper.getMainLooper()).post {
+            stopSpeechCommandListening()
         }
     }
 

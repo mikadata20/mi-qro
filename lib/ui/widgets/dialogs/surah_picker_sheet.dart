@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/quran_study_service.dart';
+import '../../../core/voice_surah_command_service.dart';
 import '../../../maglis/maglis_controller.dart';
 import '../../../mushaf/mushaf_provider.dart';
 import '../../../iqro/iqro_picker_sheet.dart';
@@ -199,6 +201,11 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
   late final ScrollController _scrollCtrl;
   late final List<QuranVerse> _surahs;
 
+  bool _isVoiceCmdListening = false;
+  String _voiceCmdPartial = '';
+  String? _voiceCmdError;
+  VoiceJumpTarget? _voiceCmdTarget;
+
   @override
   void initState() {
     super.initState();
@@ -213,14 +220,83 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
     final double initialOffset =
         (targetIdx > 0 ? (targetIdx - 1) * _itemExtent : 0.0);
     _scrollCtrl = ScrollController(initialScrollOffset: initialOffset);
+
+    final svc = VoiceSurahCommandService.instance;
+    svc.isListeningNotifier.addListener(_onVoiceCmdChanged);
+    svc.partialTextNotifier.addListener(_onVoiceCmdChanged);
+    svc.errorCodeNotifier.addListener(_onVoiceCmdChanged);
+    svc.matchedTargetNotifier.addListener(_onVoiceCmdChanged);
   }
 
   @override
   void dispose() {
+    final svc = VoiceSurahCommandService.instance;
+    svc.isListeningNotifier.removeListener(_onVoiceCmdChanged);
+    svc.partialTextNotifier.removeListener(_onVoiceCmdChanged);
+    svc.errorCodeNotifier.removeListener(_onVoiceCmdChanged);
+    svc.matchedTargetNotifier.removeListener(_onVoiceCmdChanged);
+    if (_isVoiceCmdListening) {
+      unawaited(svc.stopListening());
+    }
     _searchCtrl.dispose();
     _pageJumpCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onVoiceCmdChanged() {
+    if (!mounted) return;
+    final svc = VoiceSurahCommandService.instance;
+    setState(() {
+      _isVoiceCmdListening = svc.isListeningNotifier.value;
+      _voiceCmdPartial = svc.partialTextNotifier.value;
+      _voiceCmdError = svc.errorCodeNotifier.value;
+      if (svc.matchedTargetNotifier.value != null) {
+        _voiceCmdTarget = svc.matchedTargetNotifier.value;
+      }
+    });
+  }
+
+  Future<void> _toggleInlineSurahVoiceCommand() async {
+    HapticFeedback.selectionClick();
+    final svc = VoiceSurahCommandService.instance;
+    if (_isVoiceCmdListening) {
+      await svc.stopListening();
+      return;
+    }
+    setState(() {
+      _voiceCmdError = null;
+      _voiceCmdPartial = '';
+      _voiceCmdTarget = null;
+    });
+    final locale = AppState.instance.isIndonesian
+        ? 'id-ID'
+        : (AppState.instance.isArabic ? 'ar-SA' : 'en-US');
+    await svc.startListening(
+      locale: locale,
+      onFinalTarget: (target) {
+        if (!mounted) return;
+        _jumpToVoiceTarget(target);
+      },
+    );
+  }
+
+  void _jumpToVoiceTarget(VoiceJumpTarget target) {
+    HapticFeedback.mediumImpact();
+    unawaited(VoiceSurahCommandService.instance.stopListening());
+    final app = AppState.instance;
+    if (app.isHomeMode) app.setHomeMode(false);
+    if (app.isIqroMode) app.setIqroMode(false);
+    if (app.isPrayerMode) app.setPrayerMode(false);
+    if (!app.isMushafMode) app.setMushafMode(true);
+    if (target.kind == VoiceJumpKind.page && target.page != null) {
+      _jumpToPage(target.page!);
+      return;
+    }
+    if (target.page != null) {
+      app.saveMushafPage(target.page!);
+    }
+    widget.onPick(target.surah, ayah: target.ayah);
   }
 
   void _ensureSearchCache() {
@@ -456,6 +532,14 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
                       child: TextField(
                         controller: _searchCtrl,
                         onChanged: (v) => setState(() => _query = v),
+                        onSubmitted: (v) {
+                          final parsed = VoiceSurahCommandParser.parse(v);
+                          if (parsed != null &&
+                              (parsed.ayahExplicit ||
+                                  parsed.kind != VoiceJumpKind.ayah)) {
+                            _jumpToVoiceTarget(parsed);
+                          }
+                        },
                         style: TextStyle(
                           color: c.text,
                           fontSize: 14.5,
@@ -463,11 +547,11 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
                         ),
                         decoration: InputDecoration(
                           hintText: app.isIndonesian
-                              ? 'Cari nama atau nomor surat...'
-                              : 'Search by name or number...',
+                              ? 'Surah/ayat (mis. Baqarah 255)...'
+                              : 'Surah/ayah (e.g. Baqarah 255)...',
                           hintStyle: TextStyle(
                             color: c.textSecondary,
-                            fontSize: 13,
+                            fontSize: 12.5,
                           ),
                           prefixIcon: const Icon(
                             Icons.search_rounded,
@@ -483,7 +567,23 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
                                     setState(() => _query = '');
                                   },
                                 )
-                              : null,
+                              : Tooltip(
+                                  message: app.isIndonesian
+                                      ? 'Sebut Nama Surah & Ayat'
+                                      : 'Speak Surah & Ayah',
+                                  child: IconButton(
+                                    icon: Icon(
+                                      _isVoiceCmdListening
+                                          ? Icons.mic_rounded
+                                          : Icons.mic_none_rounded,
+                                      size: 20,
+                                      color: _isVoiceCmdListening
+                                          ? const Color(0xFFF59E0B)
+                                          : const Color(0xFF10B981),
+                                    ),
+                                    onPressed: _toggleInlineSurahVoiceCommand,
+                                  ),
+                                ),
                           border: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -575,6 +675,162 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
                   ),
                 ],
               ),
+            ),
+            // Live Spoken Surah & Ayah Listening Banner OR Smart Typed Quick-Jump Banner
+            Builder(
+              builder: (_) {
+                final typedTarget = trimmedQuery.isNotEmpty
+                    ? VoiceSurahCommandParser.parse(trimmedQuery)
+                    : null;
+                final showTypedJump = typedTarget != null &&
+                    (typedTarget.ayahExplicit ||
+                        typedTarget.kind != VoiceJumpKind.ayah);
+
+                if (_isVoiceCmdListening ||
+                    _voiceCmdPartial.isNotEmpty ||
+                    _voiceCmdError != null) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
+                            : const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: const Color(0xFFFBBF24).withValues(alpha: 0.7),
+                          width: 1.1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _isVoiceCmdListening
+                                ? Icons.record_voice_over_rounded
+                                : Icons.info_outline_rounded,
+                            size: 16,
+                            color: isDark
+                                ? const Color(0xFFFDE047)
+                                : const Color(0xFFB45309),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _isVoiceCmdListening
+                                  ? (_voiceCmdPartial.isNotEmpty
+                                      ? '“$_voiceCmdPartial”'
+                                      : (app.isIndonesian
+                                          ? 'Sebut surah & ayat (mis. "Al-Baqarah ayat 255")...'
+                                          : 'Say surah & ayah (e.g. "Al-Baqarah 255")...'))
+                                  : (_voiceCmdTarget != null
+                                      ? _voiceCmdTarget!.displayLabel(
+                                          isIndonesian: app.isIndonesian,
+                                        )
+                                      : (app.isIndonesian
+                                          ? 'Belum dikenali — tap ikon mic untuk ulangi'
+                                          : 'Not recognized — tap mic to retry')),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFFDE68A)
+                                    : const Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                          if (_voiceCmdTarget != null)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              onPressed: () =>
+                                  _jumpToVoiceTarget(_voiceCmdTarget!),
+                              child: Text(
+                                app.isIndonesian ? 'Buka' : 'Open',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: isDark
+                                      ? const Color(0xFFFDE047)
+                                      : const Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                if (showTypedJump) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _jumpToVoiceTarget(typedTarget),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFFF59E0B).withValues(alpha: 0.18)
+                                : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFFFBBF24),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.bolt_rounded,
+                                size: 17,
+                                color: Color(0xFFF59E0B),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${app.isIndonesian ? "Langsung ke Mushaf" : "Jump to Mushaf"}: ${typedTarget.displayLabel(isIndonesian: app.isIndonesian)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDark
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 16,
+                                color: isDark
+                                    ? const Color(0xFFFDE047)
+                                    : const Color(0xFFB45309),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                return const SizedBox.shrink();
+              },
             ),
             const SizedBox(height: 8),
           ],
