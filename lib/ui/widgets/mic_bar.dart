@@ -21,8 +21,10 @@ import 'dialogs/live_stream_sheet.dart';
 import 'dialogs/subscription_paywall_sheet.dart';
 import 'dialogs/tv_cast_sheet.dart';
 import 'dialogs/tv_remote_voice_sheet.dart';
+import '../../mushaf/mushaf_provider.dart';
 import 'dialogs/murottal_control_sheet.dart';
 import 'dialogs/evaluation_history_sheet.dart';
+import 'dialogs/quran_tafsir_chat_sheet.dart';
 import 'dialogs/study_sync_sheet.dart';
 
 enum MicBarMode { recording, maglis, maglisRecording, normal }
@@ -1025,8 +1027,41 @@ class BottomActionBar extends StatelessWidget {
     );
   }
 
+  void _openTafsirChat(BuildContext context) {
+    HapticFeedback.selectionClick();
+    final app = AppState.instance;
+    final ctrl = app.highlightingController;
+    final int curPage =
+        app.currentMushafPage.value > 0 ? app.currentMushafPage.value : 1;
+    final int selSurah = (ctrl != null && ctrl.targetSurah > 0)
+        ? ctrl.targetSurah
+        : app.lastSurah;
+    final int selAyah = ctrl?.activeAyah.value ?? app.lastAyah;
+    int ctxSurah = selSurah;
+    int ctxAyah = selAyah;
+    if (app.isMushafMode) {
+      final onPage = MushafProvider.instance.isAyahOnPage(
+        pageNumber: curPage,
+        surah: selSurah,
+        ayah: selAyah,
+      );
+      if (!onPage) {
+        final first = MushafProvider.instance.getFirstAyahOnPage(curPage);
+        if (first != null) {
+          ctxSurah = first.$1;
+          ctxAyah = first.$2;
+        }
+      }
+    }
+    QuranTafsirChatSheet.show(
+      context,
+      contextSurah: ctxSurah,
+      contextAyah: ctxAyah,
+    );
+  }
+
   /// Pro symmetric normal reading dock:
-  /// Left: [Home] [Play Murottal] | Center: [Glowing Green Mic] | Right: [Search Voice] [Search Ayat]
+  /// Left: [Home] [Play] [Trace] [AI Tafsir] | Center: [Glowing Green Mic] | Right: [Majlis] [Translate] [Voice Search] [Surah Search]
   Widget _buildProNormalDock(
     BuildContext context, {
     required double maxW,
@@ -1037,24 +1072,33 @@ class BottomActionBar extends StatelessWidget {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
     final bool isTv = layout.isTv;
-    final bool isNarrow = !layout.isWide && maxW < 360.0;
+    final bool isVeryNarrow = !layout.isWide && maxW < 345.0;
+    final bool isNarrow = !layout.isWide && maxW < 385.0;
     final bool showTracePen = !isIqroMode && app.isMushafMode;
+    final bool showAiChatBtn = !isIqroMode;
+    final bool showMaglisBtn = !isIqroMode && onMaglisTap != null;
     final bool showTranslateBtn = !isIqroMode;
-    final bool hasExtraButtons = showTracePen || showTranslateBtn;
+    final bool hasExtraButtons =
+        showTracePen || showAiChatBtn || showMaglisBtn || showTranslateBtn;
 
-    final double maxCap = isTv ? 420.0 : (hasExtraButtons ? 348.0 : 296.0);
-    final double targetWidth = math.min(maxW - 16.0, maxCap);
+    final double maxCap = isTv ? 464.0 : (hasExtraButtons ? 404.0 : 296.0);
+    final double targetWidth = math.min(maxW - 14.0, maxCap);
     final double dockHeight = isTv ? 44.0 : 38.0;
     final double outerHeight = dockHeight + 8.0;
-    final double orbWidth = isTv ? 54.0 : (isNarrow ? 44.0 : 48.0);
+    final double orbWidth =
+        isTv ? 54.0 : (isVeryNarrow ? 42.0 : (isNarrow ? 45.0 : 48.0));
     final double orbHeight = dockHeight + 6.0;
     final double btnHeight = isTv ? 34.0 : 30.0;
     final double btnWidth = isTv
         ? 38.0
-        : (isNarrow
-            ? (hasExtraButtons ? 28.0 : 30.0)
-            : (hasExtraButtons ? 31.0 : 33.0));
-    final double itemGap = hasExtraButtons ? (isNarrow ? 4.0 : 5.5) : 8.0;
+        : (isVeryNarrow
+            ? 25.5
+            : (isNarrow
+                ? (hasExtraButtons ? 28.5 : 30.0)
+                : (hasExtraButtons ? 31.0 : 33.0)));
+    final double itemGap = hasExtraButtons
+        ? (isVeryNarrow ? 2.0 : (isNarrow ? 3.0 : 5.0))
+        : 8.0;
 
     final Color pillBg =
         isDark ? const Color(0xF50F151D) : const Color(0xFAFFFFFF);
@@ -1063,7 +1107,7 @@ class BottomActionBar extends StatelessWidget {
         : Colors.black.withValues(alpha: 0.08);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4.0, left: 8.0, right: 8.0),
+      padding: const EdgeInsets.only(bottom: 4.0, left: 6.0, right: 6.0),
       child: Center(
         child: SizedBox(
           width: targetWidth,
@@ -1076,7 +1120,9 @@ class BottomActionBar extends StatelessWidget {
               Container(
                 width: targetWidth,
                 height: dockHeight,
-                padding: const EdgeInsets.symmetric(horizontal: 10.0),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isVeryNarrow ? 6.0 : 8.0,
+                ),
                 decoration: BoxDecoration(
                   color: pillBg,
                   borderRadius: BorderRadius.circular(24.0),
@@ -1245,11 +1291,60 @@ class BottomActionBar extends StatelessWidget {
                       ),
                     ],
 
+                    if (showAiChatBtn) ...[
+                      SizedBox(width: itemGap),
+                      // Left 4 (Directly left beside Mic): AI Quran & Tafsir Chat
+                      _buildActionButton(
+                        key: const ValueKey('footer_tafsir_ai_chat_button'),
+                        child: Container(
+                          width: btnWidth,
+                          height: btnHeight,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: isDark ? 0.16 : 0.11),
+                            borderRadius: BorderRadius.circular(11.0),
+                          ),
+                          child: const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 18.5,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                        tooltip: isId
+                            ? 'Tanya AI Tafsir Al-Qur\'an'
+                            : (isAr
+                                ? 'مساعد التفسير'
+                                : 'AI Quran & Tafsir Chat'),
+                        isActive: false,
+                        isDark: isDark,
+                        borderlessWhenInactive: true,
+                        width: btnWidth,
+                        height: btnHeight,
+                        dockHeight: dockHeight,
+                        onTap: () => _openTafsirChat(context),
+                      ),
+                    ],
+
                     const Spacer(),
-                    SizedBox(width: orbWidth + 8),
+                    SizedBox(width: orbWidth + 6),
                     const Spacer(),
 
-                    // Right 1 (Right beside Mic): Translation Toggle
+                    // Right 1 (Directly right beside Mic): Majlis Ngaji Bareng
+                    if (showMaglisBtn) ...[
+                      _buildMaglisEntryButton(
+                        isDark: isDark,
+                        isAr: isAr,
+                        width: btnWidth,
+                        height: btnHeight,
+                        dockHeight: dockHeight,
+                        showNewBadge: app.showMaglisNewBadge,
+                        onTap: onMaglisTap!,
+                      ),
+                      SizedBox(width: itemGap),
+                    ],
+
+                    // Right 2: Translation Toggle
                     if (showTranslateBtn) ...[
                       ListenableBuilder(
                         listenable: Listenable.merge([
@@ -2025,6 +2120,14 @@ class BottomActionBar extends StatelessWidget {
                                   app.toggleMushafTraceMode();
                                 },
                               ),
+                            ),
+                          if (!isIqroMode)
+                            buildRailBtn(
+                              icon: Icons.auto_awesome_rounded,
+                              label: isId ? 'Tafsir AI' : 'Tafsir AI',
+                              isActive: false,
+                              activeColor: const Color(0xFF10B981),
+                              onTap: () => _openTafsirChat(context),
                             ),
                           if (!isIqroMode)
                             ListenableBuilder(
