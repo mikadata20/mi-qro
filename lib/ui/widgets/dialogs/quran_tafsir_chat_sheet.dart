@@ -7,9 +7,8 @@ import '../../../core/highlighting_controller.dart';
 import '../../../core/quran_tafsir_chat_service.dart';
 import '../../../core/related_hadith_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
-import 'dialog_base.dart';
 
-/// Hybrid Offline-First & Strict-RAG Quran & Tafsir Chatbot Modal Sheet.
+/// Hybrid Offline-First & Strict-RAG Quran & Tafsir Chatbot Full-Screen View.
 ///
 /// Anti-Hallucination UI Guarantees:
 /// - All Arabic verses and translations are rendered directly from verified local Mushaf data.
@@ -35,13 +34,33 @@ class QuranTafsirChatSheet extends StatefulWidget {
     void Function(int surah, int ayah)? onJumpToAyah,
   }) {
     HapticFeedback.lightImpact();
-    return showAdaptiveModalSheet<void>(
-      context: context,
-      clipRadius: 24,
-      builder: (_) => QuranTafsirChatSheet(
-        contextSurah: contextSurah,
-        contextAyah: contextAyah,
-        onJumpToAyah: onJumpToAyah,
+    return Navigator.of(context, rootNavigator: true).push<void>(
+      PageRouteBuilder<void>(
+        fullscreenDialog: true,
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 200),
+        pageBuilder: (_, __, ___) => QuranTafsirChatSheet(
+          contextSurah: contextSurah,
+          contextAyah: contextAyah,
+          onJumpToAyah: onJumpToAyah,
+        ),
+        transitionsBuilder: (_, animation, __, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.04),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
       ),
     );
   }
@@ -156,82 +175,59 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     final c = app.colors;
     final isDark = app.isDarkMode;
     final isId = !app.isEnglish;
-    final mq = MediaQuery.of(context);
-    final double sheetHeight = (mq.size.height * 0.88).clamp(440.0, 820.0);
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
-      child: Container(
-        height: sheetHeight,
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(
-            top: BorderSide(
-              color: isDark
-                  ? const Color(0xFF10B981).withValues(alpha: 0.35)
-                  : c.border.withValues(alpha: 0.45),
-              width: 1.0,
+    return Scaffold(
+      backgroundColor: c.surface,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Full-width Top Header Bar
+            _buildHeader(c, isDark, isId),
+
+            // Active Ayah Context Quick-Ask Strip
+            if (widget.contextSurah != null && widget.contextAyah != null)
+              _buildActiveAyahContextStrip(c, isDark, isId),
+
+            Divider(height: 1, color: c.border.withValues(alpha: 0.25)),
+
+            // Full-Screen Chat Messages Area (centered readable column on wide desktop)
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 880),
+                  child: ValueListenableBuilder<List<TafsirChatMessage>>(
+                    valueListenable:
+                        QuranTafsirChatService.instance.messagesNotifier,
+                    builder: (context, messages, _) {
+                      if (messages.isEmpty && !_isThinking) {
+                        return _buildEmptyStarterView(c, isDark, isId);
+                      }
+                      return ListView.builder(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                        itemCount: messages.length + (_isThinking ? 1 : 0),
+                        itemBuilder: (context, idx) {
+                          if (idx >= messages.length) {
+                            return _buildThinkingBubble(c, isDark, isId);
+                          }
+                          return _buildMessageBubble(
+                            messages[idx],
+                            c,
+                            isDark,
+                            isId,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              // Drag handle
-              Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 6),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: c.muted.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
 
-              // Header Bar
-              _buildHeader(c, isDark, isId),
-
-              // Active Ayah Context Quick-Ask Strip
-              if (widget.contextSurah != null && widget.contextAyah != null)
-                _buildActiveAyahContextStrip(c, isDark, isId),
-
-              Divider(height: 1, color: c.border.withValues(alpha: 0.25)),
-
-              // Chat Messages Area
-              Expanded(
-                child: ValueListenableBuilder<List<TafsirChatMessage>>(
-                  valueListenable:
-                      QuranTafsirChatService.instance.messagesNotifier,
-                  builder: (context, messages, _) {
-                    if (messages.isEmpty && !_isThinking) {
-                      return _buildEmptyStarterView(c, isDark, isId);
-                    }
-                    return ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                      itemCount: messages.length + (_isThinking ? 1 : 0),
-                      itemBuilder: (context, idx) {
-                        if (idx >= messages.length) {
-                          return _buildThinkingBubble(c, isDark, isId);
-                        }
-                        return _buildMessageBubble(
-                          messages[idx],
-                          c,
-                          isDark,
-                          isId,
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-
-              // Bottom Depth Selector + Composer
-              _buildComposerBar(c, isDark, isId),
-            ],
-          ),
+            // Full-width Bottom Depth Selector + Composer
+            _buildComposerBar(c, isDark, isId),
+          ],
         ),
       ),
     );
@@ -239,19 +235,26 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
 
   Widget _buildHeader(ThemeColors c, bool isDark, bool isId) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 10, 8),
+      padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
       child: Row(
         children: [
+          IconButton(
+            tooltip: isId ? 'Kembali' : 'Back',
+            icon: Icon(Icons.arrow_back_rounded, size: 22, color: c.text),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          const SizedBox(width: 2),
           Container(
-            width: 38,
-            height: 38,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF10B981), Color(0xFF047857)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(11),
               boxShadow: [
                 BoxShadow(
                   color: const Color(0xFF10B981).withValues(alpha: 0.28),
@@ -1339,6 +1342,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
 
   Widget _buildComposerBar(ThemeColors c, bool isDark, bool isId) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: BoxDecoration(
         color: c.surface,
@@ -1346,96 +1350,102 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
           top: BorderSide(color: c.border.withValues(alpha: 0.25)),
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Depth Selector Chips
-          Row(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _buildDepthChip(
-                mode: TafsirDepthMode.wajiz,
-                label: isId ? 'Wajiz (Ringkas)' : 'Concise',
-                c: c,
-                isDark: isDark,
+              // Depth Selector Chips
+              Row(
+                children: [
+                  _buildDepthChip(
+                    mode: TafsirDepthMode.wajiz,
+                    label: isId ? 'Wajiz (Ringkas)' : 'Concise',
+                    c: c,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(width: 6),
+                  _buildDepthChip(
+                    mode: TafsirDepthMode.mendalam,
+                    label: isId ? 'Mendalam (Ibnu Katsir)' : 'In-Depth',
+                    c: c,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(width: 6),
+                  _buildDepthChip(
+                    mode: TafsirDepthMode.tadabbur,
+                    label: isId ? 'Tadabbur' : 'Tadabbur',
+                    c: c,
+                    isDark: isDark,
+                  ),
+                ],
               ),
-              const SizedBox(width: 6),
-              _buildDepthChip(
-                mode: TafsirDepthMode.mendalam,
-                label: isId ? 'Mendalam (Ibnu Katsir)' : 'In-Depth',
-                c: c,
-                isDark: isDark,
-              ),
-              const SizedBox(width: 6),
-              _buildDepthChip(
-                mode: TafsirDepthMode.tadabbur,
-                label: isId ? 'Tadabbur' : 'Tadabbur',
-                c: c,
-                isDark: isDark,
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.06)
-                        : Colors.black.withValues(alpha: 0.04),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: c.border.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: TextField(
+                        controller: _inputCtrl,
+                        focusNode: _focusNode,
+                        textInputAction: TextInputAction.send,
+                        minLines: 1,
+                        maxLines: 3,
+                        style: TextStyle(color: c.text, fontSize: 13.5),
+                        decoration: InputDecoration(
+                          hintText: isId
+                              ? 'Tanya surah, ayat, tema, tajwid, atau hadits...'
+                              : 'Ask about a verse, topic, tajweed, or hadith...',
+                          hintStyle: TextStyle(
+                            color: c.muted.withValues(alpha: 0.8),
+                            fontSize: 13,
+                          ),
+                          border: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 13,
+                            vertical: 10,
+                          ),
+                        ),
+                        onSubmitted: (val) => _sendQuery(val),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Material(
+                    color: _isThinking
+                        ? c.muted.withValues(alpha: 0.3)
+                        : const Color(0xFF10B981),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: c.border.withValues(alpha: 0.35),
-                    ),
-                  ),
-                  child: TextField(
-                    controller: _inputCtrl,
-                    focusNode: _focusNode,
-                    textInputAction: TextInputAction.send,
-                    minLines: 1,
-                    maxLines: 3,
-                    style: TextStyle(color: c.text, fontSize: 13.5),
-                    decoration: InputDecoration(
-                      hintText: isId
-                          ? 'Tanya surah, ayat, tema, tajwid, atau hadits...'
-                          : 'Ask about a verse, topic, tajweed, or hadith...',
-                      hintStyle: TextStyle(
-                        color: c.muted.withValues(alpha: 0.8),
-                        fontSize: 13,
-                      ),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 10,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap:
+                          _isThinking ? null : () => _sendQuery(_inputCtrl.text),
+                      child: const SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Icon(
+                          Icons.send_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
                       ),
                     ),
-                    onSubmitted: (val) => _sendQuery(val),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Material(
-                color: _isThinking
-                    ? c.muted.withValues(alpha: 0.3)
-                    : const Color(0xFF10B981),
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _isThinking ? null : () => _sendQuery(_inputCtrl.text),
-                  child: const SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Icon(
-                      Icons.send_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                  ),
-                ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
