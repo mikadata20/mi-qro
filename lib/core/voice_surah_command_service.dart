@@ -7,6 +7,8 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'highlighting_controller.dart';
 import '../mushaf/mushaf_provider.dart';
+import 'voice_surah_command_stub.dart'
+    if (dart.library.js_interop) 'voice_surah_command_web.dart';
 
 enum VoiceJumpKind { ayah, page, juz }
 
@@ -882,11 +884,19 @@ class VoiceSurahCommandService {
   void Function(VoiceJumpTarget target)? _onFinalTarget;
   bool? _cachedAvailability;
 
-  bool get isNativeSupported =>
+  bool get isNativeAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  bool get isNativeSupported =>
+      isNativeAndroid ||
+      (kIsWeb &&
+          (webSpeechCommandIsAvailable() || webSpeechCommandCanRecordFallback()));
+
   Future<bool> isAvailable() async {
-    if (!isNativeSupported) return false;
+    if (kIsWeb) {
+      return webSpeechCommandIsAvailable() || webSpeechCommandCanRecordFallback();
+    }
+    if (!isNativeAndroid) return false;
     if (_cachedAvailability != null) return _cachedAvailability!;
     try {
       final ok = await _channel.invokeMethod<bool>('isAvailable') ?? false;
@@ -897,17 +907,73 @@ class VoiceSurahCommandService {
     }
   }
 
+  /// Starts speech listening. On Web, invokes browser speech capture SYNCHRONOUSLY
+  /// before any `await` so Safari/iOS preserves the active user tap gesture.
   Future<bool> startListening({
     String locale = 'id-ID',
     void Function(VoiceJumpTarget target)? onFinalTarget,
-  }) async {
+  }) {
     _onFinalTarget = onFinalTarget;
     errorCodeNotifier.value = null;
     partialTextNotifier.value = '';
     matchedTargetNotifier.value = null;
     rmsNotifier.value = 0.0;
 
-    if (!isNativeSupported) {
+    if (kIsWeb) {
+      isListeningNotifier.value = true;
+      final started = webSpeechCommandStart(
+        locale: locale,
+        onReady: () {
+          isListeningNotifier.value = true;
+          errorCodeNotifier.value = null;
+        },
+        onRms: (v) {
+          rmsNotifier.value = v.clamp(0.0, 1.0);
+        },
+        onPartial: (text, candidates) {
+          partialTextNotifier.value = text;
+          if (candidates.isNotEmpty) {
+            final parsed = VoiceSurahCommandParser.parseBest(candidates);
+            if (parsed != null) {
+              matchedTargetNotifier.value = parsed;
+            }
+          }
+        },
+        onResult: (text, candidates) {
+          isListeningNotifier.value = false;
+          rmsNotifier.value = 0.0;
+          if (text.isNotEmpty) {
+            partialTextNotifier.value = text;
+          }
+          final parsed = VoiceSurahCommandParser.parseBest(candidates);
+          if (parsed != null) {
+            matchedTargetNotifier.value = parsed;
+            _onFinalTarget?.call(parsed);
+          } else {
+            errorCodeNotifier.value = 'not_understood';
+          }
+        },
+        onError: (code) {
+          isListeningNotifier.value = false;
+          rmsNotifier.value = 0.0;
+          errorCodeNotifier.value = code;
+        },
+        onEnd: () {
+          isListeningNotifier.value = false;
+          rmsNotifier.value = 0.0;
+        },
+      );
+      if (!started) {
+        isListeningNotifier.value = false;
+      }
+      return Future<bool>.value(started);
+    }
+
+    return _startAndroidNativeListening(locale);
+  }
+
+  Future<bool> _startAndroidNativeListening(String locale) async {
+    if (!isNativeAndroid) {
       errorCodeNotifier.value = 'unavailable';
       isListeningNotifier.value = false;
       return false;
@@ -940,11 +1006,24 @@ class VoiceSurahCommandService {
     }
   }
 
+  /// Finishes current utterance capture immediately (submits audio for recognition).
+  Future<void> finishListening() async {
+    if (kIsWeb) {
+      webSpeechCommandFinishNow();
+      return;
+    }
+    await stopListening();
+  }
+
   Future<void> stopListening() async {
     _onFinalTarget = null;
     isListeningNotifier.value = false;
     rmsNotifier.value = 0.0;
-    if (!isNativeSupported) return;
+    if (kIsWeb) {
+      webSpeechCommandStop();
+      return;
+    }
+    if (!isNativeAndroid) return;
     try {
       await _channel.invokeMethod<void>('stopListening');
     } catch (_) {}

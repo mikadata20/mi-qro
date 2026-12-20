@@ -81,6 +81,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   // ── Spoken Surah & Ayah Command Tab (0 = Baca Ayat, 1 = Sebut Surah & Ayat) ──
   int _searchModeTab = 0;
   final TextEditingController _commandTextCtrl = TextEditingController();
+  final FocusNode _commandFocusNode = FocusNode();
   Timer? _autoJumpTimer;
   VoiceJumpTarget? _commandMatch;
   bool _commandListening = false;
@@ -154,6 +155,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   void dispose() {
     _autoJumpTimer?.cancel();
     _commandTextCtrl.dispose();
+    _commandFocusNode.dispose();
     final cmdSvc = VoiceSurahCommandService.instance;
     cmdSvc.isListeningNotifier.removeListener(_onCommandServiceChanged);
     cmdSvc.partialTextNotifier.removeListener(_onCommandServiceChanged);
@@ -172,15 +174,21 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   void _onCommandServiceChanged() {
     if (!mounted || _hasSelected) return;
     final svc = VoiceSurahCommandService.instance;
+    final newErr = svc.errorCodeNotifier.value;
     setState(() {
       _commandListening = svc.isListeningNotifier.value;
       _commandPartial = svc.partialTextNotifier.value;
-      _commandError = svc.errorCodeNotifier.value;
+      _commandError = newErr;
       _commandRms = svc.rmsNotifier.value;
       if (svc.matchedTargetNotifier.value != null) {
         _commandMatch = svc.matchedTargetNotifier.value;
       }
     });
+    if (newErr == 'browser_no_speech') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _commandFocusNode.requestFocus();
+      });
+    }
   }
 
   Future<void> _switchSearchMode(int tab) async {
@@ -199,9 +207,15 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
       // Pause Arabic recitation stream and release hardware mic cleanly
       _countdownCtrl.stop();
       widget.onHoldChanged?.call(true);
-      await Future<void>.delayed(const Duration(milliseconds: 180));
-      if (!mounted || _searchModeTab != 1 || _hasSelected) return;
-      await _startSurahCommandListening();
+      if (kIsWeb) {
+        // CRITICAL: On Safari/iOS Web, start SpeechRecognition synchronously
+        // within the tap gesture so browser user-activation is preserved!
+        unawaited(_startSurahCommandListening());
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        if (!mounted || _searchModeTab != 1 || _hasSelected) return;
+        await _startSurahCommandListening();
+      }
     } else {
       await VoiceSurahCommandService.instance.stopListening();
       if (!mounted || _hasSelected) return;
@@ -209,8 +223,8 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     }
   }
 
-  Future<void> _startSurahCommandListening() async {
-    if (!mounted || _hasSelected) return;
+  Future<void> _startSurahCommandListening() {
+    if (!mounted || _hasSelected) return Future<void>.value();
     _autoJumpTimer?.cancel();
     setState(() {
       _commandError = null;
@@ -220,14 +234,14 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     final locale = AppState.instance.isIndonesian
         ? 'id-ID'
         : (AppState.instance.isArabic ? 'ar-SA' : 'en-US');
-    await VoiceSurahCommandService.instance.startListening(
+    return VoiceSurahCommandService.instance.startListening(
       locale: locale,
       onFinalTarget: (target) {
         if (!mounted || _hasSelected || _searchModeTab != 1) return;
         setState(() => _commandMatch = target);
         _scheduleAutoJumpToCommandTarget(target);
       },
-    );
+    ).then((_) {});
   }
 
   void _scheduleAutoJumpToCommandTarget(VoiceJumpTarget target) {
@@ -570,10 +584,22 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
       statusLabel = isId
           ? 'Ketemu! Membuka Mushaf...'
           : 'Found! Opening Mushaf...';
+    } else if (_commandPartial == '...') {
+      statusLabel = isId ? 'Mengenali ucapan...' : 'Recognizing speech...';
     } else if (_commandListening) {
       statusLabel = _commandPartial.isNotEmpty
           ? (isId ? 'Mendengar ucapan...' : 'Hearing command...')
-          : (isId ? 'Sebut nama surah & ayat...' : 'Say surah name & ayah...');
+          : (isId
+              ? 'Mendengarkan... Sebut surah & ayat'
+              : 'Listening... Say surah & ayah');
+    } else if (_commandError == 'permission') {
+      statusLabel = isId
+          ? 'Izin mikrofon ditolak — aktifkan izin mic di browser'
+          : 'Microphone permission denied — allow mic access';
+    } else if (_commandError == 'browser_no_speech') {
+      statusLabel = isId
+          ? 'Pakai Safari atau tap mic keyboard di kotak ketik'
+          : 'Use Safari or tap keyboard mic in the box below';
     } else if (_commandError == 'not_understood' || _commandError == 'no_match') {
       statusLabel = isId
           ? 'Belum cocok — tap mic untuk ulangi'
@@ -584,8 +610,8 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
           : 'No speech detected — tap mic to retry';
     } else if (_commandError == 'network') {
       statusLabel = isId
-          ? 'Butuh koneksi/paket suara — atau ketik di bawah'
-          : 'Speech service offline — or type below';
+          ? 'Layanan suara sibuk — tap mic ulangi atau ketik'
+          : 'Speech service busy — retry or type below';
     } else if (!nativeSupported) {
       statusLabel = isId
           ? 'Ketik nama surah & ayat di bawah'
@@ -626,13 +652,13 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
           ),
           const SizedBox(height: 16),
 
-          // Interactive Pulsing Mic Button (tap to start/retry/stop)
+          // Interactive Pulsing Mic Button (tap to start/retry or finish utterance)
           Center(
             child: GestureDetector(
               onTap: () {
                 HapticFeedback.selectionClick();
                 if (_commandListening) {
-                  unawaited(VoiceSurahCommandService.instance.stopListening());
+                  unawaited(VoiceSurahCommandService.instance.finishListening());
                 } else {
                   unawaited(_startSurahCommandListening());
                 }
@@ -748,7 +774,8 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
           ),
 
           // Live recognized transcript box
-          if (_commandPartial.trim().isNotEmpty) ...[
+          if (_commandPartial.trim().isNotEmpty &&
+              _commandPartial.trim() != '...') ...[
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -879,6 +906,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
                 Expanded(
                   child: TextField(
                     controller: _commandTextCtrl,
+                    focusNode: _commandFocusNode,
                     onChanged: _onTypedCommandChanged,
                     onSubmitted: (val) {
                       final parsed = VoiceSurahCommandParser.parse(val);

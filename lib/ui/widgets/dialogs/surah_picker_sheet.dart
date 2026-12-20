@@ -257,11 +257,11 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
     });
   }
 
-  Future<void> _toggleInlineSurahVoiceCommand() async {
+  void _toggleInlineSurahVoiceCommand() {
     HapticFeedback.selectionClick();
     final svc = VoiceSurahCommandService.instance;
     if (_isVoiceCmdListening) {
-      await svc.stopListening();
+      unawaited(svc.finishListening());
       return;
     }
     setState(() {
@@ -272,12 +272,14 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
     final locale = AppState.instance.isIndonesian
         ? 'id-ID'
         : (AppState.instance.isArabic ? 'ar-SA' : 'en-US');
-    await svc.startListening(
-      locale: locale,
-      onFinalTarget: (target) {
-        if (!mounted) return;
-        _jumpToVoiceTarget(target);
-      },
+    unawaited(
+      svc.startListening(
+        locale: locale,
+        onFinalTarget: (target) {
+          if (!mounted) return;
+          _jumpToVoiceTarget(target);
+        },
+      ),
     );
   }
 
