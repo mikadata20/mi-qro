@@ -573,45 +573,588 @@ class VoiceSurahCommandParser {
     );
   }
 
+  static const Map<int, List<String>> _arabicSurahAliases = {
+    1: ['فاتحه', 'الفاتحه', 'ام الكتاب'],
+    2: ['بقره', 'البقره', 'باقره', 'الباقره'],
+    3: ['ال عمران', 'عمران', 'علي عمران'],
+    4: ['نساء', 'النساء', 'نيساء'],
+    5: ['مائده', 'المائده', 'مايده', 'المايده'],
+    9: ['توبه', 'التوبه', 'براءه'],
+    17: ['اسراء', 'الاسراء', 'بني اسرائيل'],
+    18: ['كهف', 'الكهف', 'كهفي', 'الكهفي'],
+    20: ['طه', 'طاها', 'طها', 'تاها'],
+    32: ['سجده', 'السجده', 'سجاده'],
+    36: ['يس', 'ياسين', 'يا سين', 'يسين'],
+    38: ['صاد', 'ساد'],
+    40: ['غافر', 'المومن', 'مومن'],
+    41: ['فصلت', 'حاميم السجده'],
+    50: ['قاف', 'كاف'],
+    55: ['رحمن', 'الرحمن', 'رحمان', 'الرحمان'],
+    56: ['واقعه', 'الواقعه', 'واقيعه', 'الواقيعه', 'وكيعه'],
+    67: ['ملك', 'الملك', 'ملوك', 'الملوك', 'تبارك'],
+    68: ['قلم', 'القلم', 'كلام'],
+    76: ['انسان', 'الانسان', 'دهر', 'الدهر'],
+    78: ['نبا', 'النبا', 'عم', 'عما'],
+    94: ['شرح', 'الشرح', 'انشراح', 'الانشراح', 'الم نشرح'],
+    96: ['علق', 'العلق', 'اقرا'],
+    108: ['كوثر', 'الكوثر', 'كوسر'],
+    111: ['مسد', 'المسد', 'لهب', 'اللهب', 'تبت'],
+    112: ['اخلاص', 'الاخلاص', 'قل هو', 'كلهو'],
+    113: ['فلق', 'الفلق', 'فلك'],
+    114: ['ناس', 'الناس'],
+  };
+
+  static const Map<String, int> _arUnits = {
+    // Standard Arabic spoken numbers
+    'صفر': 0,
+    'واحد': 1,
+    'واحده': 1,
+    'احد': 1,
+    'احدى': 1,
+    'اول': 1,
+    'اولى': 1,
+    'الاول': 1,
+    'الاولى': 1,
+    'اثنان': 2,
+    'اثنين': 2,
+    'اثنتان': 2,
+    'اثنتين': 2,
+    'ثاني': 2,
+    'ثانيه': 2,
+    'الثاني': 2,
+    'الثانيه': 2,
+    'ثلاث': 3,
+    'ثلاثه': 3,
+    'تلاته': 3,
+    'تلات': 3,
+    'ثالث': 3,
+    'ثالثه': 3,
+    'اربع': 4,
+    'اربعه': 4,
+    'رابع': 4,
+    'رابعه': 4,
+    'خمس': 5,
+    'خمسه': 5,
+    'خامس': 5,
+    'خامسه': 5,
+    'ست': 6,
+    'سته': 6,
+    'سادس': 6,
+    'سادسه': 6,
+    'سبع': 7,
+    'سبعه': 7,
+    'سابع': 7,
+    'سابعه': 7,
+    'ثمان': 8,
+    'ثماني': 8,
+    'ثمانيه': 8,
+    'تمانيه': 8,
+    'ثامن': 8,
+    'تسع': 9,
+    'تسعه': 9,
+    'تاسع': 9,
+    'عشر': 10,
+    'عشره': 10,
+    'عاشر': 10,
+    'عشرون': 20,
+    'عشرين': 20,
+    'ثلاثون': 30,
+    'ثلاثين': 30,
+    'اربعون': 40,
+    'اربعين': 40,
+    'خمسون': 50,
+    'خمسين': 50,
+    'ستون': 60,
+    'ستين': 60,
+    'سبعون': 70,
+    'سبعين': 70,
+    'ثمانون': 80,
+    'ثمانين': 80,
+    'تسعون': 90,
+    'تسعين': 90,
+    'مئه': 100,
+    'مائه': 100,
+    'ميه': 100,
+    'مئتان': 200,
+    'مئتين': 200,
+    'مائتان': 200,
+    'مائتين': 200,
+    'ميتين': 200,
+    // Indonesian spoken numbers transcribed into Arabic letters by on-device Zipformer ASR
+    'ساتو': 1,
+    'صاتو': 1,
+    'ساطو': 1,
+    'ستو': 1,
+    'دوا': 2,
+    'ضوا': 2,
+    'دووا': 2,
+    'تيكا': 3,
+    'تيقا': 3,
+    'تيغا': 3,
+    'تيجا': 3,
+    'ثيكا': 3,
+    'طيكا': 3,
+    'تيكه': 3,
+    'امفات': 4,
+    'امبات': 4,
+    'امفت': 4,
+    'امبت': 4,
+    'انفات': 4,
+    'امفاط': 4,
+    'ليما': 5,
+    'ليمه': 5,
+    'لما': 5,
+    'انام': 6,
+    'انم': 6,
+    'عنام': 6,
+    'توجوه': 7,
+    'توجو': 7,
+    'تجوه': 7,
+    'تجو': 7,
+    'طوجو': 7,
+    'توجع': 7,
+    'دلافان': 8,
+    'دلابان': 8,
+    'دلفان': 8,
+    'دلبان': 8,
+    'دولافان': 8,
+    'سمبيلان': 9,
+    'سمبلان': 9,
+    'سنبيلان': 9,
+    'سبيلان': 9,
+    'سفولوه': 10,
+    'سبولوه': 10,
+    'سفولو': 10,
+    'سبولو': 10,
+    'سفوله': 10,
+    'سبوله': 10,
+    'سبلاس': 11,
+    'سبلس': 11,
+    'سفلاس': 11,
+    'سراتوس': 100,
+    'سراطوس': 100,
+    'سراتس': 100,
+  };
+
+  static const Set<String> _arBelasWords = {'بلاس', 'بلس', 'فلاس', 'بلاص'};
+  static const Set<String> _arPuluhWords = {
+    'فولوه',
+    'بولوه',
+    'فولو',
+    'بولو',
+    'فوله',
+    'بوله',
+    'فلح',
+  };
+  static const Set<String> _arRatusWords = {'راتوس', 'راطوس', 'راتس', 'رتوس'};
+  static const Set<String> _arAyahMarkers = {
+    'ايه',
+    'ايت',
+    'ايات',
+    'اياد',
+    'رقم',
+    'نمر',
+    'نومور',
+  };
+  static const Set<String> _arFillerWords = {
+    'سوره',
+    'سورت',
+    'سورات',
+    'سورا',
+    'صوره',
+    'بوكا',
+    'افتح',
+    'اقرا',
+    'في',
+    'من',
+    'الى',
+    'كه',
+    'كي',
+  };
+
+  static List<(int surah, String norm, String stripped)>? _cachedArabicIndex;
+
+  static List<(int surah, String norm, String stripped)> _getArabicSurahIndex() {
+    if (_cachedArabicIndex != null) return _cachedArabicIndex!;
+    final entries = <(int, String, String)>[];
+    final seen = <String>{};
+
+    void addAr(int surah, String raw) {
+      final n = _normalizeArabic(raw).replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (n.isEmpty) return;
+      final stripped = n.startsWith('ال') && n.length > 3 ? n.substring(2) : n;
+      final key = '$surah|$n';
+      if (seen.add(key)) {
+        entries.add((surah, n, stripped));
+      }
+    }
+
+    for (int s = 1; s <= 114; s++) {
+      addAr(s, QuranMetadata.getSurahNameArabic(s));
+      final aliases = _arabicSurahAliases[s];
+      if (aliases != null) {
+        for (final a in aliases) {
+          addAr(s, a);
+        }
+      }
+    }
+    _cachedArabicIndex = entries;
+    return entries;
+  }
+
   static VoiceJumpTarget? _tryMatchArabicScript(
     String raw,
     String withNumbers,
   ) {
     if (!RegExp(r'[\u0600-\u06FF]').hasMatch(raw)) return null;
-    final normAr = _normalizeArabic(raw)
-        .replaceAll('سوره', '')
-        .replaceAll('سورة', '')
+    final normFull = _normalizeArabic(raw)
+        .replaceAll(RegExp(r'[^\u0621-\u064A0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
+    if (normFull.isEmpty) return null;
 
-    int? ayahNum;
-    final numMatch = RegExp(r'(\d{1,3})').firstMatch(withNumbers);
-    if (numMatch != null) {
-      ayahNum = int.tryParse(numMatch.group(1)!);
+    // 1. Arabic famous verse & Juz shortcuts
+    if (normFull.contains('الكرسي') ||
+        RegExp(r'(^|\s)(كرسي|قرسي)(\s|$)').hasMatch(normFull)) {
+      return VoiceJumpTarget(
+        kind: VoiceJumpKind.ayah,
+        surah: 2,
+        ayah: 255,
+        page: MushafProvider.instance.getPageForAyah(2, 255) ?? 42,
+        confidence: 0.99,
+        rawTranscript: raw,
+        ayahExplicit: true,
+      );
+    }
+    if (RegExp(r'(^|\s)(جزء|جز|جوز)\s+(عم|عما)(\s|$)').hasMatch(normFull)) {
+      return _buildJuzTarget(30, raw, 0.98);
+    }
+    final juzArMatch =
+        RegExp(r'(?:^|\s)(?:جزء|جز|جوز)\s+(.+)$').firstMatch(normFull);
+    if (juzArMatch != null) {
+      final juzNum = _extractArabicNumber(juzArMatch.group(1)!, withNumbers);
+      if (juzNum != null && juzNum >= 1 && juzNum <= 30) {
+        return _buildJuzTarget(juzNum, raw, 0.96);
+      }
+    }
+    final pageArMatch =
+        RegExp(r'(?:^|\s)(?:صفحه|هلامان|حلامان|هلمان)\s+(.+)$')
+            .firstMatch(normFull);
+    if (pageArMatch != null) {
+      final pageNum = _extractArabicNumber(pageArMatch.group(1)!, withNumbers);
+      if (pageNum != null && pageNum >= 1 && pageNum <= 604) {
+        final first = MushafProvider.instance.getFirstAyahOnPage(pageNum);
+        return VoiceJumpTarget(
+          kind: VoiceJumpKind.page,
+          surah: first?.$1 ?? 1,
+          ayah: first?.$2 ?? 1,
+          page: pageNum,
+          confidence: 0.96,
+          rawTranscript: raw,
+          ayahExplicit: false,
+        );
+      }
     }
 
+    // 2. Split into surah segment and optional ayah number segment around marker ("ايه", "ايت", "رقم")
+    final tokens = normFull.split(' ').where((t) => t.isNotEmpty).toList();
+    int markerIdx = -1;
+    for (int i = 0; i < tokens.length; i++) {
+      if (_arAyahMarkers.contains(tokens[i])) {
+        markerIdx = i;
+        break;
+      }
+    }
+
+    List<String> surahTokens;
+    List<String> numberTokens;
+    if (markerIdx != -1) {
+      surahTokens = tokens.sublist(0, markerIdx);
+      numberTokens = tokens.sublist(markerIdx + 1);
+    } else {
+      surahTokens = List<String>.from(tokens);
+      numberTokens = const [];
+    }
+
+    // Strip leading filler words ("سوره", "بوكا", etc.)
+    surahTokens =
+        surahTokens.where((t) => !_arFillerWords.contains(t)).toList();
+
+    // Parse ayah number from explicit tail or digits anywhere
+    int? ayahNum;
+    if (numberTokens.isNotEmpty) {
+      ayahNum = _extractArabicNumber(numberTokens.join(' '), withNumbers);
+    } else {
+      final digitMatch = RegExp(r'(\d{1,3})').firstMatch(withNumbers);
+      if (digitMatch != null) {
+        ayahNum = int.tryParse(digitMatch.group(1)!);
+      }
+    }
+
+    if (surahTokens.isEmpty) return null;
+
+    // 3. Match surah name against all 114 Arabic surahs + phonetic aliases
+    final arIndex = _getArabicSurahIndex();
+    final String joinedSurah = surahTokens.join(' ');
     int bestSurah = -1;
     double bestScore = 0.0;
-    for (int s = 1; s <= 114; s++) {
-      final candidate = _normalizeArabic(QuranMetadata.getSurahNameArabic(s));
-      if (candidate.isEmpty) continue;
-      if (normAr.contains(candidate)) {
-        final score = 0.96;
-        if (score > bestScore) {
-          bestScore = score;
-          bestSurah = s;
+    int bestMatchedTokenEnd = 0;
+
+    // 3a. Exact token/phrase match (preferring longer matches)
+    for (final (s, normCand, strippedCand) in arIndex) {
+      final candTokens = normCand.split(' ');
+      final stripTokens = strippedCand.split(' ');
+      for (final target in [candTokens, stripTokens]) {
+        final tLen = target.length;
+        if (tLen == 0 || tLen > surahTokens.length) continue;
+        for (int start = 0; start <= surahTokens.length - tLen; start++) {
+          bool allEq = true;
+          for (int k = 0; k < tLen; k++) {
+            final tok = surahTokens[start + k];
+            final tokStrip =
+                tok.startsWith('ال') && tok.length > 3 ? tok.substring(2) : tok;
+            if (tok != target[k] && tokStrip != target[k]) {
+              allEq = false;
+              break;
+            }
+          }
+          if (allEq) {
+            // Length tie-breaker so "ال عمران" beats shorter accidental overlaps
+            final score = 0.94 + math.min(0.05, normCand.length * 0.005);
+            if (score > bestScore) {
+              bestScore = score;
+              bestSurah = s;
+              bestMatchedTokenEnd = start + tLen;
+            }
+          }
         }
       }
     }
-    if (bestSurah != -1) {
-      return _buildAyahTarget(
-        bestSurah,
-        ayahNum ?? 1,
-        raw,
-        bestScore,
-        ayahNum != null,
-      );
+
+    // 3b. Phonetic skeleton & fuzzy Levenshtein match (for Zipformer ASR drift)
+    if (bestSurah == -1) {
+      // Try full surah phrase and each individual token / 2-gram
+      final List<(String text, int endIdx)> querySlices = [
+        (joinedSurah, surahTokens.length),
+      ];
+      for (int i = 0; i < surahTokens.length; i++) {
+        querySlices.add((surahTokens[i], i + 1));
+        if (i + 1 < surahTokens.length) {
+          querySlices.add(('${surahTokens[i]} ${surahTokens[i + 1]}', i + 2));
+        }
+      }
+
+      for (final (slice, endIdx) in querySlices) {
+        final qCompact = slice.replaceAll(' ', '');
+        if (qCompact.length < 3) continue;
+        final qStrip =
+            qCompact.startsWith('ال') && qCompact.length > 4
+                ? qCompact.substring(2)
+                : qCompact;
+        final qSkel = _arabicPhoneticSkeleton(qStrip);
+
+        for (final (s, _, strippedCand) in arIndex) {
+          final cCompact = strippedCand.replaceAll(' ', '');
+          if (cCompact.length < 3) continue;
+          final cSkel = _arabicPhoneticSkeleton(cCompact);
+          final double simRaw = _similarity(qStrip, cCompact);
+          final double simSkel =
+              (qSkel.length >= 2 && cSkel.length >= 2)
+                  ? _similarity(qSkel, cSkel)
+                  : 0.0;
+          final double sim = math.max(simRaw, simSkel * 0.97);
+          final double minThresh = cCompact.length <= 3 ? 0.88 : 0.74;
+          if (sim >= minThresh && sim > bestScore) {
+            bestScore = sim;
+            bestSurah = s;
+            bestMatchedTokenEnd = endIdx;
+          }
+        }
+      }
     }
-    return null;
+
+    if (bestSurah == -1) return null;
+
+    // 4. If no explicit "ايه" marker was present, check remaining tokens after surah match for spoken numbers!
+    if (ayahNum == null &&
+        markerIdx == -1 &&
+        bestMatchedTokenEnd > 0 &&
+        bestMatchedTokenEnd < surahTokens.length) {
+      final trailing = surahTokens.sublist(bestMatchedTokenEnd).join(' ');
+      ayahNum = _extractArabicNumber(trailing, trailing);
+    }
+
+    return _buildAyahTarget(
+      bestSurah,
+      ayahNum ?? 1,
+      raw,
+      bestScore,
+      ayahNum != null,
+    );
+  }
+
+  /// Extracts an integer (1..604) from Arabic-script spoken numbers (both Arabic
+  /// and Indonesian-phonetic-in-Arabic) or digits.
+  static int? _extractArabicNumber(String normArabicTail, String withDigits) {
+    final digitMatch = RegExp(r'(\d{1,3})').firstMatch(withDigits);
+    if (digitMatch != null) {
+      return int.tryParse(digitMatch.group(1)!);
+    }
+
+    final rawTokens = normArabicTail
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (rawTokens.isEmpty) return null;
+
+    // Expand Arabic "و" conjunction prefixes ("وخمسون" -> "و", "خمسون")
+    final tokens = <String>[];
+    for (final t in rawTokens) {
+      if (t.startsWith('و') && t.length > 2 && !_arUnits.containsKey(t)) {
+        final rest = t.substring(1);
+        if (_arUnits.containsKey(rest) ||
+            _arBelasWords.contains(rest) ||
+            _arPuluhWords.contains(rest) ||
+            _arRatusWords.contains(rest)) {
+          tokens.add('و');
+          tokens.add(rest);
+          continue;
+        }
+      }
+      tokens.add(t);
+    }
+
+    int total = 0;
+    int current = 0;
+    bool matchedAny = false;
+
+    for (int i = 0; i < tokens.length; i++) {
+      final w = tokens[i];
+      if (w == 'و' || w == 'دان') continue;
+
+      if (_arRatusWords.contains(w)) {
+        if (!matchedAny) continue;
+        current = (current == 0 ? 1 : current) * 100;
+        continue;
+      }
+      if (_arPuluhWords.contains(w)) {
+        if (!matchedAny) continue;
+        if (current >= 100) {
+          final hundreds = (current ~/ 100) * 100;
+          final rem = current % 100;
+          total += hundreds;
+          current = (rem == 0 ? 1 : rem) * 10;
+        } else {
+          current = (current == 0 ? 1 : current) * 10;
+        }
+        continue;
+      }
+      if (_arBelasWords.contains(w)) {
+        if (!matchedAny) continue;
+        if (current >= 100) {
+          final hundreds = (current ~/ 100) * 100;
+          final rem = current % 100;
+          total += hundreds;
+          current = 10 + rem;
+        } else {
+          current = 10 + current;
+        }
+        continue;
+      }
+
+      // Direct Arabic / Indonesian-in-Arabic number lookup
+      int? val = _arUnits[w];
+      // Check Arabic compound teens: "خمسة عشر" / "ثلاثة عشر"
+      if (val != null &&
+          val >= 1 &&
+          val <= 9 &&
+          i + 1 < tokens.length &&
+          (tokens[i + 1] == 'عشر' || tokens[i + 1] == 'عشره')) {
+        current += 10 + val;
+        matchedAny = true;
+        i++;
+        continue;
+      }
+
+      // Fuzzy phonetic fallback for Indonesian-in-Arabic words (len >= 3)
+      if (val == null && w.length >= 3) {
+        final wSkel = _arabicPhoneticSkeleton(w);
+        double bestSim = 0.0;
+        int? bestVal;
+        for (final entry in _arUnits.entries) {
+          if (entry.key.length < 3) continue;
+          final s = _similarity(wSkel, _arabicPhoneticSkeleton(entry.key));
+          if (s >= 0.84 && s > bestSim) {
+            bestSim = s;
+            bestVal = entry.value;
+          }
+        }
+        val = bestVal;
+      }
+
+      if (val != null) {
+        // Arabic "خمسة وعشرون" -> current = 5, then +20 = 25;
+        // "مئتان وخمسة وخمسون" -> 200 + 5 + 50 = 255
+        current += val;
+        matchedAny = true;
+      }
+    }
+
+    if (!matchedAny) return null;
+    final res = total + current;
+    return res > 0 ? res : null;
+  }
+
+  /// Collapses phonetically confusable Arabic letters (used when matching Zipformer
+  /// Arabic ASR output against canonical Arabic surah names and Indonesian phonetic words).
+  static String _arabicPhoneticSkeleton(String normAr) {
+    final sb = StringBuffer();
+    for (int i = 0; i < normAr.length; i++) {
+      final ch = normAr[i];
+      switch (ch) {
+        case 'ق':
+        case 'ك':
+        case 'غ':
+          sb.write('ك');
+          break;
+        case 'ت':
+        case 'ط':
+        case 'ث':
+          sb.write('ت');
+          break;
+        case 'س':
+        case 'ص':
+          sb.write('س');
+          break;
+        case 'ذ':
+        case 'ز':
+        case 'ظ':
+          sb.write('ز');
+          break;
+        case 'د':
+        case 'ض':
+          sb.write('د');
+          break;
+        case 'ح':
+        case 'ه':
+        case 'خ':
+          sb.write('ه');
+          break;
+        case 'ع':
+        case 'ء':
+        case 'ئ':
+        case 'ؤ':
+          sb.write('ا');
+          break;
+        case 'ب':
+        case 'ف':
+          sb.write('ب');
+          break;
+        default:
+          sb.write(ch);
+      }
+    }
+    return sb.toString();
   }
 
   /// Fuzzy-matches a normalized Latin surah name against all 114 surahs + aliases.
@@ -887,14 +1430,18 @@ class VoiceSurahCommandService {
   bool get isNativeAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  bool get isNativeSupported =>
-      isNativeAndroid ||
-      (kIsWeb &&
-          (webSpeechCommandIsAvailable() || webSpeechCommandCanRecordFallback()));
+  /// True when a direct platform/browser Speech-to-Text API is available
+  /// (Android SpeechRecognizer or Browser Web Speech API).
+  /// When false (e.g., Chrome on iOS / Firefox), VoiceSearchDialog seamlessly
+  /// uses the 100% on-device Sherpa-ONNX live microphone stream!
+  bool get hasDirectSpeechApi =>
+      isNativeAndroid || (kIsWeb && webSpeechCommandIsAvailable());
+
+  bool get isNativeSupported => hasDirectSpeechApi;
 
   Future<bool> isAvailable() async {
     if (kIsWeb) {
-      return webSpeechCommandIsAvailable() || webSpeechCommandCanRecordFallback();
+      return webSpeechCommandIsAvailable();
     }
     if (!isNativeAndroid) return false;
     if (_cachedAvailability != null) return _cachedAvailability!;

@@ -625,6 +625,17 @@ class AppState extends ChangeNotifier {
       mushafSpotlightAyahNotifier =
       ValueNotifier<({int surah, int ayah, int seq})?>(null);
   int _mushafSpotlightSeq = 0;
+
+  /// When true, the Voice Search dialog is in "Surah & Ayah" command mode so
+  /// live Sherpa-ONNX transcripts feed the Surah/Ayah parser instead of verse matching.
+  bool voiceSearchSurahCommandActive = false;
+
+  /// Optional initial tab index (0 = Baca Ayat, 1 = Surah & Ayat) when VoiceSearchDialog opens.
+  int voiceSearchInitialTab = 0;
+
+  /// Callback registered by main.dart to clear the ASR buffer when switching tabs.
+  VoidCallback? onResetVoiceSearchAsr;
+
   final ValueNotifier<int> currentMushafPage = ValueNotifier<int>(1);
   bool wasInVerseListBeforeMaglis = false;
   bool hasSeenMaglisExplanation = false;

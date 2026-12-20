@@ -655,6 +655,12 @@ class _OrchestratorState extends State<_Orchestrator>
         if (res.text.isNotEmpty) {
           _voiceSearchAsrNotifier.value = res.text;
         }
+        // In "Surah & Ayah" command mode (on-device Sherpa fallback for Chrome iOS /
+        // offline browsers), keep streaming transcripts to _voiceSearchAsrNotifier and
+        // skip verse-text recitation matching so it never hijacks Surah command navigation.
+        if (AppState.instance.voiceSearchSurahCommandActive) {
+          return;
+        }
         final String effectiveText =
             res.text.trim().isNotEmpty ? res.text : _voiceSearchAsrText;
 
@@ -662,7 +668,11 @@ class _OrchestratorState extends State<_Orchestrator>
           try {
             final rtResult =
                 await _voiceSearchCtrl.processRealtime(effectiveText);
-            if (!mounted || !_isVoiceSearching) return;
+            if (!mounted ||
+                !_isVoiceSearching ||
+                AppState.instance.voiceSearchSurahCommandActive) {
+              return;
+            }
             if (rtResult != null) {
               await _stopVoiceSearch(precalculatedResult: rtResult);
             } else if (res.isFinal) {
@@ -672,7 +682,11 @@ class _OrchestratorState extends State<_Orchestrator>
                   (current == null || !current.hasCandidates)) {
                 final finalResult =
                     await _voiceSearchCtrl.stopSearch(effectiveText);
-                if (!mounted || !_isVoiceSearching) return;
+                if (!mounted ||
+                    !_isVoiceSearching ||
+                    AppState.instance.voiceSearchSurahCommandActive) {
+                  return;
+                }
                 if (finalResult != null) {
                   await _stopVoiceSearch(precalculatedResult: finalResult);
                 }
@@ -2008,6 +2022,11 @@ class _OrchestratorState extends State<_Orchestrator>
         });
       }
       _voiceSearchAsrNotifier.value = '';
+      AppState.instance.onResetVoiceSearchAsr = () {
+        _engine.resetBuffer();
+        _audio.clearBuffer();
+        _voiceSearchAsrNotifier.value = '';
+      };
 
       await _voiceSearchCtrl.startSearch();
 
@@ -2051,6 +2070,9 @@ class _OrchestratorState extends State<_Orchestrator>
     if (!_isVoiceSearching || _isToggling) return;
     _isToggling = true;
     _isVoiceSearchPaused = false;
+    AppState.instance.voiceSearchSurahCommandActive = false;
+    AppState.instance.voiceSearchInitialTab = 0;
+    AppState.instance.onResetVoiceSearchAsr = null;
 
     try {
       await _audio.stop();

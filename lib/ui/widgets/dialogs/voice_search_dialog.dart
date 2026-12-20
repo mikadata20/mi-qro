@@ -80,6 +80,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
 
   // ── Spoken Surah & Ayah Command Tab (0 = Baca Ayat, 1 = Sebut Surah & Ayat) ──
   int _searchModeTab = 0;
+  bool _useOnDeviceAsrForCommand = false;
   final TextEditingController _commandTextCtrl = TextEditingController();
   final FocusNode _commandFocusNode = FocusNode();
   Timer? _autoJumpTimer;
@@ -127,6 +128,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
 
     _currentResult = widget.searchResultNotifier?.value;
     widget.searchResultNotifier?.addListener(_onSearchResultChanged);
+    widget.asrTextNotifier?.addListener(_onAsrTextChanged);
 
     final cmdSvc = VoiceSurahCommandService.instance;
     cmdSvc.isListeningNotifier.addListener(_onCommandServiceChanged);
@@ -135,7 +137,28 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     cmdSvc.errorCodeNotifier.addListener(_onCommandServiceChanged);
     cmdSvc.matchedTargetNotifier.addListener(_onCommandServiceChanged);
 
-    if (_currentResult != null && _currentResult!.candidates.isNotEmpty) {
+    final initialTab = AppState.instance.voiceSearchInitialTab;
+    AppState.instance.voiceSearchInitialTab = 0;
+
+    if (initialTab == 1) {
+      _searchModeTab = 1;
+      AppState.instance.voiceSearchSurahCommandActive = true;
+      if (!cmdSvc.hasDirectSpeechApi && widget.asrTextNotifier != null) {
+        _useOnDeviceAsrForCommand = true;
+        _commandListening = true;
+        _commandRms = 0.55;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _hasSelected) return;
+          AppState.instance.onResetVoiceSearchAsr?.call();
+        });
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _hasSelected || _searchModeTab != 1) return;
+          widget.onHoldChanged?.call(true);
+          unawaited(_startSurahCommandListening());
+        });
+      }
+    } else if (_currentResult != null && _currentResult!.candidates.isNotEmpty) {
       if (_currentResult!.isUnique && _currentResult!.topMatch != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_hasSelected) {
@@ -154,6 +177,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   @override
   void dispose() {
     _autoJumpTimer?.cancel();
+    AppState.instance.voiceSearchSurahCommandActive = false;
     _commandTextCtrl.dispose();
     _commandFocusNode.dispose();
     final cmdSvc = VoiceSurahCommandService.instance;
@@ -162,19 +186,82 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     cmdSvc.rmsNotifier.removeListener(_onCommandServiceChanged);
     cmdSvc.errorCodeNotifier.removeListener(_onCommandServiceChanged);
     cmdSvc.matchedTargetNotifier.removeListener(_onCommandServiceChanged);
-    if (_searchModeTab == 1) {
+    if (_searchModeTab == 1 && !_useOnDeviceAsrForCommand) {
       unawaited(cmdSvc.stopListening());
     }
     widget.searchResultNotifier?.removeListener(_onSearchResultChanged);
+    widget.asrTextNotifier?.removeListener(_onAsrTextChanged);
     _pulseCtrl.dispose();
     _countdownCtrl.dispose();
     super.dispose();
   }
 
-  void _onCommandServiceChanged() {
+  void _activateOnDeviceSurahAsr() {
     if (!mounted || _hasSelected) return;
+    _autoJumpTimer?.cancel();
+    unawaited(VoiceSurahCommandService.instance.stopListening());
+    AppState.instance.voiceSearchSurahCommandActive = true;
+    // Keep the on-device Sherpa-ONNX live microphone actively streaming!
+    widget.onHoldChanged?.call(false);
+    AppState.instance.onResetVoiceSearchAsr?.call();
+    setState(() {
+      _useOnDeviceAsrForCommand = true;
+      _commandListening = true;
+      _commandError = null;
+      _commandPartial = '';
+      _commandMatch = null;
+      _commandRms = 0.55;
+    });
+  }
+
+  void _onAsrTextChanged() {
+    if (!mounted ||
+        _hasSelected ||
+        _searchModeTab != 1 ||
+        !_useOnDeviceAsrForCommand) {
+      return;
+    }
+    final text = (widget.asrTextNotifier?.value ?? '').trim();
+    if (text.isEmpty) {
+      if (_commandPartial.isNotEmpty) {
+        setState(() => _commandPartial = '');
+      }
+      return;
+    }
+    final parsed = VoiceSurahCommandParser.parse(text);
+    setState(() {
+      _commandPartial = text;
+      _commandError = null;
+      _commandListening = true;
+      _commandRms = 0.78;
+      if (parsed != null) {
+        _commandMatch = parsed;
+      }
+    });
+    if (parsed != null) {
+      _scheduleAutoJumpToCommandTarget(
+        parsed,
+        delayMs: parsed.ayahExplicit ? 950 : 2200,
+      );
+    }
+  }
+
+  void _onCommandServiceChanged() {
+    if (!mounted || _hasSelected || _useOnDeviceAsrForCommand) return;
     final svc = VoiceSurahCommandService.instance;
     final newErr = svc.errorCodeNotifier.value;
+    // Seamlessly switch to 100% on-device Sherpa-ONNX live mic whenever
+    // browser Web Speech API is absent, blocked, or offline!
+    if ((newErr == 'use_ondevice_asr' ||
+            newErr == 'unavailable' ||
+            newErr == 'audio' ||
+            newErr == 'network' ||
+            newErr == 'failed') &&
+        _searchModeTab == 1 &&
+        widget.asrTextNotifier != null) {
+      _activateOnDeviceSurahAsr();
+      return;
+    }
     setState(() {
       _commandListening = svc.isListeningNotifier.value;
       _commandPartial = svc.partialTextNotifier.value;
@@ -184,11 +271,6 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
         _commandMatch = svc.matchedTargetNotifier.value;
       }
     });
-    if (newErr == 'browser_no_speech') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _commandFocusNode.requestFocus();
-      });
-    }
   }
 
   Future<void> _switchSearchMode(int tab) async {
@@ -204,8 +286,19 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     });
 
     if (tab == 1) {
-      // Pause Arabic recitation stream and release hardware mic cleanly
       _countdownCtrl.stop();
+      AppState.instance.voiceSearchSurahCommandActive = true;
+
+      // On browsers without Web Speech API (Chrome iOS, Firefox, etc.),
+      // immediately keep the live on-device Sherpa-ONNX microphone active!
+      if (!VoiceSurahCommandService.instance.hasDirectSpeechApi &&
+          widget.asrTextNotifier != null) {
+        _activateOnDeviceSurahAsr();
+        return;
+      }
+
+      // Pause Arabic recitation stream and release hardware mic cleanly
+      _useOnDeviceAsrForCommand = false;
       widget.onHoldChanged?.call(true);
       if (kIsWeb) {
         // CRITICAL: On Safari/iOS Web, start SpeechRecognition synchronously
@@ -217,14 +310,27 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
         await _startSurahCommandListening();
       }
     } else {
-      await VoiceSurahCommandService.instance.stopListening();
-      if (!mounted || _hasSelected) return;
-      widget.onHoldChanged?.call(false);
+      AppState.instance.voiceSearchSurahCommandActive = false;
+      AppState.instance.onResetVoiceSearchAsr?.call();
+      final wasOnDevice = _useOnDeviceAsrForCommand;
+      _useOnDeviceAsrForCommand = false;
+      _commandListening = false;
+      if (!wasOnDevice) {
+        await VoiceSurahCommandService.instance.stopListening();
+        if (!mounted || _hasSelected) return;
+        widget.onHoldChanged?.call(false);
+      }
     }
   }
 
   Future<void> _startSurahCommandListening() {
     if (!mounted || _hasSelected) return Future<void>.value();
+    if (_useOnDeviceAsrForCommand ||
+        (!VoiceSurahCommandService.instance.hasDirectSpeechApi &&
+            widget.asrTextNotifier != null)) {
+      _activateOnDeviceSurahAsr();
+      return Future<void>.value();
+    }
     _autoJumpTimer?.cancel();
     setState(() {
       _commandError = null;
@@ -241,12 +347,23 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
         setState(() => _commandMatch = target);
         _scheduleAutoJumpToCommandTarget(target);
       },
-    ).then((_) {});
+    ).then((started) {
+      if (!started &&
+          mounted &&
+          !_hasSelected &&
+          _searchModeTab == 1 &&
+          widget.asrTextNotifier != null) {
+        _activateOnDeviceSurahAsr();
+      }
+    });
   }
 
-  void _scheduleAutoJumpToCommandTarget(VoiceJumpTarget target) {
+  void _scheduleAutoJumpToCommandTarget(
+    VoiceJumpTarget target, {
+    int delayMs = 520,
+  }) {
     _autoJumpTimer?.cancel();
-    _autoJumpTimer = Timer(const Duration(milliseconds: 520), () {
+    _autoJumpTimer = Timer(Duration(milliseconds: delayMs), () {
       if (!mounted || _hasSelected) return;
       _commitCommandTarget(target);
     });
@@ -256,7 +373,10 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
     if (_hasSelected) return;
     HapticFeedback.mediumImpact();
     _autoJumpTimer?.cancel();
-    unawaited(VoiceSurahCommandService.instance.stopListening());
+    AppState.instance.voiceSearchSurahCommandActive = false;
+    if (!_useOnDeviceAsrForCommand) {
+      unawaited(VoiceSurahCommandService.instance.stopListening());
+    }
     if (target.page != null) {
       AppState.instance.saveMushafPage(target.page!);
     }
@@ -342,6 +462,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   void _selectCandidate(int surah, int ayah) {
     if (_hasSelected) return;
     _hasSelected = true;
+    AppState.instance.voiceSearchSurahCommandActive = false;
     _countdownCtrl.stop();
     if (Navigator.of(context, rootNavigator: true).canPop()) {
       Navigator.of(context, rootNavigator: true).pop();
@@ -352,6 +473,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   void _cancelSearch() {
     if (_hasSelected) return;
     _hasSelected = true;
+    AppState.instance.voiceSearchSurahCommandActive = false;
     _countdownCtrl.stop();
     if (Navigator.of(context, rootNavigator: true).canPop()) {
       Navigator.of(context, rootNavigator: true).pop();
@@ -575,31 +697,39 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
   }
 
   Widget _buildSurahCommandBody(ThemeColors c, bool isId, bool isDark) {
-    final bool nativeSupported =
-        VoiceSurahCommandService.instance.isNativeSupported;
+    final bool hasAnyMic =
+        VoiceSurahCommandService.instance.hasDirectSpeechApi ||
+            widget.asrTextNotifier != null;
     final Color accentGold = const Color(0xFFFBBF24);
 
     String statusLabel;
-    if (_commandMatch != null && !_commandListening) {
+    if (_commandMatch != null &&
+        (_commandMatch!.ayahExplicit || !_commandListening)) {
       statusLabel = isId
           ? 'Ketemu! Membuka Mushaf...'
           : 'Found! Opening Mushaf...';
+    } else if (_commandMatch != null && _useOnDeviceAsrForCommand) {
+      statusLabel = isId
+          ? 'Ketemu! Sebut nomor ayat atau tap kartu'
+          : 'Found! Say ayah number or tap card';
     } else if (_commandPartial == '...') {
       statusLabel = isId ? 'Mengenali ucapan...' : 'Recognizing speech...';
     } else if (_commandListening) {
-      statusLabel = _commandPartial.isNotEmpty
-          ? (isId ? 'Mendengar ucapan...' : 'Hearing command...')
-          : (isId
-              ? 'Mendengarkan... Sebut surah & ayat'
-              : 'Listening... Say surah & ayah');
+      if (_commandPartial.isNotEmpty) {
+        statusLabel = isId ? 'Mendengar ucapan...' : 'Hearing command...';
+      } else if (_useOnDeviceAsrForCommand) {
+        statusLabel = isId
+            ? 'Mic Aktif • Sebut nama surah & ayat'
+            : 'Mic Active • Say surah & ayah';
+      } else {
+        statusLabel = isId
+            ? 'Mendengarkan... Sebut surah & ayat'
+            : 'Listening... Say surah & ayah';
+      }
     } else if (_commandError == 'permission') {
       statusLabel = isId
           ? 'Izin mikrofon ditolak — aktifkan izin mic di browser'
           : 'Microphone permission denied — allow mic access';
-    } else if (_commandError == 'browser_no_speech') {
-      statusLabel = isId
-          ? 'Pakai Safari atau tap mic keyboard di kotak ketik'
-          : 'Use Safari or tap keyboard mic in the box below';
     } else if (_commandError == 'not_understood' || _commandError == 'no_match') {
       statusLabel = isId
           ? 'Belum cocok — tap mic untuk ulangi'
@@ -608,11 +738,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
       statusLabel = isId
           ? 'Tidak ada suara — tap mic untuk mulai'
           : 'No speech detected — tap mic to retry';
-    } else if (_commandError == 'network') {
-      statusLabel = isId
-          ? 'Layanan suara sibuk — tap mic ulangi atau ketik'
-          : 'Speech service busy — retry or type below';
-    } else if (!nativeSupported) {
+    } else if (!hasAnyMic) {
       statusLabel = isId
           ? 'Ketik nama surah & ayat di bawah'
           : 'Type surah name & ayah below';
@@ -650,14 +776,21 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
               height: 1.35,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Interactive Pulsing Mic Button (tap to start/retry or finish utterance)
+          // Interactive Pulsing Mic Button
           Center(
             child: GestureDetector(
               onTap: () {
                 HapticFeedback.selectionClick();
-                if (_commandListening) {
+                if (_useOnDeviceAsrForCommand) {
+                  if (_commandMatch != null) {
+                    _commitCommandTarget(_commandMatch!);
+                  } else {
+                    // Reset buffer to listen fresh
+                    _activateOnDeviceSurahAsr();
+                  }
+                } else if (_commandListening) {
                   unawaited(VoiceSurahCommandService.instance.finishListening());
                 } else {
                   unawaited(_startSurahCommandListening());
@@ -670,7 +803,7 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
                   animation: _pulseCtrl,
                   builder: (_, __) {
                     final double activeBoost = _commandListening
-                        ? (_pulseCtrl.value * 0.14 + _commandRms * 0.14)
+                        ? (_pulseCtrl.value * 0.16 + _commandRms * 0.14)
                         : 0.0;
                     final Color micColor = _commandMatch != null
                         ? accentGold
@@ -684,11 +817,11 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
                           Transform.scale(
                             scale: 1.0 + activeBoost,
                             child: Container(
-                              width: 84,
-                              height: 84,
+                              width: 86,
+                              height: 86,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: micColor.withValues(alpha: 0.14),
+                                color: micColor.withValues(alpha: 0.16),
                               ),
                             ),
                           ),
@@ -718,8 +851,8 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
                                 ? [
                                     BoxShadow(
                                       color: const Color(0xFF10B981)
-                                          .withValues(alpha: 0.42),
-                                      blurRadius: 16,
+                                          .withValues(alpha: 0.45),
+                                      blurRadius: 18,
                                     ),
                                   ]
                                 : null,
@@ -739,6 +872,37 @@ class _VoiceSearchDialogState extends State<VoiceSearchDialog>
               ),
             ),
           ),
+          if (_commandListening) ...[
+            const SizedBox(height: 6),
+            Center(
+              child: SizedBox(
+                height: 18,
+                child: AnimatedBuilder(
+                  animation: _pulseCtrl,
+                  builder: (_, __) {
+                    final t = _pulseCtrl.value * math.pi * 2;
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: List.generate(7, (idx) {
+                        final wave = (math.sin(t + idx * 0.85) + 1) * 0.5;
+                        final h = 5.0 + wave * (9.0 + _commandRms * 5.0);
+                        return Container(
+                          width: 3,
+                          height: h.clamp(4.0, 18.0),
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        );
+                      }),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
 
           // Status badge

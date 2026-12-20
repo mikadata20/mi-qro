@@ -247,19 +247,36 @@ class _SurahPickerSheetState extends State<SurahPickerSheet> {
   void _onVoiceCmdChanged() {
     if (!mounted) return;
     final svc = VoiceSurahCommandService.instance;
+    final err = svc.errorCodeNotifier.value;
+    if (err == 'use_ondevice_asr') {
+      _openOnDeviceSurahVoiceDialog();
+      return;
+    }
     setState(() {
       _isVoiceCmdListening = svc.isListeningNotifier.value;
       _voiceCmdPartial = svc.partialTextNotifier.value;
-      _voiceCmdError = svc.errorCodeNotifier.value;
+      _voiceCmdError = err;
       if (svc.matchedTargetNotifier.value != null) {
         _voiceCmdTarget = svc.matchedTargetNotifier.value;
       }
     });
   }
 
+  void _openOnDeviceSurahVoiceDialog() {
+    AppState.instance.voiceSearchInitialTab = 1;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    widget.onVoiceSearchToggle();
+  }
+
   void _toggleInlineSurahVoiceCommand() {
     HapticFeedback.selectionClick();
     final svc = VoiceSurahCommandService.instance;
+    if (!svc.hasDirectSpeechApi) {
+      _openOnDeviceSurahVoiceDialog();
+      return;
+    }
     if (_isVoiceCmdListening) {
       unawaited(svc.finishListening());
       return;
