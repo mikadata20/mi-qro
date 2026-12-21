@@ -1576,49 +1576,27 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(width: 8),
 
-            // Notification / App Guide Bell
-            HomeTapScale(
-              onTap: () => DialogService.showAppGuide(context),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: p.cardBgElevated,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: p.cardBorder, width: 1.0),
-                    ),
-                    child: Icon(
-                      Icons.notifications_rounded,
-                      color: p.isDark ? Colors.white : p.emerald,
-                      size: 20,
-                    ),
+            // Help & Complete App Guide Button
+            Tooltip(
+              message: isId
+                  ? 'Help & Panduan Semua Fitur'
+                  : (isAr ? 'المساعدة والدليل الشامل' : 'Help & Complete Guide'),
+              child: HomeTapScale(
+                onTap: () => DialogService.showAppGuide(context),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: p.cardBgElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.cardBorder, width: 1.0),
                   ),
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      width: 16,
-                      height: 16,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFEF4444),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Center(
-                        child: Text(
-                          '!',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: Icon(
+                    Icons.help_outline_rounded,
+                    color: p.isDark ? Colors.white : p.emerald,
+                    size: 21,
                   ),
-                ],
+                ),
               ),
             ),
 
@@ -2203,7 +2181,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 10),
 
-        // Compact Quick Tools Row (Practice Studio + Voice Search + Live + Setting)
+        // Compact Quick Tools Row (Practice Studio + Voice Search + Live + Setting + Help)
         Row(
           children: [
             Expanded(
@@ -2215,7 +2193,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => PitchMaqamSheet.show(context),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -2225,7 +2203,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => unawaited(_openVoiceSearch()),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -2235,7 +2213,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
             Expanded(
               child: _MiniToolTile(
                 p: p,
@@ -2246,6 +2224,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   context,
                   controller: widget.controller,
                 ),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: _MiniToolTile(
+                p: p,
+                icon: Icons.help_outline_rounded,
+                gradient: const [Color(0xFF14B8A6), Color(0xFF0F766E)],
+                label: isId
+                    ? 'Help &\nPanduan'
+                    : (isAr ? 'مساعدة\nودليل' : 'Help &\nGuide'),
+                onTap: () => DialogService.showAppGuide(context),
               ),
             ),
           ],
@@ -3048,6 +3038,16 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 8),
                     ],
+                    buildTile(
+                      icon: Icons.help_outline_rounded,
+                      label: isAr
+                          ? 'المساعدة والدليل'
+                          : (isId ? 'Help & Panduan' : 'Help & Guide'),
+                      selected: false,
+                      accentColor: const Color(0xFF14B8A6),
+                      onTap: () => DialogService.showAppGuide(context),
+                    ),
+                    SizedBox(height: isTv ? 8 : 5),
                     buildTile(
                       icon: Icons.settings_rounded,
                       label: isAr
