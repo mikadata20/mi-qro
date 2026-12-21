@@ -225,10 +225,15 @@ class QuranAudioService {
     };
     _player.onPlayingChanged = (playing) {
       isPlayingNotifier.value = playing;
+      audioEventRevisionNotifier.value++;
       onPlayingChanged?.call(playing);
     };
     _player.onTranslationSegmentChanged = (isTrans) {
       isPlayingTranslationSegmentNotifier.value = isTrans;
+      audioEventRevisionNotifier.value++;
+    };
+    _player.onAudioStateChanged = () {
+      audioEventRevisionNotifier.value++;
     };
   }
   static final QuranAudioService instance = QuranAudioService._();
@@ -241,6 +246,7 @@ class QuranAudioService {
   static const List<double> speedOptions = [0.75, 0.9, 1.0, 1.15, 1.25, 1.5];
 
   final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> audioEventRevisionNotifier = ValueNotifier<int>(0);
   final ValueNotifier<QariReciter> selectedQariNotifier =
       ValueNotifier<QariReciter>(QariCatalog.husary);
   final ValueNotifier<QuranAudioPlaybackMode> playbackModeNotifier =
@@ -389,6 +395,15 @@ class QuranAudioService {
   int? get activeSurah => _player.activeSurah;
   int? get activeAyah => _player.activeAyah;
   int? get activeWordIndex => _player.activeWordIndex;
+  int get currentPositionMs => _player.currentPositionMs;
+  String? get currentAudioUrl => _player.currentAudioUrl;
+  double get volume => _player.volume;
+
+  /// Adjusts local device output volume (`0.0` to `1.0`), e.g. muting phone
+  /// speakers while TV Cast plays audio cleanly on the TV.
+  Future<void> setVolume(double volume) async {
+    await _player.setVolume(volume);
+  }
 
   /// Returns the streaming URL for a Surah audio file using active Qari.
   static String getSurahAudioUrl(int surah) =>
@@ -635,6 +650,7 @@ class VerseAudioPlayer {
   AudioProgressCallback? onAudioProgress;
   ValueChanged<bool>? onPlayingChanged;
   ValueChanged<bool>? onTranslationSegmentChanged;
+  VoidCallback? onAudioStateChanged;
 
   int? _activeSurah;
   int? _activeAyah;
@@ -642,6 +658,7 @@ class VerseAudioPlayer {
   bool _isPlaying = false;
   bool _isBuffering = false;
   bool _isPlayingTranslationSegment = false;
+  double _volume = 1.0;
 
   bool get isPaused => _isPaused;
   bool get isPreparingNewTrack => _isPreparingNewTrack;
@@ -657,6 +674,18 @@ class VerseAudioPlayer {
   int? get currentAyah => _activeAyah ?? _currentAyah;
   int? get activeSurah => _activeSurah;
   int? get activeAyah => _activeAyah;
+  double get volume => _volume;
+  int get currentPositionMs => _player?.position.inMilliseconds ?? 0;
+
+  String? get currentAudioUrl {
+    final s = currentSurah;
+    final a = currentAyah;
+    if (s == null || a == null || s < 1 || s > 114 || a < 1) return null;
+    if (_isPlayingTranslationSegment) {
+      return getTranslationAudioUrl(s, a);
+    }
+    return getAyahAudioUrl(s, a);
+  }
 
   void _setTranslationSegment(bool isTrans) {
     if (_isPlayingTranslationSegment != isTrans) {
@@ -709,6 +738,7 @@ class VerseAudioPlayer {
         }
       }
       _notifyProgress();
+      onAudioStateChanged?.call();
     }
   }
 
@@ -945,12 +975,22 @@ class VerseAudioPlayer {
   Future<void> setSpeed(double speed) async {
     try {
       await _player?.setSpeed(speed.clamp(0.5, 2.0));
+      onAudioStateChanged?.call();
+    } catch (_) {}
+  }
+
+  /// Applies output volume (`0.0–1.0`) to the underlying player.
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+    try {
+      await _player?.setVolume(_volume);
     } catch (_) {}
   }
 
   /// Seeks to a position in active playback.
   Future<void> seek(Duration position) async {
     await _player?.seek(position);
+    onAudioStateChanged?.call();
   }
 
   AudioPlayer get _audioPlayer {
@@ -959,6 +999,7 @@ class VerseAudioPlayer {
         handleInterruptions: false,
         handleAudioSessionActivation: false,
       );
+      unawaited(p.setVolume(_volume));
       _player = p;
       _ensureSubscriptions(p);
     } else {

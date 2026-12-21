@@ -8,13 +8,18 @@
   <link rel="icon" type="image/png" href="/icons/favicon.png" />
   <style>
     @font-face {
-      font-family: 'AmiriQuran';
-      src: url('/assets/assets/fonts/AmiriQuran-Regular.ttf') format('truetype');
+      font-family: 'HafsSmart';
+      src: url('/assets/assets/fonts/HafsSmart_08.ttf') format('truetype');
       font-display: swap;
     }
     @font-face {
-      font-family: 'HafsSmart';
-      src: url('/assets/assets/fonts/HafsSmart_08.ttf') format('truetype');
+      font-family: 'Amiri';
+      src: url('/assets/assets/fonts/Amiri-Regular.ttf') format('truetype');
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'AmiriQuran';
+      src: url('/assets/assets/fonts/AmiriQuran-Regular.ttf') format('truetype');
       font-display: swap;
     }
     @font-face {
@@ -519,7 +524,7 @@
     }
 
     .arabic-verse {
-      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
       direction: rtl;
       unicode-bidi: isolate;
       width: 100%;
@@ -562,7 +567,7 @@
     .next-ayah-strip {
       width: 100%;
       max-width: 96%;
-      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
       direction: rtl;
       unicode-bidi: isolate;
       font-size: clamp(22px, 2.3vw, 38px);
@@ -688,13 +693,13 @@
       width: 100%;
     }
     .spot-ctx {
-      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
       font-size: clamp(32px, 3.6vw, 56px);
       color: var(--sub);
       opacity: 0.34;
     }
     .spot-focus {
-      font-family: 'AmiriQuran', 'HafsSmart', serif;
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
       font-size: clamp(68px, 9.5vw, 146px);
       line-height: 1.55;
       padding: 12px 44px;
@@ -874,6 +879,255 @@
       color: rgba(148, 163, 184, 0.28);
     }
 
+    /* ============================================================
+       6. FULL MUSHAF PAGE VIEW (LIKE PHONE MUSHAF + LIVE BACKLIGHT)
+       ============================================================ */
+    .page-stage {
+      display: none;
+      flex-direction: column;
+      width: 100%;
+      max-width: 1500px;
+      height: 100%;
+      gap: 8px;
+    }
+    .page-stage.visible { display: flex; }
+    .page-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-width: none;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 22px;
+      padding: clamp(14px, 2vw, 28px) clamp(16px, 2.8vw, 40px);
+      direction: rtl;
+      text-align: justify;
+      text-align-last: center;
+      line-height: 2.15;
+    }
+    .page-scroll::-webkit-scrollbar { display: none; }
+    .page-surah-banner {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      width: 100%;
+      margin: 10px 0 14px;
+      padding: 8px 20px;
+      border-radius: 14px;
+      background: var(--accent-soft);
+      border: 1.5px solid var(--border);
+      direction: rtl;
+    }
+    .page-surah-ar {
+      font-family: 'Amiri', 'AmiriQuran', serif;
+      font-size: clamp(24px, 2.5vw, 36px);
+      color: var(--accent);
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .page-surah-en {
+      font-family: 'Cairo', sans-serif;
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--sub);
+      direction: ltr;
+    }
+    .page-ayah-span {
+      display: inline;
+      padding: 0.08em 0.14em;
+      border-radius: 0.24em;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .page-ayah-span.active-ayah {
+      background: rgba(16, 185, 129, 0.14);
+      box-shadow: 0 0 0 1.5px rgba(16, 185, 129, 0.42);
+    }
+    body.theme-masjidGold .page-ayah-span.active-ayah {
+      background: rgba(245, 158, 11, 0.15);
+      box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.45);
+    }
+    .page-ayah-span .w {
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
+      font-size: calc(clamp(28px, 3.1vw, 48px) * var(--font-scale));
+      display: inline-block;
+      line-height: 1.35;
+      padding: 0.02em 0.11em;
+      margin: 0.02em 0.02em;
+      border-radius: 0.18em;
+      transition: color 0.12s ease, background 0.12s ease, transform 0.14s ease;
+    }
+    .page-ayah-span .w.read { color: var(--read); }
+    .page-ayah-span .w.warn { color: var(--warn); background: rgba(251, 191, 36, 0.16); }
+    .page-ayah-span .w.err { color: var(--err); background: rgba(251, 113, 133, 0.18); }
+    .page-ayah-span .w.active {
+      color: var(--fg);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 2px var(--accent), 0 4px 16px var(--accent-soft);
+      transform: scale(1.05);
+    }
+    .page-ayah-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Cairo', sans-serif;
+      font-size: calc(clamp(12px, 1.15vw, 17px) * var(--font-scale));
+      font-weight: 800;
+      min-width: 1.9em;
+      height: 1.9em;
+      padding: 0 0.25em;
+      border-radius: 999px;
+      border: 1.5px solid var(--gold);
+      color: var(--gold);
+      margin: 0 0.28em 0 0.42em;
+      vertical-align: middle;
+    }
+
+    /* ============================================================
+       7. AI TAFSIR & RELATED SHAHIH HADITH PRESENTATION VIEW
+       ============================================================ */
+    .tafsir-stage {
+      display: none;
+      flex-direction: column;
+      width: 100%;
+      max-width: 1480px;
+      height: 100%;
+      gap: 10px;
+      overflow-y: auto;
+      scrollbar-width: none;
+      padding: 4px 2px 10px;
+    }
+    .tafsir-stage::-webkit-scrollbar { display: none; }
+    .tafsir-stage.visible { display: flex; }
+    .tafsir-q-card {
+      padding: 10px 18px;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      border: 1.5px solid var(--accent);
+      font-size: clamp(16px, 1.55vw, 23px);
+      font-weight: 800;
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .tafsir-body-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+    .tafsir-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .tafsir-col::-webkit-scrollbar { display: none; }
+    .tafsir-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 18px;
+      text-align: left;
+    }
+    .tafsir-answer {
+      font-size: clamp(14.5px, 1.25vw, 19px);
+      line-height: 1.6;
+      color: var(--fg);
+      white-space: pre-wrap;
+    }
+    .tafsir-verse-ref {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .tafsir-verse-ar {
+      font-family: 'HafsSmart', 'AmiriQuran', 'Amiri', serif;
+      direction: rtl;
+      text-align: right;
+      font-size: clamp(24px, 2.35vw, 36px);
+      line-height: 1.95;
+      color: var(--fg);
+      margin-bottom: 6px;
+    }
+    .tafsir-verse-tr {
+      font-size: clamp(13px, 1.1vw, 16px);
+      color: var(--sub);
+      font-style: italic;
+      line-height: 1.5;
+    }
+    .tafsir-hadith-card {
+      background: rgba(245, 158, 11, 0.09);
+      border: 1.5px solid rgba(245, 158, 11, 0.42);
+      border-radius: 18px;
+      padding: 14px 18px;
+      text-align: left;
+    }
+    .tafsir-hadith-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .tafsir-hadith-ref {
+      font-size: 13.5px;
+      font-weight: 900;
+      color: #fbbf24;
+    }
+    .tafsir-hadith-ar {
+      font-family: 'Amiri', 'AmiriQuran', serif;
+      direction: rtl;
+      text-align: right;
+      font-size: clamp(20px, 1.8vw, 28px);
+      line-height: 1.85;
+      color: var(--fg);
+      margin-bottom: 6px;
+    }
+    .tafsir-hadith-tr {
+      font-size: clamp(13px, 1.08vw, 15.5px);
+      color: var(--sub);
+      line-height: 1.52;
+    }
+
+    /* Audio Control States & Autoplay Unlock Banner */
+    .btn.audio-on {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .btn.audio-blocked {
+      border-color: #f59e0b;
+      background: rgba(245, 158, 11, 0.22);
+      color: #fde68a;
+      animation: pulseDot 1.4s infinite;
+    }
+    .audio-unlock-banner {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 115;
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 22px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #1c1002;
+      font-weight: 900;
+      font-size: 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+      border: 2px solid #fef3c7;
+    }
+    .audio-unlock-banner.visible { display: inline-flex; }
+
     /* Toast */
     .toast {
       position: fixed;
@@ -896,6 +1150,7 @@
     @media (max-width: 900px) {
       .kiosk-grid { grid-template-columns: 1fr; overflow-y: auto; }
       .prayer-strip { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .tafsir-body-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -925,6 +1180,7 @@
           <div class="clock" id="clock">--:--</div>
           <div class="date-sub" id="dateSub">---</div>
         </div>
+        <button class="btn audio-on" id="audioBtn" title="Suara Murottal di TV (M)">🔊 Suara TV</button>
         <button class="btn live-only-btn" id="backLobbyBtn" title="Kembali ke Kode TV">Kode TV</button>
         <button class="btn" id="fsBtn" title="Layar Penuh (F)">⛶ Penuh</button>
       </div>
@@ -969,10 +1225,12 @@
             <button class="btn" id="newCodeBtn">↻ Kode Baru</button>
           </div>
           <div class="demo-row">
-            <button class="demo-chip" data-demo="mushaf">▶ Mushaf</button>
+            <button class="demo-chip" data-demo="mushaf">▶ 1 Ayat</button>
+            <button class="demo-chip" data-demo="mushaf_page">📄 Halaman</button>
             <button class="demo-chip" data-demo="tasmi">🎯 Tasmi'</button>
             <button class="demo-chip" data-demo="tarawih">🕌 Tarawih</button>
             <button class="demo-chip" data-demo="spotlight">🔦 Spotlight</button>
+            <button class="demo-chip" data-demo="tafsir">✨ Tafsir</button>
             <button class="demo-chip" data-demo="tajwid">〰 Harakat</button>
           </div>
         </div>
@@ -985,6 +1243,24 @@
           <div class="next-ayah-strip hidden" id="nextAyahStrip"></div>
         </div>
         <div class="translation-box" id="translationBox"></div>
+      </section>
+
+      <!-- 2b. Full Mushaf Page View (Multi-Ayah Page + Live Backlight) -->
+      <section class="page-stage" id="mushafPageView">
+        <div class="page-scroll" id="mushafPageScroll"></div>
+        <div class="translation-box" id="pageTranslationBox"></div>
+      </section>
+
+      <!-- 2c. AI Tafsir & Related Shahih Hadith Presentation View -->
+      <section class="tafsir-stage" id="tafsirView">
+        <div class="tafsir-q-card">
+          <span>✨</span>
+          <span id="tafsirQuestion">Tanya Tafsir Al-Qur'an</span>
+        </div>
+        <div class="tafsir-body-grid">
+          <div class="tafsir-col" id="tafsirLeftCol"></div>
+          <div class="tafsir-col" id="tafsirRightCol"></div>
+        </div>
       </section>
 
       <!-- 3. Laser Spotlight Tajwid Whiteboard View -->
@@ -1038,6 +1314,10 @@
     <div class="dim-wake-hint">Ketuk layar atau tekan tombol apa saja untuk membangunkan</div>
   </div>
 
+  <audio id="tvAudioPlayer" preload="auto" style="display:none;"></audio>
+  <button class="audio-unlock-banner" id="audioUnlockBanner" type="button">
+    🔊 Klik atau Tekan OK di Remote TV untuk Mengaktifkan Suara Murottal
+  </button>
   <div class="toast" id="toast"></div>
 
   <script>
@@ -1408,6 +1688,8 @@
       // --- View Management ---
       const pairingView = document.getElementById('pairingView');
       const mushafView = document.getElementById('mushafView');
+      const mushafPageView = document.getElementById('mushafPageView');
+      const tafsirView = document.getElementById('tafsirView');
       const spotlightView = document.getElementById('spotlightView');
       const tajwidView = document.getElementById('tajwidView');
       const statusDot = document.getElementById('statusDot');
@@ -1416,6 +1698,304 @@
       let currentView = 'pairing';
       let currentFontScale = 1;
       let lastMushafSignature = '';
+      let renderedVerseKey = '';
+      let renderedWordSpans = [];
+      let renderedVerseMode = 'mushaf';
+      let renderedVerseHighlightOn = true;
+      let renderedVerseSurah = -1;
+      let renderedVerseAyah = -1;
+
+      let renderedPageKey = '';
+      let renderedPageAyahEls = new Map(); // "s:a" -> { block, spans }
+      let renderedPageActiveKey = '';
+
+      // --- TV Local Audio Player & 0ms Word-Timing Sync Engine ---
+      const tvAudio = document.getElementById('tvAudioPlayer');
+      const audioBtn = document.getElementById('audioBtn');
+      const audioUnlockBanner = document.getElementById('audioUnlockBanner');
+      const nextAudioPreloader = new Audio();
+      nextAudioPreloader.preload = 'auto';
+
+      let tvAudioUserMuted = false;
+      let tvAudioAutoplayBlocked = false;
+      let pendingAudioPayload = null;
+      let activeAudioSurah = -1;
+      let activeAudioAyah = -1;
+      let activeAudioUrl = '';
+      let activeWordTimings = null; // [[wordIndex, startMs, endMs], ...]
+      let activeAudioIsTranslation = false;
+      let wordClipEndSec = null;
+      let audioSyncRafId = null;
+      let lastAudioSyncedWord = -1;
+
+      function updateAudioBtnUi() {
+        if (!audioBtn) return;
+        if (tvAudioUserMuted) {
+          audioBtn.textContent = '🔇 TV Bisu';
+          audioBtn.classList.remove('audio-on', 'audio-blocked');
+        } else if (tvAudioAutoplayBlocked) {
+          audioBtn.textContent = '🔊 Aktifkan Suara';
+          audioBtn.classList.remove('audio-on');
+          audioBtn.classList.add('audio-blocked');
+        } else {
+          audioBtn.textContent = !tvAudio.paused && activeAudioUrl ? '🔊 Suara Live' : '🔊 Suara TV';
+          audioBtn.classList.remove('audio-blocked');
+          audioBtn.classList.add('audio-on');
+        }
+        if (audioUnlockBanner) {
+          audioUnlockBanner.classList.toggle('visible', tvAudioAutoplayBlocked && !tvAudioUserMuted);
+        }
+      }
+
+      function unlockTvAudio() {
+        tvAudioAutoplayBlocked = false;
+        if (tvAudioUserMuted) {
+          tvAudioUserMuted = false;
+        }
+        tvAudio.muted = false;
+        if (pendingAudioPayload) {
+          const p = pendingAudioPayload;
+          pendingAudioPayload = null;
+          applyAudioPayload(p);
+        } else if (tvAudio.src && tvAudio.paused) {
+          tvAudio.play().catch(() => {});
+        }
+        updateAudioBtnUi();
+      }
+
+      audioBtn?.addEventListener('click', () => {
+        if (tvAudioAutoplayBlocked) {
+          unlockTvAudio();
+          showToast('Suara Murottal TV diaktifkan!');
+          return;
+        }
+        tvAudioUserMuted = !tvAudioUserMuted;
+        tvAudio.muted = tvAudioUserMuted;
+        if (tvAudioUserMuted) {
+          tvAudio.pause();
+        } else if (pendingAudioPayload) {
+          applyAudioPayload(pendingAudioPayload);
+        } else if (activeAudioUrl) {
+          tvAudio.play().catch(() => {});
+        }
+        updateAudioBtnUi();
+        showToast(tvAudioUserMuted ? 'Suara TV dibisukan' : 'Suara TV diaktifkan');
+      });
+      audioUnlockBanner?.addEventListener('click', () => {
+        unlockTvAudio();
+        showToast('Suara Murottal TV diaktifkan!');
+      });
+      ['click', 'touchstart', 'keydown'].forEach((evtName) => {
+        document.addEventListener(evtName, (ev) => {
+          if (evtName === 'keydown' && (ev.key === 'm' || ev.key === 'M')) {
+            audioBtn?.click();
+            return;
+          }
+          if (tvAudioAutoplayBlocked && !tvAudioUserMuted) {
+            unlockTvAudio();
+          }
+        }, { passive: true });
+      });
+
+      function stopTvAudio() {
+        wordClipEndSec = null;
+        activeAudioSurah = -1;
+        activeAudioAyah = -1;
+        activeWordTimings = null;
+        lastAudioSyncedWord = -1;
+        pendingAudioPayload = null;
+        if (audioSyncRafId) {
+          cancelAnimationFrame(audioSyncRafId);
+          audioSyncRafId = null;
+        }
+        try { tvAudio.pause(); } catch (_) {}
+        updateAudioBtnUi();
+      }
+
+      function lookupWordIndexAtMs(timings, posMs) {
+        if (!Array.isArray(timings) || timings.length === 0) return -1;
+        if (posMs <= 0 || posMs <= timings[0][1]) return timings[0][0];
+        const last = timings[timings.length - 1];
+        if (posMs >= last[1]) return last[0];
+        let lo = 0, hi = timings.length - 1, res = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (timings[mid][1] <= posMs) {
+            res = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return timings[res][0];
+      }
+
+      function isTvDrivingLocalAudioHighlight(surah, ayah) {
+        return !tvAudioUserMuted &&
+          !tvAudioAutoplayBlocked &&
+          !tvAudio.paused &&
+          !activeAudioIsTranslation &&
+          wordClipEndSec === null &&
+          activeAudioSurah === surah &&
+          activeAudioAyah === ayah;
+      }
+
+      function syncAudioWordHighlightLoop() {
+        audioSyncRafId = null;
+        if (tvAudio.paused || tvAudio.ended) {
+          updateAudioBtnUi();
+          return;
+        }
+        const curSec = tvAudio.currentTime || 0;
+        if (wordClipEndSec !== null && curSec >= wordClipEndSec) {
+          wordClipEndSec = null;
+          tvAudio.pause();
+          updateAudioBtnUi();
+          return;
+        }
+
+        if (!activeAudioIsTranslation && wordClipEndSec === null && renderedVerseMode !== 'tasmi') {
+          const posMs = Math.round(curSec * 1000);
+          let wordIdx = -1;
+          if (Array.isArray(activeWordTimings) && activeWordTimings.length > 0) {
+            wordIdx = lookupWordIndexAtMs(activeWordTimings, posMs);
+          } else if (tvAudio.duration > 0.2) {
+            const totalWords = currentView === 'mushaf_page'
+              ? (renderedPageAyahEls.get(`${activeAudioSurah}:${activeAudioAyah}`)?.spans?.length || 0)
+              : renderedWordSpans.length;
+            if (totalWords > 0) {
+              wordIdx = Math.min(totalWords - 1, Math.max(0, Math.floor((curSec / tvAudio.duration) * totalWords)));
+            }
+          }
+
+          if (wordIdx >= 0 && wordIdx !== lastAudioSyncedWord) {
+            lastAudioSyncedWord = wordIdx;
+            const greenUpTo = [];
+            for (let i = 0; i < wordIdx; i++) greenUpTo.push(i);
+            applyFastWordHighlight(activeAudioSurah, activeAudioAyah, wordIdx, greenUpTo, [], []);
+          }
+        }
+
+        audioSyncRafId = requestAnimationFrame(syncAudioWordHighlightLoop);
+      }
+
+      function ensureAudioSyncLoopRunning() {
+        if (!audioSyncRafId && !tvAudio.paused) {
+          audioSyncRafId = requestAnimationFrame(syncAudioWordHighlightLoop);
+        }
+      }
+
+      tvAudio.addEventListener('playing', () => {
+        tvAudioAutoplayBlocked = false;
+        updateAudioBtnUi();
+        ensureAudioSyncLoopRunning();
+      });
+      tvAudio.addEventListener('pause', updateAudioBtnUi);
+      tvAudio.addEventListener('ended', () => {
+        wordClipEndSec = null;
+        updateAudioBtnUi();
+      });
+
+      function applyAudioPayload(a) {
+        if (!a || typeof a !== 'object') return;
+        if (a.enabled === false || a.stop === true) {
+          stopTvAudio();
+          return;
+        }
+        pendingAudioPayload = a;
+        if (tvAudioUserMuted) {
+          updateAudioBtnUi();
+          return;
+        }
+
+        activeAudioSurah = typeof a.surah === 'number' ? a.surah : activeAudioSurah;
+        activeAudioAyah = typeof a.ayah === 'number' ? a.ayah : activeAudioAyah;
+        activeAudioIsTranslation = !!a.isTranslation;
+        if (Array.isArray(a.wordTimings) && a.wordTimings.length > 0) {
+          activeWordTimings = a.wordTimings;
+        } else if (a.url && a.url !== activeAudioUrl) {
+          activeWordTimings = null;
+        }
+        wordClipEndSec = null;
+
+        if (a.nextUrl && nextAudioPreloader.src !== a.nextUrl) {
+          nextAudioPreloader.src = a.nextUrl;
+        }
+
+        if (a.url && activeAudioUrl !== a.url) {
+          activeAudioUrl = a.url;
+          lastAudioSyncedWord = -1;
+          tvAudio.src = a.url;
+          tvAudio.load();
+        }
+
+        if (typeof a.speed === 'number' && a.speed >= 0.5 && a.speed <= 2.0) {
+          tvAudio.playbackRate = a.speed;
+        }
+
+        if (a.playing) {
+          const latencyMs = (typeof a.sentAtMs === 'number')
+            ? Math.max(0, Math.min(1500, Date.now() - a.sentAtMs))
+            : 0;
+          const targetSec = Math.max(0, ((Number(a.positionMs || 0) + latencyMs) / 1000));
+          const seekIfNeeded = () => {
+            if (Number.isFinite(targetSec) && Math.abs((tvAudio.currentTime || 0) - targetSec) > 0.45) {
+              try {
+                if (!tvAudio.duration || targetSec < tvAudio.duration - 0.1) {
+                  tvAudio.currentTime = targetSec;
+                }
+              } catch (_) {}
+            }
+          };
+          if (tvAudio.readyState >= 1) {
+            seekIfNeeded();
+          } else {
+            tvAudio.addEventListener('loadedmetadata', seekIfNeeded, { once: true });
+          }
+
+          tvAudio.muted = false;
+          const playPromise = tvAudio.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.then(() => {
+              tvAudioAutoplayBlocked = false;
+              updateAudioBtnUi();
+              ensureAudioSyncLoopRunning();
+            }).catch(() => {
+              tvAudioAutoplayBlocked = true;
+              updateAudioBtnUi();
+            });
+          }
+        } else if (a.paused) {
+          try { tvAudio.pause(); } catch (_) {}
+          updateAudioBtnUi();
+        }
+      }
+
+      function playSpotlightWordClip(wa) {
+        if (!wa || !wa.url || tvAudioUserMuted) return;
+        const startSec = Math.max(0, Number(wa.startMs || 0) / 1000);
+        const endSec = Math.max(startSec + 0.25, Number(wa.endMs || 0) / 1000);
+        wordClipEndSec = endSec;
+        activeAudioUrl = wa.url;
+        if (tvAudio.src !== wa.url) {
+          tvAudio.src = wa.url;
+          tvAudio.load();
+        }
+        tvAudio.playbackRate = 1.0;
+        const startClip = () => {
+          try { tvAudio.currentTime = startSec; } catch (_) {}
+          tvAudio.play().then(() => {
+            tvAudioAutoplayBlocked = false;
+            updateAudioBtnUi();
+            ensureAudioSyncLoopRunning();
+          }).catch(() => {
+            tvAudioAutoplayBlocked = true;
+            updateAudioBtnUi();
+          });
+        };
+        if (tvAudio.readyState >= 1) startClip();
+        else tvAudio.addEventListener('loadedmetadata', startClip, { once: true });
+      }
 
       function showView(name) {
         currentView = name;
@@ -1423,6 +2003,8 @@
         document.body.classList.toggle('is-live', isLive);
         pairingView.classList.toggle('hidden', name !== 'pairing');
         mushafView.classList.toggle('visible', name === 'mushaf');
+        mushafPageView.classList.toggle('visible', name === 'mushaf_page');
+        tafsirView.classList.toggle('visible', name === 'tafsir');
         spotlightView.classList.toggle('visible', name === 'spotlight');
         tajwidView.classList.toggle('visible', name === 'tajwid');
       }
@@ -1443,6 +2025,7 @@
         }
         if (typeof msg.showTranslation === 'boolean') {
           document.getElementById('translationBox').classList.toggle('hidden', !msg.showTranslation);
+          document.getElementById('pageTranslationBox')?.classList.toggle('hidden', !msg.showTranslation);
           if (currentView === 'mushaf') requestAnimationFrame(fitVerseToStage);
         }
         if (typeof msg.dimmed === 'boolean') {
@@ -1492,12 +2075,93 @@
         }
       }
 
+      function applyWordClassesToSpans(spans, { mode, highlightOn, activeWord, greenSet, warnSet, errSet, hintWord }) {
+        if (!spans || spans.length === 0) return;
+        for (let i = 0; i < spans.length; i++) {
+          let cls = 'w';
+          if (mode === 'tasmi') {
+            if (i === hintWord) cls += ' tasmi-hint';
+            else if (errSet.has(i)) cls += ' err';
+            else if (warnSet.has(i)) cls += ' warn';
+            else if (greenSet.has(i)) cls += ' tasmi-revealed';
+            else cls += ' tasmi-hidden';
+          } else if (highlightOn) {
+            if (i === activeWord) cls += ' active';
+            else if (errSet.has(i)) cls += ' err';
+            else if (warnSet.has(i)) cls += ' warn';
+            else if (greenSet.has(i)) cls += ' read';
+          }
+          if (spans[i].className !== cls) {
+            spans[i].className = cls;
+          }
+        }
+      }
+
+      function applyFastWordHighlight(surah, ayah, activeWord, greenArr, warnArr, errArr, tasmiObj) {
+        const greenSet = new Set(Array.isArray(greenArr) ? greenArr : []);
+        const warnSet = new Set(Array.isArray(warnArr) ? warnArr : []);
+        const errSet = new Set(Array.isArray(errArr) ? errArr : []);
+
+        if (currentView === 'mushaf' && renderedVerseSurah === surah && renderedVerseAyah === ayah) {
+          const hintWord = (renderedVerseMode === 'tasmi' && tasmiObj && typeof tasmiObj.hintWord === 'number')
+            ? tasmiObj.hintWord : -1;
+          if (renderedVerseMode === 'tasmi' && tasmiObj) {
+            const modeBadge = document.getElementById('modeBadge');
+            modeBadge.textContent = `🎯 Tasmi' • ${tasmiObj.revealedCount ?? 0}/${tasmiObj.totalWords ?? renderedWordSpans.length} Kata • Akurasi ${tasmiObj.accuracyPct ?? 100}%`;
+          }
+          applyWordClassesToSpans(renderedWordSpans, {
+            mode: renderedVerseMode,
+            highlightOn: renderedVerseHighlightOn,
+            activeWord: typeof activeWord === 'number' ? activeWord : -1,
+            greenSet,
+            warnSet,
+            errSet,
+            hintWord,
+          });
+          const activeEl = renderedWordSpans[activeWord] || renderedWordSpans[hintWord];
+          const verseEl = document.getElementById('arabicVerse');
+          if (activeEl && verseEl && verseEl.scrollHeight > verseEl.clientHeight + 6) {
+            activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          return;
+        }
+
+        if (currentView === 'mushaf_page') {
+          const key = `${surah}:${ayah}`;
+          const entry = renderedPageAyahEls.get(key);
+          if (!entry) return;
+          if (renderedPageActiveKey && renderedPageActiveKey !== key) {
+            const prev = renderedPageAyahEls.get(renderedPageActiveKey);
+            if (prev) {
+              prev.block.classList.remove('active-ayah');
+              prev.spans.forEach((sp) => sp.classList.remove('active'));
+            }
+          }
+          renderedPageActiveKey = key;
+          entry.block.classList.add('active-ayah');
+          applyWordClassesToSpans(entry.spans, {
+            mode: 'mushaf',
+            highlightOn: renderedVerseHighlightOn,
+            activeWord: typeof activeWord === 'number' ? activeWord : -1,
+            greenSet,
+            warnSet,
+            errSet,
+            hintWord: -1,
+          });
+          entry.block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+
       function renderMushafPayload(msg) {
         applySettings(msg);
         showView('mushaf');
         statusDot.classList.add('live');
 
         const mode = msg.mode || 'mushaf';
+        renderedVerseMode = mode;
+        renderedVerseHighlightOn = msg.showWordHighlight !== false;
+        renderedVerseSurah = Number(msg.surah || -1);
+        renderedVerseAyah = Number(msg.ayah || -1);
         mushafView.classList.toggle('tarawih-mode', mode === 'tarawih');
 
         const modeBadge = document.getElementById('modeBadge');
@@ -1530,41 +2194,38 @@
         const warnSet = new Set(Array.isArray(msg.yellow) ? msg.yellow : []);
         const errSet = new Set(Array.isArray(msg.red) ? msg.red : []);
         const activeWord = typeof msg.activeWord === 'number' ? msg.activeWord : -1;
-        const highlightOn = msg.showWordHighlight !== false;
         const hintWord = (mode === 'tasmi' && msg.tasmi && typeof msg.tasmi.hintWord === 'number')
           ? msg.tasmi.hintWord : -1;
 
         const verseEl = document.getElementById('arabicVerse');
-        let html = '';
-        for (let i = 0; i < words.length; i++) {
-          let cls = 'w';
-          let extra = '';
-          if (mode === 'tasmi') {
-            if (i === hintWord) {
-              cls += ' tasmi-hint';
-              extra = '<span class="hint-tag">✨ Bantuan Ustadz</span>';
-            } else if (errSet.has(i)) {
-              cls += ' err';
-            } else if (warnSet.has(i)) {
-              cls += ' warn';
-            } else if (greenSet.has(i)) {
-              cls += ' tasmi-revealed';
-            } else {
-              cls += ' tasmi-hidden';
-            }
-          } else if (highlightOn) {
-            if (i === activeWord) cls += ' active';
-            else if (errSet.has(i)) cls += ' err';
-            else if (warnSet.has(i)) cls += ' warn';
-            else if (greenSet.has(i)) cls += ' read';
+        const domKey = `${mode}:${msg.surah || ''}:${msg.ayah || ''}:${words.length}:${hintWord}`;
+        if (domKey !== renderedVerseKey) {
+          renderedVerseKey = domKey;
+          let html = '';
+          for (let i = 0; i < words.length; i++) {
+            const extra = (mode === 'tasmi' && i === hintWord)
+              ? '<span class="hint-tag">✨ Bantuan Ustadz</span>'
+              : '';
+            html += `<span class="w">${extra}${escapeHtml(words[i])}</span> `;
           }
-          html += `<span class="${cls}">${extra}${escapeHtml(words[i])}</span> `;
+          if (msg.ayah) html += `<span class="ayah-end">${msg.ayah}</span>`;
+          verseEl.innerHTML = html;
+          renderedWordSpans = Array.from(verseEl.querySelectorAll(':scope > .w'));
         }
-        if (msg.ayah) html += `<span class="ayah-end">${msg.ayah}</span>`;
-        verseEl.innerHTML = html;
+
+        if (!isTvDrivingLocalAudioHighlight(renderedVerseSurah, renderedVerseAyah)) {
+          applyWordClassesToSpans(renderedWordSpans, {
+            mode,
+            highlightOn: renderedVerseHighlightOn,
+            activeWord,
+            greenSet,
+            warnSet,
+            errSet,
+            hintWord,
+          });
+        }
 
         const trEl = document.getElementById('translationBox');
-        // In Tasmi' mode, hide translation so the examinee isn't given word clues
         if (mode !== 'tasmi' && msg.translation && msg.showTranslation !== false) {
           trEl.textContent = msg.translation;
           trEl.classList.remove('hidden');
@@ -1582,6 +2243,8 @@
           }
         }
 
+        if (msg.audio) applyAudioPayload(msg.audio);
+
         const sig = `${mode}:${msg.surah || ''}:${msg.ayah || ''}:${words.length}:${trEl.classList.contains('hidden') ? 0 : trEl.textContent.length}:${nextEl && !nextEl.classList.contains('hidden') ? 1 : 0}:${currentFontScale}`;
         if (sig !== lastMushafSignature) {
           lastMushafSignature = sig;
@@ -1592,6 +2255,159 @@
             activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         }
+      }
+
+      // --- Full Mushaf Page Renderer (Multi-Ayah Page + Zero-Rebuild Backlight) ---
+      function renderMushafPagePayload(msg) {
+        applySettings(msg);
+        showView('mushaf_page');
+        statusDot.classList.add('live');
+
+        renderedVerseMode = 'mushaf';
+        renderedVerseHighlightOn = msg.showWordHighlight !== false;
+        renderedVerseSurah = Number(msg.surah || -1);
+        renderedVerseAyah = Number(msg.ayah || -1);
+
+        const modeBadge = document.getElementById('modeBadge');
+        modeBadge.style.display = 'inline-flex';
+        modeBadge.className = 'badge badge-tasmi';
+        modeBadge.textContent = '📄 Halaman Mushaf Penuh';
+        statusText.textContent = `Halaman ${msg.page || 1} • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+
+        if (msg.surahAr) document.getElementById('surahAr').textContent = msg.surahAr;
+        if (msg.surahEn) document.getElementById('surahEn').textContent = msg.surahEn;
+        if (msg.ayah) document.getElementById('ayahBadge').textContent = 'Ayat ' + msg.ayah;
+        if (msg.page) document.getElementById('pageBadge').textContent = 'Hal. ' + msg.page;
+
+        const ayahs = Array.isArray(msg.ayahs) ? msg.ayahs : [];
+        const scrollEl = document.getElementById('mushafPageScroll');
+        const pKey = `${msg.page || 0}:${ayahs.length}:${ayahs[0]?.surah || 0}:${ayahs[0]?.ayah || 0}`;
+
+        if (pKey !== renderedPageKey) {
+          renderedPageKey = pKey;
+          renderedPageAyahEls.clear();
+          renderedPageActiveKey = '';
+
+          let html = '';
+          for (const item of ayahs) {
+            if (item.surahAr) {
+              html += `<div class="page-surah-banner"><span class="page-surah-ar">${escapeHtml(item.surahAr)}</span>${item.surahEn ? `<span class="page-surah-en">${escapeHtml(item.surahEn)}</span>` : ''}</div>`;
+            }
+            const aKey = `${item.surah}:${item.ayah}`;
+            const words = Array.isArray(item.words) ? item.words : [];
+            let wHtml = '';
+            for (let i = 0; i < words.length; i++) {
+              wHtml += `<span class="w">${escapeHtml(words[i])}</span> `;
+            }
+            html += `<span class="page-ayah-span" data-ayah-key="${aKey}">${wHtml}<span class="page-ayah-num">${item.ayah}</span></span> `;
+          }
+          scrollEl.innerHTML = html;
+
+          scrollEl.querySelectorAll('.page-ayah-span').forEach((el) => {
+            const k = el.getAttribute('data-ayah-key');
+            if (k) {
+              renderedPageAyahEls.set(k, {
+                block: el,
+                spans: Array.from(el.querySelectorAll(':scope > .w')),
+              });
+            }
+          });
+        }
+
+        // Update statuses on all ayahs on this page cleanly
+        const activeKey = `${msg.surah}:${msg.ayah}`;
+        const activeWord = typeof msg.activeWord === 'number' ? msg.activeWord : -1;
+        for (const item of ayahs) {
+          const k = `${item.surah}:${item.ayah}`;
+          const entry = renderedPageAyahEls.get(k);
+          if (!entry) continue;
+          const isCur = k === activeKey;
+          entry.block.classList.toggle('active-ayah', isCur);
+          if (isCur && isTvDrivingLocalAudioHighlight(item.surah, item.ayah)) {
+            continue;
+          }
+          applyWordClassesToSpans(entry.spans, {
+            mode: 'mushaf',
+            highlightOn: renderedVerseHighlightOn,
+            activeWord: isCur ? activeWord : -1,
+            greenSet: new Set(Array.isArray(item.green) ? item.green : []),
+            warnSet: new Set(Array.isArray(item.yellow) ? item.yellow : []),
+            errSet: new Set(Array.isArray(item.red) ? item.red : []),
+            hintWord: -1,
+          });
+        }
+
+        if (activeKey !== renderedPageActiveKey) {
+          renderedPageActiveKey = activeKey;
+          const activeEntry = renderedPageAyahEls.get(activeKey);
+          if (activeEntry) {
+            requestAnimationFrame(() => {
+              activeEntry.block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+          }
+        }
+
+        const trEl = document.getElementById('pageTranslationBox');
+        if (trEl) {
+          if (msg.translation && msg.showTranslation !== false) {
+            trEl.textContent = `${msg.surahEn || ''} : ${msg.ayah || ''} — ${msg.translation}`;
+            trEl.classList.remove('hidden');
+          } else {
+            trEl.classList.add('hidden');
+          }
+        }
+
+        if (msg.audio) applyAudioPayload(msg.audio);
+      }
+
+      // --- AI Tafsir & Related Shahih Hadith Presentation Renderer ---
+      function renderTafsirPayload(msg) {
+        applySettings(msg);
+        showView('tafsir');
+        statusDot.classList.add('live');
+
+        const modeBadge = document.getElementById('modeBadge');
+        modeBadge.style.display = 'inline-flex';
+        modeBadge.className = 'badge badge-gold';
+        modeBadge.textContent = '✨ Tafsir & Hadits Shahih';
+        statusText.textContent = `Tafsir Live • ${castCode.slice(0, 3)} ${castCode.slice(3)}`;
+
+        document.getElementById('tafsirQuestion').textContent =
+          msg.question || "Tanya Tafsir Al-Qur'an & Hadits Shahih";
+
+        const leftCol = document.getElementById('tafsirLeftCol');
+        const rightCol = document.getElementById('tafsirRightCol');
+
+        let leftHtml = '';
+        if (msg.answer) {
+          leftHtml += `<div class="tafsir-card"><div class="tafsir-answer">${escapeHtml(msg.answer)}</div></div>`;
+        }
+        const verses = Array.isArray(msg.verses) ? msg.verses : [];
+        for (const v of verses) {
+          leftHtml += `<div class="tafsir-card">
+            <div class="tafsir-verse-ref">📖 ${escapeHtml(v.ref || '')} ${v.surahAr ? '• ' + escapeHtml(v.surahAr) : ''}</div>
+            ${v.arabic ? `<div class="tafsir-verse-ar">${escapeHtml(v.arabic)}</div>` : ''}
+            ${v.translation ? `<div class="tafsir-verse-tr">“${escapeHtml(v.translation)}”</div>` : ''}
+          </div>`;
+        }
+        leftCol.innerHTML = leftHtml;
+
+        let rightHtml = '';
+        const hadiths = Array.isArray(msg.hadiths) ? msg.hadiths : [];
+        for (const h of hadiths) {
+          rightHtml += `<div class="tafsir-hadith-card">
+            <div class="tafsir-hadith-head">
+              <span class="tafsir-hadith-ref">📜 ${escapeHtml(h.ref || '')}</span>
+              <span class="badge ${h.isSahihain ? 'badge-tasmi' : 'badge-gold'}">${escapeHtml(h.grade || 'Shahih')}</span>
+            </div>
+            ${h.arab ? `<div class="tafsir-hadith-ar">${escapeHtml(h.arab)}</div>` : ''}
+            ${h.translation ? `<div class="tafsir-hadith-tr">“${escapeHtml(h.translation)}”</div>` : ''}
+          </div>`;
+        }
+        if (!rightHtml && Array.isArray(msg.sources) && msg.sources.length > 0) {
+          rightHtml = `<div class="tafsir-card"><div class="tafsir-verse-ref">Sumber Rujukan Terverifikasi</div><div class="tafsir-hadith-tr">${msg.sources.map((s) => '• ' + escapeHtml(s)).join('<br/>')}</div></div>`;
+        }
+        rightCol.innerHTML = rightHtml;
       }
 
       // --- Laser Spotlight Tajwid Renderer ---
@@ -1621,6 +2437,9 @@
           pill.style.background = 'var(--accent)';
           arEl.textContent = 'تَحْسِينُ الْقِرَاءَةِ';
           descEl.textContent = 'Perhatikan kejelasan makhraj huruf, harakat, dan panjang mad kata yang disorot.';
+        }
+        if (msg.wordAudio) {
+          playSpotlightWordClip(msg.wordAudio);
         }
       }
 
@@ -1875,6 +2694,7 @@
 
               if (msg.type === 'disconnect') {
                 isPaired = false;
+                stopTvAudio();
                 setDimOverlay(false);
                 statusDot.classList.remove('live');
                 if (msg.prayer) updatePrayerPayload(msg.prayer);
@@ -1883,7 +2703,25 @@
                 return;
               }
               isPaired = true;
-              if (msg.type === 'dim') {
+              if (msg.type === 'tick') {
+                if (!isTvDrivingLocalAudioHighlight(Number(msg.surah || -1), Number(msg.ayah || -1))) {
+                  applyFastWordHighlight(
+                    Number(msg.surah || -1),
+                    Number(msg.ayah || -1),
+                    typeof msg.activeWord === 'number' ? msg.activeWord : -1,
+                    msg.green,
+                    msg.yellow,
+                    msg.red,
+                    msg.tasmi
+                  );
+                }
+              } else if (msg.type === 'audio') {
+                if (msg.audio) applyAudioPayload(msg.audio);
+              } else if (msg.type === 'mushaf_page') {
+                renderMushafPagePayload(msg);
+              } else if (msg.type === 'tafsir') {
+                renderTafsirPayload(msg);
+              } else if (msg.type === 'dim') {
                 applySettings(msg);
               } else if (msg.type === 'spotlight') {
                 renderSpotlightPayload(msg);
@@ -1966,6 +2804,45 @@
               showTranslation: true,
               showWordHighlight: true,
               dimmed: false
+            });
+          } else if (kind === 'mushaf_page') {
+            renderMushafPagePayload({
+              page: 1,
+              surah: 1,
+              ayah: 2,
+              surahAr: 'سُورَةُ الْفَاتِحَةِ',
+              surahEn: 'Al-Fatihah',
+              activeWord: 2,
+              translation: 'Segala puji bagi Allah, Tuhan seluruh alam.',
+              showTranslation: true,
+              showWordHighlight: true,
+              ayahs: [
+                { surah: 1, ayah: 1, surahAr: 'سُورَةُ الْفَاتِحَةِ', surahEn: 'Al-Fatihah', words: ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ'], green: [0, 1, 2, 3] },
+                { surah: 1, ayah: 2, words: ['ٱلْحَمْدُ', 'لِلَّهِ', 'رَبِّ', 'ٱلْعَٰلَمِينَ'], green: [0, 1] },
+                { surah: 1, ayah: 3, words: ['ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ'] },
+                { surah: 1, ayah: 4, words: ['مَٰلِكِ', 'يَوْمِ', 'ٱلدِّينِ'] },
+                { surah: 1, ayah: 5, words: ['إِيَّاكَ', 'نَعْبُدُ', 'وَإِيَّاكَ', 'نَسْتَعِينُ'] },
+                { surah: 1, ayah: 6, words: ['ٱهْدِنَا', 'ٱلصِّرَٰطَ', 'ٱلْمُسْتَقِيمَ'] },
+                { surah: 1, ayah: 7, words: ['صِرَٰطَ', 'ٱلَّذِينَ', 'أَنْعَمْتَ', 'عَلَيْهِمْ', 'غَيْرِ', 'ٱلْمَغْضُوبِ', 'عَلَيْهِمْ', 'وَلَا', 'ٱلضَّآلِّينَ'] }
+              ]
+            });
+          } else if (kind === 'tafsir') {
+            renderTafsirPayload({
+              question: 'Jelaskan Ayat Kursi (Al-Baqarah 255)',
+              answer: 'Ayat Kursi menegaskan keesaan, kehidupan abadi, dan kekuasaan mutlak Allah SWT atas seluruh langit dan bumi tanpa pernah mengantuk maupun tidur.',
+              verses: [{
+                ref: 'QS. Al-Baqarah (2) : 255',
+                surahAr: 'البقرة',
+                arabic: 'ٱللَّهُ لَآ إِلَٰهَ إِلَّا هُوَ ٱلْحَىُّ ٱلْقَيُّومُ ۚ لَا تَأْخُذُهُۥ سِنَةٌ وَلَا نَوْمٌ',
+                translation: 'Allah, tidak ada tuhan selain Dia. Yang Mahahidup, Yang terus menerus mengurus makhluk-Nya, tidak mengantuk dan tidak tidur.'
+              }],
+              hadiths: [{
+                ref: 'HR. Muslim No. 1343',
+                grade: 'Shahih',
+                isSahihain: true,
+                arab: 'يَا أَبَا الْمُنْذِرِ أَتَدْرِي أَيُّ آيَةٍ مِنْ كِتَابِ اللَّهِ مَعَكَ أَعْظَمُ',
+                translation: 'Rasulullah ﷺ menegaskan bahwa ayat yang paling agung di dalam Kitabullah adalah Ayat Kursi.'
+              }]
             });
           } else if (kind === 'tasmi') {
             renderMushafPayload({

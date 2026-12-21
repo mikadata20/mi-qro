@@ -438,6 +438,16 @@ class MushafProvider {
     return _atlas!.pageRange(pageNumber)?.first;
   }
 
+  /// Returns the `(first, last)` `(surah, ayah)` bounds for [pageNumber].
+  ({(int surah, int ayah) first, (int surah, int ayah) last})? getPageRange(
+    int pageNumber,
+  ) {
+    if (!_isReady || _atlas == null) return null;
+    final r = _atlas!.pageRange(QuranMetadata.clampPage(pageNumber));
+    if (r == null) return null;
+    return (first: r.first, last: r.last);
+  }
+
   int? getDominantSurahOnPage(int pageNumber) {
     if (!_isReady || _atlas == null) return null;
     return _atlas!.pageRange(pageNumber)?.first.$1;

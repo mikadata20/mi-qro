@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/app_state.dart';
+import '../../../core/highlighting_controller.dart';
 import '../../../core/tv_cast_service.dart';
 import 'dialog_base.dart';
 
@@ -246,6 +247,8 @@ class _TvCastSheetState extends State<TvCastSheet> {
         cast.fontScaleNotifier,
         cast.showTranslationNotifier,
         cast.showWordHighlightNotifier,
+        cast.tvAudioEnabledNotifier,
+        cast.mutePhoneWhenTvAudioNotifier,
         cast.tasmiRevealedCountNotifier,
         cast.tasmiTotalWordsNotifier,
         cast.tasmiAccuracyPctNotifier,
@@ -266,6 +269,8 @@ class _TvCastSheetState extends State<TvCastSheet> {
         final double fontScale = cast.fontScaleNotifier.value;
         final bool showTr = cast.showTranslationNotifier.value;
         final bool showHl = cast.showWordHighlightNotifier.value;
+        final bool tvAudioOn = cast.tvAudioEnabledNotifier.value;
+        final bool mutePhoneOn = cast.mutePhoneWhenTvAudioNotifier.value;
         final bool autoDim = cast.autoDimEnabledNotifier.value;
         final int autoDimSec = cast.autoDimSecondsNotifier.value;
         final bool isDimmed = cast.isDimmedNotifier.value;
@@ -745,12 +750,15 @@ class _TvCastSheetState extends State<TvCastSheet> {
                       final selected = activeMode == m;
                       final IconData icon = switch (m) {
                         TvCastDisplayMode.mushaf => Icons.menu_book_rounded,
+                        TvCastDisplayMode.mushafPage =>
+                          Icons.auto_stories_rounded,
                         TvCastDisplayMode.tasmi => Icons.psychology_alt_rounded,
                         TvCastDisplayMode.tarawih => Icons.mosque_rounded,
                         TvCastDisplayMode.spotlight => Icons.highlight_rounded,
                       };
                       final Color accent = switch (m) {
                         TvCastDisplayMode.mushaf => emerald,
+                        TvCastDisplayMode.mushafPage => const Color(0xFF14B8A6),
                         TvCastDisplayMode.tasmi => const Color(0xFF0EA5E9),
                         TvCastDisplayMode.tarawih => gold,
                         TvCastDisplayMode.spotlight => const Color(0xFFA855F7),
@@ -1067,7 +1075,8 @@ class _TvCastSheetState extends State<TvCastSheet> {
                   // CONTEXTUAL PANEL C: LASER SPOTLIGHT TAJWID WORD CHIPS
                   // ----------------------------------------------------------
                   if ((activeMode == TvCastDisplayMode.spotlight ||
-                          activeMode == TvCastDisplayMode.mushaf) &&
+                          activeMode == TvCastDisplayMode.mushaf ||
+                          activeMode == TvCastDisplayMode.mushafPage) &&
                       ayahWords.isNotEmpty) ...[
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -1156,10 +1165,15 @@ class _TvCastSheetState extends State<TvCastSheet> {
                                         child: Text(
                                           ayahWords[i],
                                           style: TextStyle(
-                                            fontFamily: 'AmiriQuran',
+                                            fontFamily:
+                                                QuranTypography.quranWordsFont,
+                                            fontFamilyFallback: const [
+                                              'AmiriQuran',
+                                              'Amiri',
+                                            ],
                                             color: fg,
-                                            fontSize: 20,
-                                            height: 1.5,
+                                            fontSize: 22,
+                                            height: 1.6,
                                           ),
                                         ),
                                       ),
@@ -1313,6 +1327,101 @@ class _TvCastSheetState extends State<TvCastSheet> {
                           ),
                         ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Audio & 0ms Sync Panel
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                    decoration: BoxDecoration(
+                      color: emerald.withValues(alpha: isDark ? 0.11 : 0.07),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: emerald.withValues(alpha: 0.34),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.volume_up_rounded,
+                                color: emerald, size: 18),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                _isId
+                                    ? 'Audio Murottal & Sinkronisasi TV (0ms)'
+                                    : 'TV Murottal Audio & 0ms Sync',
+                                style: TextStyle(
+                                  color: fg,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          activeTrackColor: emerald,
+                          title: Text(
+                            _isId
+                                ? 'Putar Suara Murottal di Speaker TV'
+                                : 'Play Murottal Audio on TV Speakers',
+                            style: TextStyle(
+                                color: fg,
+                                fontSize: 12.6,
+                                fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            _isId
+                                ? 'TV memutar audio & menggerakkan backlight langsung 0ms'
+                                : 'TV plays audio locally for 0ms word highlight sync',
+                            style: TextStyle(color: sub, fontSize: 11),
+                          ),
+                          value: tvAudioOn,
+                          onChanged: cast.setTvAudioEnabled,
+                        ),
+                        if (tvAudioOn)
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            activeTrackColor: emerald,
+                            title: Text(
+                              _isId
+                                  ? 'Bisukan Speaker HP saat TV Bersuara'
+                                  : 'Mute Phone Speakers While Casting',
+                              style: TextStyle(
+                                  color: fg,
+                                  fontSize: 12.6,
+                                  fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              _isId
+                                  ? 'Mencegah suara dobel/gema antara HP & TV'
+                                  : 'Prevents double audio echo between phone and TV',
+                              style: TextStyle(color: sub, fontSize: 11),
+                            ),
+                            value: mutePhoneOn,
+                            onChanged: cast.setMutePhoneWhenTvAudio,
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            _isId
+                                ? 'Tips: Jika browser TV memblokir autoplay, klik tombol "🔊 Suara TV" atau tekan OK di remote TV 1x.'
+                                : 'Tip: If the TV browser blocks autoplay, click "🔊 TV Audio" or press OK on the TV remote once.',
+                            style: TextStyle(
+                              color: sub,
+                              fontSize: 10.8,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
 

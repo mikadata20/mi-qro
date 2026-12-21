@@ -7,13 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../audio/quran_audio_service.dart';
+import '../audio/quran_timing_service.dart';
 import '../iqro/iqro_tajweed_service.dart';
 import '../maglis/maglis_core.dart';
 import '../maglis/network/maglis_config_manager.dart';
+import '../mushaf/mushaf_provider.dart';
 import 'app_state.dart';
 import 'highlighting_controller.dart';
 import 'maglis_link_service.dart';
 import 'prayer_schedule_service.dart';
+import 'quran_tafsir_chat_service.dart';
 import 'quran_translation_service.dart';
 
 /// Visual presentation themes available for the remote Mi-Qro TV Cast receiver.
@@ -66,10 +69,17 @@ enum TvCastTheme {
 enum TvCastDisplayMode {
   mushaf(
     wireName: 'mushaf',
-    labelId: 'Mushaf',
-    labelEn: 'Mushaf',
+    labelId: '1 Ayat Fokus',
+    labelEn: 'Focus Ayah',
     descId: 'Tadarus & Karaoke Murottal Keluarga',
     descEn: 'Recitation & Family Murottal Karaoke',
+  ),
+  mushafPage(
+    wireName: 'mushaf_page',
+    labelId: 'Halaman Penuh',
+    labelEn: 'Full Page',
+    descId: '1 Halaman Mushaf penuh seperti di HP + backlight live',
+    descEn: 'Full Mushaf page like phone + live backlight',
   ),
   tasmi(
     wireName: 'tasmi',
@@ -178,6 +188,11 @@ class TvCastService {
   final ValueNotifier<bool> showWordHighlightNotifier =
       ValueNotifier<bool>(true);
 
+  // TV Audio Output & 0ms Sync controls
+  final ValueNotifier<bool> tvAudioEnabledNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> mutePhoneWhenTvAudioNotifier =
+      ValueNotifier<bool>(true);
+
   // Saved Favorite TVs (Permanent Kiosk Codes)
   final ValueNotifier<List<SavedCastTv>> savedTvsNotifier =
       ValueNotifier<List<SavedCastTv>>(const []);
@@ -208,6 +223,7 @@ class TvCastService {
 
   HighlightingController? _controller;
   bool _controllerListening = false;
+  bool _auxListenersAttached = false;
 
   String? _privHex;
   String? _pubHex;
@@ -220,7 +236,10 @@ class TvCastService {
   Timer? _tajwidThrottleTimer;
   int _lastSentSurah = -1;
   int _lastSentAyah = -1;
+  int _lastSentPage = -1;
+  String _lastSentMode = '';
   int _lastWordProgressHash = -1;
+  String _lastAudioSyncSig = '';
 
   /// Returns the currently active ayah's Uthmani words for Spotlight word chips.
   List<String> get currentAyahWords {
@@ -318,20 +337,68 @@ class TvCastService {
 
   void _attachControllerListeners() {
     final c = _controller;
-    if (c == null || _controllerListening) return;
-    _controllerListening = true;
-    c.addListener(_onControllerUpdated);
-    c.globalRevision.addListener(_onControllerUpdated);
-    c.activeAyah.addListener(_onControllerUpdated);
+    if (c != null && !_controllerListening) {
+      _controllerListening = true;
+      c.addListener(_onControllerUpdated);
+      c.globalRevision.addListener(_onControllerUpdated);
+      c.activeAyah.addListener(_onControllerUpdated);
+    }
+    if (!_auxListenersAttached) {
+      _auxListenersAttached = true;
+      AppState.instance.currentMushafPage.addListener(_onMushafPageChanged);
+      final audio = QuranAudioService.instance;
+      audio.isPlayingNotifier.addListener(_onAudioStateChanged);
+      audio.audioEventRevisionNotifier.addListener(_onAudioStateChanged);
+      audio.playbackSpeedNotifier.addListener(_onAudioStateChanged);
+      audio.selectedQariNotifier.addListener(_onAudioStateChanged);
+      audio.playbackModeNotifier.addListener(_onAudioStateChanged);
+      audio.isPlayingTranslationSegmentNotifier.addListener(_onAudioStateChanged);
+    }
   }
 
   void _detachControllerListeners() {
     final c = _controller;
-    if (c == null || !_controllerListening) return;
-    _controllerListening = false;
-    c.removeListener(_onControllerUpdated);
-    c.globalRevision.removeListener(_onControllerUpdated);
-    c.activeAyah.removeListener(_onControllerUpdated);
+    if (c != null && _controllerListening) {
+      _controllerListening = false;
+      c.removeListener(_onControllerUpdated);
+      c.globalRevision.removeListener(_onControllerUpdated);
+      c.activeAyah.removeListener(_onControllerUpdated);
+    }
+    if (_auxListenersAttached) {
+      _auxListenersAttached = false;
+      AppState.instance.currentMushafPage.removeListener(_onMushafPageChanged);
+      final audio = QuranAudioService.instance;
+      audio.isPlayingNotifier.removeListener(_onAudioStateChanged);
+      audio.audioEventRevisionNotifier.removeListener(_onAudioStateChanged);
+      audio.playbackSpeedNotifier.removeListener(_onAudioStateChanged);
+      audio.selectedQariNotifier.removeListener(_onAudioStateChanged);
+      audio.playbackModeNotifier.removeListener(_onAudioStateChanged);
+      audio.isPlayingTranslationSegmentNotifier
+          .removeListener(_onAudioStateChanged);
+    }
+  }
+
+  void _onMushafPageChanged() {
+    if (!isConnected) return;
+    if (displayModeNotifier.value == TvCastDisplayMode.mushafPage) {
+      final int page = AppState.instance.currentMushafPage.value;
+      if (page != _lastSentPage) {
+        unawaited(broadcastCurrentAyahNow());
+      }
+    }
+  }
+
+  void _onAudioStateChanged() {
+    if (!isConnected) return;
+    _applyPhoneMutePolicy();
+    _broadcastAudioSyncNow();
+  }
+
+  void _applyPhoneMutePolicy() {
+    final bool shouldMutePhone = isConnected &&
+        tvAudioEnabledNotifier.value &&
+        mutePhoneWhenTvAudioNotifier.value;
+    unawaited(QuranAudioService.instance.setVolume(shouldMutePhone ? 0.0 : 1.0));
   }
 
   void _onControllerUpdated() {
@@ -340,16 +407,25 @@ class TvCastService {
     final coord = c?.activeAyahCoordinate;
     final int curSurah = coord?.$1 ?? AppState.instance.lastSurah;
     final int curAyah = coord?.$2 ?? 1;
+    final int curPage = AppState.instance.currentMushafPage.value;
+    final String curMode = displayModeNotifier.value.wireName;
+
     final bool ayahChanged =
         curSurah != _lastSentSurah || curAyah != _lastSentAyah;
+    final bool pageChanged =
+        displayModeNotifier.value == TvCastDisplayMode.mushafPage &&
+            curPage != _lastSentPage;
+    final bool modeChanged = curMode != _lastSentMode;
 
-    if (ayahChanged) {
-      _tasmiForceHidden = false;
-      _tasmiHintTimer?.cancel();
-      tasmiHintWordIndexNotifier.value = null;
-      spotlightWordIndexNotifier.value = null;
-      if (displayModeNotifier.value == TvCastDisplayMode.spotlight) {
-        displayModeNotifier.value = TvCastDisplayMode.mushaf;
+    if (ayahChanged || pageChanged || modeChanged) {
+      if (ayahChanged) {
+        _tasmiForceHidden = false;
+        _tasmiHintTimer?.cancel();
+        tasmiHintWordIndexNotifier.value = null;
+        spotlightWordIndexNotifier.value = null;
+        if (displayModeNotifier.value == TvCastDisplayMode.spotlight) {
+          displayModeNotifier.value = TvCastDisplayMode.mushaf;
+        }
       }
       _wakeFromDimAndResetTimer();
       _throttleTimer?.cancel();
@@ -359,11 +435,10 @@ class TvCastService {
 
     // Check if word progress changed to wake Tarawih Auto-Dim & clear manual Tasmi' hide
     final int curHash = _computeWordProgressHash(curSurah, curAyah);
-    if (curHash != _lastWordProgressHash) {
-      _lastWordProgressHash = curHash;
-      if (_tasmiForceHidden) _tasmiForceHidden = false;
-      _wakeFromDimAndResetTimer();
-    }
+    if (curHash == _lastWordProgressHash) return;
+    _lastWordProgressHash = curHash;
+    if (_tasmiForceHidden) _tasmiForceHidden = false;
+    _wakeFromDimAndResetTimer();
 
     // If teacher is holding a Laser Spotlight freeze, don't overwrite spotlight on minor ticks
     if (displayModeNotifier.value == TvCastDisplayMode.spotlight &&
@@ -371,10 +446,23 @@ class TvCastService {
       return;
     }
 
+    // If TV is playing Murottal audio locally with 0ms word-timing sync for this exact ayah,
+    // skip redundant relay word ticks so delayed network packets never pull TV highlight backwards!
+    final audio = QuranAudioService.instance;
+    final bool tvDrivingAudioWordSync = tvAudioEnabledNotifier.value &&
+        audio.isPlaying &&
+        !audio.isSingleWordMode &&
+        !audio.isPlayingTranslationSegment &&
+        audio.activeSurah == curSurah &&
+        audio.activeAyah == curAyah &&
+        displayModeNotifier.value != TvCastDisplayMode.tasmi;
+    if (tvDrivingAudioWordSync) return;
+
+    // Ultra-fast 12ms coalesced delta word tick (~85 bytes) instead of full 3KB payload!
     if (_throttleTimer?.isActive ?? false) return;
-    _throttleTimer = Timer(const Duration(milliseconds: 45), () {
+    _throttleTimer = Timer(const Duration(milliseconds: 12), () {
       if (isConnected) {
-        unawaited(broadcastCurrentAyahNow());
+        _broadcastWordTickNow();
       }
     });
   }
@@ -475,7 +563,13 @@ class TvCastService {
     roomCodeNotifier.value = code;
     isConnectedNotifier.value = true;
     isDimmedNotifier.value = false;
+    _lastSentSurah = -1;
+    _lastSentAyah = -1;
+    _lastSentPage = -1;
+    _lastSentMode = '';
+    _lastAudioSyncSig = '';
     _attachControllerListeners();
+    _applyPhoneMutePolicy();
 
     // Update lastUsedMs if this TV is already in favorites
     final existingName = savedNameFor(code);
@@ -483,7 +577,7 @@ class TvCastService {
       unawaited(saveFavoriteTv(code, existingName));
     }
 
-    // Immediately push current Mushaf verse + settings + prayer schedule!
+    // Immediately push current Mushaf verse + audio + settings + prayer schedule!
     await broadcastCurrentAyahNow();
     _scheduleAutoDimIfNeeded();
     return true;
@@ -533,6 +627,11 @@ class TvCastService {
     _activeTag = null;
     _privHex = null;
     _pubHex = null;
+    _lastSentSurah = -1;
+    _lastSentAyah = -1;
+    _lastSentPage = -1;
+    _lastSentMode = '';
+    _lastAudioSyncSig = '';
     tasmiHintWordIndexNotifier.value = null;
     spotlightWordIndexNotifier.value = null;
     isDimmedNotifier.value = false;
@@ -540,6 +639,8 @@ class TvCastService {
     isConnectingNotifier.value = false;
     isConnectedNotifier.value = false;
     roomCodeNotifier.value = null;
+    // Always restore phone speaker volume when TV Cast disconnects!
+    unawaited(QuranAudioService.instance.setVolume(1.0));
   }
 
   // --- Display Mode, Theme & Remote Controls ---
@@ -603,6 +704,24 @@ class TvCastService {
     if (isConnected) {
       unawaited(broadcastCurrentAyahNow());
     }
+  }
+
+  /// Enables or disables Murottal audio playback on the TV speaker (with 0ms local word sync).
+  void setTvAudioEnabled(bool enabled) {
+    if (tvAudioEnabledNotifier.value == enabled) return;
+    tvAudioEnabledNotifier.value = enabled;
+    _applyPhoneMutePolicy();
+    if (isConnected) {
+      _lastAudioSyncSig = '';
+      _broadcastAudioSyncNow(force: true);
+    }
+  }
+
+  /// Controls whether the phone speaker is auto-muted while TV plays audio (avoids echo).
+  void setMutePhoneWhenTvAudio(bool mute) {
+    if (mutePhoneWhenTvAudioNotifier.value == mute) return;
+    mutePhoneWhenTvAudioNotifier.value = mute;
+    _applyPhoneMutePolicy();
   }
 
   // --- Asymmetric Dual-Screen Tasmi' Controls ---
@@ -745,6 +864,27 @@ class TvCastService {
       isDimmedNotifier.value = false;
     }
 
+    Map<String, dynamic>? wordAudioPayload;
+    if (playQori && tvAudioEnabledNotifier.value) {
+      final ayahTiming =
+          QuranTimingService.instance.getCachedAyahTiming(surah, ayah);
+      if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
+        final wt = ayahTiming.words.firstWhere(
+          (w) => w.wordIndex == idx,
+          orElse: () => ayahTiming.words[idx.clamp(0, ayahTiming.words.length - 1)],
+        );
+        wordAudioPayload = {
+          'url': VerseAudioPlayer.getAyahAudioUrl(
+            surah,
+            ayah,
+            qari: QariCatalog.husary,
+          ),
+          'startMs': wt.startMs,
+          'endMs': wt.endMs,
+        };
+      }
+    }
+
     _publishPayload({
       'type': 'spotlight',
       'surah': surah,
@@ -760,13 +900,16 @@ class TvCastService {
         'ruleName': isId ? rule.nameId : rule.nameEn,
         'ruleAr': rule.nameAr,
         'ruleDesc': isId ? rule.descriptionId : rule.descriptionEn,
-        'ruleColor': '#${(rule.badgeColorValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+        'ruleColor':
+            '#${(rule.badgeColorValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
       },
+      if (wordAudioPayload != null) 'wordAudio': wordAudioPayload,
       'theme': themeNotifier.value.wireName,
       'dimmed': false,
     });
 
     if (playQori) {
+      _applyPhoneMutePolicy();
       unawaited(QuranAudioService.instance.playWord(
         surah: surah,
         ayah: ayah,
@@ -823,12 +966,142 @@ class TvCastService {
     }
   }
 
-  /// Broadcasts the currently active Mushaf / Tasmi' / Tarawih ayah, word
-  /// highlight states, prayer schedule, and translation to the connected TV.
+  /// Builds the live TV audio playback & 0ms word-timing sync payload.
+  Map<String, dynamic> _buildAudioPayload({int? fallbackSurah, int? fallbackAyah}) {
+    final audio = QuranAudioService.instance;
+    if (!tvAudioEnabledNotifier.value) {
+      return const {'enabled': false, 'playing': false, 'stop': true};
+    }
+    if (audio.isSingleWordMode) {
+      return const {'enabled': true, 'playing': false};
+    }
+    final int? s = audio.activeSurah ?? fallbackSurah;
+    final int? a = audio.activeAyah ?? fallbackAyah;
+    final String? url = audio.currentAudioUrl;
+    if (s == null || a == null || url == null || (!audio.isPlaying && !audio.isPaused)) {
+      return const {'enabled': true, 'playing': false, 'stop': true};
+    }
+
+    // Build compact [[wordIndex, startMs, endMs], ...] array for 0ms local TV word sync
+    List<List<int>>? wordTimings;
+    if (!audio.isPlayingTranslationSegment &&
+        audio.selectedQari.supportsWordTiming) {
+      final ayahTiming = QuranTimingService.instance.getCachedAyahTiming(s, a);
+      if (ayahTiming != null && ayahTiming.words.isNotEmpty) {
+        wordTimings = ayahTiming.words
+            .map((w) => [w.wordIndex, w.startMs, w.endMs])
+            .toList(growable: false);
+      } else {
+        unawaited(QuranTimingService.instance.ensureSurahLoaded(s));
+      }
+    }
+
+    String? nextUrl;
+    final nextCoord = QuranMetadata.getNextAyah(s, a);
+    if (nextCoord != null) {
+      nextUrl = audio.isPlayingTranslationSegment
+          ? VerseAudioPlayer.getTranslationAudioUrl(nextCoord.$1, nextCoord.$2)
+          : VerseAudioPlayer.getAyahAudioUrl(nextCoord.$1, nextCoord.$2);
+    }
+
+    return {
+      'enabled': true,
+      'playing': audio.isPlaying,
+      'paused': audio.isPaused,
+      'surah': s,
+      'ayah': a,
+      'url': url,
+      if (nextUrl != null) 'nextUrl': nextUrl,
+      'isTranslation': audio.isPlayingTranslationSegment,
+      'positionMs': audio.currentPositionMs,
+      'speed': audio.playbackSpeed,
+      'sentAtMs': DateTime.now().millisecondsSinceEpoch,
+      if (wordTimings != null) 'wordTimings': wordTimings,
+    };
+  }
+
+  void _broadcastAudioSyncNow({bool force = false}) {
+    if (!isConnected) return;
+    final payload = _buildAudioPayload();
+    final sig =
+        '${payload['enabled']}|${payload['playing']}|${payload['paused']}|${payload['url']}|${payload['speed']}|${(payload['wordTimings'] as List?)?.length ?? 0}';
+    if (!force && sig == _lastAudioSyncSig) return;
+    _lastAudioSyncSig = sig;
+    _publishPayload({
+      'type': 'audio',
+      'audio': payload,
+    });
+  }
+
+  /// Sends an ultra-lightweight (~85 byte) delta word highlight tick to the TV
+  /// so live mic ASR updates arrive with minimal latency and zero DOM rebuild.
+  void _broadcastWordTickNow() {
+    if (!isConnected) return;
+    final c = _controller;
+    final (surah, ayah) = currentCoordinate;
+    final verse = c?.repository.getVerse(surah, ayah);
+    final List<String> words = verse?.uthmaniWords ?? const [];
+
+    final List<int> green = [];
+    final List<int> yellow = [];
+    final List<int> red = [];
+    int? activeWord = c?.activeWordIndex;
+
+    if (c != null && words.isNotEmpty && !_tasmiForceHidden) {
+      for (int i = 0; i < words.length; i++) {
+        final int? st = c.getWordStatus(ayah, i, surah: surah);
+        if (st == 1) {
+          green.add(i);
+        } else if (st == 3 || st == 4) {
+          yellow.add(i);
+        } else if (st == 2) {
+          red.add(i);
+        }
+      }
+      if (activeWord == null &&
+          green.isNotEmpty &&
+          green.length < words.length) {
+        activeWord = green.last;
+      }
+    }
+
+    final int revealedCount = green.length;
+    final int errorCount = red.length + yellow.length;
+    final int attempted = revealedCount + errorCount;
+    final int accuracyPct = attempted > 0
+        ? ((revealedCount * 100) / attempted).round().clamp(0, 100)
+        : 100;
+    tasmiRevealedCountNotifier.value = revealedCount;
+    tasmiTotalWordsNotifier.value = words.length;
+    tasmiAccuracyPctNotifier.value = accuracyPct;
+
+    _publishPayload({
+      'type': 'tick',
+      'surah': surah,
+      'ayah': ayah,
+      'green': green,
+      'yellow': yellow,
+      'red': red,
+      if (activeWord != null) 'activeWord': activeWord,
+      if (displayModeNotifier.value == TvCastDisplayMode.tasmi)
+        'tasmi': {
+          'revealedCount': revealedCount,
+          'totalWords': words.length,
+          'accuracyPct': accuracyPct,
+          'errorCount': errorCount,
+          if (tasmiHintWordIndexNotifier.value != null)
+            'hintWord': tasmiHintWordIndexNotifier.value,
+        },
+    });
+  }
+
+  /// Broadcasts the currently active Mushaf / Full Page / Tasmi' / Tarawih ayah,
+  /// word highlight states, audio sync, prayer schedule, and translation to the TV.
   Future<void> broadcastCurrentAyahNow() async {
     if (!isConnected) return;
     final c = _controller;
     final (surah, ayah) = currentCoordinate;
+    final int page = AppState.instance.currentMushafPage.value;
 
     final verse = c?.repository.getVerse(surah, ayah);
     final List<String> words = verse?.uthmaniWords ?? const [];
@@ -872,10 +1145,99 @@ class TvCastService {
 
     _lastSentSurah = surah;
     _lastSentAyah = ayah;
+    _lastSentPage = page;
+    _lastSentMode = displayModeNotifier.value.wireName;
 
     final modeWire = displayModeNotifier.value == TvCastDisplayMode.spotlight
         ? TvCastDisplayMode.mushaf.wireName
         : displayModeNotifier.value.wireName;
+
+    final audioPayload = _buildAudioPayload(
+      fallbackSurah: surah,
+      fallbackAyah: ayah,
+    );
+
+    // Full Mushaf Page Mode: gather all ayahs on the current Madani Mushaf page
+    if (modeWire == TvCastDisplayMode.mushafPage.wireName) {
+      final List<Map<String, dynamic>> pageAyahs = [];
+      final range = MushafProvider.instance.getPageRange(page);
+      if (range != null && c != null) {
+        final (firstS, firstA) = range.first;
+        final (lastS, lastA) = range.last;
+        int count = 0;
+        for (int s = firstS; s <= lastS && count < 60; s++) {
+          final int startA = (s == firstS) ? firstA : 1;
+          final int endA = (s == lastS)
+              ? lastA
+              : QuranMetadata.getAyahCount(s).clamp(1, 286);
+          for (int a = startA; a <= endA && count < 60; a++) {
+            final v = c.repository.getVerse(s, a);
+            if (v == null || v.uthmaniWords.isEmpty) continue;
+            final List<int> g = [];
+            final List<int> y = [];
+            final List<int> r = [];
+            for (int i = 0; i < v.uthmaniWords.length; i++) {
+              final int? st = c.getWordStatus(a, i, surah: s);
+              if (st == 1) {
+                g.add(i);
+              } else if (st == 3 || st == 4) {
+                y.add(i);
+              } else if (st == 2) {
+                r.add(i);
+              }
+            }
+            pageAyahs.add({
+              'surah': s,
+              'ayah': a,
+              if (a == 1) 'surahAr': 'سُورَةُ ${QuranMetadata.getSurahNameArabic(s)}',
+              if (a == 1) 'surahEn': QuranMetadata.getSurahNameEnglish(s),
+              'words': v.uthmaniWords,
+              if (g.isNotEmpty) 'green': g,
+              if (y.isNotEmpty) 'yellow': y,
+              if (r.isNotEmpty) 'red': r,
+            });
+            count++;
+          }
+        }
+      }
+
+      if (pageAyahs.isNotEmpty) {
+        Map<String, dynamic> buildPageMsg(String? tr) => {
+              'type': 'mushaf_page',
+              'mode': modeWire,
+              'page': page,
+              'surah': surah,
+              'ayah': ayah,
+              'surahAr': 'سُورَةُ ${QuranMetadata.getSurahNameArabic(surah)}',
+              'surahEn': QuranMetadata.getSurahNameEnglish(surah),
+              if (activeWord != null) 'activeWord': activeWord,
+              'ayahs': pageAyahs,
+              if (tr != null && tr.isNotEmpty) 'translation': tr,
+              'audio': audioPayload,
+              'dimmed': isDimmedNotifier.value,
+              'prayer': _buildPrayerPayload(),
+              'theme': themeNotifier.value.wireName,
+              'fontScale': fontScaleNotifier.value,
+              'showTranslation': showTranslationNotifier.value,
+              'showWordHighlight': showWordHighlightNotifier.value,
+            };
+
+        _publishPayload(buildPageMsg(translation));
+        if (translation == null && showTranslationNotifier.value) {
+          final fetched =
+              await QuranTranslationService.instance.getTranslation(surah, ayah);
+          if (fetched != null &&
+              fetched.isNotEmpty &&
+              isConnected &&
+              _lastSentSurah == surah &&
+              _lastSentAyah == ayah &&
+              displayModeNotifier.value == TvCastDisplayMode.mushafPage) {
+            _publishPayload(buildPageMsg(fetched));
+          }
+        }
+        return;
+      }
+    }
 
     final nextVerse = modeWire != 'tasmi'
         ? c?.repository.getVerse(surah, ayah + 1)
@@ -886,7 +1248,7 @@ class TvCastService {
           'mode': modeWire,
           'surah': surah,
           'ayah': ayah,
-          'page': AppState.instance.currentMushafPage.value,
+          'page': page,
           'surahAr': 'سُورَةُ ${QuranMetadata.getSurahNameArabic(surah)}',
           'surahEn': QuranMetadata.getSurahNameEnglish(surah),
           'words': words,
@@ -909,6 +1271,7 @@ class TvCastService {
               if (tasmiHintWordIndexNotifier.value != null)
                 'hintWord': tasmiHintWordIndexNotifier.value,
             },
+          'audio': audioPayload,
           'dimmed': isDimmedNotifier.value,
           'prayer': _buildPrayerPayload(),
           'theme': themeNotifier.value.wireName,
@@ -931,6 +1294,44 @@ class TvCastService {
         _publishPayload(buildMsg(fetched));
       }
     }
+  }
+
+  /// Mirrors an AI Tafsir & Related Shahih Hadith answer onto the connected TV screen.
+  void broadcastTafsirChat({
+    required String question,
+    required TafsirChatMessage reply,
+  }) {
+    if (!isConnected) return;
+    if (isDimmedNotifier.value) {
+      isDimmedNotifier.value = false;
+    }
+    _publishPayload({
+      'type': 'tafsir',
+      'question': question,
+      'answer': reply.text,
+      'verses': reply.verses
+          .take(2)
+          .map((v) => {
+                'ref': v.displayRef,
+                'surahAr': v.surahNameAr,
+                'arabic': v.arabicText,
+                'translation': v.translation,
+              })
+          .toList(),
+      'hadiths': reply.hadiths
+          .take(2)
+          .map((h) => {
+                'ref': h.displayRef,
+                'grade': h.grade,
+                'isSahihain': h.isSahihain,
+                'arab': h.arab,
+                'translation': h.translationId,
+              })
+          .toList(),
+      'sources': reply.sources,
+      'theme': themeNotifier.value.wireName,
+      'dimmed': false,
+    });
   }
 
   /// Broadcasts live Tajweed / Meter Harakat classroom state — including

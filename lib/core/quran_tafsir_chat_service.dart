@@ -9,6 +9,7 @@ import 'highlighting_controller.dart';
 import 'mushaf_study_lens_service.dart';
 import 'quran_translation_service.dart';
 import 'related_hadith_service.dart';
+import 'tv_cast_service.dart';
 import 'voice_surah_command_service.dart';
 
 /// Depth level for Tafsir explanations.
@@ -1225,13 +1226,29 @@ class QuranTafsirChatService {
   }
 
   void _appendMessage(TafsirChatMessage msg) {
-    final next = List<TafsirChatMessage>.from(messagesNotifier.value)..add(msg);
+    final prevList = messagesNotifier.value;
+    final next = List<TafsirChatMessage>.from(prevList)..add(msg);
     // Keep last 40 messages locally so storage stays compact & instant
     if (next.length > 40) {
       next.removeRange(0, next.length - 40);
     }
     messagesNotifier.value = next;
     unawaited(_persistHistory());
+
+    // Mirror grounded assistant Tafsir & Hadith replies onto connected TV Cast screen!
+    if (!msg.isUser && TvCastService.instance.isConnected) {
+      String question = '';
+      for (int i = prevList.length - 1; i >= 0; i--) {
+        if (prevList[i].isUser) {
+          question = prevList[i].text;
+          break;
+        }
+      }
+      TvCastService.instance.broadcastTafsirChat(
+        question: question,
+        reply: msg,
+      );
+    }
   }
 
   Future<void> _persistHistory() async {
