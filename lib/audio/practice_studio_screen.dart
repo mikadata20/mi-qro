@@ -65,6 +65,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   MaqamReferenceClip? _selectedOfflineClip;
   MaqamCatalogItem? _selectedExtraClip;
   bool _hasActiveReference = true;
+  bool _useSelectedSurahAudio = false;
+  QariReciter _studioQari = QuranAudioService.instance.selectedQari;
+  int? _studioLoopEndAyah;
   int? _customTargetSurah;
   int? _customTargetAyah;
 
@@ -226,7 +229,22 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     };
 
     final analyzer = PitchMaqamAnalyzer.instance;
-    if (analyzer.incomingRemoteGuideNotifier.value != null &&
+    if (widget.initialSurah != null) {
+      final int safeSurah = QuranMetadata.clampSurah(widget.initialSurah!);
+      final int maxAyah = QuranMetadata.getAyahCount(safeSurah);
+      final int safeAyah =
+          (widget.initialAyah ?? 1).clamp(1, maxAyah > 0 ? maxAyah : 1);
+      _ayahStripSurah = safeSurah;
+      _ayahStripStartAyah = safeAyah;
+      _ayahStripEndAyah = math.min(maxAyah, safeAyah + 2);
+      _customTargetSurah = safeSurah;
+      _customTargetAyah = safeAyah;
+      _useSelectedSurahAudio = true;
+      _selectedOfflineClip = null;
+      _selectedExtraClip = null;
+      _autoAyahDetectEnabled = false;
+      _aiDetectedLock = true;
+    } else if (analyzer.incomingRemoteGuideNotifier.value != null &&
         widget.initialTab == null) {
       _activeRemotePreset = analyzer.incomingRemoteGuideNotifier.value;
       _selectedMaqam = _activeRemotePreset!.maqam;
@@ -247,10 +265,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     analyzer.revision.addListener(_onAnalyzerTick);
     MaqamToneSynthesizer.instance.playbackPositionNotifier
         .addListener(_onSynthPositionTick);
+    QuranAudioService.instance.isPlayingNotifier.addListener(_onQariAudioTick);
+    QuranAudioService.instance.audioEventRevisionNotifier
+        .addListener(_onQariAudioTick);
     _playheadTicker = createTicker((_) {
       if (!mounted) return;
       final synth = MaqamToneSynthesizer.instance;
-      if (synth.isPlaying || _micActive) {
+      if (synth.isPlaying || _isQariAudioActive || _micActive) {
         if (_micActive && _ayahStripWords.isNotEmpty) {
           if (!_isSequencerPrecisionActive) {
             final now = DateTime.now();
@@ -347,11 +368,6 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         _playheadTicker?.stop();
       }
     });
-    if (widget.initialSurah != null) {
-      _ayahStripSurah = widget.initialSurah!;
-      _ayahStripStartAyah = widget.initialAyah ?? 1;
-      _ayahStripEndAyah = _ayahStripStartAyah + 2;
-    }
     unawaited(_loadAyahStripVerses());
     unawaited(MaqamExtraPackService.instance.init());
 
@@ -387,6 +403,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _recStopwatch.stop();
     MaqamToneSynthesizer.instance.playbackPositionNotifier
         .removeListener(_onSynthPositionTick);
+    QuranAudioService.instance.isPlayingNotifier
+        .removeListener(_onQariAudioTick);
+    QuranAudioService.instance.audioEventRevisionNotifier
+        .removeListener(_onQariAudioTick);
     PitchMaqamAnalyzer.instance.liveLevelDbNotifier.removeListener(_onLevelTick);
     PitchMaqamAnalyzer.instance.revision.removeListener(_onAnalyzerTick);
     PitchMaqamAnalyzer.instance.isCalibratingNotifier.value = false;
@@ -397,6 +417,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     _talqinCaptureWindowTimer?.cancel();
     unawaited(_stopStudioMic(saveTake: false));
     unawaited(MaqamToneSynthesizer.instance.stop());
+    if (_useSelectedSurahAudio && _isQariAudioActive) {
+      unawaited(QuranAudioService.instance.stop());
+    }
     super.dispose();
   }
 
@@ -404,6 +427,140 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
   bool get _isAnyMicCapturing =>
       _micActive || AppState.instance.isRecordingNotifier.value;
+
+  bool get _isQariAudioActive {
+    final audio = QuranAudioService.instance;
+    return audio.isPlaying || audio.isBuffering;
+  }
+
+  bool get _isAnyReferencePlaying =>
+      MaqamToneSynthesizer.instance.isPlaying || _isQariAudioActive;
+
+  void _onQariAudioTick() {
+    if (!mounted) return;
+    final audio = QuranAudioService.instance;
+    if (_isQariAudioActive) {
+      _ensurePlayheadTicker();
+      final int? s = audio.activeSurah;
+      final int? a = audio.activeAyah;
+      if (s != null && a != null) {
+        if (s != _ayahStripSurah || a < _ayahStripStartAyah) {
+          unawaited(
+            _loadAyahStripVerses(surahOverride: s, startAyahOverride: a),
+          );
+        } else if (a >= _ayahStripEndAyah) {
+          unawaited(_appendNextAyahsToStrip());
+        }
+      }
+    }
+    _playheadFrameNotifier.value++;
+    setState(() {});
+  }
+
+  Future<void> _selectSurahAyahReference({
+    required int surah,
+    required int ayah,
+    QariReciter? qari,
+    int? loopEndAyah,
+    bool autoPlay = false,
+    bool switchToStudioTab = false,
+  }) async {
+    final int safeSurah = QuranMetadata.clampSurah(surah);
+    final int maxAyah = QuranMetadata.getAyahCount(safeSurah);
+    final int safeAyah = ayah.clamp(1, maxAyah > 0 ? maxAyah : 1);
+    final bool keepCustomWav = _activeRemotePreset?.customWavKey != null &&
+        !autoPlay &&
+        qari == null &&
+        loopEndAyah == null;
+    final bool wasPlayingBeforeSwitch = _isAnyReferencePlaying;
+
+    if (!keepCustomWav) {
+      _cancelTalqinWorkflow();
+      await MaqamToneSynthesizer.instance.stop();
+      await QuranAudioService.instance.stop();
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _autoAyahDetectEnabled = false;
+      _aiDetectedLock = true;
+      _customAudioNeedsAyahSelection = false;
+      _customTargetSurah = safeSurah;
+      _customTargetAyah = safeAyah;
+      _ayahStripVisible = true;
+      _hasActiveReference = true;
+      if (!keepCustomWav) {
+        _selectedOfflineClip = null;
+        _selectedExtraClip = null;
+        _activeRemotePreset = null;
+        _useSelectedSurahAudio = true;
+        _studioLoopEndAyah = loopEndAyah != null
+            ? loopEndAyah.clamp(safeAyah, maxAyah > 0 ? maxAyah : safeAyah)
+            : null;
+        if (qari != null) {
+          _studioQari = qari;
+        }
+      }
+      if (switchToStudioTab) {
+        _activeTab = PracticeStudioTab.studio;
+      }
+    });
+
+    AppState.instance.onPracticeStudioAsrReset?.call();
+    await _loadAyahStripVerses(
+      surahOverride: safeSurah,
+      startAyahOverride: safeAyah,
+    );
+    if (!mounted) return;
+
+    if (!keepCustomWav && (autoPlay || wasPlayingBeforeSwitch)) {
+      await _playSelectedSurahAudio();
+    } else if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
+      unawaited(_startPrayerEngineTracking(safeSurah, safeAyah));
+    }
+    unawaited(AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
+  }
+
+  Future<void> _playSelectedSurahAudio() async {
+    _cancelTalqinWorkflow();
+    await MaqamToneSynthesizer.instance.stop();
+    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
+      await _stopStudioMic(saveTake: false);
+    }
+    final audio = QuranAudioService.instance;
+    await audio.setQari(_studioQari);
+    await audio.setPlaybackSpeed(_playbackSpeed);
+    await audio.setVolume(_muted ? 0.0 : _volume);
+    final int targetSurah = QuranMetadata.clampSurah(_ayahStripSurah);
+    final int maxAyah = QuranMetadata.getAyahCount(targetSurah);
+    final int startAyah =
+        _ayahStripStartAyah.clamp(1, maxAyah > 0 ? maxAyah : 1);
+    final int? endAyah = _studioLoopEndAyah;
+
+    if (endAyah != null && endAyah >= startAyah) {
+      await audio.playLoopRange(
+        surah: targetSurah,
+        startAyah: startAyah,
+        endAyah: endAyah.clamp(startAyah, maxAyah > 0 ? maxAyah : startAyah),
+        repeatTotal: _loopClip ? 99 : 3,
+      );
+    } else if (_loopClip) {
+      await audio.playLoopRange(
+        surah: targetSurah,
+        startAyah: startAyah,
+        endAyah: startAyah,
+        repeatTotal: 99,
+      );
+    } else {
+      audio.clearLoop();
+      await audio.play(
+        surah: targetSurah,
+        ayah: startAyah,
+        continuous: true,
+      );
+    }
+    _ensurePlayheadTicker();
+  }
 
   MaqamPhrasePreset get _currentPreset {
     if (_activeRemotePreset != null) return _activeRemotePreset!;
@@ -431,6 +588,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     if (_activeRemotePreset != null) {
       return _activeRemotePreset!.title(_isId);
     }
+    if (_useSelectedSurahAudio) {
+      final surahName = QuranMetadata.getSurahNameEnglish(_ayahStripSurah);
+      return '${_studioQari.shortName} • QS $_ayahStripSurah. $surahName:$_ayahStripStartAyah';
+    }
     return _currentPreset.title(_isId);
   }
 
@@ -447,7 +608,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final ticker = _playheadTicker;
     if (ticker == null) return;
     if (!ticker.isActive &&
-        (MaqamToneSynthesizer.instance.isPlaying || _micActive)) {
+        (MaqamToneSynthesizer.instance.isPlaying ||
+            _isQariAudioActive ||
+            _micActive)) {
       ticker.start();
     }
   }
@@ -881,14 +1044,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Future<void> _toggleListenReference() async {
     _cancelTalqinWorkflow();
     final synth = MaqamToneSynthesizer.instance;
-    if (synth.isPlaying) {
+    if (_isAnyReferencePlaying) {
       await synth.stop();
+      await QuranAudioService.instance.stop();
       if (mounted) setState(() {});
       return;
     }
 
     if (_selectedOfflineClip == null &&
         _selectedExtraClip == null &&
+        !_useSelectedSurahAudio &&
         _customAudioNeedsAyahSelection) {
       _showToast(_isId
           ? 'Pilih Nama Surah & Ayat terlebih dahulu sebelum memutar.'
@@ -930,6 +1095,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         loop: _loopClip,
         onCompleted: onDone,
       );
+    } else if (_useSelectedSurahAudio && _activeRemotePreset == null) {
+      await _playSelectedSurahAudio();
     } else {
       final preset = _currentPreset;
       final Uint8List? customWav = analyzer.referenceWavFor(preset.customWavKey);
@@ -1025,9 +1192,15 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     setState(() {
       _selectedOfflineClip = clip;
       _selectedExtraClip = null;
+      _activeRemotePreset = null;
+      _useSelectedSurahAudio = false;
+      _studioLoopEndAyah = null;
       _selectedMaqam = clip.maqam;
       _hasActiveReference = true;
     });
+    if (clip.id == PitchMaqamAnalyzer.defaultStudioClip.id) {
+      await _loadAyahStripVerses(surahOverride: 44, startAyahOverride: 16);
+    }
     await synth.playAsset(
       clip.assetPath,
       clipId: clip.id,
@@ -1064,6 +1237,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _selectedExtraClip = item;
       _selectedOfflineClip = null;
       _activeRemotePreset = null;
+      _useSelectedSurahAudio = false;
+      _studioLoopEndAyah = null;
       _selectedMaqam = item.maqam;
       _hasActiveReference = true;
     });
@@ -1081,29 +1256,15 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     MaqamQariClip clip, {
     required bool abLoop,
   }) async {
-    _cancelTalqinWorkflow();
-    await MaqamToneSynthesizer.instance.stop();
-    if (!PitchMaqamAnalyzer.instance.headphoneMode && _micActive) {
-      await _stopStudioMic(saveTake: false);
-    }
-    final audio = QuranAudioService.instance;
-    await audio.setQari(QariCatalog.byId(clip.qariId));
-    await audio.setPlaybackSpeed(_playbackSpeed);
-    if (abLoop && clip.endAyah >= clip.startAyah) {
-      await audio.playLoopRange(
-        surah: clip.surah,
-        startAyah: clip.startAyah,
-        endAyah: clip.endAyah,
-        repeatTotal: 3,
-      );
-    } else {
-      audio.clearLoop();
-      await audio.play(
-        surah: clip.surah,
-        ayah: clip.startAyah,
-        continuous: true,
-      );
-    }
+    await _selectSurahAyahReference(
+      surah: clip.surah,
+      ayah: clip.startAyah,
+      qari: QariCatalog.byId(clip.qariId),
+      loopEndAyah: abLoop && clip.endAyah >= clip.startAyah
+          ? clip.endAyah
+          : null,
+      autoPlay: true,
+    );
   }
 
   void _toggleMetronome() {
@@ -1420,6 +1581,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _talqinProgress = 0.0;
       _activeRemotePreset = custom;
       _selectedOfflineClip = null;
+      _selectedExtraClip = null;
+      _useSelectedSurahAudio = false;
+      _studioLoopEndAyah = null;
       _hasActiveReference = true;
       _activeTab = PracticeStudioTab.studio;
     });
@@ -1522,6 +1686,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               synth.loopStartFracNotifier,
               synth.loopEndFracNotifier,
               QuranAudioService.instance.isPlayingNotifier,
+              QuranAudioService.instance.audioEventRevisionNotifier,
               QuranAudioService.instance.loopConfigNotifier,
               AppState.instance.isRecordingNotifier,
             ]),
@@ -2009,13 +2174,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     for (final m in TilawahMaqam.values)
                       InkWell(
                         borderRadius: BorderRadius.circular(6),
-                        onTap: () => setState(() {
-                          _selectedMaqam = m;
-                          _expandedLibraryMaqam = m;
-                          _activeRemotePreset = null;
-                          _selectedOfflineClip = null;
-                          _hasActiveReference = true;
-                        }),
+                        onTap: () {
+                          unawaited(QuranAudioService.instance.stop());
+                          setState(() {
+                            _selectedMaqam = m;
+                            _expandedLibraryMaqam = m;
+                            _activeRemotePreset = null;
+                            _selectedOfflineClip = null;
+                            _selectedExtraClip = null;
+                            _useSelectedSurahAudio = false;
+                            _studioLoopEndAyah = null;
+                            _hasActiveReference = true;
+                          });
+                        },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 4),
@@ -2157,7 +2328,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
   Widget _buildDesktopFooter(double width) {
     final synth = MaqamToneSynthesizer.instance;
-    final bool isListening = synth.isPlaying;
+    final bool isListening = _isAnyReferencePlaying;
     final bool compactFooter = width < 960;
 
     return Container(
@@ -2582,7 +2753,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   }
 
   Widget _buildMobileTransportDock() {
-    final bool isListening = MaqamToneSynthesizer.instance.isPlaying;
+    final bool isListening = _isAnyReferencePlaying;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
       decoration: const BoxDecoration(
@@ -3757,7 +3928,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Future<void> _openAyahStripPicker() async {
     int tempSurah = _ayahStripSurah;
     int tempAyah = _ayahStripStartAyah;
-    final picked = await showDialog<({int surah, int ayah})>(
+    QariReciter tempQari = _studioQari;
+    final bool hasUploadedCustomWav =
+        _activeRemotePreset?.customWavKey != null;
+
+    final picked =
+        await showDialog<({int surah, int ayah, QariReciter? qari})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
@@ -3766,7 +3942,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           return AlertDialog(
             backgroundColor: StudioPalette.surface,
             title: Text(
-              _isId ? 'Pilih Ayat Latihan' : 'Select Practice Ayah',
+              _isId ? 'Pilih Surah & Ayat Latihan' : 'Select Practice Surah & Ayah',
               style: const TextStyle(
                 fontFamily: 'cairo',
                 fontSize: 15,
@@ -3779,6 +3955,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               children: [
                 DropdownButtonFormField<int>(
                   initialValue: tempSurah,
+                  isExpanded: true,
                   dropdownColor: StudioPalette.surfaceElevated,
                   style: const TextStyle(
                     fontFamily: 'cairo',
@@ -3786,7 +3963,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     color: StudioPalette.textPrimary,
                   ),
                   decoration: InputDecoration(
-                    labelText: _isId ? 'Surah' : 'Surah',
+                    labelText: 'Surah',
                     labelStyle: const TextStyle(color: StudioPalette.textMuted),
                     enabledBorder: OutlineInputBorder(
                       borderSide: const BorderSide(color: StudioPalette.border),
@@ -3795,10 +3972,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   ),
                   items: List.generate(114, (i) {
                     final s = i + 1;
-                    final name = QuranMetadata.getSurahNameArabic(s);
+                    final en = QuranMetadata.getSurahNameEnglish(s);
+                    final ar = QuranMetadata.getSurahNameArabic(s);
                     return DropdownMenuItem(
                       value: s,
-                      child: Text('$s. $name'),
+                      child: Text(
+                        '$s. $en ($ar)',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     );
                   }),
                   onChanged: (v) {
@@ -3813,6 +3994,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 const SizedBox(height: 10),
                 DropdownButtonFormField<int>(
                   initialValue: tempAyah,
+                  isExpanded: true,
                   dropdownColor: StudioPalette.surfaceElevated,
                   style: const TextStyle(
                     fontFamily: 'cairo',
@@ -3838,6 +4020,41 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     if (v != null) setLocal(() => tempAyah = v);
                   },
                 ),
+                if (!hasUploadedCustomWav) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: tempQari.id,
+                    isExpanded: true,
+                    dropdownColor: StudioPalette.surfaceElevated,
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 13,
+                      color: StudioPalette.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: _isId ? 'Qari Murottal' : 'Reciter (Qari)',
+                      labelStyle:
+                          const TextStyle(color: StudioPalette.textMuted),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide:
+                            const BorderSide(color: StudioPalette.border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    items: [
+                      for (final q in QariCatalog.all)
+                        DropdownMenuItem(
+                          value: q.id,
+                          child: Text(q.name, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (id) {
+                      if (id != null) {
+                        setLocal(() => tempQari = QariCatalog.byId(id));
+                      }
+                    },
+                  ),
+                ],
               ],
             ),
             actions: [
@@ -3873,13 +4090,19 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 child: Text(_isId ? 'Batal' : 'Cancel'),
               ),
               FilledButton(
-                onPressed: () =>
-                    Navigator.pop(ctx, (surah: tempSurah, ayah: tempAyah)),
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  (
+                    surah: tempSurah,
+                    ayah: tempAyah,
+                    qari: hasUploadedCustomWav ? null : tempQari,
+                  ),
+                ),
                 style: FilledButton.styleFrom(
                   backgroundColor: StudioPalette.cyan,
                   foregroundColor: StudioPalette.bgDeep,
                 ),
-                child: Text(_isId ? 'Kunci Ayat' : 'Lock Ayah'),
+                child: Text(_isId ? 'Gunakan Ayat' : 'Use Ayah'),
               ),
             ],
           );
@@ -3887,23 +4110,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       ),
     );
     if (picked != null && mounted) {
-      setState(() {
-        _autoAyahDetectEnabled = false;
-        _aiDetectedLock = true;
-        _customAudioNeedsAyahSelection = false;
-        _customTargetSurah = picked.surah;
-        _customTargetAyah = picked.ayah;
-        _ayahStripVisible = true;
-      });
-      AppState.instance.onPracticeStudioAsrReset?.call();
-      await _loadAyahStripVerses();
-      if (mounted) {
-        if (MaqamToneSynthesizer.instance.isPlaying || _micActive) {
-          unawaited(_startPrayerEngineTracking(picked.surah, picked.ayah));
-        }
-        unawaited(
-            AppState.instance.onPracticeStudioEnsureAiReady?.call(context));
-      }
+      await _selectSurahAyahReference(
+        surah: picked.surah,
+        ayah: picked.ayah,
+        qari: picked.qari,
+      );
     }
   }
 
@@ -3925,6 +4136,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             listenable: Listenable.merge([
               AppState.instance.isPracticeStudioAiReadyNotifier,
               AppState.instance.modelDownloadNotifier,
+              QuranAudioService.instance.isPlayingNotifier,
+              QuranAudioService.instance.audioEventRevisionNotifier,
               if (prayerCtrl != null) prayerCtrl.globalRevision,
               if (prayerCtrl != null) prayerCtrl.activeAyah,
               if (prayerCtrl != null) prayerCtrl.debugRecognizedText,
@@ -3934,12 +4147,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   AppState.instance.isPracticeStudioAiReadyNotifier.value;
               final dl = AppState.instance.modelDownloadNotifier.value;
               final synth = MaqamToneSynthesizer.instance;
-              final bool liveIsPlaying = synth.isPlaying;
+              final audio = QuranAudioService.instance;
+              final bool qariPlaying = _isQariAudioActive;
+              final bool liveIsPlaying = synth.isPlaying || qariPlaying;
               final bool usePrayerEngineView = prayerCtrl != null &&
                   _prayerEngineBoundSurah == _ayahStripSurah &&
                   prayerCtrl.targetSurah == _ayahStripSurah &&
                   (_aiDetectedLock || !_autoAyahDetectEnabled) &&
-                  (liveIsPlaying || _micActive) &&
+                  (synth.isPlaying || _micActive) &&
                   aiReady;
               final int prayerActiveAyah =
                   prayerCtrl?.activeAyah.value ?? _ayahStripStartAyah;
@@ -3958,12 +4173,12 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   }
                 }
               }
-          final double durSec = liveIsPlaying &&
+          final double durSec = synth.isPlaying &&
                   synth.playbackDurationNotifier.value.inMilliseconds > 0
               ? synth.playbackDurationNotifier.value.inMilliseconds / 1000.0
               : preset.durationSeconds;
           final double? liveProgress = _smoothActiveProgress(durSec) ??
-              (liveIsPlaying
+              (synth.isPlaying
                   ? synth.playbackProgressNotifier.value
                   : activeProgress);
 
@@ -3972,7 +4187,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           bool voiceActiveNow = false;
 
           final bool isScanningCustomAudio =
-              liveIsPlaying && _playingPlaybackPcm16k != null;
+              synth.isPlaying && _playingPlaybackPcm16k != null;
           final bool showAiScanningHint = _autoAyahDetectEnabled &&
               !_aiDetectedLock &&
               (_micActive || isScanningCustomAudio);
@@ -4003,7 +4218,54 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             } else {
               backlightColor = StudioPalette.textMuted;
             }
-          } else if ((liveIsPlaying || _scrubPreviewFrac != null) &&
+          } else if (qariPlaying) {
+            final int? qSurah = audio.activeSurah;
+            final int? qAyah = audio.activeAyah;
+            final int? qWord = audio.activeWordIndex;
+            if (qSurah == _ayahStripSurah && qAyah != null) {
+              if (qWord != null) {
+                for (int i = 0; i < _ayahStripWords.length; i++) {
+                  final item = _ayahStripWords[i];
+                  if (item.ayah == qAyah &&
+                      item.wordIndex == qWord &&
+                      !_isAyahMarkerToken(item.text)) {
+                    activeIdx = i;
+                    break;
+                  }
+                }
+              }
+              if (activeIdx < 0) {
+                final int? timedWord =
+                    QuranTimingService.instance.getActiveWordIndexAtMs(
+                  surah: qSurah!,
+                  ayah: qAyah,
+                  positionMs: audio.currentPositionMs,
+                );
+                if (timedWord != null) {
+                  for (int i = 0; i < _ayahStripWords.length; i++) {
+                    final item = _ayahStripWords[i];
+                    if (item.ayah == qAyah &&
+                        item.wordIndex == timedWord &&
+                        !_isAyahMarkerToken(item.text)) {
+                      activeIdx = i;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (activeIdx < 0) {
+                for (int i = 0; i < _ayahStripWords.length; i++) {
+                  final item = _ayahStripWords[i];
+                  if (item.ayah == qAyah && !_isAyahMarkerToken(item.text)) {
+                    activeIdx = i;
+                    break;
+                  }
+                }
+              }
+            }
+            backlightColor = StudioPalette.goldGlow;
+            voiceActiveNow = true;
+          } else if ((synth.isPlaying || _scrubPreviewFrac != null) &&
               liveProgress != null) {
             if (_playingPlaybackPcm16k != null &&
                 (_aiDetectedLock || !_autoAyahDetectEnabled)) {
@@ -4029,7 +4291,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               }
             }
             backlightColor = StudioPalette.goldGlow;
-            voiceActiveNow = liveIsPlaying;
+            voiceActiveNow = synth.isPlaying;
           }
 
           if (activeIdx >= 0 &&
@@ -4062,8 +4324,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           }
 
           return Container(
-            constraints: const BoxConstraints(minHeight: 74, maxHeight: 112),
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            constraints: const BoxConstraints(minHeight: 88, maxHeight: 126),
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
             decoration: BoxDecoration(
               color: StudioPalette.surface,
               borderRadius: BorderRadius.circular(12),
@@ -4075,7 +4337,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             ),
             child: Stack(
               children: [
-                Center(
+                Padding(
+                  padding: const EdgeInsets.only(top: 22),
+                  child: Center(
                   child: showAiScanningHint
                       ? (!aiReady
                           ? InkWell(
@@ -4357,40 +4621,66 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                             ),
                           ),
                         ),
+                  ),
                 ),
                 Positioned(
                   top: 0,
                   left: 0,
                   child: Tooltip(
                     message: _isId
-                        ? 'Pilih Surat / Mode Auto AI'
-                        : 'Select Surah / Auto AI Mode',
+                        ? 'Ketuk untuk ganti Surah, Ayat & Qari'
+                        : 'Tap to change Surah, Ayah & Qari',
                     child: InkWell(
                       onTap: () => unawaited(_openAyahStripPicker()),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        width: 24,
-                        height: 24,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2.5),
                         decoration: BoxDecoration(
                           color: StudioPalette.surfaceElevated
-                              .withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(6),
+                              .withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: StudioPalette.border.withValues(alpha: 0.75),
+                            color: (_useSelectedSurahAudio
+                                    ? StudioPalette.accEmerald
+                                    : StudioPalette.border)
+                                .withValues(alpha: 0.8),
                           ),
                         ),
-                        child: Icon(
-                          _autoAyahDetectEnabled
-                              ? Icons.auto_awesome_rounded
-                              : Icons.lock_rounded,
-                          size: 13,
-                          color: showAiScanningHint
-                              ? StudioPalette.cyan
-                              : (_micActive && voiceActiveNow
-                                  ? backlightColor
-                                  : (_aiDetectedLock
-                                      ? StudioPalette.accEmerald
-                                      : StudioPalette.goldGlow)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _autoAyahDetectEnabled
+                                  ? Icons.auto_awesome_rounded
+                                  : Icons.menu_book_rounded,
+                              size: 12,
+                              color: showAiScanningHint
+                                  ? StudioPalette.cyan
+                                  : (_micActive && voiceActiveNow
+                                      ? backlightColor
+                                      : (_useSelectedSurahAudio ||
+                                              _aiDetectedLock
+                                          ? StudioPalette.accEmerald
+                                          : StudioPalette.goldGlow)),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'QS $_ayahStripSurah. ${QuranMetadata.getSurahNameEnglish(_ayahStripSurah)}:$activeAyahNum',
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: StudioPalette.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 14,
+                              color: StudioPalette.textSecondary,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -4457,11 +4747,24 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   Widget _buildStudioTab({required bool isDesktop}) {
     final analyzer = PitchMaqamAnalyzer.instance;
     final synth = MaqamToneSynthesizer.instance;
+    final audio = QuranAudioService.instance;
     final preset = _currentPreset;
+
+    final bool qariPlaying = _isQariAudioActive;
+    final Duration qariDur =
+        audio.audioPlayer.duration ?? const Duration(seconds: 10);
+    final Duration qariPos = Duration(milliseconds: audio.currentPositionMs);
+    final double qariFrac = qariDur.inMilliseconds > 0
+        ? (qariPos.inMilliseconds / qariDur.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
 
     final double? activeProgress = synth.isPlaying
         ? synth.playbackProgressNotifier.value
-        : (_talqinAwaitingUserAfterAudio ? _talqinProgress : _scrubPreviewFrac);
+        : (qariPlaying
+            ? qariFrac
+            : (_talqinAwaitingUserAfterAudio
+                ? _talqinProgress
+                : _scrubPreviewFrac));
     final result = analyzer.analyzeAgainst(
       _selectedMaqam,
       preset: preset,
@@ -4479,17 +4782,22 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
     final Duration curPos = synth.isPlaying
         ? synth.playbackPositionNotifier.value
-        : (_micActive ? Duration(seconds: _recSeconds) : Duration.zero);
+        : (qariPlaying
+            ? qariPos
+            : (_micActive ? Duration(seconds: _recSeconds) : Duration.zero));
     final Duration totalDur = synth.isPlaying &&
             synth.playbackDurationNotifier.value.inMilliseconds > 0
         ? synth.playbackDurationNotifier.value
-        : Duration(milliseconds: (preset.durationSeconds * 1000).round());
+        : (qariPlaying && qariDur.inMilliseconds > 0
+            ? qariDur
+            : Duration(milliseconds: (preset.durationSeconds * 1000).round()));
 
     final bool showIdleOverlay = result.userCurve.isEmpty &&
-        !synth.isPlaying &&
+        !_isAnyReferencePlaying &&
         !_micActive &&
         _sessionStatusText == null &&
-        !(_hasActiveReference && _selectedOfflineClip != null);
+        !(_hasActiveReference &&
+            (_selectedOfflineClip != null || _useSelectedSurahAudio));
 
     return Padding(
       padding: EdgeInsets.all(isDesktop ? 12 : 8),
@@ -4519,7 +4827,8 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     iconColor: _isAnyMicCapturing
                         ? StudioPalette.recordRed
                         : StudioPalette.cyan,
-                    label: _selectedOfflineClip != null
+                    label: (_selectedOfflineClip != null ||
+                            _useSelectedSurahAudio)
                         ? '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz • $_activeReferenceTitle'
                         : '${PitchMaqamAnalyzer.maqamName(_selectedMaqam)} • ${analyzer.effectiveGuideTonicHz(_selectedMaqam).round()}Hz',
                     onTap: () => unawaited(_openChooseReferenceSheet()),
@@ -4842,7 +5151,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       child: Padding(
                         padding: const EdgeInsets.all(4),
                         child: Icon(
-                          synth.isPlaying
+                          _isAnyReferencePlaying
                               ? Icons.pause_rounded
                               : Icons.play_arrow_rounded,
                           size: 18,
@@ -4867,6 +5176,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                             setState(() => _scrubPreviewFrac = v);
                             if (synth.isPlaying) {
                               unawaited(synth.seekFraction(v));
+                            } else if (_isQariAudioActive &&
+                                totalDur.inMilliseconds > 0) {
+                              final targetMs =
+                                  (v * totalDur.inMilliseconds).round();
+                              unawaited(
+                                QuranAudioService.instance
+                                    .seek(Duration(milliseconds: targetMs)),
+                              );
                             }
                           },
                         ),
@@ -5634,10 +5951,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                     ),
                     onPressed: () {
                       PitchMaqamAnalyzer.instance.reset();
+                      unawaited(QuranAudioService.instance.stop());
                       setState(() {
                         _selectedMaqam = m;
                         _activeRemotePreset = null;
                         _selectedOfflineClip = null;
+                        _selectedExtraClip = null;
+                        _useSelectedSurahAudio = false;
+                        _studioLoopEndAyah = null;
                         _hasActiveReference = true;
                         _activeTab = PracticeStudioTab.studio;
                       });
@@ -5788,13 +6109,23 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                               tooltip: 'Pakai di Studio',
                               onPressed: () {
                                 PitchMaqamAnalyzer.instance.reset();
+                                unawaited(QuranAudioService.instance.stop());
                                 setState(() {
                                   _selectedMaqam = m;
                                   _selectedOfflineClip = clip;
+                                  _selectedExtraClip = null;
                                   _activeRemotePreset = null;
+                                  _useSelectedSurahAudio = false;
+                                  _studioLoopEndAyah = null;
                                   _hasActiveReference = true;
                                   _activeTab = PracticeStudioTab.studio;
                                 });
+                                if (clip.id ==
+                                    PitchMaqamAnalyzer.defaultStudioClip.id) {
+                                  unawaited(_loadAyahStripVerses(
+                                      surahOverride: 44,
+                                      startAyahOverride: 16));
+                                }
                               },
                               icon: const Icon(
                                 Icons.mic_rounded,
@@ -6822,10 +7153,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                   tooltip: 'Pakai di Studio',
                                   onPressed: () {
                                     Navigator.of(dlgCtx).pop();
+                                    unawaited(QuranAudioService.instance.stop());
                                     setState(() {
                                       _selectedExtraClip = item;
                                       _selectedOfflineClip = null;
                                       _activeRemotePreset = null;
+                                      _useSelectedSurahAudio = false;
+                                      _studioLoopEndAyah = null;
                                       _selectedMaqam = item.maqam;
                                       _hasActiveReference = true;
                                       _activeTab = PracticeStudioTab.studio;
@@ -7016,13 +7350,24 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                   ),
                                   onPressed: () {
                                     Navigator.of(dlgCtx).pop();
+                                    unawaited(QuranAudioService.instance.stop());
                                     setState(() {
                                       _selectedMaqam = clip.maqam;
                                       _selectedOfflineClip = clip;
+                                      _selectedExtraClip = null;
                                       _activeRemotePreset = null;
+                                      _useSelectedSurahAudio = false;
+                                      _studioLoopEndAyah = null;
                                       _hasActiveReference = true;
                                       _activeTab = PracticeStudioTab.studio;
                                     });
+                                    if (clip.id ==
+                                        PitchMaqamAnalyzer
+                                            .defaultStudioClip.id) {
+                                      unawaited(_loadAyahStripVerses(
+                                          surahOverride: 44,
+                                          startAyahOverride: 16));
+                                    }
                                   },
                                   child: const Text(
                                     'Pakai',
@@ -7085,11 +7430,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                     ),
                                     onPressed: () {
                                       Navigator.of(dlgCtx).pop();
+                                      unawaited(
+                                          QuranAudioService.instance.stop());
                                       setState(() {
                                         _selectedMaqam = filterMaqam;
                                         _selectedLevel = lvl;
                                         _selectedOfflineClip = null;
+                                        _selectedExtraClip = null;
                                         _activeRemotePreset = null;
+                                        _useSelectedSurahAudio = false;
+                                        _studioLoopEndAyah = null;
                                         _hasActiveReference = true;
                                         _activeTab = PracticeStudioTab.studio;
                                       });
@@ -7122,8 +7472,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                   ),
                                 ),
                                 IconButton(
-                                  onPressed: () => unawaited(
-                                      _playQariExample(qClip, abLoop: false)),
+                                  onPressed: () {
+                                    Navigator.of(dlgCtx).pop();
+                                    unawaited(
+                                        _playQariExample(qClip, abLoop: false));
+                                  },
                                   icon: const Icon(
                                     Icons.play_arrow_rounded,
                                     color: StudioPalette.sky,
@@ -7231,9 +7584,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             Navigator.of(dlgCtx).pop();
             PitchMaqamAnalyzer.instance.reset();
             _uploadedPcm16kByPresetId[preset.id] = imported.samples16kHz;
+            unawaited(QuranAudioService.instance.stop());
             setState(() {
               _activeRemotePreset = preset;
               _selectedOfflineClip = null;
+              _selectedExtraClip = null;
+              _useSelectedSurahAudio = false;
+              _studioLoopEndAyah = null;
               _customTargetSurah = null;
               _customTargetAyah = null;
               _customAudioNeedsAyahSelection = true;
@@ -8016,9 +8373,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                                     PitchMaqamAnalyzer.instance.reset();
                                     _uploadedPcm16kByPresetId[preset.id] =
                                         samples;
+                                    unawaited(
+                                        QuranAudioService.instance.stop());
                                     setState(() {
                                       _activeRemotePreset = preset;
                                       _selectedOfflineClip = null;
+                                      _selectedExtraClip = null;
+                                      _useSelectedSurahAudio = false;
+                                      _studioLoopEndAyah = null;
                                       _customTargetSurah = null;
                                       _customTargetAyah = null;
                                       _aiDetectedLock = false;
@@ -8066,8 +8428,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                 Row(
                   children: [
                     Expanded(
+                      flex: 3,
                       child: DropdownButtonFormField<int>(
                         initialValue: pickSurah,
+                        isExpanded: true,
                         isDense: true,
                         decoration: const InputDecoration(
                           labelText: 'Surah',
@@ -8075,24 +8439,45 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                         ),
                         items: [
                           for (int s = 1; s <= 114; s++)
-                            DropdownMenuItem(value: s, child: Text('QS $s')),
+                            DropdownMenuItem(
+                              value: s,
+                              child: Text(
+                                '$s. ${QuranMetadata.getSurahNameEnglish(s)}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                         ],
                         onChanged: (v) {
-                          if (v != null) setDlg(() => pickSurah = v);
+                          if (v != null) {
+                            setDlg(() {
+                              pickSurah = v;
+                              final maxA = QuranMetadata.getAyahCount(v);
+                              if (pickAyah > maxA) pickAyah = 1;
+                            });
+                          }
                         },
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
+                      flex: 2,
                       child: DropdownButtonFormField<int>(
-                        initialValue: pickAyah.clamp(1, 286),
+                        initialValue: pickAyah.clamp(
+                          1,
+                          math.max(1, QuranMetadata.getAyahCount(pickSurah)),
+                        ),
+                        isExpanded: true,
                         isDense: true,
                         decoration: const InputDecoration(
                           labelText: 'Ayat',
                           border: OutlineInputBorder(),
                         ),
                         items: [
-                          for (int a = 1; a <= 286; a++)
+                          for (int a = 1;
+                              a <=
+                                  math.max(
+                                      1, QuranMetadata.getAyahCount(pickSurah));
+                              a++)
                             DropdownMenuItem(value: a, child: Text('Ayat $a')),
                         ],
                         onChanged: (v) {
@@ -8128,21 +8513,20 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                   ),
                   onPressed: () {
                     Navigator.of(dlgCtx).pop();
-                    setState(() {
-                      _customTargetSurah = pickSurah;
-                      _customTargetAyah = pickAyah;
-                    });
-                    unawaited(QuranAudioService.instance.setQari(pickQari));
                     unawaited(
-                      QuranAudioService.instance.play(
+                      _selectSurahAyahReference(
                         surah: pickSurah,
                         ayah: pickAyah,
-                        continuous: false,
+                        qari: pickQari,
+                        autoPlay: true,
+                        switchToStudioTab: true,
                       ),
                     );
                   },
                   icon: const Icon(Icons.record_voice_over_rounded, size: 17),
-                  label: Text('Putar QS $pickSurah:$pickAyah'),
+                  label: Text(
+                    'Putar QS $pickSurah. ${QuranMetadata.getSurahNameEnglish(pickSurah)}:$pickAyah',
+                  ),
                 ),
                 ],
               ],

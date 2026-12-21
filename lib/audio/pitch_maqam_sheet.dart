@@ -45,12 +45,22 @@ class PitchMaqamSheet extends StatefulWidget {
     TilawahMaqam? initialMaqam,
     NaghamStudioTab? initialTab,
   }) {
+    final audio = QuranAudioService.instance;
+    final int? playingSurah =
+        audio.isPlaying && audio.activeSurah != null ? audio.activeSurah : null;
+    final int? playingAyah =
+        playingSurah != null ? (audio.activeAyah ?? 1) : null;
+    final int resolvedSurah =
+        initialSurah ?? playingSurah ?? AppState.instance.lastSurah;
+    final int resolvedAyah = initialSurah != null
+        ? (initialAyah ?? 1)
+        : (playingAyah ?? AppState.instance.lastAyah);
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         fullscreenDialog: true,
         builder: (_) => PracticeStudioScreen(
-          initialSurah: initialSurah,
-          initialAyah: initialAyah,
+          initialSurah: resolvedSurah,
+          initialAyah: resolvedAyah,
           initialMaqam: initialMaqam,
           initialTab: initialTab,
         ),

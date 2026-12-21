@@ -2921,7 +2921,11 @@ class BottomActionBar extends StatelessWidget {
                       subCol: subCol,
                       onTap: () {
                         Navigator.of(sheetCtx).pop();
-                        PitchMaqamSheet.show(context);
+                        PitchMaqamSheet.show(
+                          context,
+                          initialSurah: AppState.instance.lastSurah,
+                          initialAyah: AppState.instance.lastAyah,
+                        );
                       },
                     ),
                     const SizedBox(height: 8),
