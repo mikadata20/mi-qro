@@ -2,6 +2,7 @@ package com.ngabar.app
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.SearchManager
 import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -12,7 +13,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -71,6 +75,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val HAFIZ_REMINDER_CHANNEL = "com.ngabar.app/hafiz_reminder"
     private val QURAN_WIDGET_CHANNEL = "com.ngabar.app/quran_widget"
     private val SPEECH_COMMAND_CHANNEL = "com.ngabar.app/speech_command"
+    private val VOICE_ASSISTANT_CHANNEL = "com.ngabar.app/voice_assistant"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -90,6 +95,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var iqroTtsChannel: MethodChannel? = null
     private var tvRemoteChannel: MethodChannel? = null
     private var speechCommandChannel: MethodChannel? = null
+    private var voiceAssistantChannel: MethodChannel? = null
+    private var pendingVoiceCommandUri: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechRecognizerActive: Boolean = false
     private var tvModeOverrideFromFlutter: Boolean = false
@@ -135,6 +142,14 @@ class MainActivity : FlutterFragmentActivity() {
             addAction(Intent.ACTION_USER_PRESENT)
         }
         ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        handleVoiceAssistantIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVoiceAssistantIntent(intent)
     }
 
     override fun onDestroy() {
@@ -834,6 +849,137 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        // Google Assistant / Android Voice Intents & Dynamic Shortcuts Bridge
+        val vaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_ASSISTANT_CHANNEL)
+        voiceAssistantChannel = vaChannel
+        vaChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialCommand" -> {
+                    val uri = pendingVoiceCommandUri
+                    pendingVoiceCommandUri = null
+                    result.success(uri)
+                }
+                "updateLastRead" -> {
+                    val surah = call.argument<Int>("surah") ?: 1
+                    val ayah = call.argument<Int>("ayah") ?: 1
+                    val surahName = call.argument<String>("surahName") ?: "Al-Fatihah"
+                    val isIndonesian = call.argument<Boolean>("isIndonesian") ?: true
+                    updateDynamicLastReadShortcut(surah, ayah, surahName, isIndonesian)
+                    result.success(true)
+                }
+                "reportShortcutUsed" -> {
+                    val shortcutId = call.argument<String>("id")
+                    if (!shortcutId.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                        try {
+                            val sm = getSystemService(ShortcutManager::class.java)
+                            sm?.reportShortcutUsed(shortcutId)
+                        } catch (_: Throwable) {}
+                    }
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun extractVoiceAssistantCommandUri(intent: Intent?): String? {
+        if (intent == null) return null
+        val action = intent.action ?: return null
+
+        // 1. "Hey Google, putar Surah Al-Mulk di Mi-Qro"
+        if (action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH ||
+            action == "android.media.action.MEDIA_PLAY_FROM_SEARCH") {
+            val rawQuery = intent.getStringExtra(SearchManager.QUERY)
+                ?: intent.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE)
+                ?: intent.getStringExtra(MediaStore.EXTRA_MEDIA_ALBUM)
+                ?: ""
+            val encoded = Uri.encode(rawQuery.trim())
+            return if (encoded.isNotEmpty()) {
+                "natlu://assistant/play?src=google&q=$encoded"
+            } else {
+                "natlu://assistant/play?src=google"
+            }
+        }
+
+        // 2. "Hey Google, cari Ayat Kursi / tafsir sabar di Mi-Qro"
+        if (action == "com.google.android.gms.actions.SEARCH_ACTION" ||
+            action == Intent.ACTION_SEARCH) {
+            val rawQuery = intent.getStringExtra(SearchManager.QUERY)?.trim() ?: ""
+            val encoded = Uri.encode(rawQuery)
+            return if (encoded.isNotEmpty()) {
+                "natlu://assistant/smart?src=google&q=$encoded"
+            } else {
+                "natlu://assistant/search?src=google"
+            }
+        }
+
+        // 3. Direct App Actions / Shortcut deep link (natlu://assistant/... or https://.../assistant/...)
+        if (action == Intent.ACTION_VIEW) {
+            val data = intent.data ?: return null
+            val scheme = data.scheme?.lowercase(Locale.ROOT) ?: ""
+            val host = data.host?.lowercase(Locale.ROOT) ?: ""
+            val path = data.path?.lowercase(Locale.ROOT) ?: ""
+            val isVoiceScheme = (scheme == "natlu" || scheme == "miqro" || scheme == "ngabar") &&
+                (host == "assistant" || host == "voice" || host == "open" || host == "play" ||
+                 host == "recite" || host == "continue" || host == "tafsir" ||
+                 host == "pause" || host == "stop" || host == "search")
+            val isHttpsAssistant = (scheme == "https" || scheme == "http") &&
+                path.contains("/assistant")
+            if (isVoiceScheme || isHttpsAssistant) {
+                return data.toString()
+            }
+        }
+        return null
+    }
+
+    private fun handleVoiceAssistantIntent(intent: Intent?) {
+        val commandUri = extractVoiceAssistantCommandUri(intent) ?: return
+        val channel = voiceAssistantChannel
+        if (channel != null) {
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    channel.invokeMethod("onVoiceCommand", commandUri)
+                } catch (_: Throwable) {
+                    pendingVoiceCommandUri = commandUri
+                }
+            }
+        } else {
+            pendingVoiceCommandUri = commandUri
+        }
+    }
+
+    private fun updateDynamicLastReadShortcut(
+        surah: Int,
+        ayah: Int,
+        surahName: String,
+        isIndonesian: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
+        try {
+            val sm = getSystemService(ShortcutManager::class.java) ?: return
+            val shortLabel = "$surahName : $ayah"
+            val longLabel = if (isIndonesian) {
+                "Lanjutkan $surahName ayat $ayah"
+            } else {
+                "Continue $surahName ayah $ayah"
+            }
+            val launchIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("natlu://assistant/open?src=shortcut&surah=$surah&ayah=$ayah"),
+                this,
+                MainActivity::class.java
+            )
+            val shortcut = ShortcutInfo.Builder(this, "dynamic_last_read")
+                .setShortLabel(shortLabel)
+                .setLongLabel(longLabel)
+                .setIcon(Icon.createWithResource(this, R.drawable.ic_widget_book))
+                .setIntent(launchIntent)
+                .setRank(0)
+                .build()
+            sm.dynamicShortcuts = listOf(shortcut)
+        } catch (_: Throwable) {
         }
     }
 

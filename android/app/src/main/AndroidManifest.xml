@@ -58,6 +58,11 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
 
+            <meta-data
+              android:name="android.app.shortcuts"
+              android:resource="@xml/shortcuts"
+              />
+
             <!-- Maglis Deep Links & App Links (mi-qro.vercel.app, ngabar.vercel.app, natlu.pages.dev) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
@@ -65,10 +70,13 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="mi-qro.vercel.app" android:pathPattern="/....."/>
                 <data android:scheme="https" android:host="mi-qro.vercel.app" android:pathPrefix="/m"/>
+                <data android:scheme="https" android:host="mi-qro.vercel.app" android:pathPrefix="/assistant"/>
                 <data android:scheme="https" android:host="ngabar.vercel.app" android:pathPattern="/....."/>
                 <data android:scheme="https" android:host="ngabar.vercel.app" android:pathPrefix="/m"/>
+                <data android:scheme="https" android:host="ngabar.vercel.app" android:pathPrefix="/assistant"/>
                 <data android:scheme="https" android:host="natlu.pages.dev" android:pathPattern="/....."/>
                 <data android:scheme="https" android:host="natlu.pages.dev" android:pathPrefix="/m"/>
+                <data android:scheme="https" android:host="natlu.pages.dev" android:pathPrefix="/assistant"/>
             </intent-filter>
 
             <intent-filter>
@@ -76,6 +84,27 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="natlu" android:host="maglis"/>
+                <data android:scheme="natlu" android:host="assistant"/>
+                <data android:scheme="natlu" android:host="voice"/>
+                <data android:scheme="natlu" android:host="open"/>
+                <data android:scheme="natlu" android:host="play"/>
+                <data android:scheme="natlu" android:host="recite"/>
+                <data android:scheme="natlu" android:host="continue"/>
+                <data android:scheme="natlu" android:host="tafsir"/>
+                <data android:scheme="natlu" android:host="pause"/>
+                <data android:scheme="natlu" android:host="stop"/>
+                <data android:scheme="natlu" android:host="search"/>
+            </intent-filter>
+
+            <!-- Google Assistant & Android System Voice Intents ("Hey Google, putar ... / cari ... di Mi-Qro") -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="com.google.android.gms.actions.SEARCH_ACTION"/>
+                <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

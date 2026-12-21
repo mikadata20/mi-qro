@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@xml/shortcuts,@array/shortcut_continue_synonyms,@array/shortcut_recite_synonyms,@array/shortcut_murottal_synonyms,@array/shortcut_tafsir_synonyms,@string/shortcut_*" />

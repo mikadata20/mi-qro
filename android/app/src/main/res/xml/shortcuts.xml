@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 1. Static Launcher & Google Assistant Shortcuts -->
+    <shortcut
+        android:shortcutId="continue_reading"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_book"
+        android:shortcutShortLabel="@string/shortcut_continue_short"
+        android:shortcutLongLabel="@string/shortcut_continue_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/continue?src=shortcut"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/shortcut_continue_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="start_recite"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_crescent"
+        android:shortcutShortLabel="@string/shortcut_recite_short"
+        android:shortcutLongLabel="@string/shortcut_recite_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/recite?src=shortcut"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/shortcut_recite_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="play_murottal"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_sun"
+        android:shortcutShortLabel="@string/shortcut_murottal_short"
+        android:shortcutLongLabel="@string/shortcut_murottal_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/play?src=shortcut"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/shortcut_murottal_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="ask_tafsir"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_book"
+        android:shortcutShortLabel="@string/shortcut_tafsir_short"
+        android:shortcutLongLabel="@string/shortcut_tafsir_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/tafsir?src=shortcut"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/shortcut_tafsir_synonyms" />
+        </capability-binding>
+    </shortcut>
+
+    <!-- 2. Google Assistant Built-In Intents (App Actions) -->
+    <!-- "Hey Google, buka Al-Kahfi / mulai ngaji / tafsir di Mi-Qro" -->
+    <capability android:name="actions.intent.OPEN_APP_FEATURE">
+        <intent>
+            <url-template android:value="natlu://assistant/feature?src=google{&amp;name}" />
+            <parameter
+                android:name="feature"
+                android:key="name" />
+        </intent>
+        <!-- Fallback when no feature parameter is extracted -->
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/continue?src=google"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </capability>
+
+    <!-- "Hey Google, cari Ayat Kursi / tafsir sabar di Mi-Qro" -->
+    <capability android:name="actions.intent.GET_THING">
+        <intent>
+            <url-template android:value="natlu://assistant/smart?src=google{&amp;q}" />
+            <parameter
+                android:name="thing.name"
+                android:key="q" />
+        </intent>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/tafsir?src=google"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </capability>
+
+    <!-- "Hey Google, putar Surah Al-Mulk di Mi-Qro" -->
+    <capability android:name="actions.intent.PLAY_MEDIA">
+        <intent>
+            <url-template android:value="natlu://assistant/play?src=google{&amp;q}" />
+            <parameter
+                android:name="media.name"
+                android:key="q" />
+        </intent>
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/play?src=google"
+            android:targetPackage="com.ngabar.app"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </capability>
+
+</shortcuts>

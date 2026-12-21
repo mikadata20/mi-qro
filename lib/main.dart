@@ -48,6 +48,7 @@ import 'core/platform_utils.dart';
 import 'core/mushaf_study_lens_service.dart';
 import 'core/tv_cast_service.dart';
 import 'core/tv_voice_remote_service.dart';
+import 'core/voice_assistant_router.dart';
 import 'core/model_asset_manager.dart';
 import 'mushaf/web/mushaf_web_storage.dart'
     if (dart.library.js_interop) 'mushaf/web/mushaf_web_storage_web.dart';
@@ -705,6 +706,37 @@ class _OrchestratorState extends State<_Orchestrator>
   @override
   void initState() {
     super.initState();
+    VoiceAssistantRouter.instance.init();
+    VoiceAssistantRouter.instance.configure(
+      onStartRecite: () {
+        if (_isToggling) return;
+        if (_isVoiceSearching) {
+          unawaited(_stopVoiceSearch().then((_) => _toggleRecord()));
+          return;
+        }
+        if (!_isRecording) {
+          unawaited(_toggleRecord());
+        }
+      },
+      onStartVoiceSearch: () {
+        if (_isToggling) return;
+        if (_isRecording) {
+          unawaited(_toggleRecord().then((_) => _startVoiceSearch()));
+          return;
+        }
+        if (!_isVoiceSearching) {
+          unawaited(_startVoiceSearch());
+        }
+      },
+      onStopActiveVoice: () {
+        if (_isToggling) return;
+        if (_isVoiceSearching) {
+          unawaited(_stopVoiceSearch());
+        } else if (_isRecording) {
+          unawaited(_toggleRecord());
+        }
+      },
+    );
     MaglisLinkService.instance.init();
     unawaited(SubscriptionService.instance.init());
     SubscriptionService.instance.webRedirectEventNotifier
@@ -1108,6 +1140,7 @@ class _OrchestratorState extends State<_Orchestrator>
     }
     HardwareKeyboard.instance.removeHandler(_handleGlobalTvVoiceShortcut);
     MaglisLinkService.instance.dispose();
+    VoiceAssistantRouter.instance.dispose();
     MaglisController.instance.sessionListenable
         .removeListener(_onMaglisSessionChangedForIdleTimer);
     MaglisController.instance.sessionListenable
@@ -1212,8 +1245,16 @@ class _OrchestratorState extends State<_Orchestrator>
       await _ctrl!.setTargetSurah(initialSurah);
       _ctrl!.setManualAyah(initialSurah, initialAyah);
 
-      if (mounted) setState(() => _isInit = false);
+      if (mounted) {
+        setState(() {
+          _isInit = false;
+          if (VoiceAssistantRouter.instance.hasPendingCommand) {
+            _showIntro = false;
+          }
+        });
+      }
       MaglisLinkService.instance.isAppReady = true;
+      VoiceAssistantRouter.instance.markAppReady();
 
       // Platform-aware ASR pre-warming:
       if (PlatformCapabilities.isWeb) {
@@ -1231,6 +1272,10 @@ class _OrchestratorState extends State<_Orchestrator>
 
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
+        if (VoiceAssistantRouter.instance.hasPendingCommand) {
+          VoiceAssistantRouter.instance.consumePendingIfAny();
+          return;
+        }
         if (MaglisLinkService.instance.hasPendingRoomCode) {
           MaglisLinkService.instance.consumePendingIfAny(context);
           return;

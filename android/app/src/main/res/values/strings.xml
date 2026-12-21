@@ -14,4 +14,43 @@
 
     <string name="widget_quran_compact_bar_label">Mi-Qro • Bar Sholat Standby</string>
     <string name="widget_quran_compact_bar_desc">Bar ringkas 5 waktu sholat untuk layar utama &amp; layar kunci / standby (4×1)</string>
+
+    <!-- Google Assistant & Launcher Shortcuts -->
+    <string name="shortcut_continue_short">Lanjut Baca</string>
+    <string name="shortcut_continue_long">Lanjutkan Bacaan Terakhir</string>
+    <string name="shortcut_recite_short">Mulai Ngaji</string>
+    <string name="shortcut_recite_long">Mulai Rekam Tilawah AI</string>
+    <string name="shortcut_murottal_short">Putar Murottal</string>
+    <string name="shortcut_murottal_long">Putar Audio Murottal Al-Qur\'an</string>
+    <string name="shortcut_tafsir_short">Tanya Tafsir</string>
+    <string name="shortcut_tafsir_long">Tanya Tafsir &amp; Hadits Shahih AI</string>
+
+    <string-array name="shortcut_continue_synonyms">
+        <item>lanjutkan bacaan</item>
+        <item>bacaan terakhir</item>
+        <item>continue reading</item>
+        <item>resume quran</item>
+    </string-array>
+
+    <string-array name="shortcut_recite_synonyms">
+        <item>mulai ngaji</item>
+        <item>tilawah</item>
+        <item>rekam bacaan</item>
+        <item>start reciting</item>
+        <item>recite quran</item>
+    </string-array>
+
+    <string-array name="shortcut_murottal_synonyms">
+        <item>putar murottal</item>
+        <item>murottal</item>
+        <item>play murottal</item>
+        <item>play quran</item>
+    </string-array>
+
+    <string-array name="shortcut_tafsir_synonyms">
+        <item>tanya tafsir</item>
+        <item>tafsir ai</item>
+        <item>hadits</item>
+        <item>ask tafsir</item>
+    </string-array>
 </resources>

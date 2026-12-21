@@ -7,6 +7,7 @@ import '../ui/widgets/dialogs/dialog_service.dart';
 import 'app_state.dart';
 import 'highlighting_controller.dart';
 import 'platform_utils.dart';
+import 'voice_assistant_router.dart';
 
 /// MaglisLinkService
 ///
@@ -34,8 +35,9 @@ class MaglisLinkService {
   String? _pendingRoomCode;
   ({int page, int? surah, int? ayah})? _pendingPageTarget;
 
-  /// Whether a room code arrived before the app finished initialization
-  bool get hasPendingRoomCode => _pendingRoomCode != null;
+  /// Whether a room code or page target arrived before the app finished initialization
+  bool get hasPendingRoomCode =>
+      _pendingRoomCode != null || _pendingPageTarget != null;
 
   /// Builds short HTTPS share link: https://ngabar.vercel.app/?m=48291
   static String formatUrl(String code) => '$baseUrl/?m=$code';
@@ -191,6 +193,10 @@ class MaglisLinkService {
   }
 
   void _handleIncomingUri(Uri uri) {
+    // Delegate Siri / Google Assistant / Shortcut voice commands first.
+    if (VoiceAssistantRouter.instance.handleIncomingUri(uri)) {
+      return;
+    }
     final pageNav = extractPageTarget(uri);
     final code = extractRoomCode(uri);
     if (code == null) {

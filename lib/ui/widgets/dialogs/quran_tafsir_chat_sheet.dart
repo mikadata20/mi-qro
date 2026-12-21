@@ -18,12 +18,14 @@ import '../../../mushaf/mushaf_provider.dart';
 class QuranTafsirChatSheet extends StatefulWidget {
   final int? contextSurah;
   final int? contextAyah;
+  final String? initialQuestion;
   final void Function(int surah, int ayah)? onJumpToAyah;
 
   const QuranTafsirChatSheet({
     super.key,
     this.contextSurah,
     this.contextAyah,
+    this.initialQuestion,
     this.onJumpToAyah,
   });
 
@@ -31,6 +33,7 @@ class QuranTafsirChatSheet extends StatefulWidget {
     BuildContext context, {
     int? contextSurah,
     int? contextAyah,
+    String? initialQuestion,
     void Function(int surah, int ayah)? onJumpToAyah,
   }) {
     HapticFeedback.lightImpact();
@@ -42,6 +45,7 @@ class QuranTafsirChatSheet extends StatefulWidget {
         pageBuilder: (_, __, ___) => QuranTafsirChatSheet(
           contextSurah: contextSurah,
           contextAyah: contextAyah,
+          initialQuestion: initialQuestion,
           onJumpToAyah: onJumpToAyah,
         ),
         transitionsBuilder: (_, animation, __, child) {
@@ -82,7 +86,19 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
   @override
   void initState() {
     super.initState();
-    unawaited(QuranTafsirChatService.instance.ensureInitialized());
+    final initialQ = widget.initialQuestion?.trim();
+    unawaited(
+      QuranTafsirChatService.instance.ensureInitialized().then((_) {
+        if (!mounted) return;
+        if (initialQ != null && initialQ.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              unawaited(_sendQuery(initialQ));
+            }
+          });
+        }
+      }),
+    );
   }
 
   @override

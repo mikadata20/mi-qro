@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ngabar</string>
+    <string name="shortcut_continue_short">متابعة التلاوة</string>
+    <string name="shortcut_continue_long">متابعة آخر تلاوة</string>
+    <string name="shortcut_recite_short">ابدأ التلاوة</string>
+    <string name="shortcut_recite_long">ابدأ متابعة التلاوة الذكية</string>
+    <string name="shortcut_murottal_short">تشغيل التلاوة</string>
+    <string name="shortcut_murottal_long">تشغيل القرآن الكريم صوتياً</string>
+    <string name="shortcut_tafsir_short">اسأل التفسير</string>
+    <string name="shortcut_tafsir_long">اسأل التفسير والأحاديث الصحيحة</string>
 </resources>

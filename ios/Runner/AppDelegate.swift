@@ -44,7 +44,46 @@ import UIKit
           result(FlutterMethodNotImplemented)
         }
       }
+
+      // Apple Siri (App Intents / App Shortcuts) <-> Flutter VoiceAssistantRouter bridge
+      let voiceAssistantChannel = FlutterMethodChannel(
+        name: "com.ngabar.app/voice_assistant",
+        binaryMessenger: controller.binaryMessenger
+      )
+      MiQroVoiceBridge.shared.attach(channel: voiceAssistantChannel)
+      voiceAssistantChannel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
+        switch call.method {
+        case "getInitialCommand":
+          result(MiQroVoiceBridge.shared.consumeInitialCommand())
+        case "updateLastRead":
+          if let args = call.arguments as? [String: Any] {
+            let surah = args["surah"] as? Int ?? 1
+            let ayah = args["ayah"] as? Int ?? 1
+            let page = args["page"] as? Int ?? 1
+            let surahName = args["surahName"] as? String ?? "Al-Fatihah"
+            let isIndonesian = args["isIndonesian"] as? Bool ?? true
+            MiQroVoiceBridge.shared.saveLastRead(
+              surah: surah,
+              ayah: ayah,
+              page: page,
+              surahName: surahName,
+              isIndonesian: isIndonesian
+            )
+          }
+          result(true)
+        case "reportShortcutUsed":
+          result(true)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
     }
+
+    #if canImport(AppIntents)
+    if #available(iOS 16.0, *) {
+      MiQroAppShortcutsProvider.updateAppShortcutParameters()
+    }
+    #endif
 
     return result
   }

@@ -46,7 +46,21 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>natlu</string>
+				<string>miqro</string>
 			</array>
+		</dict>
+	</array>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Miqro</string>
+			<key>INAlternativeAppNamePronunciationHint</key>
+			<string>Mikro</string>
+		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Ngabar</string>
 		</dict>
 	</array>
 	<key>UIApplicationSceneManifest</key>
