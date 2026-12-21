@@ -14,6 +14,7 @@ import '../../../core/platform_utils.dart';
 import '../../../core/subscription_service.dart';
 import '../../../core/quran_translation_service.dart';
 import '../../../core/tv_voice_remote_service.dart';
+import '../../../core/wearable_control_service.dart';
 import 'app_language_sheet.dart';
 import 'dev_admin_sheet.dart';
 import 'dialog_service.dart';
@@ -637,6 +638,59 @@ class SettingsSheet extends StatelessWidget {
                           ),
                         ),
                         onTap: () => QuranWidgetSetupSheet.show(context),
+                      ),
+                      SettingDivider(c: c),
+
+                      // 2.0c Smartwatch & Bluetooth AVRCP Remote Control
+                      ValueListenableBuilder<bool>(
+                        valueListenable:
+                            WearableControlService.instance.enabledNotifier,
+                        builder: (context, watchEnabled, _) {
+                          return ValueListenableBuilder<WearableSkipMode>(
+                            valueListenable: WearableControlService
+                                .instance.skipModeNotifier,
+                            builder: (context, skipMode, _) {
+                              final badgeColor = watchEnabled
+                                  ? const Color(0xFF0EA5E9)
+                                  : c.textSecondary;
+                              return SettingTile(
+                                icon: Icons.watch_rounded,
+                                title: isId
+                                    ? 'Remote Smartwatch & Bluetooth'
+                                    : 'Smartwatch & Bluetooth Remote',
+                                subtitle: isId
+                                    ? 'Aolon GT6 Pro, Apple Watch & TWS untuk Player, Mushaf & TV Cast'
+                                    : 'Aolon GT6 Pro, Apple Watch & TWS for Player, Mushaf & TV Cast',
+                                c: c,
+                                trailing: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 9, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: badgeColor.withValues(
+                                        alpha: isDark ? 0.18 : 0.10),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: badgeColor.withValues(
+                                          alpha: isDark ? 0.38 : 0.24),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    watchEnabled
+                                        ? skipMode.shortBadge(isId)
+                                        : (isId ? 'Nonaktif' : 'Off'),
+                                    style: TextStyle(
+                                      color: badgeColor,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                onTap: () =>
+                                    DialogService.showWearableControl(context),
+                              );
+                            },
+                          );
+                        },
                       ),
                       ValueListenableBuilder<DeviceLayoutPreference>(
                         valueListenable: app.deviceLayoutNotifier,

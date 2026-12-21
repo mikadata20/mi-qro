@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/highlighting_controller.dart' show QuranMetadata;
+import '../core/wearable_control_service.dart';
 import 'quran_audio_service.dart';
 
 /// Central AudioHandler connecting `just_audio` to `audio_service` and Android MediaSession.
@@ -94,6 +95,25 @@ class QuranAudioHandler extends BaseAudioHandler
     mediaItem.add(item);
   }
 
+  /// Pushes smartwatch / Bluetooth AVRCP formatted metadata to iOS Now Playing
+  /// (Apple Watch, Aolon GT6 Pro paired via Bluetooth, CarPlay, Lock Screen).
+  void updateWearableMetadata(WearableNowPlayingMeta meta) {
+    if (!_isServiceInitialized) return;
+
+    final item = MediaItem(
+      id: '${meta.surah}:${meta.ayah}:p${meta.page}',
+      album: meta.album,
+      artist: meta.artist,
+      title: meta.title,
+      displayTitle: meta.title,
+      displaySubtitle: meta.artist,
+      duration: const Duration(minutes: 5),
+      artUri: _cachedArtUri,
+    );
+
+    mediaItem.add(item);
+  }
+
   /// Synchronizes `just_audio` player state directly into `audio_service` PlaybackState.
   void syncPlaybackState({
     required AudioPlayer player,
@@ -153,21 +173,49 @@ class QuranAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> play() async {
+    if (WearableControlService.instance.isEnabled) {
+      await WearableControlService.instance.handleRemoteCommand(
+        'play',
+        source: 'ios_media',
+      );
+      return;
+    }
     await QuranAudioService.instance.resume();
   }
 
   @override
   Future<void> pause() async {
+    if (WearableControlService.instance.isEnabled) {
+      await WearableControlService.instance.handleRemoteCommand(
+        'pause',
+        source: 'ios_media',
+      );
+      return;
+    }
     await QuranAudioService.instance.pause();
   }
 
   @override
   Future<void> skipToNext() async {
+    if (WearableControlService.instance.isEnabled) {
+      await WearableControlService.instance.handleRemoteCommand(
+        'next',
+        source: 'ios_media',
+      );
+      return;
+    }
     await QuranAudioService.instance.skipToNextAyah();
   }
 
   @override
   Future<void> skipToPrevious() async {
+    if (WearableControlService.instance.isEnabled) {
+      await WearableControlService.instance.handleRemoteCommand(
+        'previous',
+        source: 'ios_media',
+      );
+      return;
+    }
     await QuranAudioService.instance.skipToPreviousAyah();
   }
 
@@ -178,6 +226,13 @@ class QuranAudioHandler extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    if (WearableControlService.instance.isEnabled) {
+      await WearableControlService.instance.handleRemoteCommand(
+        'stop',
+        source: 'ios_media',
+      );
+      return;
+    }
     await QuranAudioService.instance.stop();
   }
 

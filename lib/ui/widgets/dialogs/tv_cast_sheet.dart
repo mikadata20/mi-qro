@@ -9,7 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/tv_cast_service.dart';
+import '../../../core/wearable_control_service.dart';
 import 'dialog_base.dart';
+import 'wearable_control_sheet.dart';
 
 /// Bottom sheet / adaptive modal for pairing & controlling **Mi-Qro TV Cast**:
 /// - 1-Tap Saved Favorite TVs & Permanent Kiosk Links (`?c=XXXXXX`)
@@ -1422,6 +1424,69 @@ class _TvCastSheetState extends State<TvCastSheet> {
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Smartwatch Remote shortcut for hands-free TV Cast control
+                  ValueListenableBuilder<WearableSkipMode>(
+                    valueListenable:
+                        WearableControlService.instance.skipModeNotifier,
+                    builder: (context, skipMode, _) {
+                      const sky = Color(0xFF0EA5E9);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => WearableControlSheet.show(context),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: sky.withValues(alpha: isDark ? 0.12 : 0.07),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: sky.withValues(alpha: 0.30),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.watch_rounded,
+                                  color: sky, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _isId
+                                          ? 'Kontrol TV dari Smartwatch (Aolon / BT)'
+                                          : 'Control TV from Smartwatch (Aolon / BT)',
+                                      style: TextStyle(
+                                        color: fg,
+                                        fontSize: 12.2,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      _isId
+                                          ? 'Next/Prev di jam ganti surat & layar TV • ${skipMode.shortBadge(true)}'
+                                          : 'Watch Next/Prev switches Surah & TV screen • ${skipMode.shortBadge(false)}',
+                                      style: TextStyle(
+                                        color: sub,
+                                        fontSize: 10.8,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded,
+                                  color: sky, size: 20),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 8),
 

@@ -49,6 +49,7 @@ import 'core/mushaf_study_lens_service.dart';
 import 'core/tv_cast_service.dart';
 import 'core/tv_voice_remote_service.dart';
 import 'core/voice_assistant_router.dart';
+import 'core/wearable_control_service.dart';
 import 'core/model_asset_manager.dart';
 import 'mushaf/web/mushaf_web_storage.dart'
     if (dart.library.js_interop) 'mushaf/web/mushaf_web_storage_web.dart';
@@ -706,6 +707,7 @@ class _OrchestratorState extends State<_Orchestrator>
   @override
   void initState() {
     super.initState();
+    unawaited(WearableControlService.instance.init());
     VoiceAssistantRouter.instance.init();
     VoiceAssistantRouter.instance.configure(
       onStartRecite: () {
@@ -1141,6 +1143,7 @@ class _OrchestratorState extends State<_Orchestrator>
     HardwareKeyboard.instance.removeHandler(_handleGlobalTvVoiceShortcut);
     MaglisLinkService.instance.dispose();
     VoiceAssistantRouter.instance.dispose();
+    WearableControlService.instance.dispose();
     MaglisController.instance.sessionListenable
         .removeListener(_onMaglisSessionChangedForIdleTimer);
     MaglisController.instance.sessionListenable
@@ -1237,6 +1240,7 @@ class _OrchestratorState extends State<_Orchestrator>
       );
       AppState.instance.highlightingController = _ctrl;
       TvCastService.instance.attachController(_ctrl!);
+      WearableControlService.instance.attachController(_ctrl!);
       _syncMaglisBroadcastListeners();
       _ctrl!.addListener(_onControllerProgressTick);
       _ctrl!.activeAyah.addListener(_onControllerProgressTick);

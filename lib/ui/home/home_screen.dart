@@ -908,6 +908,19 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
         _QuickSheetAction(
+          icon: Icons.watch_rounded,
+          gradient: const [Color(0xFF0EA5E9), Color(0xFF2563EB)],
+          title: isId
+              ? 'Remote Smartwatch & Bluetooth'
+              : 'Smartwatch & BT Remote',
+          subtitle: isId
+              ? 'Kontrol Next/Prev surat di Player, Mushaf & TV Cast via Aolon GT6 Pro / Jam'
+              : 'Control Next/Prev Surah across Player, Mushaf & TV Cast from your watch',
+          onTap: () {
+            DialogService.showWearableControl(context);
+          },
+        ),
+        _QuickSheetAction(
           icon: Icons.help_outline_rounded,
           gradient: const [Color(0xFF64748B), Color(0xFF334155)],
           title: isId ? 'Panduan Penggunaan' : 'How to Use',

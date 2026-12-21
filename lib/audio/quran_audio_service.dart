@@ -526,6 +526,28 @@ class QuranAudioService {
     await _player.skipToPreviousAyah();
   }
 
+  /// Skips directly to Ayah 1 of the next Surah (`114 -> 1` wrap-around).
+  Future<void> skipToNextSurah({bool continuous = true}) async {
+    final int baseSurah = activeSurah ?? AppState.instance.lastSurah;
+    final int nextSurah = baseSurah >= 114 ? 1 : baseSurah + 1;
+    await play(
+      surah: nextSurah,
+      ayah: 1,
+      continuous: continuous,
+    );
+  }
+
+  /// Skips directly to Ayah 1 of the previous Surah (`1 -> 114` wrap-around).
+  Future<void> skipToPreviousSurah({bool continuous = true}) async {
+    final int baseSurah = activeSurah ?? AppState.instance.lastSurah;
+    final int prevSurah = baseSurah <= 1 ? 114 : baseSurah - 1;
+    await play(
+      surah: prevSurah,
+      ayah: 1,
+      continuous: continuous,
+    );
+  }
+
   /// Exposes the underlying AudioPlayer.
   AudioPlayer get audioPlayer => _player.audioPlayer;
 

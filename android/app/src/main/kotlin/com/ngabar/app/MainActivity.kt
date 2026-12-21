@@ -21,9 +21,15 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
+import android.media.MediaMetadata
 import android.media.projection.MediaProjectionManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -76,6 +82,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val QURAN_WIDGET_CHANNEL = "com.ngabar.app/quran_widget"
     private val SPEECH_COMMAND_CHANNEL = "com.ngabar.app/speech_command"
     private val VOICE_ASSISTANT_CHANNEL = "com.ngabar.app/voice_assistant"
+    private val WEARABLE_MEDIA_CHANNEL = "com.ngabar.app/wearable_media"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -96,6 +103,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var tvRemoteChannel: MethodChannel? = null
     private var speechCommandChannel: MethodChannel? = null
     private var voiceAssistantChannel: MethodChannel? = null
+    private var wearableMediaChannel: MethodChannel? = null
+    private var wearableMediaSession: MediaSession? = null
+    private var wearableSessionEnabled: Boolean = true
+    private var wearableLastPlaying: Boolean = false
     private var pendingVoiceCommandUri: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechRecognizerActive: Boolean = false
@@ -181,6 +192,7 @@ class MainActivity : FlutterFragmentActivity() {
         iqroTtsInitializing = false
         pendingTtsCallbacks.clear()
         destroySpeechCommandRecognizer()
+        releaseWearableMediaSession()
         if (isFinishing && ScreenRecordService.isCurrentlyRecording) {
             try {
                 val stopIntent = Intent(this, ScreenRecordService::class.java).apply {
@@ -882,6 +894,54 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // Smartwatch & Bluetooth AVRCP MediaSession Bridge (Aolon GT6 Pro, etc.)
+        // Uses lightweight android.media.session.MediaSession with zero Foreground Service.
+        val wmChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WEARABLE_MEDIA_CHANNEL)
+        wearableMediaChannel = wmChannel
+        wmChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setSessionEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    wearableSessionEnabled = enabled
+                    if (enabled) {
+                        ensureWearableMediaSession()
+                    } else {
+                        releaseWearableMediaSession()
+                    }
+                    result.success(true)
+                }
+                "updateMetadata" -> {
+                    val title = call.argument<String>("title") ?: "Mi-Qro Al-Quran"
+                    val artist = call.argument<String>("artist") ?: "Mushaf"
+                    val album = call.argument<String>("album") ?: "Mi-Qro"
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val positionMs = (call.argument<Number>("positionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                    val durationMs = (call.argument<Number>("durationMs")?.toLong() ?: 300000L).coerceAtLeast(1000L)
+                    if (wearableSessionEnabled) {
+                        updateWearableMediaMetadata(
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs
+                        )
+                    }
+                    result.success(true)
+                }
+                "claimStandbyFocus" -> {
+                    if (wearableSessionEnabled) {
+                        ensureWearableMediaSession()
+                        pulseSilentAudioFocus()
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun extractVoiceAssistantCommandUri(intent: Intent?): String? {
@@ -1371,6 +1431,23 @@ class MainActivity : FlutterFragmentActivity() {
             )
             return true
         }
+
+        if (wearableSessionEnabled && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val mediaCommand = when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+                KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "playPause"
+                KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+                else -> null
+            }
+            if (mediaCommand != null) {
+                dispatchWearableMediaCommand(mediaCommand, "key_event")
+                return true
+            }
+        }
+
         return super.dispatchKeyEvent(event)
     }
 
@@ -1650,5 +1727,204 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Throwable) {
             false
         }
+    }
+
+    // ── Smartwatch / Bluetooth AVRCP MediaSession (Play Store FGS-safe) ──────
+
+    private fun ensureWearableMediaSession(): MediaSession? {
+        if (!wearableSessionEnabled) return null
+        wearableMediaSession?.let { existing ->
+            if (!existing.isActive) {
+                try {
+                    existing.isActive = true
+                } catch (_: Throwable) {}
+            }
+            return existing
+        }
+
+        return try {
+            val session = MediaSession(applicationContext, "MiQroWearableSession")
+            @Suppress("DEPRECATION")
+            session.setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
+            session.setCallback(object : MediaSession.Callback() {
+                override fun onPlay() {
+                    dispatchWearableMediaCommand("play", "avrcp")
+                }
+
+                override fun onPause() {
+                    dispatchWearableMediaCommand("pause", "avrcp")
+                }
+
+                override fun onSkipToNext() {
+                    dispatchWearableMediaCommand("next", "avrcp")
+                }
+
+                override fun onSkipToPrevious() {
+                    dispatchWearableMediaCommand("previous", "avrcp")
+                }
+
+                override fun onStop() {
+                    dispatchWearableMediaCommand("stop", "avrcp")
+                }
+
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val keyEvent: KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN) {
+                        val cmd = when (keyEvent.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+                            KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+                            KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                            KeyEvent.KEYCODE_HEADSETHOOK -> "playPause"
+                            KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+                            else -> null
+                        }
+                        if (cmd != null) {
+                            dispatchWearableMediaCommand(cmd, "avrcp_btn")
+                            return true
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent)
+                }
+            }, Handler(Looper.getMainLooper()))
+
+            session.setPlaybackState(buildWearablePlaybackState(isPlaying = false, positionMs = 0L))
+            session.isActive = true
+            wearableMediaSession = session
+            session
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun buildWearablePlaybackState(isPlaying: Boolean, positionMs: Long): PlaybackState {
+        val actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_STOP
+        val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        val speed = if (isPlaying) 1.0f else 0.0f
+        return PlaybackState.Builder()
+            .setActions(actions)
+            .setState(state, positionMs, speed)
+            .build()
+    }
+
+    private fun updateWearableMediaMetadata(
+        title: String,
+        artist: String,
+        album: String,
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val session = ensureWearableMediaSession() ?: return
+        wearableLastPlaying = isPlaying
+        try {
+            val metadata = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+                .build()
+            session.setMetadata(metadata)
+            session.setPlaybackState(buildWearablePlaybackState(isPlaying, positionMs))
+            if (!session.isActive) {
+                session.isActive = true
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Emits a 90ms zero-amplitude silent PCM pulse on USAGE_MEDIA so Android
+     * immediately routes Bluetooth AVRCP smartwatch buttons (Aolon GT6 Pro, etc.)
+     * to Mi-Qro even while reading Mushaf silently without audio playing.
+     */
+    private fun pulseSilentAudioFocus() {
+        Thread {
+            var track: AudioTrack? = null
+            try {
+                val sampleRate = 16000
+                val sampleCount = 1440 // ~90ms @ 16kHz mono
+                val silence = ShortArray(sampleCount)
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(sampleCount * 2)
+
+                track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(minBuf)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+                } else {
+                    @Suppress("DEPRECATION")
+                    AudioTrack(
+                        AudioManager.STREAM_MUSIC,
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf,
+                        AudioTrack.MODE_STATIC
+                    )
+                }
+
+                track.write(silence, 0, silence.size)
+                track.play()
+                Thread.sleep(95)
+                track.stop()
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    track?.release()
+                } catch (_: Throwable) {}
+            }
+        }.start()
+    }
+
+    private fun dispatchWearableMediaCommand(command: String, source: String) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                wearableMediaChannel?.invokeMethod(
+                    "onMediaCommand",
+                    mapOf("command" to command, "source" to source)
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun releaseWearableMediaSession() {
+        try {
+            wearableMediaSession?.isActive = false
+            wearableMediaSession?.release()
+        } catch (_: Throwable) {}
+        wearableMediaSession = null
     }
 }

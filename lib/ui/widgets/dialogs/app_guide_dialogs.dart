@@ -541,6 +541,34 @@ class _AppGuideDialogState extends State<AppGuideDialog> {
           keywords: 'siri google assistant voice hey google hey siri perintah suara shortcut pintasan',
         ),
         _GuideFeatureItem(
+          id: 'smartwatch_wearable_remote',
+          icon: Icons.watch_rounded,
+          color: Color(0xFF0EA5E9),
+          badge: 'BARU',
+          titleId: 'Remote Smartwatch & Bluetooth (Aolon GT6 Pro, Apple Watch, TWS)',
+          titleEn: 'Smartwatch & Bluetooth Remote (Aolon GT6 Pro, Apple Watch, TWS)',
+          titleAr: 'التحكم عبر الساعة الذكية والبلوتوث',
+          summaryId:
+              'Kontrol Next/Previous Surat, Halaman Mushaf, atau Ayat serta Play/Pause langsung dari jam tangan pintar — sinkron serentak ke Player Murottal, Mushaf & TV Screen Cast!',
+          summaryEn:
+              'Control Next/Previous Surah, Mushaf Page, or Ayah plus Play/Pause from your smartwatch — synced live to Murottal Player, Mushaf & TV Screen Cast.',
+          summaryAr:
+              'تحكّم بالتنقل بين السور والصفحات والتشغيل من ساعتك الذكية مع مزامنة المصحف والتلفاز.',
+          stepsId: [
+            'Hubungkan smartwatch (mis. Aolon GT6 Pro, Huawei, Amazfit, Apple Watch) ke HP melalui Bluetooth.',
+            'Buka Pengaturan → "Remote Smartwatch & Bluetooth" (atau lewat Beranda → Lihat Semua → Remote Smartwatch) lalu pilih mode tombol Next/Prev: Pindah Surat (1–114), Pindah Halaman Mushaf, atau Pindah Ayat.',
+            'Aktifkan "Mode Siaga Remote Mushaf & TV" agar jam tetap bisa membalik surat/halaman Mushaf & layar TV Cast meskipun audio murottal tidak sedang diputar.',
+            'Buka menu Kontrol Musik di jam tangan Anda lalu tekan Next / Previous / Play-Pause.',
+          ],
+          stepsEn: [
+            'Pair your smartwatch (e.g. Aolon GT6 Pro, Huawei, Amazfit, Apple Watch) with your phone over Bluetooth.',
+            'Open Settings → "Smartwatch & Bluetooth Remote" and choose Next/Prev behavior: Switch Surah (1–114), Turn Mushaf Page, or Switch Ayah.',
+            'Enable "Standby Mushaf & TV Remote Mode" to flip Mushaf pages and TV Cast from your watch even without playing audio.',
+            'Open Music Control on your watch and tap Next / Previous / Play-Pause.',
+          ],
+          keywords: 'smartwatch jam tangan wearable aolon gt6 pro bluetooth avrcp apple watch tws next previous surat mushaf tv cast remote',
+        ),
+        _GuideFeatureItem(
           id: 'home_widgets',
           icon: Icons.widgets_rounded,
           color: Color(0xFF64748B),

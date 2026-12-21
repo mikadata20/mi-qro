@@ -20,6 +20,7 @@ import 'murottal_control_sheet.dart';
 import 'khatam_progress_sheet.dart';
 import 'evaluation_history_sheet.dart';
 import 'study_sync_sheet.dart';
+import 'wearable_control_sheet.dart';
 import 'dialog_base.dart';
 import '../../../audio/mistake_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
@@ -39,6 +40,7 @@ export 'murottal_control_sheet.dart' show MurottalControlSheet;
 export 'khatam_progress_sheet.dart' show KhatamProgressSheet;
 export 'evaluation_history_sheet.dart' show EvaluationHistorySheet;
 export 'study_sync_sheet.dart' show StudySyncSheet;
+export 'wearable_control_sheet.dart' show WearableControlSheet;
 export '../../../iqro/iqro_picker_sheet.dart' show IqroPickerSheet;
 export 'dialog_base.dart';
 
@@ -333,5 +335,10 @@ abstract final class DialogService {
   /// Opens the Iqro (Jilid 1–6) picker bottom sheet.
   static Future<void> showIqroPicker(BuildContext context) {
     return IqroPickerSheet.show(context);
+  }
+
+  /// Opens the Smartwatch & Bluetooth AVRCP Remote Control sheet.
+  static Future<void> showWearableControl(BuildContext context) {
+    return WearableControlSheet.show(context);
   }
 }
