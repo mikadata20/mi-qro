@@ -15,6 +15,7 @@ import '../core/quran_study_service.dart' show QuranJuzCatalog;
 import 'kitabah_canvas_screen.dart';
 import 'widgets/hafiz_adaptive_program_tab.dart';
 import 'widgets/hafiz_advanced_drills_view.dart';
+import 'widgets/hafiz_guided_hub_view.dart';
 import 'widgets/hafiz_khatam_map_tab.dart';
 import 'widgets/hafiz_mhq_exam_view.dart';
 import 'widgets/hafiz_practice_drills_view.dart';
@@ -91,6 +92,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   final HafizSrsService _srs = HafizSrsService.instance;
   final QuranAudioService _audio = QuranAudioService.instance;
 
+  // Opsi A: Guided 3-Step Home by default; switchable anytime to 5-Tab Pro Mode.
+  bool _isProMode = false;
+
   // ── Tab 3: Guided Practice Tools state
   // 0=Tikrar&Rabt, 1=Isi Kata, 2=Sambung Ayat, 3=Mutasyabihat,
   // 4=Fotografi Mushaf, 5=Yadain Makna, 6=Titik Rawan
@@ -132,6 +136,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   @override
   void initState() {
     super.initState();
+    _isProMode =
+        widget.initialTabIndex > 0 || widget.initialTikrarBlock != null;
     _tabController = TabController(
       length: 5,
       vsync: this,
@@ -801,8 +807,119 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     return const Color(0xFFEF4444);
   }
 
+  Widget _buildModeSwitcherPill({required bool isDark}) {
+    return Container(
+      margin: const EdgeInsets.only(right: 8),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _modePillOption(
+            label: _isId ? '3 Langkah' : 'Guided',
+            selected: !_isProMode,
+            isDark: isDark,
+            onTap: () {
+              if (!_isProMode) return;
+              HapticFeedback.selectionClick();
+              setState(() => _isProMode = false);
+            },
+          ),
+          _modePillOption(
+            label: _isId ? 'Mode Pro' : 'Pro Mode',
+            selected: _isProMode,
+            isDark: isDark,
+            onTap: () {
+              if (_isProMode) return;
+              HapticFeedback.selectionClick();
+              setState(() => _isProMode = true);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modePillOption({
+    required String label,
+    required bool selected,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF10B981) : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected
+                ? Colors.white
+                : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
+            fontSize: 11.2,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final isDark = app.isDarkMode;
+    final c = app.colors;
+
+    if (!_isProMode) {
+      return Scaffold(
+        backgroundColor:
+            isDark ? const Color(0xFF081418) : const Color(0xFFF3F8FC),
+        appBar: AppBar(
+          backgroundColor:
+              isDark ? const Color(0xFF0B1C22) : const Color(0xFFF3F8FC),
+          foregroundColor: c.text,
+          elevation: 0,
+          title: Text(
+            _isId ? 'Studio Hafalan' : 'Memorization Studio',
+            style: TextStyle(
+              color: c.text,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          actions: [
+            Center(child: _buildModeSwitcherPill(isDark: isDark)),
+          ],
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: HafizGuidedHubView(
+              controller: widget.controller,
+              onOpenProTab: (tabIdx) {
+                setState(() => _isProMode = true);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) {
+                    _tabController.animateTo(tabIdx.clamp(0, 4));
+                  }
+                });
+              },
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFF07130F),
       appBar: AppBar(
@@ -813,19 +930,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _isId ? 'Hafiz Studio (30 Juz)' : 'Hafiz Studio (30 Juz)',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              _isId ? 'Hafiz Studio Pro' : 'Hafiz Studio Pro',
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
             ),
             Text(
               _isId
-                  ? 'Sabaq–Sabqi–Manzil • Tikrar & Rabt • Ujian Tasmi\''
-                  : 'Sabaq–Sabqi–Manzil • Tikrar & Rabt • Tasmi\' Exam',
-              style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
+                  ? '30 Juz • SRS • 8 Teknik • MHQ'
+                  : '30 Juz • SRS • 8 Drills • MHQ',
+              style: const TextStyle(fontSize: 10.2, color: Color(0xFF94A3B8)),
             ),
           ],
         ),
         actions: [
-          TextButton.icon(
+          Center(child: _buildModeSwitcherPill(isDark: true)),
+          IconButton(
+            tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
             onPressed: () {
               unawaited(KitabahCanvasScreen.show(
                 context,
@@ -835,21 +954,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               ));
             },
             icon: const Icon(Icons.draw_rounded,
-                color: Color(0xFFFDE68A), size: 18),
-            label: Text(
-              _isId ? 'Tulis' : 'Write',
-              style: const TextStyle(
-                color: Color(0xFFFDE68A),
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
+                color: Color(0xFFFDE68A), size: 20),
           ),
           IconButton(
             tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
             onPressed: _showAddUnitDialog,
             icon: const Icon(Icons.add_circle_rounded,
-                color: Color(0xFF10B981), size: 24),
+                color: Color(0xFF10B981), size: 23),
           ),
         ],
         bottom: TabBar(
