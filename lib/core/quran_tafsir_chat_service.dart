@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_state.dart';
 import 'highlighting_controller.dart';
+import 'islamic_companion_catalog.dart';
 import 'mushaf_study_lens_service.dart';
 import 'quran_translation_service.dart';
 import 'related_hadith_service.dart';
@@ -15,8 +16,33 @@ import 'voice_surah_command_service.dart';
 /// Depth level for Tafsir explanations.
 enum TafsirDepthMode {
   wajiz, // Ringkas & mudah dipahami
-  mendalam, // Tafsir Kemenag Tahlili + Ibnu Katsir
+  mendalam, // Tafsir Kemenag Tahlili + Ibnu Katsir + Muyassar
   tadabbur, // Pelajaran hidup, refleksi & tajwid
+}
+
+/// Specialist persona modes for Muslim Pro / AiDeen+ Companion experience.
+enum AiChatPersonaMode {
+  tafsir,
+  doaDzikir,
+  asbabKisah,
+  fiqihIbadah,
+  kultum;
+
+  String get apiValue => switch (this) {
+        AiChatPersonaMode.tafsir => 'tafsir',
+        AiChatPersonaMode.doaDzikir => 'doa_dzikir',
+        AiChatPersonaMode.asbabKisah => 'asbab_kisah',
+        AiChatPersonaMode.fiqihIbadah => 'fiqih_ibadah',
+        AiChatPersonaMode.kultum => 'kultum',
+      };
+
+  String label({required bool isId}) => switch (this) {
+        AiChatPersonaMode.tafsir => isId ? 'Tafsir' : 'Tafsir',
+        AiChatPersonaMode.doaDzikir => isId ? 'Doa & Hati' : 'Dua & Mood',
+        AiChatPersonaMode.asbabKisah => isId ? 'Asbab & Kisah' : 'Context & Stories',
+        AiChatPersonaMode.fiqihIbadah => isId ? 'Fiqih 4 Mazhab' : 'Fiqh 4 Madhhabs',
+        AiChatPersonaMode.kultum => isId ? 'Kultum 5m' : '5m Talk',
+      };
 }
 
 /// Indicates how an assistant answer was produced (transparent to user).
@@ -37,6 +63,9 @@ class TafsirVerseCard {
   final String translation;
   final String? tafsirKemenag;
   final String? tafsirIbnKathir;
+  final String? tafsirSecondary;
+  final String? tafsirSecondaryLabel;
+  final String? asbabunNuzul;
   final String? latinTransliteration;
   final List<MushafTajwidRuleInfo> tajwidRules;
 
@@ -49,6 +78,9 @@ class TafsirVerseCard {
     required this.translation,
     this.tafsirKemenag,
     this.tafsirIbnKathir,
+    this.tafsirSecondary,
+    this.tafsirSecondaryLabel,
+    this.asbabunNuzul,
     this.latinTransliteration,
     this.tajwidRules = const [],
   });
@@ -66,6 +98,9 @@ class TafsirVerseCard {
         'translation': translation,
         'tafsirKemenag': tafsirKemenag,
         'tafsirIbnKathir': tafsirIbnKathir,
+        'tafsirSecondary': tafsirSecondary,
+        'tafsirSecondaryLabel': tafsirSecondaryLabel,
+        'asbabunNuzul': asbabunNuzul,
         'latinTransliteration': latinTransliteration,
       };
 
@@ -78,6 +113,9 @@ class TafsirVerseCard {
         translation: j['translation']?.toString() ?? '',
         tafsirKemenag: j['tafsirKemenag']?.toString(),
         tafsirIbnKathir: j['tafsirIbnKathir']?.toString(),
+        tafsirSecondary: j['tafsirSecondary']?.toString(),
+        tafsirSecondaryLabel: j['tafsirSecondaryLabel']?.toString(),
+        asbabunNuzul: j['asbabunNuzul']?.toString(),
         latinTransliteration: j['latinTransliteration']?.toString(),
       );
 }
@@ -89,10 +127,15 @@ class TafsirChatMessage {
   final String text;
   final List<TafsirVerseCard> verses;
   final List<RelatedHadithCard> hadiths;
+  final List<AuthenticDuaCard> duas;
+  final ZakatCalcCard? zakatCalc;
   final List<String> sources;
+  final List<String> followUpSuggestions;
+  final AiChatPersonaMode persona;
   final TafsirAnswerOrigin origin;
   final bool hasFatwaGuardrail;
   final bool showTajwidDetails;
+  final bool isBookmarked;
   final DateTime timestamp;
 
   const TafsirChatMessage({
@@ -101,12 +144,40 @@ class TafsirChatMessage {
     required this.text,
     this.verses = const [],
     this.hadiths = const [],
+    this.duas = const [],
+    this.zakatCalc,
     this.sources = const [],
+    this.followUpSuggestions = const [],
+    this.persona = AiChatPersonaMode.tafsir,
     this.origin = TafsirAnswerOrigin.offlineVerified,
     this.hasFatwaGuardrail = false,
     this.showTajwidDetails = false,
+    this.isBookmarked = false,
     required this.timestamp,
   });
+
+  TafsirChatMessage copyWith({
+    bool? isBookmarked,
+    List<String>? followUpSuggestions,
+  }) {
+    return TafsirChatMessage(
+      id: id,
+      isUser: isUser,
+      text: text,
+      verses: verses,
+      hadiths: hadiths,
+      duas: duas,
+      zakatCalc: zakatCalc,
+      sources: sources,
+      followUpSuggestions: followUpSuggestions ?? this.followUpSuggestions,
+      persona: persona,
+      origin: origin,
+      hasFatwaGuardrail: hasFatwaGuardrail,
+      showTajwidDetails: showTajwidDetails,
+      isBookmarked: isBookmarked ?? this.isBookmarked,
+      timestamp: timestamp,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -114,10 +185,15 @@ class TafsirChatMessage {
         'text': text,
         'verses': verses.map((v) => v.toJson()).toList(),
         'hadiths': hadiths.map((h) => h.toJson()).toList(),
+        'duas': duas.map((d) => d.toJson()).toList(),
+        if (zakatCalc != null) 'zakatCalc': zakatCalc!.toJson(),
         'sources': sources,
+        'followUpSuggestions': followUpSuggestions,
+        'persona': persona.name,
         'origin': origin.name,
         'hasFatwaGuardrail': hasFatwaGuardrail,
         'showTajwidDetails': showTajwidDetails,
+        'isBookmarked': isBookmarked,
         'timestamp': timestamp.millisecondsSinceEpoch,
       };
 
@@ -138,18 +214,106 @@ class TafsirChatMessage {
                     RelatedHadithCard.fromJson(Map<String, dynamic>.from(m)))
                 .toList() ??
             const [],
+        duas: (j['duas'] as List?)
+                ?.whereType<Map>()
+                .map((m) =>
+                    AuthenticDuaCard.fromJson(Map<String, dynamic>.from(m)))
+                .toList() ??
+            const [],
+        zakatCalc: j['zakatCalc'] is Map
+            ? ZakatCalcCard.fromJson(
+                Map<String, dynamic>.from(j['zakatCalc'] as Map),
+              )
+            : null,
         sources: (j['sources'] as List?)?.map((e) => e.toString()).toList() ??
             const [],
+        followUpSuggestions: (j['followUpSuggestions'] as List?)
+                ?.map((e) => e.toString())
+                .toList() ??
+            const [],
+        persona: AiChatPersonaMode.values.firstWhere(
+          (p) => p.name == j['persona'],
+          orElse: () => AiChatPersonaMode.tafsir,
+        ),
         origin: TafsirAnswerOrigin.values.firstWhere(
           (o) => o.name == j['origin'],
           orElse: () => TafsirAnswerOrigin.offlineVerified,
         ),
         hasFatwaGuardrail: j['hasFatwaGuardrail'] == true,
         showTajwidDetails: j['showTajwidDetails'] == true,
+        isBookmarked: j['isBookmarked'] == true,
         timestamp: DateTime.fromMillisecondsSinceEpoch(
           (j['timestamp'] as num?)?.toInt() ??
               DateTime.now().millisecondsSinceEpoch,
         ),
+      );
+}
+
+/// Multi-session chat thread persisted locally.
+class TafsirChatSession {
+  final String id;
+  final String title;
+  final AiChatPersonaMode persona;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final List<TafsirChatMessage> messages;
+
+  const TafsirChatSession({
+    required this.id,
+    required this.title,
+    required this.persona,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.messages,
+  });
+
+  TafsirChatSession copyWith({
+    String? title,
+    AiChatPersonaMode? persona,
+    DateTime? updatedAt,
+    List<TafsirChatMessage>? messages,
+  }) {
+    return TafsirChatSession(
+      id: id,
+      title: title ?? this.title,
+      persona: persona ?? this.persona,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      messages: messages ?? this.messages,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'persona': persona.name,
+        'createdAt': createdAt.millisecondsSinceEpoch,
+        'updatedAt': updatedAt.millisecondsSinceEpoch,
+        'messages': messages.map((m) => m.toJson()).toList(),
+      };
+
+  factory TafsirChatSession.fromJson(Map<String, dynamic> j) =>
+      TafsirChatSession(
+        id: j['id']?.toString() ?? 's_${DateTime.now().millisecondsSinceEpoch}',
+        title: j['title']?.toString() ?? 'Kajian Baru',
+        persona: AiChatPersonaMode.values.firstWhere(
+          (p) => p.name == j['persona'],
+          orElse: () => AiChatPersonaMode.tafsir,
+        ),
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          (j['createdAt'] as num?)?.toInt() ??
+              DateTime.now().millisecondsSinceEpoch,
+        ),
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(
+          (j['updatedAt'] as num?)?.toInt() ??
+              DateTime.now().millisecondsSinceEpoch,
+        ),
+        messages: (j['messages'] as List?)
+                ?.whereType<Map>()
+                .map((m) =>
+                    TafsirChatMessage.fromJson(Map<String, dynamic>.from(m)))
+                .toList() ??
+            const [],
       );
 }
 
@@ -530,26 +694,34 @@ class QuranThematicCatalog {
   }
 }
 
-/// Hybrid Offline-First + Online Strict RAG Quran & Tafsir Chatbot Service.
+/// Hybrid Offline-First + Online Strict RAG Muslim Pro AI Companion Service.
 ///
 /// Anti-Hallucination & Syariat Architecture:
 /// 1. 0% AI-generated Arabic text: every cited verse is fetched directly from local
 ///    verified Mushaf (`QuranRepository`) + official Kemenag RI / Quran.com translation.
-/// 2. Works 100% OFFLINE via curated authentic thematic index, cached Kemenag/Ibn Kathir
-///    tafsir, and deterministic Tajweed analyzer (`MushafTajwidAndLatinAnalyzer`).
-/// 3. Automatically enhances explanations via Strict Closed-Book RAG (`api/quran-chat`)
-///    when online & an LLM key is configured on Vercel, then caches locally for offline reuse.
-/// 4. Enforces Anti-Fatwa & Adab "La Adri" (Wallahu a'lam) guardrails.
+/// 2. Multi-Turn Conversation Memory (up to 6 turns + last verse inheritance).
+/// 3. Multi-Session Threads & Saved Bookmark Kajian persisted offline.
+/// 4. 5 Specialist Personas: Tafsir, Doa & Hati (Mood + Hisnul Muslim), Asbab & Kisah,
+///    Fiqih 4 Mazhab + Kalkulator Zakat/Fidyah, and Kultum 5 Menit.
+/// 5. Enforces Anti-Fatwa & Adab "La Adri" (Wallahu a'lam) guardrails at all times.
 class QuranTafsirChatService {
   QuranTafsirChatService._();
 
   static final QuranTafsirChatService instance = QuranTafsirChatService._();
 
-  static const String _historyPrefKey = 'quran_tafsir_chat_history_v1';
+  static const String _legacyHistoryPrefKey = 'quran_tafsir_chat_history_v1';
+  static const String _sessionsPrefKey = 'quran_tafsir_sessions_v2';
+  static const String _bookmarksPrefKey = 'quran_tafsir_bookmarks_v2';
   static const String _ragCachePrefKey = 'quran_tafsir_rag_cache_v1';
   static const String _apiEndpoint = 'https://mi-qro.vercel.app/api/quran-chat';
 
   final ValueNotifier<List<TafsirChatMessage>> messagesNotifier =
+      ValueNotifier<List<TafsirChatMessage>>(const []);
+  final ValueNotifier<List<TafsirChatSession>> sessionsNotifier =
+      ValueNotifier<List<TafsirChatSession>>(const []);
+  final ValueNotifier<String> activeSessionIdNotifier =
+      ValueNotifier<String>('');
+  final ValueNotifier<List<TafsirChatMessage>> bookmarkedMessagesNotifier =
       ValueNotifier<List<TafsirChatMessage>>(const []);
 
   final Map<String, _CachedRagEntry> _ragCache = {};
@@ -560,17 +732,74 @@ class QuranTafsirChatService {
     _initialized = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final rawHist = prefs.getString(_historyPrefKey);
-      if (rawHist != null && rawHist.isNotEmpty) {
-        final decoded = jsonDecode(rawHist) as List?;
+
+      // 1. Load saved multi-sessions (v2), or migrate legacy flat history (v1)
+      final rawSessions = prefs.getString(_sessionsPrefKey);
+      if (rawSessions != null && rawSessions.isNotEmpty) {
+        final decoded = jsonDecode(rawSessions) as List?;
+        if (decoded != null && decoded.isNotEmpty) {
+          final parsed = decoded
+              .whereType<Map>()
+              .map((m) =>
+                  TafsirChatSession.fromJson(Map<String, dynamic>.from(m)))
+              .toList();
+          if (parsed.isNotEmpty) {
+            sessionsNotifier.value = parsed;
+            activeSessionIdNotifier.value = parsed.first.id;
+            messagesNotifier.value = parsed.first.messages;
+          }
+        }
+      } else {
+        final rawHist = prefs.getString(_legacyHistoryPrefKey);
+        if (rawHist != null && rawHist.isNotEmpty) {
+          final decoded = jsonDecode(rawHist) as List?;
+          if (decoded != null && decoded.isNotEmpty) {
+            final legacyMsgs = decoded
+                .whereType<Map>()
+                .map((m) =>
+                    TafsirChatMessage.fromJson(Map<String, dynamic>.from(m)))
+                .toList();
+            if (legacyMsgs.isNotEmpty) {
+              final now = DateTime.now();
+              final firstUser = legacyMsgs.firstWhere(
+                (m) => m.isUser,
+                orElse: () => legacyMsgs.first,
+              );
+              final migrated = TafsirChatSession(
+                id: 's_migrated_${now.millisecondsSinceEpoch}',
+                title: _buildSessionTitle(firstUser.text),
+                persona: AiChatPersonaMode.tafsir,
+                createdAt: legacyMsgs.first.timestamp,
+                updatedAt: legacyMsgs.last.timestamp,
+                messages: legacyMsgs,
+              );
+              sessionsNotifier.value = [migrated];
+              activeSessionIdNotifier.value = migrated.id;
+              messagesNotifier.value = legacyMsgs;
+              unawaited(_persistSessions());
+            }
+          }
+        }
+      }
+
+      if (sessionsNotifier.value.isEmpty) {
+        _createDefaultSessionInternal();
+      }
+
+      // 2. Load saved bookmarked replies
+      final rawBm = prefs.getString(_bookmarksPrefKey);
+      if (rawBm != null && rawBm.isNotEmpty) {
+        final decoded = jsonDecode(rawBm) as List?;
         if (decoded != null) {
-          messagesNotifier.value = decoded
+          bookmarkedMessagesNotifier.value = decoded
               .whereType<Map>()
               .map((m) =>
                   TafsirChatMessage.fromJson(Map<String, dynamic>.from(m)))
               .toList();
         }
       }
+
+      // 3. Load offline RAG cache
       final rawCache = prefs.getString(_ragCachePrefKey);
       if (rawCache != null && rawCache.isNotEmpty) {
         final decoded = jsonDecode(rawCache) as Map?;
@@ -586,15 +815,191 @@ class QuranTafsirChatService {
       }
     } catch (e) {
       debugPrint('[QuranTafsirChatService] init error: $e');
+      if (sessionsNotifier.value.isEmpty) {
+        _createDefaultSessionInternal();
+      }
     }
   }
 
-  Future<void> clearHistory() async {
+  /// Resets in-memory state (useful for unit tests).
+  @visibleForTesting
+  void resetForTesting() {
+    _initialized = false;
+    _ragCache.clear();
     messagesNotifier.value = const [];
+    sessionsNotifier.value = const [];
+    activeSessionIdNotifier.value = '';
+    bookmarkedMessagesNotifier.value = const [];
+  }
+
+  void _createDefaultSessionInternal({
+    AiChatPersonaMode persona = AiChatPersonaMode.tafsir,
+  }) {
+    final now = DateTime.now();
+    final session = TafsirChatSession(
+      id: 's_${now.microsecondsSinceEpoch}',
+      title: AppState.instance.isEnglish ? 'New Study' : 'Kajian Baru',
+      persona: persona,
+      createdAt: now,
+      updatedAt: now,
+      messages: const [],
+    );
+    sessionsNotifier.value = [session, ...sessionsNotifier.value];
+    activeSessionIdNotifier.value = session.id;
+    messagesNotifier.value = const [];
+  }
+
+  /// Starts a brand-new conversation thread while keeping previous sessions in history.
+  Future<TafsirChatSession> startNewSession({
+    AiChatPersonaMode persona = AiChatPersonaMode.tafsir,
+  }) async {
+    await ensureInitialized();
+    // Reuse active session if it is already empty
+    final activeIdx = sessionsNotifier.value
+        .indexWhere((s) => s.id == activeSessionIdNotifier.value);
+    if (activeIdx >= 0 && sessionsNotifier.value[activeIdx].messages.isEmpty) {
+      final updated = sessionsNotifier.value[activeIdx].copyWith(
+        persona: persona,
+        updatedAt: DateTime.now(),
+      );
+      final next = List<TafsirChatSession>.from(sessionsNotifier.value);
+      next[activeIdx] = updated;
+      sessionsNotifier.value = next;
+      messagesNotifier.value = const [];
+      return updated;
+    }
+
+    _createDefaultSessionInternal(persona: persona);
+    // Keep up to 25 recent sessions
+    if (sessionsNotifier.value.length > 25) {
+      sessionsNotifier.value = sessionsNotifier.value.take(25).toList();
+    }
+    unawaited(_persistSessions());
+    return sessionsNotifier.value.first;
+  }
+
+  Future<void> switchSession(String sessionId) async {
+    await ensureInitialized();
+    final idx = sessionsNotifier.value.indexWhere((s) => s.id == sessionId);
+    if (idx < 0) return;
+    final target = sessionsNotifier.value[idx];
+    activeSessionIdNotifier.value = target.id;
+    messagesNotifier.value = target.messages;
+  }
+
+  Future<void> deleteSession(String sessionId) async {
+    await ensureInitialized();
+    final next =
+        sessionsNotifier.value.where((s) => s.id != sessionId).toList();
+    if (next.isEmpty) {
+      sessionsNotifier.value = const [];
+      _createDefaultSessionInternal();
+    } else {
+      sessionsNotifier.value = next;
+      if (activeSessionIdNotifier.value == sessionId) {
+        activeSessionIdNotifier.value = next.first.id;
+        messagesNotifier.value = next.first.messages;
+      }
+    }
+    await _persistSessions();
+  }
+
+  bool isMessageBookmarked(String messageId) {
+    return bookmarkedMessagesNotifier.value.any((m) => m.id == messageId);
+  }
+
+  /// Toggles saving/bookmarking an assistant reply to "Kajian Tersimpan".
+  Future<bool> toggleBookmarkMessage(TafsirChatMessage message) async {
+    await ensureInitialized();
+    final current =
+        List<TafsirChatMessage>.from(bookmarkedMessagesNotifier.value);
+    final existingIdx = current.indexWhere((m) => m.id == message.id);
+    final bool nowBookmarked;
+    if (existingIdx >= 0) {
+      current.removeAt(existingIdx);
+      nowBookmarked = false;
+    } else {
+      current.insert(0, message.copyWith(isBookmarked: true));
+      if (current.length > 60) {
+        current.removeRange(60, current.length);
+      }
+      nowBookmarked = true;
+    }
+    bookmarkedMessagesNotifier.value = current;
+
+    // Mirror flag inside active messages & sessions
+    final updatedMsgs = messagesNotifier.value
+        .map((m) =>
+            m.id == message.id ? m.copyWith(isBookmarked: nowBookmarked) : m)
+        .toList();
+    messagesNotifier.value = updatedMsgs;
+    _syncActiveSessionMessages(updatedMsgs);
+
+    await _persistBookmarks();
+    await _persistSessions();
+    return nowBookmarked;
+  }
+
+  /// Clears messages in the currently active session.
+  Future<void> clearHistory() async {
+    await ensureInitialized();
+    messagesNotifier.value = const [];
+    _syncActiveSessionMessages(const [], resetTitle: true);
+    await _persistSessions();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_historyPrefKey);
+      await prefs.remove(_legacyHistoryPrefKey);
     } catch (_) {}
+  }
+
+  /// Formats an assistant reply into a clean shareable Kajian card (WhatsApp / Copy).
+  static String formatMessageForShare(
+    TafsirChatMessage msg, {
+    required bool isId,
+  }) {
+    final sb = StringBuffer();
+    sb.writeln(isId
+        ? '✨ Kajian AI Tafsir — mi-qro'
+        : '✨ AI Quran Study — mi-qro');
+    sb.writeln('────────────────────');
+    sb.writeln(msg.text.replaceAll(RegExp(r'#{1,3}\s*'), '').replaceAll('**', ''));
+    if (msg.verses.isNotEmpty) {
+      sb.writeln();
+      for (final v in msg.verses) {
+        sb.writeln('📖 ${v.displayRef}');
+        if (v.arabicText.isNotEmpty) sb.writeln(v.arabicText);
+        if (v.translation.isNotEmpty) sb.writeln('"${v.translation}"');
+        sb.writeln();
+      }
+    }
+    if (msg.duas.isNotEmpty) {
+      for (final d in msg.duas) {
+        sb.writeln('🤲 ${isId ? d.titleId : d.titleEn}');
+        sb.writeln(d.arabic);
+        sb.writeln(d.latin);
+        sb.writeln('"${isId ? d.translationId : d.translationEn}" (${d.source})');
+        sb.writeln();
+      }
+    }
+    if (msg.zakatCalc != null) {
+      final z = msg.zakatCalc!;
+      sb.writeln('🧮 ${isId ? z.titleId : z.titleEn}');
+      sb.writeln(isId ? z.formulaSummaryId : z.formulaSummaryEn);
+      sb.writeln(isId ? z.notesId : z.notesEn);
+      sb.writeln();
+    }
+    if (msg.hadiths.isNotEmpty) {
+      for (final h in msg.hadiths) {
+        sb.writeln('📜 ${h.displayRef}');
+        sb.writeln('"${h.translationId}"');
+        sb.writeln();
+      }
+    }
+    if (msg.sources.isNotEmpty) {
+      sb.writeln('${isId ? 'Rujukan' : 'Sources'}: ${msg.sources.join(' • ')}');
+    }
+    sb.writeln('— Dibagikan dari Aplikasi Al-Qur\'an mi-qro');
+    return sb.toString().trim();
   }
 
   /// Detects if a query asks for personal fatwa / complex fiqh rulings / sensitive
@@ -602,7 +1007,7 @@ class QuranTafsirChatService {
   static bool isFatwaOrSensitiveQuery(String raw) {
     final lower = raw.toLowerCase();
     return RegExp(
-      r'\b(fatwa|talak|cerai|waris|warisan|nikah siri|poligami|bidah|bid.ah|kafir|murtad|sesat|halal atau haram|haram atau halal|bolehkah saya|apakah boleh|hukumnya|hukum islam tentang|mazhab mana|siapa yang benar|bank konvensional|kredit rumah|kpr|asuransi|crypto|saham|trading|vaksin|tato|musik)\b',
+      r'\b(fatwa|talak|cerai|waris|warisan|nikah siri|poligami|bidah|bid.ah|kafir|murtad|sesat|halal atau haram|haram atau halal|bolehkah saya|apakah boleh|hukumnya|hukum islam tentang|mazhab mana|siapa yang benar|bank konvensional|kredit rumah|kpr|asuransi|crypto|saham|trading|vaksin|tato|musik|jamak|qashar|fidyah|qadha|wudhu|batal)\b',
     ).hasMatch(lower);
   }
 
@@ -614,10 +1019,29 @@ class QuranTafsirChatService {
     ).hasMatch(lower);
   }
 
+  /// Detects if user is asking a multi-turn follow-up referring to the prior conversation.
+  static bool isFollowUpReferenceQuery(String raw) {
+    final lower = raw.toLowerCase();
+    return RegExp(
+      r'\b(lanjut|lanjutkan|lanjutan|tadi|tersebut|ayat ini|surat ini|surah ini|doanya|apa doanya|asbabun nuzulnya|tafsirnya|tajwidnya|amalannya|contoh amalan|buatkan kultum|ringkas lagi|jelaskan lagi|lebih mendalam|continue|elaborate|its dua|this verse|that verse|more details)\b',
+    ).hasMatch(lower);
+  }
+
+  /// Finds the most recently discussed Surah:Ayah in the active session for multi-turn memory.
+  (int surah, int ayah)? _findLastDiscussedVerse() {
+    final msgs = messagesNotifier.value;
+    for (int i = msgs.length - 1; i >= 0; i--) {
+      final m = msgs[i];
+      if (!m.isUser && m.verses.isNotEmpty) {
+        return (m.verses.first.surah, m.verses.first.ayah);
+      }
+    }
+    return null;
+  }
+
   /// Extracts explicit Surah & Ayah reference from a natural language sentence
   /// (e.g., "tolong jelaskan Al-Mulk ayat 6" or "apa makna QS 2:255?").
   static (int surah, int ayah)? extractVerseReference(String raw) {
-    // 1. Direct numeric notation anywhere in sentence: "2:255", "QS 67:6", "QS. 18 : 10"
     final colonRe = RegExp(r'\b(\d{1,3})\s*:\s*(\d{1,3})\b').firstMatch(raw);
     if (colonRe != null) {
       final s = int.tryParse(colonRe.group(1)!);
@@ -632,18 +1056,16 @@ class QuranTafsirChatService {
       }
     }
 
-    // 2. Try VoiceSurahCommandParser on cleaned query & sub-phrases
     final direct = VoiceSurahCommandParser.parse(raw);
     if (direct != null && direct.kind == VoiceJumpKind.ayah) {
       return (direct.surah, direct.ayah);
     }
 
-    // Strip conversational Indonesian/English prefixes so "jelaskan tafsir al mulk ayat 6" parses cleanly
     final stripped = raw
         .toLowerCase()
         .replaceAll(
           RegExp(
-            r'\b(tolong|coba|jelaskan|jelasin|terangkan|apa|makna|arti|tafsir|tafsirnya|maksud|kandungan|isi|pelajaran|tadabbur|asbabun nuzul|tajwid|hukum bacaan|dari|tentang|mengenai|pada|di|dalam|explain|what|is|the|meaning|of|about|verse)\b',
+            r'\b(tolong|coba|jelaskan|jelasin|terangkan|apa|makna|arti|tafsir|tafsirnya|maksud|kandungan|isi|pelajaran|tadabbur|asbabun nuzul|tajwid|hukum bacaan|kultum|ceramah|khutbah|kisah|dari|tentang|mengenai|pada|di|dalam|explain|what|is|the|meaning|of|about|verse)\b',
           ),
           ' ',
         )
@@ -660,35 +1082,153 @@ class QuranTafsirChatService {
     return null;
   }
 
-  /// Main entry point: answers a user's Quran / Tafsir question using the
-  /// Hybrid Offline-First + Strict Closed-Book RAG pipeline.
+  /// Directly posts a deterministic Zakat/Fidyah calculation result card from the interactive modal.
+  Future<TafsirChatMessage> postInteractiveZakatResult(
+    ZakatCalcCard card, {
+    required String promptLabel,
+  }) async {
+    await ensureInitialized();
+    final bool isId = !AppState.instance.isEnglish;
+    _appendMessage(
+      TafsirChatMessage(
+        id: 'u_${DateTime.now().microsecondsSinceEpoch}',
+        isUser: true,
+        text: promptLabel,
+        persona: AiChatPersonaMode.fiqihIbadah,
+        timestamp: DateTime.now(),
+      ),
+    );
+
+    final verseRef = card.kind == 'fidyah' ? (2, 184) : (9, 103);
+    final verseCard = await _hydrateVerifiedVerseCard(
+      verseRef.$1,
+      verseRef.$2,
+      fetchIbnKathir: false,
+      fetchSecondaryTafsir: false,
+      allowNetwork: true,
+    );
+
+    final reply = TafsirChatMessage(
+      id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+      isUser: false,
+      text: isId
+          ? '### ${card.titleId}\n\n${card.notesId}\n\n**Rumus:** ${card.formulaSummaryId}'
+          : '### ${card.titleEn}\n\n${card.notesEn}\n\n**Formula:** ${card.formulaSummaryEn}',
+      verses: [verseCard],
+      zakatCalc: card,
+      sources: [
+        'Kalkulator Zakat & Fidyah Terverifikasi (BAZNAS / 4 Mazhab)',
+        verseCard.displayRef,
+      ],
+      followUpSuggestions: isId
+          ? const [
+              'Ketentuan zakat menurut 4 mazhab',
+              'Ayat Al-Qur\'an tentang keutamaan sedekah',
+              'Doa menerima & menunaikan zakat',
+            ]
+          : const [
+              'Zakat rulings across 4 madhhabs',
+              'Quran verses on charity & generosity',
+              'How to calculate fasting Fidyah',
+            ],
+      persona: AiChatPersonaMode.fiqihIbadah,
+      origin: TafsirAnswerOrigin.offlineVerified,
+      hasFatwaGuardrail: true,
+      timestamp: DateTime.now(),
+    );
+    _appendMessage(reply);
+    return reply;
+  }
+
+  /// Main entry point: answers a user's Quran / Tafsir / Companion question using the
+  /// Hybrid Offline-First + Strict Closed-Book RAG pipeline with Multi-Turn Memory.
   Future<TafsirChatMessage> askQuestion(
     String rawQuestion, {
     int? contextSurah,
     int? contextAyah,
     TafsirDepthMode depth = TafsirDepthMode.wajiz,
+    AiChatPersonaMode persona = AiChatPersonaMode.tafsir,
     bool allowOnlineRag = true,
   }) async {
     await ensureInitialized();
     final question = rawQuestion.trim();
     final bool isId = !AppState.instance.isEnglish;
 
+    // Capture prior conversation turns BEFORE appending the current user message
+    final priorHistory = _buildRecentHistoryPayload();
+    final lastDiscussedVerse = _findLastDiscussedVerse();
+
     final userMsg = TafsirChatMessage(
       id: 'u_${DateTime.now().microsecondsSinceEpoch}',
       isUser: true,
       text: question,
+      persona: persona,
       timestamp: DateTime.now(),
     );
     _appendMessage(userMsg);
 
-    final bool fatwaSensitive = isFatwaOrSensitiveQuery(question);
+    final lowerQ = question.toLowerCase();
+    final bool fatwaSensitive = isFatwaOrSensitiveQuery(question) ||
+        persona == AiChatPersonaMode.fiqihIbadah;
     final bool wantsTajwid = isTajwidQuery(question);
+    final bool wantsKultum = persona == AiChatPersonaMode.kultum ||
+        RegExp(r'\b(kultum|khutbah|ceramah|materi dakwah|talk outline)\b')
+            .hasMatch(lowerQ);
+    final bool wantsAsbab = persona == AiChatPersonaMode.asbabKisah ||
+        RegExp(r'\b(asbabun nuzul|asbab|sebab turun|kisah|cerita nabi|sejarah ayat)\b')
+            .hasMatch(lowerQ);
+    final bool wantsDuaMood = persona == AiChatPersonaMode.doaDzikir ||
+        RegExp(r"\b(doa|do'a|dzikir|zikir|mood|hati saya|lagi sedih|lagi gelisah|susah tidur|mau ujian|interview)\b")
+            .hasMatch(lowerQ);
     final explicitHadithRef =
         RelatedHadithService.parseExplicitHadithRef(question);
     final bool isExplicitHadith =
         RelatedHadithService.isExplicitHadithQuery(question);
 
-    // ── STEP 1: Resolve Grounded Verses (Verified Surah:Ayah targets) ──
+    // ── STEP 0: Deterministic Zakat / Fidyah Calculator Fast-Path ──
+    final zakatCalc = IslamicCompanionCatalog.tryParseAndCalculateFromPrompt(question);
+    if (zakatCalc != null) {
+      final verseRef = zakatCalc.kind == 'fidyah' ? (2, 184) : (9, 103);
+      final verseCard = await _hydrateVerifiedVerseCard(
+        verseRef.$1,
+        verseRef.$2,
+        fetchIbnKathir: false,
+        fetchSecondaryTafsir: false,
+        allowNetwork: allowOnlineRag,
+      );
+      final reply = TafsirChatMessage(
+        id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+        isUser: false,
+        text: isId
+            ? '### ${zakatCalc.titleId}\n\n${zakatCalc.notesId}\n\n**Rumus:** ${zakatCalc.formulaSummaryId}'
+            : '### ${zakatCalc.titleEn}\n\n${zakatCalc.notesEn}\n\n**Formula:** ${zakatCalc.formulaSummaryEn}',
+        verses: [verseCard],
+        zakatCalc: zakatCalc,
+        sources: [
+          'Kalkulator Zakat & Fidyah Terverifikasi (BAZNAS / 4 Mazhab)',
+          verseCard.displayRef,
+        ],
+        followUpSuggestions: isId
+            ? const [
+                'Perbandingan zakat menurut 4 mazhab',
+                'Ayat tentang sedekah & infak',
+                'Hitung fidyah 10 hari puasa',
+              ]
+            : const [
+                'Zakat rulings across 4 madhhabs',
+                'Verses on charity (Sadaqah)',
+                'Calculate Fidyah for 10 days',
+              ],
+        persona: AiChatPersonaMode.fiqihIbadah,
+        origin: TafsirAnswerOrigin.offlineVerified,
+        hasFatwaGuardrail: true,
+        timestamp: DateTime.now(),
+      );
+      _appendMessage(reply);
+      return reply;
+    }
+
+    // ── STEP 1: Resolve Grounded Verses + Companion Matches ──
     final List<(int surah, int ayah)> targetRefs = [];
     final Set<String> seenRefs = {};
     void addRef(int s, int a) {
@@ -699,28 +1239,49 @@ class QuranTafsirChatService {
       if (seenRefs.add(k)) targetRefs.add((s, clampedA));
     }
 
-    // 1a. Explicit Surah:Ayah mentioned in user question (skip if explicit Hadith ref like "HR. Bukhari 1")
+    final moodMatch = IslamicCompanionCatalog.matchMood(question);
+    final fiqihMatch = (persona == AiChatPersonaMode.fiqihIbadah ||
+            RegExp(r'\b(mazhab|fiqih|fikih|jamak|qashar|wudhu|fidyah|qadha|zakat)\b')
+                .hasMatch(lowerQ))
+        ? IslamicCompanionCatalog.matchFiqih(question)
+        : null;
+    final asbabByQuery = wantsAsbab
+        ? IslamicCompanionCatalog.findAsbabunNuzul(query: question)
+        : null;
+
+    // 1a. Explicit Surah:Ayah mentioned in user question
     final explicitRef =
         explicitHadithRef == null ? extractVerseReference(question) : null;
     if (explicitRef != null) {
       addRef(explicitRef.$1, explicitRef.$2);
     }
 
-    // 1b. Contextual ayah ("ayat ini", "tafsirnya", "tajwid", "ringkas", "mendalam", "tadabbur")
-    final bool refersToContext = explicitHadithRef == null &&
-        contextSurah != null &&
-        contextAyah != null &&
-        (explicitRef == null) &&
-        RegExp(
-          r'\b(ayat ini|surat ini|surah ini|ini|ringkas|wajiz|mendalam|ibnu katsir|tadabbur|pelajaran|tajwid|latin|asbabun|jelaskan|maknanya|tafsirnya|this verse|this ayah)\b',
-          caseSensitive: false,
-        ).hasMatch(question);
-
-    if (refersToContext) {
-      addRef(contextSurah, contextAyah);
+    // 1b. Multi-turn follow-up inheritance OR active Mushaf context
+    final bool isFollowUp = isFollowUpReferenceQuery(question);
+    if (targetRefs.isEmpty && explicitHadithRef == null && isFollowUp) {
+      if (lastDiscussedVerse != null) {
+        addRef(lastDiscussedVerse.$1, lastDiscussedVerse.$2);
+      } else if (contextSurah != null && contextAyah != null) {
+        addRef(contextSurah, contextAyah);
+      }
     }
 
-    // 1c. Offline Curated Authentic Thematic Catalog match
+    // 1c. Persona companion matches (Asbab, Fiqih, Mood)
+    if (targetRefs.isEmpty && asbabByQuery != null) {
+      addRef(asbabByQuery.surah, asbabByQuery.ayah);
+    }
+    if (targetRefs.isEmpty && fiqihMatch != null) {
+      for (final ref in fiqihMatch.verses) {
+        addRef(ref.$1, ref.$2);
+      }
+    }
+    if (targetRefs.isEmpty && moodMatch != null && (wantsDuaMood || explicitRef == null)) {
+      for (final ref in moodMatch.verses.take(3)) {
+        addRef(ref.$1, ref.$2);
+      }
+    }
+
+    // 1d. Offline Curated Authentic Thematic Catalog match
     final matchedTopics = explicitHadithRef == null
         ? QuranThematicCatalog.matchTopics(question, limit: 2)
         : const <QuranThematicTopic>[];
@@ -730,13 +1291,13 @@ class QuranTafsirChatService {
       }
     }
 
-    // 1d. Full-text Quran translation search (offline cached surahs + online Kemenag index)
-    if (targetRefs.isEmpty && !isExplicitHadith) {
+    // 1e. Full-text Quran translation search (only when online fetch allowed)
+    if (targetRefs.isEmpty && !isExplicitHadith && allowOnlineRag) {
       final cleanSearch = question
           .toLowerCase()
           .replaceAll(
             RegExp(
-              r'\b(apa|bagaimana|tolong|cari|carikan|ayat|tentang|mengenai|yang|membahas|dalam|alquran|quran|jelaskan|tafsir|menurut|islam|di|dan|atau|untuk|saat|ketika)\b',
+              r'\b(apa|bagaimana|tolong|cari|carikan|ayat|tentang|mengenai|yang|membahas|dalam|alquran|quran|jelaskan|tafsir|menurut|islam|di|dan|atau|untuk|saat|ketika|buatkan|kultum|ceramah|doa)\b',
             ),
             ' ',
           )
@@ -755,24 +1316,39 @@ class QuranTafsirChatService {
       }
     }
 
-    // 1e. Fallback to active Mushaf context if user asked a short generic question
-    if (targetRefs.isEmpty &&
-        !isExplicitHadith &&
-        contextSurah != null &&
-        contextAyah != null &&
-        question.split(' ').length <= 4) {
-      addRef(contextSurah, contextAyah);
+    // 1f. Fallback to last discussed verse or active Mushaf context for short/follow-up prompts
+    if (targetRefs.isEmpty && !isExplicitHadith) {
+      if (lastDiscussedVerse != null &&
+          (wantsKultum || wantsAsbab || wantsTajwid || wantsDuaMood || question.split(' ').length <= 5)) {
+        addRef(lastDiscussedVerse.$1, lastDiscussedVerse.$2);
+      } else if (contextSurah != null &&
+          contextAyah != null &&
+          question.split(' ').length <= 5) {
+        addRef(contextSurah, contextAyah);
+      }
     }
 
-    // ── STEP 2: Hydrate Authentic Verified Verse Cards + Related Shahih Hadiths ──
+    // ── STEP 2: Hydrate Authentic Verified Verse Cards, Duas & Shahih Hadiths ──
+    final bool fetchDeepTafsirs = depth == TafsirDepthMode.mendalam ||
+        wantsAsbab ||
+        !isId;
     final List<TafsirVerseCard> cards = [];
     for (final (s, a) in targetRefs.take(3)) {
       cards.add(await _hydrateVerifiedVerseCard(
         s,
         a,
-        fetchIbnKathir: depth == TafsirDepthMode.mendalam || !isId,
+        fetchIbnKathir: fetchDeepTafsirs,
+        fetchSecondaryTafsir: depth == TafsirDepthMode.mendalam,
+        allowNetwork: allowOnlineRag,
       ));
     }
+
+    final List<AuthenticDuaCard> attachedDuas = (wantsDuaMood || moodMatch != null)
+        ? IslamicCompanionCatalog.findDuasForQuery(
+            moodMatch != null ? moodMatch.labelId : question,
+            limit: 2,
+          )
+        : const [];
 
     final List<RelatedHadithCard> relatedHadiths =
         await RelatedHadithService.instance.findRelatedHadiths(
@@ -783,7 +1359,7 @@ class QuranTafsirChatService {
       limit: 2,
     );
 
-    // ── STEP 2b: Pure Hadith Lookup (e.g. "HR. Bukhari 1" or "hadits tentang niat") ──
+    // ── STEP 2b: Pure Hadith Lookup ──
     if (cards.isEmpty && relatedHadiths.isNotEmpty) {
       final bookNames = relatedHadiths.map((h) => h.bookName).toSet().join(' & ');
       final hadithOnlyMsg = TafsirChatMessage(
@@ -793,7 +1369,20 @@ class QuranTafsirChatService {
             ? 'Berikut rujukan hadits asli ($bookNames) dari dataset gadingnst/hadith-api — ditampilkan apa adanya tanpa karangan AI:'
             : 'Here is the authentic narration ($bookNames) fetched verbatim from the gadingnst/hadith-api dataset:',
         hadiths: relatedHadiths,
+        duas: attachedDuas,
         sources: ['$bookNames (gadingnst/hadith-api)'],
+        followUpSuggestions: isId
+            ? const [
+                'Ayat Al-Qur\'an yang sejalan dengan tema ini',
+                'Buatkan kultum 5 menit dari hadits ini',
+                'Doa terkait tema ini',
+              ]
+            : const [
+                'Quran verses aligned with this topic',
+                'Build a 5-min reminder from this hadith',
+                'Related authentic duas',
+              ],
+        persona: persona,
         origin: TafsirAnswerOrigin.offlineVerified,
         hasFatwaGuardrail: fatwaSensitive,
         timestamp: DateTime.now(),
@@ -802,15 +1391,56 @@ class QuranTafsirChatService {
       return hadithOnlyMsg;
     }
 
-    // ── STEP 3: If no grounded verse or hadith matched -> Adab "La Adri" (Wallahu a'lam) ──
+    // ── STEP 2c: Pure Authentic Dua Match (if user asked for a specific dua) ──
+    if (cards.isEmpty && attachedDuas.isNotEmpty) {
+      final duaMsg = TafsirChatMessage(
+        id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+        isUser: false,
+        text: isId
+            ? 'Berikut doa ma\'tsur (Hisnul Muslim / Sunnah Shahihah) yang sesuai untuk kondisi Anda:'
+            : 'Here are authentic prophetic supplications (Hisnul Muslim / Sahih Sunnah) for your situation:',
+        duas: attachedDuas,
+        sources: const ['Hisnul Muslim & Hadits Shahih'],
+        followUpSuggestions: isId
+            ? const [
+                'Ayat Al-Qur\'an penenang hati',
+                'Doa pagi & petang',
+                'Tadabbur QS. Al-Insyirah: 5-6',
+              ]
+            : const [
+                'Quran verses for peace of heart',
+                'Morning & evening supplications',
+                'Reflect on Surah Ash-Sharh 94:5-6',
+              ],
+        persona: AiChatPersonaMode.doaDzikir,
+        origin: TafsirAnswerOrigin.offlineVerified,
+        timestamp: DateTime.now(),
+      );
+      _appendMessage(duaMsg);
+      return duaMsg;
+    }
+
+    // ── STEP 3: If no grounded verse, hadith, or dua matched -> Adab "La Adri" ──
     if (cards.isEmpty) {
       final noMatchMsg = TafsirChatMessage(
         id: 'a_${DateTime.now().microsecondsSinceEpoch}',
         isUser: false,
         text: isId
-            ? 'Wallahu a\'lam, saya belum menemukan ayat, tafsir, atau hadits rujukan yang tepat untuk pertanyaan tersebut.\n\nAgar bebas halusinasi, asisten ini hanya menjawab berdasarkan Mushaf resmi, kitab tafsir mu\'tabar, dan Hadits Shahih Bukhari/Muslim. Coba sebutkan nama surah & ayat (mis. "Al-Mulk ayat 6", "Ayat Kursi"), nomor hadits (mis. "HR. Bukhari 1"), atau tema seperti "sabar", "rezeki", "orang tua", atau "doa".'
-            : 'Wallahu a\'lam, I could not find a verified Quran verse, tafsir, or authentic hadith reference matching that question.\n\nTo guarantee zero hallucination, try naming a Surah & Ayah (e.g. "Al-Mulk 6", "Ayat Kursi"), a hadith number (e.g. "HR. Bukhari 1"), or a theme like "patience", "parents", or "gratitude".',
+            ? 'Wallahu a\'lam, saya belum menemukan ayat, tafsir, doa ma\'tsur, atau hadits rujukan yang tepat untuk pertanyaan tersebut.\n\nAgar 0% halusinasi, asisten ini hanya menjawab berdasarkan Mushaf resmi, kitab tafsir mu\'tabar, Hisnul Muslim, dan Hadits Shahih. Coba sebutkan nama surah & ayat (mis. "Al-Mulk ayat 6", "Ayat Kursi"), mood/doa (mis. "hati gelisah", "susah tidur"), fiqih/zakat (mis. "hitung zakat maal 150 juta", "sholat jamak qashar"), atau nomor hadits (mis. "HR. Bukhari 1").'
+            : 'Wallahu a\'lam, I could not find a verified Quran verse, tafsir, dua, or authentic hadith matching that query.\n\nTo guarantee zero hallucination, try naming a Surah & Ayah (e.g. "Al-Mulk 6", "Ayat Kursi"), a mood/dua (e.g. "anxious", "sleepless"), zakat/fiqh (e.g. "travel prayer"), or a hadith (e.g. "HR. Bukhari 1").',
         sources: const ['Prinsip Adab Ilmu (La Adri)'],
+        followUpSuggestions: isId
+            ? const [
+                'Hati sedang gelisah, ayat & doanya apa?',
+                'Tafsir & Asbabun Nuzul Ayat Kursi',
+                'Hitung zakat penghasilan 12 juta',
+              ]
+            : const [
+                'Feeling anxious — Quran & dua?',
+                'Tafsir & context of Ayat Al-Kursi',
+                'Explain travel prayer (4 madhhabs)',
+              ],
+        persona: persona,
         origin: TafsirAnswerOrigin.offlineVerified,
         hasFatwaGuardrail: fatwaSensitive,
         timestamp: DateTime.now(),
@@ -819,17 +1449,25 @@ class QuranTafsirChatService {
       return noMatchMsg;
     }
 
-    // ── STEP 4: Build Sources List & Check Local Offline Cache ──
-    final List<String> sources =
-        _collectSources(cards, relatedHadiths, wantsTajwid, isId);
-    final cacheKey = _buildCacheKey(
-      question: question,
+    // ── STEP 4: Build Sources, Follow-ups & Deterministic Specialist Paths ──
+    final List<String> sources = _collectSources(
+      cards,
+      relatedHadiths,
+      attachedDuas,
+      wantsTajwid,
+      fiqihMatch != null,
+      isId,
+    );
+    final followUps = _buildSmartFollowUps(
       cards: cards,
-      depth: depth,
+      mood: moodMatch,
+      persona: persona,
+      wantsTajwid: wantsTajwid,
+      wantsKultum: wantsKultum,
       isId: isId,
     );
 
-    // For pure Tajweed queries, 100% deterministic offline analyzer is superior to any LLM!
+    // 4a. Deterministic Tajweed Breakdown (100% local, superior to LLM)
     if (wantsTajwid && cards.isNotEmpty) {
       final tajwidAnswer = _buildDeterministicTajwidResponse(cards.first, isId);
       final msg = TafsirChatMessage(
@@ -838,7 +1476,10 @@ class QuranTafsirChatService {
         text: tajwidAnswer,
         verses: cards,
         hadiths: relatedHadiths,
+        duas: attachedDuas,
         sources: sources,
+        followUpSuggestions: followUps,
+        persona: persona,
         origin: TafsirAnswerOrigin.offlineVerified,
         hasFatwaGuardrail: fatwaSensitive,
         showTajwidDetails: true,
@@ -848,16 +1489,55 @@ class QuranTafsirChatService {
       return msg;
     }
 
-    // Replay cached Online Strict RAG response instantly even when offline!
+    // 4b. Deterministic 4-Mazhab Fiqih Ibadah Praktis Card (zero hallucination!)
+    if (fiqihMatch != null && !wantsKultum) {
+      final sb = StringBuffer();
+      sb.writeln('### ${isId ? fiqihMatch.titleId : fiqihMatch.titleEn}');
+      sb.writeln();
+      sb.writeln(isId ? fiqihMatch.summaryId : fiqihMatch.summaryEn);
+      sb.writeln();
+      for (final e in fiqihMatch.mazhabViewsId.entries) {
+        sb.writeln('• **Mazhab ${e.key}:** ${e.value}');
+      }
+      final msg = TafsirChatMessage(
+        id: 'a_${DateTime.now().microsecondsSinceEpoch}',
+        isUser: false,
+        text: sb.toString().trim(),
+        verses: cards,
+        hadiths: relatedHadiths,
+        duas: attachedDuas,
+        sources: sources,
+        followUpSuggestions: followUps,
+        persona: AiChatPersonaMode.fiqihIbadah,
+        origin: TafsirAnswerOrigin.offlineVerified,
+        hasFatwaGuardrail: true,
+        timestamp: DateTime.now(),
+      );
+      _appendMessage(msg);
+      return msg;
+    }
+
+    // 4c. Deterministic 5-Minute Kultum Outline (offline-first, enhanced by RAG when online)
+    final cacheKey = _buildCacheKey(
+      question: question,
+      cards: cards,
+      depth: depth,
+      persona: persona,
+      isId: isId,
+    );
+
     final cachedRag = _ragCache[cacheKey];
-    if (cachedRag != null) {
+    if (cachedRag != null && priorHistory.isEmpty) {
       final msg = TafsirChatMessage(
         id: 'a_${DateTime.now().microsecondsSinceEpoch}',
         isUser: false,
         text: cachedRag.answer,
         verses: cards,
         hadiths: relatedHadiths,
+        duas: attachedDuas,
         sources: sources,
+        followUpSuggestions: followUps,
+        persona: persona,
         origin: TafsirAnswerOrigin.cachedOffline,
         hasFatwaGuardrail: fatwaSensitive,
         showTajwidDetails: depth == TafsirDepthMode.tadabbur,
@@ -867,25 +1547,38 @@ class QuranTafsirChatService {
       return msg;
     }
 
-    // ── STEP 5: Try Online Strict Closed-Book RAG (if allowed & online) ──
+    // ── STEP 5: Try Online Strict Closed-Book RAG with Multi-Turn Memory ──
     if (allowOnlineRag &&
         cards.any((c) =>
             (c.tafsirKemenag?.isNotEmpty ?? false) ||
             (c.tafsirIbnKathir?.isNotEmpty ?? false) ||
+            (c.asbabunNuzul?.isNotEmpty ?? false) ||
             c.translation.isNotEmpty)) {
+      final effectivePersona = wantsKultum
+          ? AiChatPersonaMode.kultum
+          : wantsAsbab
+              ? AiChatPersonaMode.asbabKisah
+              : (wantsDuaMood || moodMatch != null)
+                  ? AiChatPersonaMode.doaDzikir
+                  : persona;
+
       final ragAnswer = await _tryOnlineStrictRag(
         question: question,
         cards: cards,
         depth: depth,
+        persona: effectivePersona,
+        history: priorHistory,
         isId: isId,
         fatwaSensitive: fatwaSensitive,
       );
       if (ragAnswer != null && ragAnswer.isNotEmpty) {
-        _ragCache[cacheKey] = _CachedRagEntry(
-          answer: ragAnswer,
-          savedAtMs: DateTime.now().millisecondsSinceEpoch,
-        );
-        unawaited(_persistRagCache());
+        if (priorHistory.isEmpty) {
+          _ragCache[cacheKey] = _CachedRagEntry(
+            answer: ragAnswer,
+            savedAtMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          unawaited(_persistRagCache());
+        }
 
         final msg = TafsirChatMessage(
           id: 'a_${DateTime.now().microsecondsSinceEpoch}',
@@ -893,7 +1586,10 @@ class QuranTafsirChatService {
           text: ragAnswer,
           verses: cards,
           hadiths: relatedHadiths,
+          duas: attachedDuas,
           sources: sources,
+          followUpSuggestions: followUps,
+          persona: effectivePersona,
           origin: TafsirAnswerOrigin.onlineStrictRag,
           hasFatwaGuardrail: fatwaSensitive,
           showTajwidDetails: depth == TafsirDepthMode.tadabbur,
@@ -904,20 +1600,51 @@ class QuranTafsirChatService {
       }
     }
 
-    // ── STEP 6: Seamless 100% Offline-First Verified Tafsir Response (0% Hallucination) ──
-    final offlineText = _buildOfflineVerifiedResponse(
-      cards: cards,
-      matchedTopics: matchedTopics,
-      depth: depth,
-      isId: isId,
-    );
+    // ── STEP 6: Seamless 100% Offline-First Verified Response (0% Hallucination) ──
+    final String offlineText;
+    if (wantsKultum) {
+      final topicTitle = matchedTopics.isNotEmpty
+          ? (isId ? matchedTopics.first.titleId : matchedTopics.first.titleEn)
+          : cards.first.displayRef;
+      offlineText = IslamicCompanionCatalog.buildKultumOutline(
+        topicTitle: topicTitle,
+        verseRefs: cards.map((c) => c.displayRef).toList(),
+        verseTranslations: cards.map((c) => c.translation).toList(),
+        hadithRefs: relatedHadiths.map((h) => h.displayRef).toList(),
+        isId: isId,
+      );
+    } else if (wantsAsbab && cards.first.asbabunNuzul != null) {
+      final entry = IslamicCompanionCatalog.findAsbabunNuzul(
+        surah: cards.first.surah,
+        ayah: cards.first.ayah,
+      );
+      final title = entry != null
+          ? (isId ? entry.titleId : entry.titleEn)
+          : 'Asbabun Nuzul — ${cards.first.displayRef}';
+      offlineText =
+          '### $title\n\n${cards.first.asbabunNuzul!}\n\n${entry != null ? '**Sumber Riwayat:** ${entry.source}' : ''}';
+    } else if (moodMatch != null && (wantsDuaMood || explicitRef == null)) {
+      offlineText =
+          '### ${moodMatch.emoji} ${isId ? moodMatch.labelId : moodMatch.labelEn}\n\n${isId ? moodMatch.summaryId : moodMatch.summaryEn}';
+    } else {
+      offlineText = _buildOfflineVerifiedResponse(
+        cards: cards,
+        matchedTopics: matchedTopics,
+        depth: depth,
+        isId: isId,
+      );
+    }
+
     final offlineMsg = TafsirChatMessage(
       id: 'a_${DateTime.now().microsecondsSinceEpoch}',
       isUser: false,
-      text: offlineText,
+      text: offlineText.trim(),
       verses: cards,
       hadiths: relatedHadiths,
+      duas: attachedDuas,
       sources: sources,
+      followUpSuggestions: followUps,
+      persona: persona,
       origin: TafsirAnswerOrigin.offlineVerified,
       hasFatwaGuardrail: fatwaSensitive,
       showTajwidDetails: depth == TafsirDepthMode.tadabbur,
@@ -927,18 +1654,19 @@ class QuranTafsirChatService {
     return offlineMsg;
   }
 
-  /// Hydrates a verse card strictly from local Mushaf + official translation/tafsir + offline Tajweed.
+  /// Hydrates a verse card strictly from local Mushaf + official translation/tafsir + Asbabun Nuzul + Tajweed.
   Future<TafsirVerseCard> _hydrateVerifiedVerseCard(
     int surah,
     int ayah, {
     bool fetchIbnKathir = false,
+    bool fetchSecondaryTafsir = false,
+    bool allowNetwork = true,
   }) async {
     final repo = AppState.instance.highlightingController?.repository;
     final verse = repo?.getVerse(surah, ayah);
     final arabicWords = verse?.uthmaniWords ?? const <String>[];
     final arabicText = arabicWords.join(' ');
 
-    // Deterministic offline Tajweed & Latin transliteration
     final List<MushafTajwidRuleInfo> uniqueRules = [];
     final Set<MushafTajwidRuleType> seenRuleTypes = {};
     String? latin;
@@ -962,34 +1690,57 @@ class QuranTafsirChatService {
       }
     }
 
-    // Translation & Tafsir (memory/disk cache first -> online fetch -> offline graceful fallback)
+    final asbabEntry = IslamicCompanionCatalog.findAsbabunNuzul(
+      surah: surah,
+      ayah: ayah,
+    );
+    final bool isId = !AppState.instance.isEnglish;
+    final String? asbabText = asbabEntry != null
+        ? (isId ? asbabEntry.narrativeId : asbabEntry.narrativeEn)
+        : null;
+
     final transSvc = QuranTranslationService.instance;
     String? translation = transSvc.getCachedTranslation(surah, ayah);
     String? tafsirKemenag;
     String? tafsirIbnKathir;
+    String? tafsirSecondary;
+    String? tafsirSecondaryLabel;
 
-    try {
-      final futures = <Future<String?>>[
-        translation != null
-            ? Future.value(translation)
-            : transSvc
-                .getTranslation(surah, ayah)
-                .timeout(const Duration(seconds: 5), onTimeout: () => null),
-        transSvc
-            .getTafsir(surah, ayah, customTafsirId: 0)
-            .timeout(const Duration(seconds: 6), onTimeout: () => null),
-        if (fetchIbnKathir)
+    if (allowNetwork) {
+      try {
+        final futures = <Future<String?>>[
+          translation != null
+              ? Future.value(translation)
+              : transSvc
+                  .getTranslation(surah, ayah)
+                  .timeout(const Duration(seconds: 5), onTimeout: () => null),
           transSvc
-              .getTafsir(surah, ayah, customTafsirId: 169)
+              .getTafsir(surah, ayah, customTafsirId: 0)
               .timeout(const Duration(seconds: 6), onTimeout: () => null),
-      ];
-      final res = await Future.wait(futures);
-      translation = res[0];
-      tafsirKemenag = res[1];
-      if (fetchIbnKathir && res.length > 2) {
-        tafsirIbnKathir = res[2];
-      }
-    } catch (_) {}
+          if (fetchIbnKathir)
+            transSvc
+                .getTafsir(surah, ayah, customTafsirId: 169)
+                .timeout(const Duration(seconds: 6), onTimeout: () => null),
+          if (fetchSecondaryTafsir)
+            transSvc
+                .getTafsir(surah, ayah, customTafsirId: 16)
+                .timeout(const Duration(seconds: 6), onTimeout: () => null),
+        ];
+        final res = await Future.wait(futures);
+        translation = res[0];
+        tafsirKemenag = res[1];
+        int idx = 2;
+        if (fetchIbnKathir && idx < res.length) {
+          tafsirIbnKathir = res[idx++];
+        }
+        if (fetchSecondaryTafsir &&
+            idx < res.length &&
+            res[idx]?.isNotEmpty == true) {
+          tafsirSecondary = res[idx];
+          tafsirSecondaryLabel = 'Tafsir Al-Muyassar (Arab)';
+        }
+      } catch (_) {}
+    }
 
     return TafsirVerseCard(
       surah: surah,
@@ -1000,15 +1751,32 @@ class QuranTafsirChatService {
       translation: translation ?? '',
       tafsirKemenag: tafsirKemenag,
       tafsirIbnKathir: tafsirIbnKathir,
+      tafsirSecondary: tafsirSecondary,
+      tafsirSecondaryLabel: tafsirSecondaryLabel,
+      asbabunNuzul: asbabText,
       latinTransliteration: latin,
       tajwidRules: uniqueRules,
     );
+  }
+
+  List<Map<String, String>> _buildRecentHistoryPayload() {
+    final msgs = messagesNotifier.value;
+    if (msgs.isEmpty) return const [];
+    final recent = msgs.length > 6 ? msgs.sublist(msgs.length - 6) : msgs;
+    return recent
+        .map((m) => {
+              'role': m.isUser ? 'user' : 'assistant',
+              'text': m.text.length > 550 ? m.text.substring(0, 550) : m.text,
+            })
+        .toList();
   }
 
   Future<String?> _tryOnlineStrictRag({
     required String question,
     required List<TafsirVerseCard> cards,
     required TafsirDepthMode depth,
+    required AiChatPersonaMode persona,
+    required List<Map<String, String>> history,
     required bool isId,
     required bool fatwaSensitive,
   }) async {
@@ -1017,7 +1785,9 @@ class QuranTafsirChatService {
         'question': question,
         'language': isId ? 'id' : 'en',
         'depth': depth.name,
+        'persona': persona.apiValue,
         'isFatwaSensitive': fatwaSensitive,
+        if (history.isNotEmpty) 'history': history,
         'sources': cards
             .map((c) => {
                   'surah': c.surah,
@@ -1026,6 +1796,11 @@ class QuranTafsirChatService {
                   'translation': c.translation,
                   'tafsirKemenag': c.tafsirKemenag ?? '',
                   'tafsirIbnKathir': c.tafsirIbnKathir ?? '',
+                  if (c.tafsirSecondary != null)
+                    'tafsirSecondary': c.tafsirSecondary,
+                  if (c.tafsirSecondaryLabel != null)
+                    'tafsirSecondaryLabel': c.tafsirSecondaryLabel,
+                  if (c.asbabunNuzul != null) 'asbabunNuzul': c.asbabunNuzul,
                 })
             .toList(),
       };
@@ -1043,7 +1818,6 @@ class QuranTafsirChatService {
       final rawAnswer = data?['answer']?.toString().trim() ?? '';
       if (rawAnswer.isEmpty) return null;
 
-      // Replace [[QS:s:a]] tags in prose with human-readable verified Surah:Ayah labels
       return formatCitationTagsForDisplay(rawAnswer);
     } catch (_) {
       return null;
@@ -1064,32 +1838,86 @@ class QuranTafsirChatService {
     });
   }
 
+  List<String> _buildSmartFollowUps({
+    required List<TafsirVerseCard> cards,
+    required MoodCompanionEntry? mood,
+    required AiChatPersonaMode persona,
+    required bool wantsTajwid,
+    required bool wantsKultum,
+    required bool isId,
+  }) {
+    if (mood != null && (persona == AiChatPersonaMode.doaDzikir)) {
+      return isId ? mood.followUpsId : mood.followUpsEn;
+    }
+    if (cards.isEmpty) return const [];
+    final primary = cards.first;
+    final ref = '${primary.surahNameEn} ${primary.surah}:${primary.ayah}';
+
+    final suggestions = <String>[];
+    if (isId) {
+      if (primary.asbabunNuzul != null) {
+        suggestions.add('Asbabun Nuzul $ref');
+      } else {
+        suggestions.add('Tafsir mendalam Ibnu Katsir $ref');
+      }
+      if (!wantsTajwid) {
+        suggestions.add('Cek hukum tajwid & Latin $ref');
+      } else {
+        suggestions.add('Pelajaran tadabbur dari $ref');
+      }
+      if (!wantsKultum) {
+        suggestions.add('Buatkan kultum 5 menit dari $ref');
+      } else {
+        suggestions.add('Apa doa yang berkaitan dengan $ref?');
+      }
+    } else {
+      if (primary.asbabunNuzul != null) {
+        suggestions.add('Revelation context of $ref');
+      } else {
+        suggestions.add('Deep Ibn Kathir tafsir of $ref');
+      }
+      if (!wantsTajwid) {
+        suggestions.add('Tajweed & transliteration of $ref');
+      } else {
+        suggestions.add('Daily tadabbur lessons from $ref');
+      }
+      if (!wantsKultum) {
+        suggestions.add('Create a 5-min talk outline for $ref');
+      } else {
+        suggestions.add('Authentic dua related to $ref');
+      }
+    }
+    return suggestions.take(3).toList();
+  }
+
   String _buildDeterministicTajwidResponse(TafsirVerseCard card, bool isId) {
     final sb = StringBuffer();
     if (isId) {
       sb.writeln(
-          'Analisis hukum tajwid & bacaan Latin untuk ${card.displayRef} (100% lokal, tanpa AI):');
+          '### Analisis Tajwid & Latin — ${card.displayRef}');
+      sb.writeln();
       if (card.tajwidRules.isEmpty) {
         sb.writeln(
-            '• Baca sesuai harakat dan panjang pendek huruf pada Mushaf.');
+            '• Baca sesuai harakat dan panjang pendek huruf pada Mushaf resmi.');
       } else {
         for (final r in card.tajwidRules) {
-          sb.writeln('• ${r.titleId}: ${r.explanationId}');
+          sb.writeln('• **${r.titleId}:** ${r.explanationId}');
         }
       }
       if (card.latinTransliteration != null &&
           card.latinTransliteration!.isNotEmpty) {
-        sb.writeln('\nPanduan Latin: ${card.latinTransliteration}');
+        sb.writeln('\n**Panduan Latin:** ${card.latinTransliteration}');
       }
     } else {
       sb.writeln(
-          'Deterministic Tajweed & transliteration breakdown for ${card.displayRef} (100% offline):');
+          '### Tajweed & Transliteration — ${card.displayRef}');
+      sb.writeln();
       for (final r in card.tajwidRules) {
-        sb.writeln('• ${r.titleEn}: ${r.explanationId}');
+        sb.writeln('• **${r.titleEn}:** ${r.explanationId}');
       }
       if (card.latinTransliteration != null &&
           card.latinTransliteration!.isNotEmpty) {
-        sb.writeln('\nTransliteration: ${card.latinTransliteration}');
+        sb.writeln('\n**Transliteration:** ${card.latinTransliteration}');
       }
     }
     return sb.toString().trim();
@@ -1105,13 +1933,13 @@ class QuranTafsirChatService {
 
     if (matchedTopics.isNotEmpty) {
       final topic = matchedTopics.first;
-      sb.writeln(isId ? topic.titleId : topic.titleEn);
+      sb.writeln('### ${isId ? topic.titleId : topic.titleEn}');
       sb.writeln();
       sb.writeln(isId ? topic.summaryId : topic.summaryEn);
       sb.writeln();
       sb.writeln(isId
-          ? 'Berikut ayat rujukan resmi beserta tafsir aslinya di bawah ini — ketuk "Lihat Tafsir Asli" atau "Buka di Mushaf":'
-          : 'Here are the verified verses and authentic tafsir references below:');
+          ? 'Ketuk **Putar Audio**, **Hafalkan**, atau **Lihat Tafsir Asli** pada kartu ayat di bawah:'
+          : 'Tap **Play Audio**, **Memorize**, or **View Raw Tafsir** on any verified verse card below:');
       return sb.toString().trim();
     }
 
@@ -1123,7 +1951,7 @@ class QuranTafsirChatService {
     if (rawTafsir.isNotEmpty) {
       final excerpt = _extractCleanSummary(
         rawTafsir,
-        maxChars: depth == TafsirDepthMode.mendalam ? 950 : 420,
+        maxChars: depth == TafsirDepthMode.mendalam ? 950 : 440,
       );
       if (isId) {
         final modeTitle = switch (depth) {
@@ -1131,42 +1959,49 @@ class QuranTafsirChatService {
           TafsirDepthMode.mendalam => 'Penjelasan Tafsir Mendalam',
           TafsirDepthMode.tadabbur => 'Tadabbur & Pokok Kandungan',
         };
-        sb.writeln('$modeTitle — ${primary.displayRef}:');
+        sb.writeln('### $modeTitle — ${primary.displayRef}');
         sb.writeln();
         sb.writeln(excerpt);
+        if (primary.asbabunNuzul != null) {
+          sb.writeln();
+          sb.writeln('**Konteks Turunnya Ayat:** ${primary.asbabunNuzul}');
+        }
         if (depth == TafsirDepthMode.tadabbur && primary.tajwidRules.isNotEmpty) {
           sb.writeln();
           sb.writeln(
-              'Hukum Tajwid yang terdeteksi: ${primary.tajwidRules.map((r) => r.titleId).join(', ')}.');
+              '**Hukum Tajwid utama:** ${primary.tajwidRules.map((r) => r.titleId).join(', ')}.');
         }
       } else {
-        sb.writeln('Authentic Tafsir — ${primary.displayRef}:');
+        sb.writeln('### Authentic Tafsir — ${primary.displayRef}');
         sb.writeln();
         sb.writeln(excerpt);
       }
       return sb.toString().trim();
     }
 
-    // Completely offline & Surah tafsir not yet cached on disk -> still shows verified Mushaf + translation + tajwid!
     if (isId) {
-      sb.writeln('Rujukan Mushaf Resmi — ${primary.displayRef}');
+      sb.writeln('### Rujukan Mushaf Resmi — ${primary.displayRef}');
       if (primary.translation.isNotEmpty) {
         sb.writeln();
-        sb.writeln('Terjemahan: "${primary.translation}"');
+        sb.writeln('**Terjemahan:** "${primary.translation}"');
+      }
+      if (primary.asbabunNuzul != null) {
+        sb.writeln();
+        sb.writeln('**Asbabun Nuzul:** ${primary.asbabunNuzul}');
       }
       if (primary.tajwidRules.isNotEmpty) {
         sb.writeln();
         sb.writeln(
-            'Hukum Tajwid utama: ${primary.tajwidRules.map((r) => r.titleId).join(', ')}.');
+            '**Hukum Tajwid utama:** ${primary.tajwidRules.map((r) => r.titleId).join(', ')}.');
       }
       sb.writeln();
       sb.writeln(
           'Naskah Tafsir Kemenag RI untuk surah ini akan otomatis tersimpan offline begitu tersambung ke internet sekali saja.');
     } else {
-      sb.writeln('Verified Mushaf Reference — ${primary.displayRef}');
+      sb.writeln('### Verified Mushaf Reference — ${primary.displayRef}');
       if (primary.translation.isNotEmpty) {
         sb.writeln();
-        sb.writeln('Translation: "${primary.translation}"');
+        sb.writeln('**Translation:** "${primary.translation}"');
       }
       sb.writeln();
       sb.writeln(
@@ -1189,7 +2024,9 @@ class QuranTafsirChatService {
   List<String> _collectSources(
     List<TafsirVerseCard> cards,
     List<RelatedHadithCard> hadiths,
+    List<AuthenticDuaCard> duas,
     bool wantsTajwid,
+    bool hasFiqih,
     bool isId,
   ) {
     final set = <String>{'Mushaf Utsmani Resmi'};
@@ -1202,10 +2039,22 @@ class QuranTafsirChatService {
     if (cards.any((c) => c.tafsirIbnKathir?.isNotEmpty == true)) {
       set.add('Tafsir Ibnu Katsir');
     }
+    if (cards.any((c) => c.tafsirSecondary?.isNotEmpty == true)) {
+      set.add('Tafsir Al-Muyassar');
+    }
+    if (cards.any((c) => c.asbabunNuzul?.isNotEmpty == true)) {
+      set.add('Asbabun Nuzul');
+    }
+    if (duas.isNotEmpty) {
+      set.add('Hisnul Muslim & Sunnah');
+    }
+    if (hasFiqih) {
+      set.add('Ringkasan Fiqih 4 Mazhab');
+    }
     if (hadiths.isNotEmpty) {
       final hasOnlySahihain = hadiths.every((h) => h.isSahihain);
       set.add(hasOnlySahihain
-          ? 'Hadits Shahih Bukhari & Muslim (hadith-api)'
+          ? 'Hadits Shahih Bukhari & Muslim'
           : '${hadiths.map((h) => h.bookName).toSet().join(' & ')} (hadith-api)');
     }
     if (wantsTajwid) {
@@ -1218,24 +2067,62 @@ class QuranTafsirChatService {
     required String question,
     required List<TafsirVerseCard> cards,
     required TafsirDepthMode depth,
+    required AiChatPersonaMode persona,
     required bool isId,
   }) {
     final refs = cards.map((c) => c.referenceKey).join(',');
     final qNorm = question.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
-    return '${isId ? 'id' : 'en'}|${depth.name}|$refs|$qNorm';
+    return '${isId ? 'id' : 'en'}|${persona.name}|${depth.name}|$refs|$qNorm';
+  }
+
+  static String _buildSessionTitle(String firstQuery) {
+    final cleaned = firstQuery.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) return 'Kajian Baru';
+    if (cleaned.length <= 42) return cleaned;
+    return '${cleaned.substring(0, 41)}…';
+  }
+
+  void _syncActiveSessionMessages(
+    List<TafsirChatMessage> msgs, {
+    bool resetTitle = false,
+  }) {
+    final sessions = List<TafsirChatSession>.from(sessionsNotifier.value);
+    if (sessions.isEmpty) return;
+    final idx = sessions.indexWhere((s) => s.id == activeSessionIdNotifier.value);
+    if (idx < 0) return;
+
+    final existing = sessions[idx];
+    String title = existing.title;
+    if (resetTitle) {
+      title = AppState.instance.isEnglish ? 'New Study' : 'Kajian Baru';
+    } else if (existing.messages.isEmpty && msgs.isNotEmpty) {
+      final firstUser = msgs.firstWhere(
+        (m) => m.isUser,
+        orElse: () => msgs.first,
+      );
+      title = _buildSessionTitle(firstUser.text);
+    }
+
+    final updated = existing.copyWith(
+      title: title,
+      updatedAt: DateTime.now(),
+      messages: msgs,
+    );
+    sessions.removeAt(idx);
+    sessions.insert(0, updated);
+    sessionsNotifier.value = sessions;
   }
 
   void _appendMessage(TafsirChatMessage msg) {
     final prevList = messagesNotifier.value;
     final next = List<TafsirChatMessage>.from(prevList)..add(msg);
-    // Keep last 40 messages locally so storage stays compact & instant
-    if (next.length > 40) {
-      next.removeRange(0, next.length - 40);
+    if (next.length > 50) {
+      next.removeRange(0, next.length - 50);
     }
     messagesNotifier.value = next;
-    unawaited(_persistHistory());
+    _syncActiveSessionMessages(next);
+    unawaited(_persistSessions());
 
-    // Mirror grounded assistant Tafsir & Hadith replies onto connected TV Cast screen!
     if (!msg.isUser && TvCastService.instance.isConnected) {
       String question = '';
       for (int i = prevList.length - 1; i >= 0; i--) {
@@ -1251,19 +2138,28 @@ class QuranTafsirChatService {
     }
   }
 
-  Future<void> _persistHistory() async {
+  Future<void> _persistSessions() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final encoded = jsonEncode(
-        messagesNotifier.value.map((m) => m.toJson()).toList(),
+        sessionsNotifier.value.map((s) => s.toJson()).toList(),
       );
-      await prefs.setString(_historyPrefKey, encoded);
+      await prefs.setString(_sessionsPrefKey, encoded);
+    } catch (_) {}
+  }
+
+  Future<void> _persistBookmarks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(
+        bookmarkedMessagesNotifier.value.map((m) => m.toJson()).toList(),
+      );
+      await prefs.setString(_bookmarksPrefKey, encoded);
     } catch (_) {}
   }
 
   Future<void> _persistRagCache() async {
     try {
-      // Cap cache to 50 entries (FIFO)
       while (_ragCache.length > 50) {
         _ragCache.remove(_ragCache.keys.first);
       }

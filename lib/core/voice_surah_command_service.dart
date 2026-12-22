@@ -1425,6 +1425,7 @@ class VoiceSurahCommandService {
       ValueNotifier<VoiceJumpTarget?>(null);
 
   void Function(VoiceJumpTarget target)? _onFinalTarget;
+  void Function(String rawText)? _onFinalRawText;
   bool? _cachedAvailability;
 
   bool get isNativeAndroid =>
@@ -1456,11 +1457,14 @@ class VoiceSurahCommandService {
 
   /// Starts speech listening. On Web, invokes browser speech capture SYNCHRONOUSLY
   /// before any `await` so Safari/iOS preserves the active user tap gesture.
+  /// Pass [onFinalRawText] to capture free-form dictated text (e.g. AI Chat voice input).
   Future<bool> startListening({
     String locale = 'id-ID',
     void Function(VoiceJumpTarget target)? onFinalTarget,
+    void Function(String rawText)? onFinalRawText,
   }) {
     _onFinalTarget = onFinalTarget;
+    _onFinalRawText = onFinalRawText;
     errorCodeNotifier.value = null;
     partialTextNotifier.value = '';
     matchedTargetNotifier.value = null;
@@ -1489,8 +1493,21 @@ class VoiceSurahCommandService {
         onResult: (text, candidates) {
           isListeningNotifier.value = false;
           rmsNotifier.value = 0.0;
-          if (text.isNotEmpty) {
-            partialTextNotifier.value = text;
+          final bestText = text.trim().isNotEmpty
+              ? text.trim()
+              : (candidates.isNotEmpty ? candidates.first.trim() : '');
+          if (bestText.isNotEmpty) {
+            partialTextNotifier.value = bestText;
+          }
+          if (_onFinalRawText != null) {
+            final cb = _onFinalRawText;
+            _onFinalRawText = null;
+            if (bestText.isNotEmpty) {
+              cb?.call(bestText);
+            } else {
+              errorCodeNotifier.value = 'not_understood';
+            }
+            return;
           }
           final parsed = VoiceSurahCommandParser.parseBest(candidates);
           if (parsed != null) {
@@ -1564,6 +1581,7 @@ class VoiceSurahCommandService {
 
   Future<void> stopListening() async {
     _onFinalTarget = null;
+    _onFinalRawText = null;
     isListeningNotifier.value = false;
     rmsNotifier.value = 0.0;
     if (kIsWeb) {
@@ -1610,8 +1628,21 @@ class VoiceSurahCommandService {
                 ?.map((e) => e.toString())
                 .toList() ??
             (text.isNotEmpty ? [text] : const <String>[]);
-        if (text.isNotEmpty) {
-          partialTextNotifier.value = text;
+        final bestText = text.trim().isNotEmpty
+            ? text.trim()
+            : (rawCandidates.isNotEmpty ? rawCandidates.first.trim() : '');
+        if (bestText.isNotEmpty) {
+          partialTextNotifier.value = bestText;
+        }
+        if (_onFinalRawText != null) {
+          final cb = _onFinalRawText;
+          _onFinalRawText = null;
+          if (bestText.isNotEmpty) {
+            cb?.call(bestText);
+          } else {
+            errorCodeNotifier.value = 'not_understood';
+          }
+          break;
         }
         final parsed = VoiceSurahCommandParser.parseBest(rawCandidates);
         if (parsed != null) {
