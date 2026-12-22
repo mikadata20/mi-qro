@@ -6,6 +6,7 @@ import '../../../audio/quran_audio_service.dart';
 import '../../../audio/pitch_maqam_sheet.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
+import '../../../core/mutasyabihat_service.dart';
 import '../../../core/quran_study_service.dart';
 import '../../../core/quran_translation_service.dart';
 import '../../../mushaf/mushaf_provider.dart';
@@ -68,6 +69,8 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
   bool _showBookmarkEditor = false;
   BookmarkCategory _draftCategory = BookmarkCategory.khatam;
   final TextEditingController _noteCtrl = TextEditingController();
+  List<MutasyabihatMatch> _mutasyabihatMatches = const [];
+  bool _showMutasyabihatCard = false;
 
   @override
   void initState() {
@@ -78,6 +81,15 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
     if (existing != null) {
       _draftCategory = existing.category;
       _noteCtrl.text = existing.note;
+    }
+    final repo = AppState.instance.highlightingController?.repository;
+    if (repo != null) {
+      _mutasyabihatMatches = MutasyabihatService.instance.findSimilarVerses(
+        repo,
+        widget.surah,
+        widget.ayah,
+        maxResults: 4,
+      );
     }
     _loadTranslation();
     _loadTafsir();
@@ -835,6 +847,119 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                       ],
                     ),
                   ),
+
+                  if (_mutasyabihatMatches.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B)
+                            .withValues(alpha: isDark ? 0.13 : 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => setState(() =>
+                                _showMutasyabihatCard = !_showMutasyabihatCard),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.warning_amber_rounded,
+                                    color: Color(0xFFF59E0B), size: 17),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    app.isIndonesian
+                                        ? 'Radar Mutasyabihat • Mirip di ${_mutasyabihatMatches.length} Ayat Lain'
+                                        : 'Mutasyabihat Radar • Similar in ${_mutasyabihatMatches.length} Other Verses',
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark
+                                          ? const Color(0xFFFDE68A)
+                                          : const Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  _showMutasyabihatCard
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                  color: const Color(0xFFF59E0B),
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_showMutasyabihatCard) ...[
+                            const SizedBox(height: 8),
+                            for (final m in _mutasyabihatMatches)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 7),
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.black.withValues(alpha: 0.25)
+                                      : Colors.white.withValues(alpha: 0.75),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text(
+                                      'QS ${m.surah}. ${QuranMetadata.getSurahNameEnglish(m.surah)}:${m.ayah} • ${m.kindLabel(isId: app.isIndonesian)} (${(m.similarity * 100).round()}%)',
+                                      style: TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Directionality(
+                                      textDirection: TextDirection.rtl,
+                                      child: Wrap(
+                                        spacing: 4,
+                                        runSpacing: 2,
+                                        children: [
+                                          for (int i = 0;
+                                              i < m.words.length;
+                                              i++)
+                                            Text(
+                                              m.words[i],
+                                              style: TextStyle(
+                                                fontFamily: 'HafsSmart',
+                                                fontSize: 18,
+                                                height: 1.5,
+                                                fontWeight: m
+                                                        .targetSharedWordIndices
+                                                        .contains(i)
+                                                    ? FontWeight.w400
+                                                    : FontWeight.w700,
+                                                color: m.targetSharedWordIndices
+                                                        .contains(i)
+                                                    ? c.textSecondary
+                                                    : const Color(0xFFD97706),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
 
                   const SizedBox(height: 14),
 

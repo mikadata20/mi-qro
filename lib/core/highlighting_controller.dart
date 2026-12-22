@@ -4,6 +4,7 @@ import 'package:recite_quran/recite_quran.dart' as rq;
 export 'package:recite_quran/recite_quran.dart' hide HighlightingController;
 
 import 'app_state.dart';
+import 'hafiz_srs_service.dart';
 import 'quran_study_service.dart';
 import '../audio/camcorder_sound_helper.dart';
 import '../audio/mistake_audio_service.dart';
@@ -309,6 +310,14 @@ class HighlightingController extends rq.HighlightingController {
             wordText: wordText,
             source:
                 activeSource == RecitationSource.maglisRemote ? 'majlis' : 'solo',
+          ),
+        );
+        unawaited(
+          HafizSrsService.instance.recordWordMistake(
+            surah,
+            ayah,
+            wordIndex,
+            wordText: wordText,
           ),
         );
         if (activeSource == RecitationSource.localAsr) {

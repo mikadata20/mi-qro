@@ -35,6 +35,9 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
   late int _ayah;
   int _pauseSeconds = 8;
   bool _repeatAyah = false;
+  double _speed = 1.0; // 0.8 (Tahqiq), 1.0 (Tadwir), 1.25 (Hadr)
+  bool _speedLadder = false; // Auto 0.8x -> 1.0x -> 1.25x progression
+  int _ladderStep = 0;
   bool _isRunning = false;
   bool _isReciteWindow = false;
   int _remainingPause = 0;
@@ -65,9 +68,14 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
     });
 
     while (mounted && _isRunning && gen == _runGeneration) {
+      const ladderRates = [0.8, 1.0, 1.25];
+      final activeSpeed = _speedLadder ? ladderRates[_ladderStep % 3] : _speed;
+      await QuranAudioService.instance.setPlaybackSpeed(activeSpeed);
+
       setState(() {
         _isReciteWindow = false;
         _remainingPause = 0;
+        if (_speedLadder) _speed = activeSpeed;
       });
 
       await QuranAudioService.instance.play(
@@ -102,7 +110,10 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
 
       if (!mounted || !_isRunning || gen != _runGeneration) break;
 
-      if (!_repeatAyah) {
+      if (_speedLadder && _ladderStep < 2) {
+        setState(() => _ladderStep++);
+      } else if (!_repeatAyah) {
+        _ladderStep = 0;
         final maxAyah = QuranMetadata.getAyahCount(_surah);
         if (_ayah < maxAyah) {
           setState(() => _ayah++);
@@ -310,7 +321,73 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+
+            // Hadr Speed Ladder (Tahqiq 0.8x -> Tadwir 1.0x -> Hadr 1.25x)
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    'Tempo:',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  for (final opt in const [
+                    (0.8, '0.8× Tahqiq'),
+                    (1.0, '1.0× Tadwir'),
+                    (1.25, '1.25× Hadr'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          opt.$2,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        selected: !_speedLadder && (_speed - opt.$1).abs() < 0.05,
+                        onSelected: (_) {
+                          setState(() {
+                            _speedLadder = false;
+                            _speed = opt.$1;
+                          });
+                          unawaited(
+                              QuranAudioService.instance.setPlaybackSpeed(opt.$1));
+                        },
+                        selectedColor:
+                            const Color(0xFF38BDF8).withValues(alpha: 0.22),
+                      ),
+                    ),
+                  FilterChip(
+                    label: const Text(
+                      'Tangga 0.8→1.25×',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    selected: _speedLadder,
+                    onSelected: (v) => setState(() {
+                      _speedLadder = v;
+                      _ladderStep = 0;
+                    }),
+                    selectedColor:
+                        const Color(0xFFF59E0B).withValues(alpha: 0.24),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
 
             // Big Hands-Free Transport Controls
             Row(

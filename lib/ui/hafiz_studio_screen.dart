@@ -10,10 +10,13 @@ import '../core/app_state.dart';
 import '../core/hafiz_program_service.dart';
 import '../core/hafiz_srs_service.dart';
 import '../core/highlighting_controller.dart';
+import '../core/prayer_flow_models.dart';
 import '../core/quran_study_service.dart' show QuranJuzCatalog;
 import 'kitabah_canvas_screen.dart';
 import 'widgets/hafiz_adaptive_program_tab.dart';
+import 'widgets/hafiz_advanced_drills_view.dart';
 import 'widgets/hafiz_khatam_map_tab.dart';
+import 'widgets/hafiz_mhq_exam_view.dart';
 import 'widgets/hafiz_practice_drills_view.dart';
 
 enum _TikrarMaskLevel {
@@ -88,13 +91,17 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   final HafizSrsService _srs = HafizSrsService.instance;
   final QuranAudioService _audio = QuranAudioService.instance;
 
-  // ── Tab 3: Guided Practice Tools state (0=Tikrar&Rabt, 1=Isi Kata, 2=Sambung Ayat) ──
+  // ── Tab 3: Guided Practice Tools state
+  // 0=Tikrar&Rabt, 1=Isi Kata, 2=Sambung Ayat, 3=Mutasyabihat,
+  // 4=Fotografi Mushaf, 5=Yadain Makna, 6=Titik Rawan
   int _practiceMode = 0;
   int _tikrarSurah = 67; // Default Al-Mulk
   int _tikrarStart = 1;
   int _tikrarEnd = 5;
   int _tikrarRepeatTarget = 3;
   bool _tikrarAutoRabt = true;
+  bool _tikrarMadinahChain = false; // 3x3 Cumulative Chaining (1 -> 1+2 -> 1+2+3)
+  bool _tikrarSpeedLadder = false; // 0.8x Tahqiq -> 1.0x Tadwir -> 1.25x Hadr
   bool _tikrarRunning = false;
   int _tikrarSessionId = 0;
   int _tikrarActiveAyah = 1;
@@ -103,7 +110,12 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   _TikrarMaskLevel _tikrarMask = _TikrarMaskLevel.visible;
   int _tikrarHintWords = 0;
 
-  // ── Tab 4: 4-Tier Ujian Tasmi' state ──
+  // ── Tab 2: Sholat-SRS slot selector ──
+  PrayerSlotKind _sholatSrsSlot = PrayerSlotKind.sunnah;
+
+  // ── Tab 4: 4-Tier Ujian Tasmi' & MHQ Single-Sitting state ──
+  // _examSubMode: 0 = Ujian Sambung Acak, 1 = Simulasi Tasmi' MHQ
+  int _examSubMode = 0;
   // 'today_mission' | 'juz_cert' | 'my_hafalan' | 'custom_surah'
   String _examScope = 'juz_cert';
   int _examJuz = 30;
@@ -222,10 +234,16 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     });
 
     try {
+      const ladderRates = [0.8, 1.0, 1.25];
       for (int a = _tikrarStart; a <= _tikrarEnd; a++) {
         if (_tikrarSessionId != sessionId) return;
         for (int rep = 1; rep <= _tikrarRepeatTarget; rep++) {
           if (_tikrarSessionId != sessionId) return;
+          if (_tikrarSpeedLadder) {
+            final idx = ((rep - 1) * ladderRates.length ~/ _tikrarRepeatTarget)
+                .clamp(0, ladderRates.length - 1);
+            await _audio.setPlaybackSpeed(ladderRates[idx]);
+          }
           // Progressive fade: last repetition shows only first word to train recall!
           final mask = (rep == _tikrarRepeatTarget && _tikrarRepeatTarget >= 3)
               ? _TikrarMaskLevel.firstWordOnly
@@ -242,22 +260,34 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           await _playSingleAyahAndWait(_tikrarSurah, a, sessionId);
         }
 
-        // Rabt phase: bind ayah _tikrarStart..a together so transitions stick!
-        if (_tikrarAutoRabt && a > _tikrarStart) {
-          for (int r = _tikrarStart; r <= a; r++) {
-            if (_tikrarSessionId != sessionId) return;
-            if (mounted) {
-              setState(() {
-                _tikrarInRabtPhase = true;
-                _tikrarActiveAyah = r;
-                _tikrarCurrentRep = 1;
-                _tikrarMask = _TikrarMaskLevel.firstWordOnly;
-                _tikrarHintWords = 0;
-              });
+        // Rabt / Madinah 3x3 Cumulative Chain phase: bind _tikrarStart..a together!
+        if ((_tikrarAutoRabt || _tikrarMadinahChain) && a > _tikrarStart) {
+          final int chainPasses = _tikrarMadinahChain ? 3 : 1;
+          for (int pass = 1; pass <= chainPasses; pass++) {
+            if (_tikrarSpeedLadder) {
+              await _audio.setPlaybackSpeed(
+                  ladderRates[(pass - 1).clamp(0, ladderRates.length - 1)]);
             }
-            await _playSingleAyahAndWait(_tikrarSurah, r, sessionId);
+            for (int r = _tikrarStart; r <= a; r++) {
+              if (_tikrarSessionId != sessionId) return;
+              if (mounted) {
+                setState(() {
+                  _tikrarInRabtPhase = true;
+                  _tikrarActiveAyah = r;
+                  _tikrarCurrentRep = pass;
+                  _tikrarMask = pass >= 3
+                      ? _TikrarMaskLevel.hidden
+                      : _TikrarMaskLevel.firstWordOnly;
+                  _tikrarHintWords = 0;
+                });
+              }
+              await _playSingleAyahAndWait(_tikrarSurah, r, sessionId);
+            }
           }
         }
+      }
+      if (_tikrarSpeedLadder) {
+        await _audio.setPlaybackSpeed(1.0);
       }
 
       if (_tikrarSessionId == sessionId && mounted) {
@@ -939,7 +969,236 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 ],
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+
+            // Fami bi Syauqin 7-Day Cycle quick guide banner (if selected)
+            if (HafizProgramService.instance.goalTrack ==
+                HafizGoalTrack.famiBiSyauqin) ...[
+              Builder(builder: (_) {
+                final todayHizb = HafizProgramService.famiBiSyauqinDay(
+                    DateTime.now().weekday);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0E1F19),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.calendar_view_week_rounded,
+                          color: Color(0xFF38BDF8), size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId
+                                  ? '📖 Fami bi Syauqin • ${todayHizb.arabicMnemonic}'
+                                  : '📖 Fami bi Syauqin • ${todayHizb.arabicMnemonic}',
+                              style: const TextStyle(
+                                color: Color(0xFF38BDF8),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              _isId ? todayHizb.titleId : todayHizb.titleEn,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+
+            // Error Heatmap quick-jump banner when mistakes exist
+            if (_srs.weakSpotCount > 0) ...[
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  setState(() => _practiceMode = 6);
+                  _tabController.animateTo(HafizStudioScreen.tabPractice);
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.local_fire_department_rounded,
+                          color: Color(0xFFF87171), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _isId
+                              ? '🔥 ${_srs.weakSpotCount} Titik Rawan terdeteksi — Latih di Klinik Heatmap'
+                              : '🔥 ${_srs.weakSpotCount} Weak Spots detected — Open Heatmap Clinic',
+                          style: const TextStyle(
+                            color: Color(0xFFFCA5A5),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: Color(0xFFF87171), size: 18),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+
+            // Sholat-Driven Muroja'ah (FSRS Due Units -> Rakaat 1 & 2)
+            if (_srs.units.isNotEmpty) ...[
+              ListenableBuilder(
+                listenable: HafizProgramService.instance,
+                builder: (context, _) {
+                  final pendingIds =
+                      HafizProgramService.instance.pendingSholatSrsUnitIds;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E1F19),
+                      borderRadius: BorderRadius.circular(15),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.42),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.mosque_rounded,
+                                color: Color(0xFF34D399), size: 18),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                _isId
+                                    ? '🕌 Muroja\'ah dalam Sholat (FSRS → Rakaat 1 & 2)'
+                                    : '🕌 Prayer-Driven Muroja\'ah (FSRS → Rakaat 1 & 2)',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final slot in const [
+                                PrayerSlotKind.subuh,
+                                PrayerSlotKind.maghrib,
+                                PrayerSlotKind.isya,
+                                PrayerSlotKind.sunnah,
+                              ])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text(slot.label(isId: _isId),
+                                        style: const TextStyle(fontSize: 10.5)),
+                                    selected: _sholatSrsSlot == slot,
+                                    selectedColor: const Color(0xFF10B981),
+                                    onSelected: (_) =>
+                                        setState(() => _sholatSrsSlot = slot),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF10B981),
+                                  foregroundColor: const Color(0xFF022014),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 9),
+                                ),
+                                onPressed: () async {
+                                  final n = await HafizProgramService.instance
+                                      .launchSrsDueInPrayerMode(
+                                          slot: _sholatSrsSlot);
+                                  if (!context.mounted) return;
+                                  if (n > 0) {
+                                    Navigator.of(context).pop();
+                                  }
+                                },
+                                icon: const Icon(Icons.play_arrow_rounded,
+                                    size: 16),
+                                label: Text(
+                                  _isId
+                                      ? 'Pasang ke Sholat (${_sholatSrsSlot.label(isId: true)})'
+                                      : 'Load into Prayer',
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                            ),
+                            if (pendingIds.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFFDE68A),
+                                  side: const BorderSide(
+                                      color: Color(0xFFF59E0B)),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 9),
+                                ),
+                                onPressed: () async {
+                                  final done = await HafizProgramService
+                                      .instance
+                                      .completePendingSholatSrsReview();
+                                  _showSnack(_isId
+                                      ? '✅ $done blok SRS selesai muroja\'ah via Sholat!'
+                                      : '✅ $done SRS units marked reviewed via Prayer!');
+                                },
+                                icon: const Icon(Icons.verified_rounded,
+                                    size: 15),
+                                label: Text(
+                                  _isId ? 'Selesai Sholat' : 'Mark Done',
+                                  style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
 
             if (_srs.units.isEmpty) ...[
               Container(
@@ -1155,9 +1414,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$arName • ${u.isDueToday ? (_isId ? "Jadwal Hari Ini" : "Due Today") : (_isId ? "Ulang tiap ${u.intervalDays} hari" : "Every ${u.intervalDays}d")}',
+                      '$arName • ${u.isDueToday ? (_isId ? "Jadwal Hari Ini" : "Due Today") : (_isId ? "Ulang tiap ${u.intervalDays} hr" : "Every ${u.intervalDays}d")} • FSRS R:${(u.retrievability * 100).round()}% S:${u.stability.toStringAsFixed(1)}h',
                       style: const TextStyle(
-                          color: Color(0xFF94A3B8), fontSize: 11),
+                          color: Color(0xFF94A3B8), fontSize: 10.5),
                     ),
                   ],
                 ),
@@ -1437,7 +1696,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 ),
                 const SizedBox(height: 8),
               ],
-              if (_practiceMode == 0)
+              if (_practiceMode == 0) ...[
                 Row(
                   children: [
                     Text(
@@ -1474,12 +1733,49 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     ),
                   ],
                 ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    FilterChip(
+                      label: Text(
+                        _isId
+                            ? '🔗 Chaining Madinah 3×3'
+                            : '🔗 Madinah 3×3 Chain',
+                        style: const TextStyle(fontSize: 10.8),
+                      ),
+                      selected: _tikrarMadinahChain,
+                      selectedColor: const Color(0xFF38BDF8),
+                      onSelected: _tikrarRunning
+                          ? null
+                          : (v) => setState(() {
+                                _tikrarMadinahChain = v;
+                                if (v) _tikrarAutoRabt = true;
+                              }),
+                    ),
+                    FilterChip(
+                      label: Text(
+                        _isId
+                            ? '⚡ Tangga 0.8→1.25× (Hadr)'
+                            : '⚡ Speed Ladder 0.8→1.25×',
+                        style: const TextStyle(fontSize: 10.8),
+                      ),
+                      selected: _tikrarSpeedLadder,
+                      selectedColor: const Color(0xFFA855F7),
+                      onSelected: _tikrarRunning
+                          ? null
+                          : (v) => setState(() => _tikrarSpeedLadder = v),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: 10),
 
-        // Guided Practice Tool Selector: Tikrar & Rabt | Isi Kata (Cloze) | Sambung Ayat
+        // Guided Practice Tool Selector (7 World-Class Hifz Methods)
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -1487,19 +1783,45 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               _practiceModeChip(
                 0,
                 Icons.repeat_rounded,
-                _isId ? 'Tikrar & Rabt' : 'Tikrar & Rabt',
+                _isId ? 'Tikrar & 3×3' : 'Tikrar & 3×3',
               ),
               const SizedBox(width: 7),
               _practiceModeChip(
                 1,
                 Icons.extension_rounded,
-                _isId ? 'Isi Kata Rumpang' : 'Fill-in-Blank',
+                _isId ? 'Isi Kata' : 'Cloze',
               ),
               const SizedBox(width: 7),
               _practiceModeChip(
                 2,
                 Icons.link_rounded,
-                _isId ? 'Sambung Awal–Akhir' : 'Verse Link',
+                _isId ? 'Sambung Ayat' : 'Verse Link',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                3,
+                Icons.compare_arrows_rounded,
+                _isId ? 'Mutasyabihat' : 'Similar Verses',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                4,
+                Icons.grid_view_rounded,
+                _isId ? 'Fotografi Mushaf' : 'Mushaf Grid',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                5,
+                Icons.auto_stories_rounded,
+                _isId ? 'Yadain (Makna)' : 'Yadain Meaning',
+              ),
+              const SizedBox(width: 7),
+              _practiceModeChip(
+                6,
+                Icons.local_fire_department_rounded,
+                _isId
+                    ? 'Titik Rawan${_srs.weakSpotCount > 0 ? " (${_srs.weakSpotCount})" : ""}'
+                    : 'Weak Spots${_srs.weakSpotCount > 0 ? " (${_srs.weakSpotCount})" : ""}',
               ),
             ],
           ),
@@ -1531,6 +1853,38 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   ? '✅ Latihan Sambung Awal–Akhir selesai! Langkah 2 tercentang.'
                   : '✅ Verse Transition drill complete! Step 2 marked done.',
             ),
+          )
+        else if (_practiceMode == 3)
+          MutasyabihatDrillView(
+            controller: widget.controller,
+            surah: _tikrarSurah,
+            startAyah: _tikrarStart,
+            endAyah: _tikrarEnd,
+            onDrillCompleted: () => _showSnack(
+              _isId
+                  ? '✅ Latihan Mutasyabihat selesai!'
+                  : '✅ Mutasyabihat drill complete!',
+            ),
+          )
+        else if (_practiceMode == 4)
+          MushafPhotographyDrillView(
+            controller: widget.controller,
+            surah: _tikrarSurah,
+            startAyah: _tikrarStart,
+            onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
+          )
+        else if (_practiceMode == 5)
+          YadainMeaningRecallView(
+            controller: widget.controller,
+            surah: _tikrarSurah,
+            startAyah: _tikrarStart,
+            endAyah: _tikrarEnd,
+            onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
+          )
+        else if (_practiceMode == 6)
+          WeakSpotClinicView(
+            controller: widget.controller,
+            onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
           )
         else
         // Active Ayah Stage with Progressive Mask + Smart 1-Word Hint
@@ -1738,16 +2092,60 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   // TAB 3: UJIAN TASMI' ACAK + RAPOR MUTQIN
   // ═══════════════════════════════════════════════════════════════
   Widget _buildTasmiExamTab() {
-    if (_examFinished && _examQuestions.isNotEmpty) {
+    if (_examSubMode == 0 && _examFinished && _examQuestions.isNotEmpty) {
       return _buildExamReport();
     }
-    if (_examRunning && _examIndex < _examQuestions.length) {
+    if (_examSubMode == 0 &&
+        _examRunning &&
+        _examIndex < _examQuestions.length) {
       return _buildActiveExamQuestion(_examQuestions[_examIndex]);
     }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
       children: [
+        // Sub-mode switcher: Random Continuation Exam vs MHQ Single-Sitting
+        Row(
+          children: [
+            Expanded(
+              child: ChoiceChip(
+                label: Center(
+                  child: Text(
+                    _isId ? '🎯 Sambung Acak' : '🎯 Random Exam',
+                    style: const TextStyle(
+                        fontSize: 11.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                selected: _examSubMode == 0,
+                selectedColor: const Color(0xFF10B981),
+                onSelected: (_) => setState(() => _examSubMode = 0),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ChoiceChip(
+                label: Center(
+                  child: Text(
+                    _isId ? '🏆 Tasmi\' MHQ (Skor 100)' : '🏆 MHQ Single-Sitting',
+                    style: const TextStyle(
+                        fontSize: 11.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                selected: _examSubMode == 1,
+                selectedColor: const Color(0xFFF59E0B),
+                onSelected: (_) => setState(() => _examSubMode = 1),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_examSubMode == 1)
+          HafizMhqExamView(
+            controller: widget.controller,
+            initialJuz: _examJuz,
+            initialSurah: _examCustomSurah,
+          )
+        else
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(

@@ -145,6 +145,20 @@ enum HafizGoalTrack {
     labelEn: 'Full 30 Juz Khatam',
     subtitleId: '604 Halaman • 6.236 Ayat (Al-Fatihah – An-Nas)',
     subtitleEn: '604 Pages • 6,236 Ayahs (Al-Fatihah – An-Nas)',
+  ),
+  turkishUtsmani(
+    id: 'turkish_utsmani',
+    labelId: 'Metode Turki (Utsmani / Çiğ)',
+    labelEn: 'Turkish Method (Utsmani / Çiğ)',
+    subtitleId: 'Halaman akhir→awal lintas 30 Juz (Hal.20 Juz 1–30, lalu Hal.19...)',
+    subtitleEn: 'Last-to-first page cycle across all 30 Juz (P.20 Juz 1–30, then P.19...)',
+  ),
+  famiBiSyauqin(
+    id: 'fami_bi_syauqin',
+    labelId: 'Muroja\'ah Fami bi Syauqin (7 Hari)',
+    labelEn: 'Fami bi Syauqin (7-Day Khatam)',
+    subtitleId: 'Siklus 7 Hizb Sahabat: 3–5–7–9–11–13 Surat + Hizbul Mufashshal',
+    subtitleEn: 'Classical 7-day cycle: 3–5–7–9–11–13 Surahs + Mufassal',
   );
 
   final String id;
@@ -191,6 +205,13 @@ enum HafizGoalTrack {
             (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
         ];
       case HafizGoalTrack.khatam30:
+        return [
+          for (int s = 1; s <= 114; s++)
+            (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
+        ];
+      case HafizGoalTrack.turkishUtsmani:
+        return HafizProgramService.buildTurkishUtsmaniSegments();
+      case HafizGoalTrack.famiBiSyauqin:
         return [
           for (int s = 1; s <= 114; s++)
             (s, 1, QuranMetadata.getAyahCount(s).clamp(1, 286)),
@@ -406,6 +427,12 @@ class HafizProgramService extends ChangeNotifier {
 
   // 60-day daily discipline & AI score log ('yyyy-MM-dd' -> score 0..100) (Tahap 3)
   final Map<String, int> _dailyActivityScores = {};
+
+  // SRS units currently assigned to Sholat Muroja'ah awaiting post-prayer checkoff
+  final List<String> _pendingSholatSrsUnitIds = [];
+
+  List<String> get pendingSholatSrsUnitIds =>
+      List.unmodifiable(_pendingSholatSrsUnitIds);
 
   bool get isLoaded => _loaded;
   bool get isEnrolled => _isEnrolled;
@@ -1005,6 +1032,207 @@ class HafizProgramService extends ChangeNotifier {
     await AppState.instance.setPrayerFlowConfig(hafizPrayerCfg);
     await setStepDone(sholatApplied: true);
     await AppState.instance.setPrayerMode(true);
+  }
+
+  /// Auto-assigns the top 2 due/weakest FSRS units into Rakaat 1 & Rakaat 2
+  /// for the chosen [slot] (Subuh, Maghrib, Isya, Sunnah/Tahajud), remembers
+  /// them in [pendingSholatSrsUnitIds], and launches Prayer Mode.
+  Future<int> launchSrsDueInPrayerMode({
+    PrayerSlotKind slot = PrayerSlotKind.sunnah,
+  }) async {
+    await ensureLoaded();
+    final srs = HafizSrsService.instance;
+    await srs.ensureLoaded();
+    if (srs.units.isEmpty) return 0;
+
+    final sorted = List<HafizMemoryUnit>.from(srs.units)
+      ..sort((a, b) {
+        if (a.isDueToday != b.isDueToday) return a.isDueToday ? -1 : 1;
+        return a.retrievability.compareTo(b.retrievability);
+      });
+    final u1 = sorted.first;
+    final u2 = sorted.length > 1 ? sorted[1] : sorted.first;
+
+    final r1 = RakaatConfig(
+      includeFatihah: true,
+      hasSurah: true,
+      surahNumber: u1.surah,
+      startAyah: u1.startAyah,
+      endAyah: u1.endAyah,
+      showBasmalah: u1.startAyah == 1,
+    ).normalized();
+    final r2 = RakaatConfig(
+      includeFatihah: true,
+      hasSurah: true,
+      surahNumber: u2.surah,
+      startAyah: u2.startAyah,
+      endAyah: u2.endAyah,
+      showBasmalah: u2.startAyah == 1,
+    ).normalized();
+
+    _pendingSholatSrsUnitIds
+      ..clear()
+      ..add(u1.id);
+    if (u2.id != u1.id) _pendingSholatSrsUnitIds.add(u2.id);
+
+    final int rakaatCount = switch (slot) {
+      PrayerSlotKind.maghrib => 3,
+      PrayerSlotKind.dzuhur || PrayerSlotKind.ashar || PrayerSlotKind.isya => 4,
+      _ => 2,
+    };
+    final List<RakaatConfig> rakaats = [
+      r1,
+      r2,
+      for (int i = 2; i < rakaatCount; i++)
+        const RakaatConfig(includeFatihah: true, hasSurah: false),
+    ];
+
+    final currentCfg = AppState.instance.prayerFlowConfig.normalized();
+    final nextCfg = currentCfg.copyWith(
+      enabled: true,
+      rakaatCount: rakaatCount,
+      rakaats: rakaats,
+      prayerSlot: slot,
+    );
+    await AppState.instance.setPrayerFlowConfig(nextCfg);
+    await setStepDone(sholatApplied: true);
+    await AppState.instance.setPrayerMode(true);
+    notifyListeners();
+    return _pendingSholatSrsUnitIds.length;
+  }
+
+  /// Marks all SRS units prayed in the latest Sholat Muroja'ah session as
+  /// reviewed in [HafizSrsService] so Sholat directly strengthens FSRS stability!
+  Future<int> completePendingSholatSrsReview({int scorePercent = 92}) async {
+    await ensureLoaded();
+    if (_pendingSholatSrsUnitIds.isEmpty) return 0;
+    final ids = List<String>.from(_pendingSholatSrsUnitIds);
+    _pendingSholatSrsUnitIds.clear();
+    for (final id in ids) {
+      await HafizSrsService.instance.recordReview(id, scorePercent);
+    }
+    notifyListeners();
+    return ids.length;
+  }
+
+  /// Classical **Fami bi Syauqin** (فمي بشوق) 7-day Khatam Muroja'ah schedule
+  /// practiced by the Sahabah (3, 5, 7, 9, 11, 13 surahs + Hizbul Mufashshal).
+  static ({
+    int day,
+    String titleId,
+    String titleEn,
+    int startSurah,
+    int endSurah,
+    String arabicMnemonic,
+  }) famiBiSyauqinDay(int day1to7) {
+    final d = day1to7.clamp(1, 7);
+    return switch (d) {
+      1 => (
+          day: 1,
+          titleId: 'Hari 1 • 3 Surat (Al-Fatihah – An-Nisa)',
+          titleEn: 'Day 1 • 3 Surahs (Al-Fatihah – An-Nisa)',
+          startSurah: 1,
+          endSurah: 4,
+          arabicMnemonic: 'ف (الفاتحة)',
+        ),
+      2 => (
+          day: 2,
+          titleId: 'Hari 2 • 5 Surat (Al-Ma\'idah – At-Taubah)',
+          titleEn: 'Day 2 • 5 Surahs (Al-Ma\'idah – At-Taubah)',
+          startSurah: 5,
+          endSurah: 9,
+          arabicMnemonic: 'م (المائدة)',
+        ),
+      3 => (
+          day: 3,
+          titleId: 'Hari 3 • 7 Surat (Yunus – An-Nahl)',
+          titleEn: 'Day 3 • 7 Surahs (Yunus – An-Nahl)',
+          startSurah: 10,
+          endSurah: 16,
+          arabicMnemonic: 'ي (يونس)',
+        ),
+      4 => (
+          day: 4,
+          titleId: 'Hari 4 • 9 Surat (Al-Isra\' – Al-Furqan)',
+          titleEn: 'Day 4 • 9 Surahs (Al-Isra\' – Al-Furqan)',
+          startSurah: 17,
+          endSurah: 25,
+          arabicMnemonic: 'ب (بني إسرائيل)',
+        ),
+      5 => (
+          day: 5,
+          titleId: 'Hari 5 • 11 Surat (Asy-Syu\'ara\' – Yasin)',
+          titleEn: 'Day 5 • 11 Surahs (Ash-Shu\'ara\' – Yasin)',
+          startSurah: 26,
+          endSurah: 36,
+          arabicMnemonic: 'ش (الشعراء)',
+        ),
+      6 => (
+          day: 6,
+          titleId: 'Hari 6 • 13 Surat (As-Saffat – Al-Hujurat)',
+          titleEn: 'Day 6 • 13 Surahs (As-Saffat – Al-Hujurat)',
+          startSurah: 37,
+          endSurah: 49,
+          arabicMnemonic: 'و (والصافات)',
+        ),
+      _ => (
+          day: 7,
+          titleId: 'Hari 7 • Hizbul Mufashshal (Qaf – An-Nas)',
+          titleEn: 'Day 7 • Hizb al-Mufassal (Qaf – An-Nas)',
+          startSurah: 50,
+          endSurah: 114,
+          arabicMnemonic: 'ق (ق)',
+        ),
+    };
+  }
+
+  /// Generates **Turkish Utsmani / Çiğ** memorization segments: divides each of
+  /// the 30 Juz into 20 page-equivalent slices and iterates slice #20 across
+  /// Juz 1→30, then slice #19 across Juz 1→30, ..., down to slice #1.
+  static List<(int surah, int start, int end)> buildTurkishUtsmaniSegments() {
+    // Pre-slice each Juz into 20 ordered mini-buckets
+    final perJuzBuckets = <List<List<(int, int, int)>>>[];
+    for (int j = 1; j <= 30; j++) {
+      final segs = segmentsForJuz(j);
+      // Flatten into (surah, ayah) pairs for clean 20-page proportional splitting
+      final totalAyahs = segs.fold<int>(
+        0,
+        (sum, s) => sum + (s.$3 - s.$2 + 1).clamp(1, 286),
+      );
+      final buckets = List.generate(20, (_) => <(int, int, int)>[]);
+      int globalIdx = 0;
+      for (final seg in segs) {
+        int cur = seg.$2;
+        while (cur <= seg.$3) {
+          final bucketIdx =
+              ((globalIdx * 20) ~/ (totalAyahs > 0 ? totalAyahs : 1))
+                  .clamp(0, 19);
+          // Find end of continuous run within this bucket
+          int runEnd = cur;
+          while (runEnd < seg.$3) {
+            final nextB =
+                (((globalIdx + (runEnd - cur) + 1) * 20) ~/
+                        (totalAyahs > 0 ? totalAyahs : 1))
+                    .clamp(0, 19);
+            if (nextB != bucketIdx) break;
+            runEnd++;
+          }
+          buckets[bucketIdx].add((seg.$1, cur, runEnd));
+          globalIdx += (runEnd - cur + 1);
+          cur = runEnd + 1;
+        }
+      }
+      perJuzBuckets.add(buckets);
+    }
+
+    // Cycle back-to-front: Page 20 of Juz 1..30, then Page 19 of Juz 1..30, ...
+    final ordered = <(int surah, int start, int end)>[];
+    for (int pageSlot = 19; pageSlot >= 0; pageSlot--) {
+      for (int j = 0; j < 30; j++) {
+        ordered.addAll(perJuzBuckets[j][pageSlot]);
+      }
+    }
+    return ordered;
   }
 
   /// Builds a clean WhatsApp/Telegram Weekly Report for Ustadz, Parents, or Majlis partner.
