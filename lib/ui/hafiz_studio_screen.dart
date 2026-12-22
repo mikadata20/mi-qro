@@ -52,6 +52,7 @@ class HafizStudioScreen extends StatefulWidget {
 
   final HighlightingController controller;
   final Future<void> Function(int surah, int ayah)? onOpenBlurAtAyah;
+  final VoidCallback? onOpenMoreHafalanTools;
   final int initialTabIndex;
   final (int surah, int start, int end)? initialTikrarBlock;
 
@@ -59,6 +60,7 @@ class HafizStudioScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.onOpenBlurAtAyah,
+    this.onOpenMoreHafalanTools,
     this.initialTabIndex = 0,
     this.initialTikrarBlock,
   });
@@ -67,6 +69,7 @@ class HafizStudioScreen extends StatefulWidget {
     BuildContext context, {
     required HighlightingController controller,
     Future<void> Function(int surah, int ayah)? onOpenBlurAtAyah,
+    VoidCallback? onOpenMoreHafalanTools,
     int initialTabIndex = 0,
     (int surah, int start, int end)? initialTikrarBlock,
   }) {
@@ -75,6 +78,7 @@ class HafizStudioScreen extends StatefulWidget {
         builder: (_) => HafizStudioScreen(
           controller: controller,
           onOpenBlurAtAyah: onOpenBlurAtAyah,
+          onOpenMoreHafalanTools: onOpenMoreHafalanTools,
           initialTabIndex: initialTabIndex,
           initialTikrarBlock: initialTikrarBlock,
         ),
@@ -914,6 +918,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   }
                 });
               },
+              onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools == null
+                  ? null
+                  : () {
+                      final cb = widget.onOpenMoreHafalanTools!;
+                      Navigator.of(context).pop();
+                      WidgetsBinding.instance.addPostFrameCallback((_) => cb());
+                    },
             ),
           ),
         ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
 
+import '../../audio/hafiz_celebration_sound.dart';
 import '../../audio/maqam_tone_synthesizer.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../core/app_state.dart';
@@ -14,6 +15,7 @@ import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import 'dialogs/quran_tafsir_chat_sheet.dart';
+import 'hafiz_celebration_widgets.dart';
 
 /// **Step 3: Uji Setoran per Ayat + Hasil Uji AI & Bandingkan Suara (Kamu vs Qari)**.
 ///
@@ -73,6 +75,9 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
 
   bool _showingResults = false;
   int? _playingUserResultAyah;
+  int? _celebrationAyahNum;
+  int? _celebrationAyahScore;
+  bool _playedResultsFanfare = false;
 
   // Per-ayah hints used during current ayah
   // 0 = hidden, 1 = opening (2 words), 2 = full ayah
@@ -110,6 +115,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     _startAyah = widget.startAyah.clamp(1, maxA);
     _endAyah = widget.endAyah.clamp(_startAyah, maxA);
     _activeAyah = _startAyah;
+    unawaited(HafizCelebrationSound.instance.ensureLoaded());
     unawaited(
       _store.recordActivity(
         surah: _surah,
@@ -331,7 +337,11 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
         }
       }
     }
-    if (changed) setState(() {});
+    if (changed) {
+      // Gentle silent haptic per matched word so the recorded WAV clip stays clean
+      HapticFeedback.selectionClick();
+      setState(() {});
+    }
   }
 
   Future<void> _stopRecording({required bool saveResult}) async {
@@ -416,8 +426,18 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     _resultsByAyah[_activeAyah] = result;
 
     if (!mounted) return;
-    HapticFeedback.mediumImpact();
+    final bool celebrate = result.accuracyPercent >= 80;
+    if (celebrate) {
+      HapticFeedback.heavyImpact();
+      unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
+    } else {
+      HapticFeedback.mediumImpact();
+    }
     setState(() {
+      if (celebrate) {
+        _celebrationAyahNum = _activeAyah;
+        _celebrationAyahScore = result.accuracyPercent;
+      }
       if (_activeAyah < _endAyah) {
         _bannerNotice = _isId
             ? '✅ Ayat $_activeAyah direkam (${result.accuracyPercent}%). Tekan "Ayat Berikutnya" atau pilih nomor ayat.'
@@ -427,6 +447,28 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
             ? '🎉 Semua ayat selesai direkam! Tekan "Lihat Hasil Uji" di bawah.'
             : '🎉 Block recorded! Tap "View Results" below.';
       }
+    });
+  }
+
+  void _openResultsView() {
+    HapticFeedback.selectionClick();
+    unawaited(_audio.stop());
+    final results = _orderedResults;
+    final avgScore = results.isEmpty
+        ? 0
+        : (results.fold<int>(0, (s, r) => s + r.accuracyPercent) /
+                results.length)
+            .round()
+            .clamp(0, 100);
+    if (avgScore >= 70 && !_playedResultsFanfare) {
+      _playedResultsFanfare = true;
+      HapticFeedback.heavyImpact();
+      unawaited(HafizCelebrationSound.instance.playBlockTriumphFanfare());
+    }
+    setState(() {
+      _celebrationAyahNum = null;
+      _celebrationAyahScore = null;
+      _showingResults = true;
     });
   }
 
@@ -612,16 +654,83 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     return Scaffold(
       backgroundColor:
           isDark ? const Color(0xFF081418) : const Color(0xFFF3F8FC),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: _showingResults
-                ? _buildResultsView(c, isDark)
-                : _buildExamRecordingView(c, isDark),
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: _showingResults
+                    ? _buildResultsView(c, isDark)
+                    : _buildExamRecordingView(c, isDark),
+              ),
+            ),
           ),
-        ),
+          if (_celebrationAyahNum != null && !_showingResults)
+            Positioned.fill(
+              child: HafizAyahCelebrationOverlay(
+                ayahNumber: _celebrationAyahNum!,
+                accuracyPercent: _celebrationAyahScore,
+                starsEarned: (_celebrationAyahScore ?? 0) >= 90 ? 2 : 1,
+                isId: _isId,
+                hasNextAyah: _activeAyah < _endAyah,
+                onContinue: () {
+                  setState(() {
+                    _celebrationAyahNum = null;
+                    _celebrationAyahScore = null;
+                  });
+                  if (_activeAyah < _endAyah) {
+                    _selectAyah(_activeAyah + 1);
+                  } else {
+                    _openResultsView();
+                  }
+                },
+                onDismiss: () {
+                  setState(() {
+                    _celebrationAyahNum = null;
+                    _celebrationAyahScore = null;
+                  });
+                },
+              ),
+            ),
+        ],
       ),
+    );
+  }
+
+  Widget _sfxToggleBtn(ThemeColors c, bool isDark) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: HafizCelebrationSound.instance.sfxEnabledNotifier,
+      builder: (_, sfxOn, __) {
+        return InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            unawaited(HafizCelebrationSound.instance.toggleSfx());
+          },
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: sfxOn
+                  ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.white),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: sfxOn
+                    ? const Color(0xFFF59E0B).withValues(alpha: 0.6)
+                    : c.border.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Icon(
+              sfxOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              size: 16,
+              color: sfxOn ? const Color(0xFFD97706) : c.muted,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -677,6 +786,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                   ],
                 ),
               ),
+              _sfxToggleBtn(c, isDark),
+              const SizedBox(width: 6),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1322,11 +1433,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      unawaited(_audio.stop());
-                      setState(() => _showingResults = true);
-                    },
+                    onPressed: _openResultsView,
                     icon: const Icon(Icons.assessment_rounded, size: 18),
                     label: Text(
                       _isId
@@ -1420,6 +1527,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                   ],
                 ),
               ),
+              _sfxToggleBtn(c, isDark),
+              const SizedBox(width: 6),
               ValueListenableBuilder<QariReciter>(
                 valueListenable: _audio.selectedQariNotifier,
                 builder: (_, qari, __) {
@@ -1480,6 +1589,13 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 ),
                 child: Column(
                   children: [
+                    if (avgScore >= 45) ...[
+                      HafizResultsCelebrationBanner(
+                        scorePercent: avgScore,
+                        isId: _isId,
+                      ),
+                      const SizedBox(height: 6),
+                    ],
                     Text(
                       anyAi
                           ? (_isId

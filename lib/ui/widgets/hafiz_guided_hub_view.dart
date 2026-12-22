@@ -26,11 +26,13 @@ import 'hafiz_guided_practice_screen.dart';
 class HafizGuidedHubView extends StatefulWidget {
   final HighlightingController controller;
   final void Function(int proTabIndex) onOpenProTab;
+  final VoidCallback? onOpenMoreHafalanTools;
 
   const HafizGuidedHubView({
     super.key,
     required this.controller,
     required this.onOpenProTab,
+    this.onOpenMoreHafalanTools,
   });
 
   @override
@@ -677,6 +679,15 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                     isDark: isDark,
                     onTap: () => widget.onOpenProTab(4),
                   ),
+                  if (widget.onOpenMoreHafalanTools != null)
+                    _proQuickChip(
+                      label: _isId
+                          ? '🧰 Blur, Kitabah & Talqin'
+                          : '🧰 Blur, Writing & Talqin',
+                      c: c,
+                      isDark: isDark,
+                      onTap: widget.onOpenMoreHafalanTools!,
+                    ),
                 ],
               ),
             ],

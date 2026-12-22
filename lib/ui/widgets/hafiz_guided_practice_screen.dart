@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
 
+import '../../audio/hafiz_celebration_sound.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_guided_session_store.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import 'hafiz_celebration_widgets.dart';
 import 'hafiz_guided_exam_screen.dart';
 
 /// **Step 2: Latih Bertahap — Ziyadah vs Murojaah + AI Progressive Word Reveal**.
@@ -81,6 +83,10 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   // Mask level: 0 = full mask (words reveal as spoken), 1 = first word visible, 2 = full text
   int _maskLevel = 0;
   bool _autoTalqin = true;
+  final bool _autoAdvance = true;
+  bool _showAyahCelebration = false;
+  String? _celebratedAyahKey;
+  Timer? _autoAdvanceTimer;
   final Set<int> _manualRevealedWords = <int>{};
   final Set<int> _aiMatchedWords = <int>{};
 
@@ -110,10 +116,12 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     _inDrill = widget.autoEnterDrill;
     unawaited(_srs.ensureLoaded());
     unawaited(_store.ensureLoaded());
+    unawaited(HafizCelebrationSound.instance.ensureLoaded());
   }
 
   @override
   void dispose() {
+    _autoAdvanceTimer?.cancel();
     unawaited(_stopVoiceDrill());
     unawaited(_audio.stop());
     super.dispose();
@@ -151,6 +159,9 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _maskLevel = mode == 'murojaah' ? 0 : 1;
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
+      _showAyahCelebration = false;
+      _celebratedAyahKey = null;
+      _autoAdvanceTimer?.cancel();
       _statusMsg = null;
       _inDrill = true;
     });
@@ -321,24 +332,58 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   void _onAsrTick() {
     if (!mounted || !_listening) return;
     final words = _wordsFor(_surah, _activeAyah);
-    bool changed = false;
+    int newlyMatched = 0;
     for (int i = 0; i < words.length; i++) {
       if (widget.controller.isWordRead(_activeAyah, i, surah: _surah)) {
         if (_aiMatchedWords.add(i)) {
-          changed = true;
+          newlyMatched++;
           _lastProgressAt = DateTime.now();
         }
       }
     }
-    if (changed) {
-      setState(() {});
-      if (words.isNotEmpty && _aiMatchedWords.length >= words.length) {
-        HapticFeedback.mediumImpact();
+    if (newlyMatched > 0) {
+      final isAyahComplete =
+          words.isNotEmpty && _aiMatchedWords.length >= words.length;
+      if (isAyahComplete) {
+        final ayahKey = '${_surah}_$_activeAyah';
+        final firstTimeCelebrating = _celebratedAyahKey != ayahKey;
+        if (firstTimeCelebrating) {
+          _celebratedAyahKey = ayahKey;
+          HapticFeedback.heavyImpact();
+          unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
+          unawaited(
+            _store.recordActivity(
+              surah: _surah,
+              startAyah: _startAyah,
+              endAyah: _endAyah,
+              stepMode: _mode,
+              addStars: 1,
+            ),
+          );
+          _autoAdvanceTimer?.cancel();
+          if (_autoAdvance && _activeAyah < _endAyah) {
+            final nextAyah = _activeAyah + 1;
+            _autoAdvanceTimer = Timer(const Duration(milliseconds: 2400), () {
+              if (!mounted || !_showAyahCelebration) return;
+              setState(() => _showAyahCelebration = false);
+              unawaited(_switchAyah(nextAyah));
+            });
+          }
+        }
         setState(() {
+          if (firstTimeCelebrating) _showAyahCelebration = true;
           _statusMsg = _isId
               ? '✅ MasyaAllah! Ayat $_activeAyah terbaca lengkap!'
               : '✅ Awesome! Ayah $_activeAyah completed!';
         });
+      } else {
+        HapticFeedback.lightImpact();
+        unawaited(
+          HafizCelebrationSound.instance.playWordPop(
+            comboIndex: _aiMatchedWords.length - 1,
+          ),
+        );
+        setState(() {});
       }
     }
   }
@@ -405,6 +450,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     final clamped = targetAyah.clamp(_startAyah, _endAyah);
     if (clamped == _activeAyah) return;
     HapticFeedback.selectionClick();
+    _autoAdvanceTimer?.cancel();
     final wasListening = _listening;
     if (wasListening) {
       await _stopVoiceDrill();
@@ -414,6 +460,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _activeAyah = clamped;
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
+      _showAyahCelebration = false;
+      _celebratedAyahKey = null;
       _statusMsg = null;
     });
     if (wasListening) {
@@ -640,15 +688,42 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     return Scaffold(
       backgroundColor:
           isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: _inDrill
-                ? _buildVoiceRevealDrill(c, isDark)
-                : _buildModeChooser(c, isDark),
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: _inDrill
+                    ? _buildVoiceRevealDrill(c, isDark)
+                    : _buildModeChooser(c, isDark),
+              ),
+            ),
           ),
-        ),
+          if (_showAyahCelebration)
+            Positioned.fill(
+              child: HafizAyahCelebrationOverlay(
+                ayahNumber: _activeAyah,
+                accuracyPercent: 100,
+                starsEarned: 1,
+                isId: _isId,
+                hasNextAyah: _activeAyah < _endAyah,
+                onContinue: () {
+                  _autoAdvanceTimer?.cancel();
+                  setState(() => _showAyahCelebration = false);
+                  if (_activeAyah < _endAyah) {
+                    unawaited(_switchAyah(_activeAyah + 1));
+                  } else {
+                    unawaited(_goToStep3Exam());
+                  }
+                },
+                onDismiss: () {
+                  _autoAdvanceTimer?.cancel();
+                  setState(() => _showAyahCelebration = false);
+                },
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1065,6 +1140,43 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                   ],
                 ),
               ),
+              // Sound Effect Toggle (Quiet Mosque Mode)
+              ValueListenableBuilder<bool>(
+                valueListenable: HafizCelebrationSound.instance.sfxEnabledNotifier,
+                builder: (_, sfxOn, __) {
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      unawaited(HafizCelebrationSound.instance.toggleSfx());
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: sfxOn
+                            ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
+                            : (isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.white),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: sfxOn
+                              ? const Color(0xFFF59E0B).withValues(alpha: 0.6)
+                              : c.border.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Icon(
+                        sfxOn
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_off_rounded,
+                        size: 16,
+                        color: sfxOn ? const Color(0xFFD97706) : c.muted,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 6),
               // Auto-Talqin Toggle Chip
               InkWell(
                 borderRadius: BorderRadius.circular(14),
@@ -1166,62 +1278,65 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                               (_maskLevel == 1 && i == 0) ||
                               matched ||
                               _manualRevealedWords.contains(i);
-                          return GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              setState(() => _manualRevealedWords.add(i));
-                              unawaited(
-                                _audio.playWord(
-                                  surah: _surah,
-                                  ayah: _activeAyah,
-                                  wordIndex: i,
-                                  endWordIndex: i,
-                                ),
-                              );
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: matched
-                                    ? const Color(0xFF10B981)
-                                        .withValues(alpha: isDark ? 0.28 : 0.16)
-                                    : revealed
-                                        ? (isDark
-                                            ? Colors.white
-                                                .withValues(alpha: 0.06)
-                                            : const Color(0xFFF8FAFC))
-                                        : (isDark
-                                            ? Colors.white
-                                                .withValues(alpha: 0.09)
-                                            : const Color(0xFFE2E8F0)),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
+                          return HafizWordBounceChip(
+                            matched: matched,
+                            child: GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _manualRevealedWords.add(i));
+                                unawaited(
+                                  _audio.playWord(
+                                    surah: _surah,
+                                    ayah: _activeAyah,
+                                    wordIndex: i,
+                                    endWordIndex: i,
+                                  ),
+                                );
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
                                   color: matched
                                       ? const Color(0xFF10B981)
-                                      : Colors.transparent,
-                                ),
-                              ),
-                              child: Text(
-                                revealed ? words[i] : '••••',
-                                style: TextStyle(
-                                  fontFamily: revealed
-                                      ? QuranTypography.quranWordsFont
-                                      : null,
-                                  fontFamilyFallback: const [
-                                    'AmiriQuran',
-                                    'Amiri',
-                                  ],
-                                  color: revealed
-                                      ? (matched
+                                          .withValues(alpha: isDark ? 0.28 : 0.16)
+                                      : revealed
                                           ? (isDark
-                                              ? const Color(0xFF6EE7B7)
-                                              : const Color(0xFF065F46))
-                                          : c.text)
-                                      : c.muted.withValues(alpha: 0.55),
-                                  fontSize: revealed ? 29 : 19,
-                                  height: revealed ? 1.8 : 1.4,
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.06)
+                                              : const Color(0xFFF8FAFC))
+                                          : (isDark
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.09)
+                                              : const Color(0xFFE2E8F0)),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: matched
+                                        ? const Color(0xFF10B981)
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                                child: Text(
+                                  revealed ? words[i] : '••••',
+                                  style: TextStyle(
+                                    fontFamily: revealed
+                                        ? QuranTypography.quranWordsFont
+                                        : null,
+                                    fontFamilyFallback: const [
+                                      'AmiriQuran',
+                                      'Amiri',
+                                    ],
+                                    color: revealed
+                                        ? (matched
+                                            ? (isDark
+                                                ? const Color(0xFF6EE7B7)
+                                                : const Color(0xFF065F46))
+                                            : c.text)
+                                        : c.muted.withValues(alpha: 0.55),
+                                    fontSize: revealed ? 29 : 19,
+                                    height: revealed ? 1.8 : 1.4,
+                                  ),
                                 ),
                               ),
                             ),

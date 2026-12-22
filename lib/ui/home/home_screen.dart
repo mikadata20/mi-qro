@@ -251,12 +251,16 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openHafizStudio({
     int initialTabIndex = 0,
     (int surah, int start, int end)? tikrarBlock,
+    HomePalette? palette,
   }) async {
     await HafizStudioScreen.show(
       context,
       controller: widget.controller,
       onOpenBlurAtAyah: (surah, ayah) =>
           _openBlurHafalan(surah: surah, ayah: ayah),
+      onOpenMoreHafalanTools: palette == null
+          ? null
+          : () => unawaited(_showHafalanQuickSheet(palette)),
       initialTabIndex: initialTabIndex,
       initialTikrarBlock: tikrarBlock,
     );
@@ -1679,7 +1683,7 @@ class _HomeScreenState extends State<HomeScreen> {
               : null,
           onTap: () => unawaited(_openMaglis()),
           onOpenMushaf: () => unawaited(_openQuranReading(mushafMode: true)),
-          onOpenHafalan: () => unawaited(_showHafalanQuickSheet(p)),
+          onOpenHafalan: () => unawaited(_openHafizStudio(palette: p)),
           onOpenTerjemahan: () =>
               unawaited(_openQuranReading(mushafMode: false)),
           onOpenVoiceSearch: () => unawaited(_openVoiceSearch()),
@@ -2023,7 +2027,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: Icons.star_rounded,
                     gradient: const [Color(0xFFFDE047), Color(0xFFEAB308)],
                     label: 'Hafalan',
-                    onTap: () => unawaited(_showHafalanQuickSheet(p)),
+                    onTap: () => unawaited(_openHafizStudio(palette: p)),
                   ),
                   _AlQuranGridTile(
                     p: p,
