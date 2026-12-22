@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -399,6 +400,8 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     final c = app.colors;
     final isDark = app.isDarkMode;
     final isId = !app.isEnglish;
+    final isCompact = MediaQuery.sizeOf(context).width < 430;
+    final hPad = isCompact ? 11.0 : 16.0;
 
     return Scaffold(
       backgroundColor: c.surface,
@@ -406,7 +409,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
       body: SafeArea(
         child: Column(
           children: [
-            _buildHeader(c, isDark, isId),
+            _buildHeader(c, isDark, isId, isCompact: isCompact),
             if (widget.contextSurah != null && widget.contextAyah != null)
               _buildActiveAyahContextStrip(c, isDark, isId),
             Divider(height: 1, color: c.border.withValues(alpha: 0.25)),
@@ -419,11 +422,11 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                         QuranTafsirChatService.instance.messagesNotifier,
                     builder: (context, messages, _) {
                       if (messages.isEmpty && !_isThinking) {
-                        return _buildEmptyStarterView(c, isDark, isId);
+                        return _buildEmptyStarterView(c, isDark, isId, hPad: hPad);
                       }
                       return ListView.builder(
                         controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                        padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 16),
                         itemCount: messages.length + (_isThinking ? 1 : 0),
                         itemBuilder: (context, idx) {
                           if (idx >= messages.length) {
@@ -438,6 +441,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                             c: c,
                             isDark: isDark,
                             isId: isId,
+                            isCompact: isCompact,
                           );
                         },
                       );
@@ -447,28 +451,39 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
               ),
             ),
             if (_isVoiceListening) _buildVoiceListeningBanner(c, isDark, isId),
-            _buildComposerBar(c, isDark, isId),
+            _buildComposerBar(c, isDark, isId, isCompact: isCompact),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildHeader(ThemeColors c, bool isDark, bool isId) {
+  Widget _buildHeader(
+    ThemeColors c,
+    bool isDark,
+    bool isId, {
+    required bool isCompact,
+  }) {
+    final btnConstraints = BoxConstraints.tightFor(
+      width: isCompact ? 34 : 38,
+      height: isCompact ? 34 : 38,
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
+      padding: EdgeInsets.fromLTRB(isCompact ? 4 : 6, 6, isCompact ? 6 : 8, 6),
       child: Row(
         children: [
           IconButton(
             tooltip: isId ? 'Kembali' : 'Back',
-            icon: Icon(Icons.arrow_back_rounded, size: 22, color: c.text),
+            icon: Icon(Icons.arrow_back_rounded, size: 21, color: c.text),
+            padding: EdgeInsets.zero,
+            constraints: btnConstraints,
             visualDensity: VisualDensity.compact,
             onPressed: () => Navigator.of(context).pop(),
           ),
           const SizedBox(width: 2),
           Container(
-            width: 34,
-            height: 34,
+            width: isCompact ? 31 : 34,
+            height: isCompact ? 31 : 34,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF10B981), Color(0xFF047857)],
@@ -484,13 +499,13 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                 ),
               ],
             ),
-            child: const Icon(
+            child: Icon(
               Icons.auto_awesome_rounded,
               color: Colors.white,
-              size: 19,
+              size: isCompact ? 17.5 : 19,
             ),
           ),
-          const SizedBox(width: 9),
+          SizedBox(width: isCompact ? 7 : 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -501,7 +516,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: c.text,
-                    fontSize: 15,
+                    fontSize: isCompact ? 14.2 : 15,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -528,7 +543,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                           color: isDark
                               ? const Color(0xFF34D399)
                               : const Color(0xFF047857),
-                          fontSize: 10.8,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -540,13 +555,17 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
           ),
           IconButton(
             tooltip: isId ? 'Kalkulator Zakat & Fidyah' : 'Zakat Calculator',
-            icon: Icon(Icons.calculate_outlined, size: 20, color: c.muted),
+            icon: Icon(Icons.calculate_outlined, size: 19.5, color: c.muted),
+            padding: EdgeInsets.zero,
+            constraints: btnConstraints,
             visualDensity: VisualDensity.compact,
             onPressed: _openZakatCalculator,
           ),
           IconButton(
             tooltip: isId ? 'Riwayat & Tersimpan' : 'History & Saved',
-            icon: Icon(Icons.history_rounded, size: 20, color: c.muted),
+            icon: Icon(Icons.history_rounded, size: 19.5, color: c.muted),
+            padding: EdgeInsets.zero,
+            constraints: btnConstraints,
             visualDensity: VisualDensity.compact,
             onPressed: () {
               HapticFeedback.selectionClick();
@@ -564,9 +583,11 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
             tooltip: isId ? 'Percakapan Baru' : 'New Chat',
             icon: const Icon(
               Icons.add_comment_outlined,
-              size: 20,
+              size: 19.5,
               color: Color(0xFF10B981),
             ),
+            padding: EdgeInsets.zero,
+            constraints: btnConstraints,
             visualDensity: VisualDensity.compact,
             onPressed: () async {
               HapticFeedback.selectionClick();
@@ -699,7 +720,12 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     );
   }
 
-  Widget _buildEmptyStarterView(ThemeColors c, bool isDark, bool isId) {
+  Widget _buildEmptyStarterView(
+    ThemeColors c,
+    bool isDark,
+    bool isId, {
+    double hPad = 16,
+  }) {
     final starters = isId
         ? const [
             'Jelaskan Ayat Kursi & Asbabun Nuzulnya',
@@ -719,7 +745,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
           ];
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+      padding: EdgeInsets.fromLTRB(hPad, 14, hPad, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -729,14 +755,16 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
               const Icon(Icons.favorite_rounded,
                   size: 16, color: Color(0xFF10B981)),
               const SizedBox(width: 6),
-              Text(
-                isId
-                    ? 'Bagaimana Perasaanmu Hari Ini? (Ayat & Doa Shahih)'
-                    : 'How Are You Feeling Today? (Quran & Authentic Dua)',
-                style: TextStyle(
-                  color: c.text,
-                  fontSize: 12.6,
-                  fontWeight: FontWeight.w800,
+              Expanded(
+                child: Text(
+                  isId
+                      ? 'Bagaimana Perasaanmu Hari Ini? (Ayat & Doa Shahih)'
+                      : 'How Are You Feeling Today? (Quran & Authentic Dua)',
+                  style: TextStyle(
+                    color: c.text,
+                    fontSize: 12.6,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -963,14 +991,16 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
               ),
             ),
             const SizedBox(width: 10),
-            Text(
-              isId
-                  ? 'Menelaah Mushaf, Tafsir & Hadits Shahih...'
-                  : 'Consulting verified Mushaf, Tafsir & Hadiths...',
-              style: TextStyle(
-                color: c.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                isId
+                    ? 'Menelaah Mushaf, Tafsir & Hadits Shahih...'
+                    : 'Consulting verified Mushaf, Tafsir & Hadiths...',
+                style: TextStyle(
+                  color: c.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -986,12 +1016,13 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     required ThemeColors c,
     required bool isDark,
     required bool isId,
+    bool isCompact = false,
   }) {
     if (msg.isUser) {
       return Align(
         alignment: Alignment.centerRight,
         child: Container(
-          margin: const EdgeInsets.only(bottom: 10, left: 48),
+          margin: EdgeInsets.only(bottom: 10, left: isCompact ? 32 : 48),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
@@ -1056,7 +1087,7 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
       children: [
         Container(
           margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(13),
+          padding: EdgeInsets.all(isCompact ? 11 : 13),
           decoration: BoxDecoration(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.05)
@@ -1209,16 +1240,18 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                           : const Color(0xFF0369A1),
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      isId
-                          ? 'Doa Ma\'tsur Terverifikasi (Hisnul Muslim)'
-                          : 'Verified Prophetic Duas (Hisnul Muslim)',
-                      style: TextStyle(
-                        color: isDark
-                            ? const Color(0xFF38BDF8)
-                            : const Color(0xFF0369A1),
-                        fontSize: 11.4,
-                        fontWeight: FontWeight.w800,
+                    Expanded(
+                      child: Text(
+                        isId
+                            ? 'Doa Ma\'tsur Terverifikasi (Hisnul Muslim)'
+                            : 'Verified Prophetic Duas (Hisnul Muslim)',
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF0369A1),
+                          fontSize: 11.4,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ],
@@ -1247,19 +1280,21 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                           : const Color(0xFFB45309),
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      msg.hadiths.every((h) => h.isSahihain)
-                          ? (isId
-                              ? 'Hadits Shahih Terkait'
-                              : 'Related Sahih Hadiths')
-                          : (isId ? 'Hadits Terkait' : 'Related Hadiths'),
-                      style: TextStyle(
-                        color: isDark
-                            ? const Color(0xFFFBBF24)
-                            : const Color(0xFFB45309),
-                        fontSize: 11.4,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.2,
+                    Expanded(
+                      child: Text(
+                        msg.hadiths.every((h) => h.isSahihain)
+                            ? (isId
+                                ? 'Hadits Shahih Terkait'
+                                : 'Related Sahih Hadiths')
+                            : (isId ? 'Hadits Terkait' : 'Related Hadiths'),
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFB45309),
+                          fontSize: 11.4,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.2,
+                        ),
                       ),
                     ),
                   ],
@@ -1745,20 +1780,22 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                           : const Color(0xFFB45309),
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      isExpanded
-                          ? (isId
-                              ? 'Sembunyikan Naskah Tafsir Asli'
-                              : 'Hide Original Tafsir Text')
-                          : (isId
-                              ? 'Lihat Tafsir Asli & Asbabun Nuzul (Cross-Check)'
-                              : 'View Original Tafsir & Context'),
-                      style: TextStyle(
-                        color: isDark
-                            ? const Color(0xFFFBBF24)
-                            : const Color(0xFFB45309),
-                        fontSize: 11.3,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Text(
+                        isExpanded
+                            ? (isId
+                                ? 'Sembunyikan Naskah Tafsir Asli'
+                                : 'Hide Original Tafsir Text')
+                            : (isId
+                                ? 'Lihat Tafsir Asli & Asbabun Nuzul (Cross-Check)'
+                                : 'View Original Tafsir & Context'),
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFB45309),
+                          fontSize: 11.3,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
@@ -2068,16 +2105,18 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                       color: amberAccent,
                     ),
                     const SizedBox(width: 4),
-                    Text(
-                      isExpanded
-                          ? (isId ? 'Ringkas Hadits' : 'Collapse Hadith')
-                          : (isId
-                              ? 'Baca Matn Arab & Terjemahan Lengkap'
-                              : 'Read Full Arabic Matn & Translation'),
-                      style: TextStyle(
-                        color: amberAccent,
-                        fontSize: 11.2,
-                        fontWeight: FontWeight.w700,
+                    Flexible(
+                      child: Text(
+                        isExpanded
+                            ? (isId ? 'Ringkas Hadits' : 'Collapse Hadith')
+                            : (isId
+                                ? 'Baca Matn Arab & Terjemahan Lengkap'
+                                : 'Read Full Arabic Matn & Translation'),
+                        style: TextStyle(
+                          color: amberAccent,
+                          fontSize: 11.2,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
@@ -2165,10 +2204,20 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
     );
   }
 
-  Widget _buildComposerBar(ThemeColors c, bool isDark, bool isId) {
+  Widget _buildComposerBar(
+    ThemeColors c,
+    bool isDark,
+    bool isId, {
+    bool isCompact = false,
+  }) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 10),
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? 10 : 12,
+        7,
+        isCompact ? 10 : 12,
+        10,
+      ),
       decoration: BoxDecoration(
         color: c.surface,
         border: Border(
@@ -2264,14 +2313,19 @@ class _QuranTafsirChatSheetState extends State<QuranTafsirChatSheet> {
                         textInputAction: TextInputAction.send,
                         minLines: 1,
                         maxLines: 3,
-                        style: TextStyle(color: c.text, fontSize: 13.5),
+                        // >= 16px on Web prevents iOS Safari/Chrome WKWebView auto-zoom!
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: kIsWeb ? 16.0 : 14.0,
+                        ),
                         decoration: InputDecoration(
+                          isDense: true,
                           hintText: isId
                               ? 'Tanya tafsir, doa, fiqih, zakat, kultum...'
                               : 'Ask tafsir, dua, fiqh, zakat, or 5m talk...',
                           hintStyle: TextStyle(
                             color: c.muted.withValues(alpha: 0.8),
-                            fontSize: 12.8,
+                            fontSize: kIsWeb ? 15.0 : 13.0,
                           ),
                           border: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(

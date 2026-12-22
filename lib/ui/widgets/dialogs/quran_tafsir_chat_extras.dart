@@ -710,7 +710,7 @@ class _ZakatCalculatorBottomSheetState
                   controller: _primaryCtrl,
                   keyboardType: TextInputType.number,
                   style: TextStyle(
-                      color: c.text, fontSize: 15, fontWeight: FontWeight.w700),
+                      color: c.text, fontSize: 16, fontWeight: FontWeight.w700),
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     filled: true,
@@ -736,7 +736,7 @@ class _ZakatCalculatorBottomSheetState
                   controller: _secondaryCtrl,
                   keyboardType: TextInputType.number,
                   style: TextStyle(
-                      color: c.text, fontSize: 15, fontWeight: FontWeight.w700),
+                      color: c.text, fontSize: 16, fontWeight: FontWeight.w700),
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     filled: true,
