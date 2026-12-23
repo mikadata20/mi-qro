@@ -1348,7 +1348,10 @@ class MiPrayFlavorHomeView extends StatelessWidget {
                           key: const ValueKey('mipray_center_sholat_button'),
                           isDark: p.isDark,
                           isRecording: false,
-                          icon: Icons.mosque_rounded,
+                          customIcon: const SujudIcon(
+                            size: 32,
+                            color: Colors.white,
+                          ),
                           tooltip: isId
                               ? 'Mulai Prayer Mode Sholat (Tahan: Atur Rakaat)'
                               : 'Start Prayer Mode (Hold: Imam Setup)',

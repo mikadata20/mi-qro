@@ -903,6 +903,7 @@ class HomeShinyOrangeMicButton extends StatefulWidget {
   final bool isRecording;
   final String tooltip;
   final IconData icon;
+  final Widget? customIcon;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -912,6 +913,7 @@ class HomeShinyOrangeMicButton extends StatefulWidget {
     required this.isRecording,
     required this.tooltip,
     this.icon = Icons.menu_book_rounded,
+    this.customIcon,
     required this.onTap,
     this.onLongPress,
   });
@@ -1108,18 +1110,19 @@ class _HomeShinyOrangeMicButtonState extends State<HomeShinyOrangeMicButton>
                       ),
                     ),
 
-                    Icon(
-                      widget.icon,
-                      size: 28,
-                      color: Colors.white,
-                      shadows: const [
-                        Shadow(
-                          color: Color(0x559A3412),
-                          blurRadius: 6,
-                          offset: Offset(0, 2),
+                    widget.customIcon ??
+                        Icon(
+                          widget.icon,
+                          size: 28,
+                          color: Colors.white,
+                          shadows: const [
+                            Shadow(
+                              color: Color(0x559A3412),
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
                   ],
                 ),
               ),
@@ -1129,4 +1132,116 @@ class _HomeShinyOrangeMicButtonState extends State<HomeShinyOrangeMicButton>
       ),
     );
   }
+}
+
+/// Crisp custom vector Sujud (prostration in prayer) icon for the Mi-Pray
+/// glowing center button.
+class SujudIcon extends StatelessWidget {
+  final double size;
+  final Color color;
+  final bool showShadow;
+
+  const SujudIcon({
+    super.key,
+    this.size = 32,
+    this.color = Colors.white,
+    this.showShadow = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _SujudIconPainter(color: color, showShadow: showShadow),
+      ),
+    );
+  }
+}
+
+class _SujudIconPainter extends CustomPainter {
+  final Color color;
+  final bool showShadow;
+
+  const _SujudIconPainter({
+    required this.color,
+    required this.showShadow,
+  });
+
+  void _paintGlyph(Canvas canvas, Size size, Color paintColor, {bool isShadow = false}) {
+    final double w = size.width;
+    final double h = size.height;
+
+    final Paint fillPaint = Paint()
+      ..color = paintColor
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    if (isShadow) {
+      fillPaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2);
+    }
+
+    final Paint strokePaint = Paint()
+      ..color = paintColor
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
+    if (isShadow) {
+      strokePaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2);
+    }
+
+    // 1. Subtle sajadah / ground line beneath prostrating silhouette
+    strokePaint.strokeWidth = w * 0.068;
+    canvas.drawLine(
+      Offset(w * 0.09, h * 0.83),
+      Offset(w * 0.91, h * 0.83),
+      strokePaint,
+    );
+
+    // 2. Lower leg (toes -> knee on mat) & raised thigh (knee -> hip)
+    strokePaint.strokeWidth = w * 0.125;
+    final Path legPath = Path()
+      ..moveTo(w * 0.16, h * 0.72)
+      ..lineTo(w * 0.34, h * 0.72)
+      ..lineTo(w * 0.38, h * 0.36);
+    canvas.drawPath(legPath, strokePaint);
+
+    // 3. Arched torso / back from hip curving smoothly down to shoulder
+    final Path backPath = Path()
+      ..moveTo(w * 0.38, h * 0.35)
+      ..quadraticBezierTo(w * 0.52, h * 0.30, w * 0.64, h * 0.53);
+    strokePaint.strokeWidth = w * 0.175;
+    canvas.drawPath(backPath, strokePaint);
+
+    // 4. Arm bent down to palm resting on mat beside forehead
+    final Path armPath = Path()
+      ..moveTo(w * 0.62, h * 0.56)
+      ..lineTo(w * 0.56, h * 0.68)
+      ..lineTo(w * 0.68, h * 0.72);
+    strokePaint.strokeWidth = w * 0.095;
+    canvas.drawPath(armPath, strokePaint);
+
+    // 5. Head bowed resting on the sajadah
+    canvas.drawCircle(
+      Offset(w * 0.80, h * 0.65),
+      w * 0.115,
+      fillPaint,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (showShadow) {
+      canvas.save();
+      canvas.translate(0, 1.6);
+      _paintGlyph(canvas, size, const Color(0x559A3412), isShadow: true);
+      canvas.restore();
+    }
+    _paintGlyph(canvas, size, color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SujudIconPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.showShadow != showShadow;
 }
