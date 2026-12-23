@@ -1493,6 +1493,7 @@ class _HomeScreenState extends State<HomeScreen> {
         return MiHafizFlavorHomeView(
           p: p,
           controller: widget.controller,
+          onOpenMushaf: () => unawaited(_openQuranReading(mushafMode: true)),
           onOpenProStudio: ({int initialTabIndex = 0}) => _openHafizStudio(
             initialTabIndex: initialTabIndex,
             palette: p,

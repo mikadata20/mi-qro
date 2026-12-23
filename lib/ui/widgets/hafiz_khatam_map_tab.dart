@@ -52,6 +52,7 @@ class HafizKhatamMapTab extends StatelessWidget {
     final prog = HafizProgramService.instance;
     final srs = HafizSrsService.instance;
     final isId = AppState.instance.isIndonesian;
+    final isDark = AppState.instance.isDarkMode;
 
     return ListenableBuilder(
       listenable: Listenable.merge([prog, srs]),
@@ -76,31 +77,46 @@ class HafizKhatamMapTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 32),
           children: [
-            // 1. Master 30-Juz Khatam Hero Card
+            // 1. Master 30-Juz Khatam Colorful Hero Card
             Container(
-              padding: const EdgeInsets.all(15),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF0B3426), Color(0xFF071B14)],
+                gradient: LinearGradient(
+                  colors: isDark
+                      ? const [Color(0xFF0E4D3B), Color(0xFF0B2A3C)]
+                      : const [Color(0xFF0EA5E9), Color(0xFF10B981)],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.42),
-                ),
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF0EA5E9)
+                        .withValues(alpha: isDark ? 0.22 : 0.28),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(
-                        Icons.map_rounded,
-                        color: Color(0xFF34D399),
-                        size: 20,
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.22),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: const Icon(
+                          Icons.map_rounded,
+                          color: Colors.white,
+                          size: 19,
+                        ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           isId
@@ -108,45 +124,44 @@ class HafizKhatamMapTab extends StatelessWidget {
                               : '30-Juz Khatam Mastery Map',
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 15,
+                            fontSize: 15.5,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
+                          horizontal: 10,
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color:
-                              const Color(0xFF10B981).withValues(alpha: 0.20),
+                          color: Colors.white.withValues(alpha: 0.22),
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
                           '$overallPct%',
                           style: const TextStyle(
-                            color: Color(0xFF34D399),
-                            fontSize: 12,
+                            color: Colors.white,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
                     child: LinearProgressIndicator(
                       value: overallRatio,
                       minHeight: 8,
-                      backgroundColor: Colors.white12,
+                      backgroundColor: Colors.white.withValues(alpha: 0.24),
                       valueColor: const AlwaysStoppedAnimation<Color>(
-                        Color(0xFF10B981),
+                        Color(0xFFFDE047),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
@@ -154,27 +169,31 @@ class HafizKhatamMapTab extends StatelessWidget {
                           isId ? 'Ayat Dihafal' : 'Memorized',
                           '$totalMemorized / 6.236',
                           Colors.white,
+                          onHero: true,
                         ),
                       ),
                       Expanded(
                         child: _metricCol(
                           isId ? 'Syahadah Juz' : 'Certified',
                           '$passedJuz / 30 Juz',
-                          const Color(0xFF34D399),
+                          const Color(0xFFA7F3D0),
+                          onHero: true,
                         ),
                       ),
                       Expanded(
                         child: _metricCol(
                           isId ? 'Juz Penuh' : 'Full Juz',
                           '$fullJuz Juz',
-                          const Color(0xFFFBBF24),
+                          const Color(0xFFFDE047),
+                          onHero: true,
                         ),
                       ),
                       Expanded(
                         child: _metricCol(
                           isId ? 'ETA 30 Juz' : '30-Juz ETA',
                           est30.durationLabel(isId: isId),
-                          const Color(0xFF38BDF8),
+                          Colors.white,
+                          onHero: true,
                         ),
                       ),
                     ],
@@ -183,7 +202,7 @@ class HafizKhatamMapTab extends StatelessWidget {
               ),
             ),
 
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
 
             // 2. Color Status Legend
             Wrap(
@@ -193,22 +212,27 @@ class HafizKhatamMapTab extends StatelessWidget {
                 _legendDot(
                   const Color(0xFF10B981),
                   isId ? 'Lulus Ujian Juz' : 'Passed Exam',
+                  isDark: isDark,
                 ),
                 _legendDot(
                   const Color(0xFFF59E0B),
                   isId ? 'Siap Ujian Juz' : 'Ready for Exam',
+                  isDark: isDark,
                 ),
                 _legendDot(
-                  const Color(0xFF38BDF8),
+                  const Color(0xFF0EA5E9),
                   isId ? 'Sedang Dihafal' : 'In Progress',
+                  isDark: isDark,
                 ),
                 _legendDot(
                   const Color(0xFFEF4444),
                   isId ? 'Perlu Muroja\'ah' : 'Needs Review',
+                  isDark: isDark,
                 ),
                 _legendDot(
-                  const Color(0xFF475569),
+                  isDark ? const Color(0xFF475569) : const Color(0xFF94A3B8),
                   isId ? 'Belum' : 'Not Started',
+                  isDark: isDark,
                 ),
               ],
             ),
@@ -231,7 +255,12 @@ class HafizKhatamMapTab extends StatelessWidget {
                   ),
                   itemBuilder: (context, index) {
                     final snap = snapshots[index];
-                    return _buildJuzTile(context, snap, isId: isId);
+                    return _buildJuzTile(
+                      context,
+                      snap,
+                      isId: isId,
+                      isDark: isDark,
+                    );
                   },
                 );
               },
@@ -239,21 +268,25 @@ class HafizKhatamMapTab extends StatelessWidget {
 
             const SizedBox(height: 14),
 
-            // 4. Tip Card for Existing Hafiz
+            // 4. Warm Colorful Tip Card for Existing Hafiz
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                color: const Color(0xFF0E1F19),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.white12),
+                color: isDark
+                    ? const Color(0xFFF59E0B).withValues(alpha: 0.12)
+                    : const Color(0xFFFEFCE8),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.38),
+                ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(
-                    Icons.lightbulb_outline_rounded,
-                    color: Color(0xFFFBBF24),
-                    size: 18,
+                    Icons.lightbulb_rounded,
+                    color: Color(0xFFD97706),
+                    size: 19,
                   ),
                   const SizedBox(width: 9),
                   Expanded(
@@ -261,9 +294,12 @@ class HafizKhatamMapTab extends StatelessWidget {
                       isId
                           ? 'Sudah punya hafalan sebelumnya (misal Juz 30 atau Juz 1)? Ketuk nomor Juz di atas lalu pilih "Tandai Sudah Hafal" agar masuk jadwal 3-Track Muroja\'ah & siap diuji!'
                           : 'Already memorized a Juz (e.g. Juz 30 or Juz 1)? Tap any Juz card above and choose "Mark Already Memorized" to add it to your 3-Track SRS review schedule.',
-                      style: const TextStyle(
-                        color: Color(0xFFCBD5E1),
-                        fontSize: 11.5,
+                      style: TextStyle(
+                        color: isDark
+                            ? const Color(0xFFFDE68A)
+                            : const Color(0xFF92400E),
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w600,
                         height: 1.4,
                       ),
                     ),
@@ -289,12 +325,22 @@ class HafizKhatamMapTab extends StatelessWidget {
     BuildContext context,
     HafizJuzProgressSnapshot snap, {
     required bool isId,
+    required bool isDark,
   }) {
     final accent = _tileAccent(snap);
     final bool hasAny = snap.memorizedAyahs > 0 || snap.isPassedExam;
+    // Soft colorful pastel stripe per 6-Juz group in light mode so grid feels lively & simple
+    const pastelGroup = <Color>[
+      Color(0xFF0EA5E9),
+      Color(0xFF10B981),
+      Color(0xFF8B5CF6),
+      Color(0xFFF59E0B),
+      Color(0xFFEC4899),
+    ];
+    final Color idleTint = pastelGroup[(snap.juz - 1) ~/ 6];
 
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(16),
       onTap: () {
         HapticFeedback.selectionClick();
         _showJuzDetailSheet(context, snap, isId: isId);
@@ -303,15 +349,31 @@ class HafizKhatamMapTab extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(6, 7, 6, 6),
         decoration: BoxDecoration(
           color: hasAny
-              ? accent.withValues(alpha: 0.14)
-              : const Color(0xFF0C1A15),
-          borderRadius: BorderRadius.circular(14),
+              ? accent.withValues(alpha: isDark ? 0.18 : 0.14)
+              : (isDark
+                  ? const Color(0xFF102029)
+                  : Color.alphaBlend(
+                      idleTint.withValues(alpha: 0.06),
+                      Colors.white,
+                    )),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: hasAny
-                ? accent.withValues(alpha: 0.65)
-                : Colors.white.withValues(alpha: 0.10),
-            width: snap.isPassedExam ? 1.5 : 1.0,
+                ? accent.withValues(alpha: isDark ? 0.65 : 0.75)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.10)
+                    : idleTint.withValues(alpha: 0.22)),
+            width: snap.isPassedExam ? 1.8 : 1.1,
           ),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.035),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -322,7 +384,9 @@ class HafizKhatamMapTab extends StatelessWidget {
                 Text(
                   'J${snap.juz}',
                   style: TextStyle(
-                    color: hasAny ? accent : const Color(0xFF64748B),
+                    color: hasAny
+                        ? accent
+                        : (isDark ? const Color(0xFF64748B) : idleTint),
                     fontSize: 10,
                     fontWeight: FontWeight.w900,
                   ),
@@ -333,7 +397,7 @@ class HafizKhatamMapTab extends StatelessWidget {
                         ? Icons.workspace_premium_rounded
                         : Icons.verified_rounded,
                     size: 13.5,
-                    color: const Color(0xFF34D399),
+                    color: const Color(0xFF10B981),
                   )
                 else if (snap.needsMurojaah)
                   const Icon(
@@ -345,14 +409,16 @@ class HafizKhatamMapTab extends StatelessWidget {
                   const Icon(
                     Icons.quiz_rounded,
                     size: 12.5,
-                    color: Color(0xFFFBBF24),
+                    color: Color(0xFFF59E0B),
                   ),
               ],
             ),
             Text(
               '${snap.juz}',
               style: TextStyle(
-                color: hasAny ? Colors.white : const Color(0xFF94A3B8),
+                color: isDark
+                    ? (hasAny ? Colors.white : const Color(0xFFCBD5E1))
+                    : const Color(0xFF0F172A),
                 fontSize: 18,
                 fontWeight: FontWeight.w900,
                 height: 1.0,
@@ -365,7 +431,11 @@ class HafizKhatamMapTab extends StatelessWidget {
                       ? '${snap.examRecord!.bestScore}%'
                       : (snap.memorizedAyahs > 0 ? '${snap.percent}%' : '—'),
                   style: TextStyle(
-                    color: hasAny ? accent : const Color(0xFF64748B),
+                    color: hasAny
+                        ? accent
+                        : (isDark
+                            ? const Color(0xFF64748B)
+                            : const Color(0xFF94A3B8)),
                     fontSize: 9.8,
                     fontWeight: FontWeight.w800,
                   ),
@@ -376,8 +446,12 @@ class HafizKhatamMapTab extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: snap.isPassedExam ? 1.0 : snap.ratio,
                     minHeight: 3.5,
-                    backgroundColor: Colors.white12,
-                    valueColor: AlwaysStoppedAnimation<Color>(accent),
+                    backgroundColor: isDark
+                        ? Colors.white12
+                        : idleTint.withValues(alpha: 0.14),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      hasAny ? accent : idleTint,
+                    ),
                   ),
                 ),
               ],
@@ -696,14 +770,21 @@ class HafizKhatamMapTab extends StatelessWidget {
     );
   }
 
-  Widget _metricCol(String label, String value, Color color) {
+  Widget _metricCol(
+    String label,
+    String value,
+    Color color, {
+    bool onHero = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: const TextStyle(
-            color: Color(0xFF94A3B8),
+          style: TextStyle(
+            color: onHero
+                ? Colors.white.withValues(alpha: 0.80)
+                : const Color(0xFF94A3B8),
             fontSize: 10,
             fontWeight: FontWeight.w700,
           ),
@@ -723,7 +804,7 @@ class HafizKhatamMapTab extends StatelessWidget {
     );
   }
 
-  Widget _legendDot(Color color, String label) {
+  Widget _legendDot(Color color, String label, {bool isDark = true}) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -738,9 +819,9 @@ class HafizKhatamMapTab extends StatelessWidget {
         const SizedBox(width: 4),
         Text(
           label,
-          style: const TextStyle(
-            color: Color(0xFF94A3B8),
-            fontSize: 10.5,
+          style: TextStyle(
+            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+            fontSize: 10.8,
             fontWeight: FontWeight.w700,
           ),
         ),

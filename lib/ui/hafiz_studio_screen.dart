@@ -933,12 +933,28 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       );
     }
 
+    final scaffoldBg =
+        isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC);
+    final tabDarkSurface =
+        isDark ? const Color(0xFF0A1419) : const Color(0xFF0F2230);
+
     return Scaffold(
-      backgroundColor: const Color(0xFF07130F),
+      backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1C16),
+        backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
         elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [Color(0xFF0F2942), Color(0xFF102029)]
+                  : const [Color(0xFF0EA5E9), Color(0xFF4F46E5)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -946,13 +962,18 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               AppFlavorConfig.current.flavor == AppFlavor.mihafiz
                   ? 'Mi-Hafiz Studio'
                   : 'Hafiz Studio Pro',
-              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
             ),
             Text(
               _isId
                   ? 'Program • 30 Juz • SRS • 8 Teknik • MHQ'
                   : 'Program • 30 Juz • SRS • 8 Drills • MHQ',
-              style: const TextStyle(fontSize: 10.2, color: Color(0xFF94A3B8)),
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Colors.white.withValues(alpha: 0.85),
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),
@@ -969,24 +990,52 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 initialAyah: _tikrarStart,
               ));
             },
-            icon: const Icon(Icons.draw_rounded,
-                color: Color(0xFFFDE68A), size: 20),
+            icon: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.draw_rounded,
+                  color: Color(0xFFFEF08A), size: 18),
+            ),
           ),
           IconButton(
             tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
             onPressed: _showAddUnitDialog,
-            icon: const Icon(Icons.add_circle_rounded,
-                color: Color(0xFF10B981), size: 23),
+            icon: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.add_rounded,
+                  color: Colors.white, size: 20),
+            ),
           ),
+          const SizedBox(width: 4),
         ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
           tabAlignment: TabAlignment.center,
-          indicatorColor: const Color(0xFF10B981),
-          labelColor: const Color(0xFF34D399),
-          unselectedLabelColor: const Color(0xFF94A3B8),
-          labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          dividerColor: Colors.transparent,
+          indicatorPadding:
+              const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicator: BoxDecoration(
+            color: Colors.white.withValues(alpha: isDark ? 0.16 : 0.24),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: isDark ? 0.20 : 0.40),
+            ),
+          ),
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white.withValues(alpha: 0.74),
+          labelStyle:
+              const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
+          unselectedLabelStyle:
+              const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
           tabs: [
             Tab(text: _isId ? '🧭 Program' : '🧭 Program'),
             Tab(text: _isId ? '🗺️ Peta 30 Juz' : '🗺️ 30-Juz Map'),
@@ -1031,9 +1080,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 },
                 onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
               ),
-              _buildSrsTab(),
-              _buildTikrarTab(),
-              _buildTasmiExamTab(),
+              Container(color: tabDarkSurface, child: _buildSrsTab()),
+              Container(color: tabDarkSurface, child: _buildTikrarTab()),
+              Container(color: tabDarkSurface, child: _buildTasmiExamTab()),
             ],
           ),
         ),

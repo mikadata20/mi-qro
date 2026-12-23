@@ -54,6 +54,24 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
   late Set<String> _draftSlots;
 
   bool get _isId => AppState.instance.isIndonesian;
+  bool get _isDark => AppState.instance.isDarkMode;
+
+  Color get _cardBg => _isDark ? const Color(0xFF102029) : Colors.white;
+  Color get _primaryText => _isDark ? Colors.white : const Color(0xFF0F172A);
+  Color get _secondaryText =>
+      _isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  Color get _cardBorder => _isDark
+      ? Colors.white.withValues(alpha: 0.10)
+      : const Color(0xFFE2E8F0);
+  List<BoxShadow> get _cardShadow => _isDark
+      ? const []
+      : [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ];
 
   @override
   void initState() {
@@ -83,7 +101,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg, style: const TextStyle(fontWeight: FontWeight.w700)),
-        backgroundColor: const Color(0xFF065F46),
+        backgroundColor: const Color(0xFF059669),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
       ),
@@ -154,7 +172,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     final surahName = _surahLatin(mission.surah);
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0E1F19),
+      backgroundColor: _isDark ? const Color(0xFF102029) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -169,8 +187,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 _isId
                     ? 'Validasi Setoran: $surahName ${mission.startAyah}–${mission.endAyah}'
                     : 'Verify Recitation: $surahName ${mission.startAyah}–${mission.endAyah}',
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: _primaryText,
                   fontSize: 15.5,
                   fontWeight: FontWeight.w900,
                 ),
@@ -180,8 +198,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 _isId
                     ? 'Sudah setor dengan Mode Blur AI? Pilih hasil kelancaran bacaan Anda:'
                     : 'Recited in AI Blur Mode? Record your accuracy tier:',
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
+                style: TextStyle(
+                  color: _secondaryText,
                   fontSize: 12,
                 ),
               ),
@@ -190,6 +208,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF0EA5E9),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
@@ -276,7 +295,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
+          color: color.withValues(alpha: _isDark ? 0.14 : 0.10),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: color.withValues(alpha: 0.42)),
         ),
@@ -290,16 +309,16 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: _primaryText,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   Text(
                     subtitle,
-                    style: const TextStyle(
-                      color: Color(0xFF94A3B8),
+                    style: TextStyle(
+                      color: _secondaryText,
                       fontSize: 11,
                     ),
                   ),
@@ -338,29 +357,48 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     );
     final slotsCatalog = _goldenSlotCatalog();
     const emerald = Color(0xFF10B981);
+    const sky = Color(0xFF0EA5E9);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 36),
       children: [
-        // Hero Banner
+        // Colorful Hero Banner
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF0A3326), Color(0xFF071E17)],
+            gradient: LinearGradient(
+              colors: _isDark
+                  ? const [Color(0xFF1E3A5F), Color(0xFF0F2942)]
+                  : const [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: emerald.withValues(alpha: 0.35)),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: _isDark
+                ? const []
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF4F46E5).withValues(alpha: 0.24),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.explore_rounded, color: emerald, size: 22),
-                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.explore_rounded,
+                        color: Colors.white, size: 20),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       _isId
@@ -368,33 +406,46 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                           : 'Adaptive Hifz Program',
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 16,
+                        fontSize: 16.5,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                   ),
                   if (_prog.isEnrolled)
                     TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.18),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
                       onPressed: () => setState(() => _editingPlan = false),
-                      child: Text(_isId ? 'Tutup' : 'Close'),
+                      child: Text(
+                        _isId ? 'Tutup' : 'Close',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
                     ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 _isId
-                    ? 'Sesuaikan jadwal hafalan dengan kesibukan harian Anda — lengkap dengan estimasi khatam realistis, Mode Telinga (Ear-Hifz), dan penyelamatan otomatis jika berhalangan.'
+                    ? 'Sesuaikan jadwal hafalan dengan kesibukan harian Anda — lengkap dengan estimasi khatam realistis, Mode Telinga (Ear-Hifz), dan penyelamatan otomatis.'
                     : 'Tailor daily memorization to your real schedule — with realistic completion ETA, Ear-Hifz mode, and automatic anti-burnout rescue.',
-                style: const TextStyle(
-                  color: Color(0xFFCBD5E1),
-                  fontSize: 12,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  fontSize: 12.2,
                   height: 1.45,
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
 
         // 1. Persona Picker (4 lifestyles)
         _sectionTitle(_isId
@@ -407,12 +458,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
-          childAspectRatio: 1.38,
+          childAspectRatio: 1.32,
           children: HafizPersona.values.map((p) {
             final selected = _draftPersona == p;
             final accent = Color(p.accentHex);
             return InkWell(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               onTap: () {
                 HapticFeedback.selectionClick();
                 setState(() {
@@ -425,34 +476,44 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: selected
-                      ? accent.withValues(alpha: 0.18)
-                      : const Color(0xFF0E1F19),
-                  borderRadius: BorderRadius.circular(16),
+                      ? (_isDark
+                          ? accent.withValues(alpha: 0.22)
+                          : accent.withValues(alpha: 0.11))
+                      : _cardBg,
+                  borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                    color: selected
-                        ? accent
-                        : Colors.white.withValues(alpha: 0.10),
+                    color: selected ? accent : _cardBorder,
                     width: selected ? 2 : 1,
                   ),
+                  boxShadow: _cardShadow,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        Icon(_personaIcon(p), color: accent, size: 20),
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(_personaIcon(p), color: accent, size: 18),
+                        ),
                         const Spacer(),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
+                              horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.16),
+                            color: selected
+                                ? accent
+                                : accent.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(99),
                           ),
                           child: Text(
                             '~${p.minutesPerDay}m',
                             style: TextStyle(
-                              color: accent,
+                              color: selected ? Colors.white : accent,
                               fontSize: 10.5,
                               fontWeight: FontWeight.w900,
                             ),
@@ -465,8 +526,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                       _isId ? p.labelId : p.labelEn,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: _primaryText,
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
                       ),
@@ -477,8 +538,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         _isId ? p.taglineId : p.taglineEn,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF94A3B8),
+                        style: TextStyle(
+                          color: _secondaryText,
                           fontSize: 10.5,
                           height: 1.3,
                         ),
@@ -490,14 +551,16 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             );
           }).toList(),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
           decoration: BoxDecoration(
-            color: Color(_draftPersona.accentHex).withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(12),
+            color: Color(_draftPersona.accentHex)
+                .withValues(alpha: _isDark ? 0.14 : 0.10),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: Color(_draftPersona.accentHex).withValues(alpha: 0.30),
+              color: Color(_draftPersona.accentHex)
+                  .withValues(alpha: _isDark ? 0.35 : 0.30),
             ),
           ),
           child: Row(
@@ -507,17 +570,17 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                     ? Icons.headphones_rounded
                     : Icons.menu_book_rounded,
                 color: Color(_draftPersona.accentHex),
-                size: 18,
+                size: 19,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   _isId
                       ? 'Gaya latihan: ${_draftPersona.methodNoteId}'
                       : 'Method: ${_draftPersona.methodNoteEn}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11.5,
+                  style: TextStyle(
+                    color: _primaryText,
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -537,32 +600,35 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(16),
               onTap: () {
                 HapticFeedback.selectionClick();
                 setState(() => _draftGoal = g);
               },
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
                 decoration: BoxDecoration(
                   color: sel
-                      ? emerald.withValues(alpha: 0.16)
-                      : const Color(0xFF0E1F19),
-                  borderRadius: BorderRadius.circular(14),
+                      ? (_isDark
+                          ? emerald.withValues(alpha: 0.18)
+                          : const Color(0xFFECFDF5))
+                      : _cardBg,
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: sel ? emerald : Colors.white.withValues(alpha: 0.10),
+                    color: sel ? emerald : _cardBorder,
                     width: sel ? 1.8 : 1,
                   ),
+                  boxShadow: _cardShadow,
                 ),
                 child: Row(
                   children: [
                     Icon(
                       sel
-                          ? Icons.radio_button_checked_rounded
+                          ? Icons.check_circle_rounded
                           : Icons.radio_button_off_rounded,
-                      color: sel ? emerald : const Color(0xFF64748B),
-                      size: 20,
+                      color: sel ? emerald : _secondaryText,
+                      size: 21,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -571,28 +637,40 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         children: [
                           Text(
                             _isId ? g.labelId : g.labelEn,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: _primaryText,
                               fontSize: 13.5,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                           Text(
                             _isId ? g.subtitleId : g.subtitleEn,
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
+                            style: TextStyle(
+                              color: _secondaryText,
                               fontSize: 11,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    Text(
-                      '${g.totalAyahs} ${_isId ? "ayat" : "ayahs"}',
-                      style: TextStyle(
-                        color: sel ? emerald : const Color(0xFF94A3B8),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: sel
+                            ? emerald
+                            : (_isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '${g.totalAyahs} ${_isId ? "ayat" : "ayahs"}',
+                        style: TextStyle(
+                          color: sel ? Colors.white : _secondaryText,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                   ],
@@ -609,11 +687,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             : '3. Daily Pace & Completion Calculator'),
         const SizedBox(height: 8),
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _cardBorder),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             children: [
@@ -622,23 +701,25 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 children: [
                   Text(
                     _isId ? 'Target ayat per hari' : 'Ayahs per day',
-                    style: const TextStyle(
-                      color: Color(0xFFCBD5E1),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                    style: TextStyle(
+                      color: _primaryText,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                   Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
                     decoration: BoxDecoration(
-                      color: emerald.withValues(alpha: 0.18),
+                      color: sky.withValues(alpha: _isDark ? 0.22 : 0.14),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
                       '$_draftAyahsPerDay ${_isId ? "ayat / hari" : "ayahs / day"}',
-                      style: const TextStyle(
-                        color: emerald,
+                      style: TextStyle(
+                        color: _isDark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF0284C7),
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
                       ),
@@ -651,25 +732,33 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 min: 1,
                 max: 35,
                 divisions: 34,
-                activeColor: emerald,
+                activeColor: sky,
+                inactiveColor: _isDark ? Colors.white12 : const Color(0xFFE2E8F0),
                 onChanged: (v) =>
                     setState(() => _draftAyahsPerDay = v.round().clamp(1, 35)),
               ),
-              const Divider(color: Colors.white12, height: 18),
+              Divider(
+                color: _isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                height: 18,
+              ),
               Row(
                 children: [
                   Expanded(
                     child: _calcStat(
                       _isId ? 'Estimasi Lama' : 'Est. Duration',
                       est.durationLabel(isId: _isId),
-                      const Color(0xFF34D399),
+                      _isDark
+                          ? const Color(0xFF34D399)
+                          : const Color(0xFF059669),
                     ),
                   ),
                   Expanded(
                     child: _calcStat(
                       _isId ? 'Target Selesai' : 'Target Date',
                       est.formattedDate(isId: _isId),
-                      const Color(0xFFFBBF24),
+                      _isDark
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFFD97706),
                     ),
                   ),
                 ],
@@ -691,16 +780,21 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             final sel = _draftSlots.contains(entry.key);
             return FilterChip(
               selected: sel,
-              selectedColor: emerald.withValues(alpha: 0.24),
-              backgroundColor: const Color(0xFF0E1F19),
-              checkmarkColor: emerald,
+              selectedColor: _isDark
+                  ? sky.withValues(alpha: 0.28)
+                  : const Color(0xFFE0F2FE),
+              backgroundColor: _cardBg,
+              checkmarkColor:
+                  _isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
               side: BorderSide(
-                color: sel ? emerald : Colors.white.withValues(alpha: 0.14),
+                color: sel ? sky : _cardBorder,
               ),
               label: Text(
                 '${entry.value.$1} (${entry.value.$2})',
                 style: TextStyle(
-                  color: sel ? Colors.white : const Color(0xFF94A3B8),
+                  color: sel
+                      ? (_isDark ? Colors.white : const Color(0xFF0369A1))
+                      : _secondaryText,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -717,18 +811,19 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
             );
           }).toList(),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 22),
 
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: emerald,
-              foregroundColor: const Color(0xFF022014),
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 15),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
               ),
+              elevation: _isDark ? 0 : 3,
             ),
             onPressed: () async {
               HapticFeedback.mediumImpact();
@@ -752,7 +847,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   : (_isId
                       ? 'Mulai Program Hafiz Sekarang'
                       : 'Start Adaptive Hifz Program'),
-              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
+              style:
+                  const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
             ),
           ),
         ),
@@ -769,7 +865,6 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     final rescue = mission.rescueMode;
     final surahName = _surahLatin(mission.surah);
     final slotsCatalog = _goldenSlotCatalog();
-    final personaAccent = Color(_prog.persona.accentHex);
     const emerald = Color(0xFF10B981);
 
     return ListView(
@@ -781,17 +876,27 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           const SizedBox(height: 12),
         ],
 
-        // 2. Program Progress & Khatam ETA Card
+        // 2. Program Progress & Khatam ETA Hero Card
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF0A3224), Color(0xFF081B15)],
+            gradient: LinearGradient(
+              colors: _isDark
+                  ? const [Color(0xFF0A3224), Color(0xFF0F2942)]
+                  : const [Color(0xFF0EA5E9), Color(0xFF059669)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: personaAccent.withValues(alpha: 0.40)),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: _isDark
+                ? const []
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.25),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -802,21 +907,21 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: personaAccent.withValues(alpha: 0.18),
+                      color: Colors.white.withValues(alpha: 0.22),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(_personaIcon(_prog.persona),
-                            color: personaAccent, size: 15),
+                            color: Colors.white, size: 15),
                         const SizedBox(width: 6),
                         Text(
                           _isId
                               ? _prog.persona.labelId
                               : _prog.persona.labelEn,
-                          style: TextStyle(
-                            color: personaAccent,
+                          style: const TextStyle(
+                            color: Colors.white,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w900,
                           ),
@@ -827,15 +932,20 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   const Spacer(),
                   TextButton.icon(
                     style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: 0.18),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
+                          horizontal: 10, vertical: 5),
                       minimumSize: Size.zero,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(99),
+                      ),
                     ),
                     onPressed: () {
                       _syncDraftFromService();
                       setState(() => _editingPlan = true);
                     },
-                    icon: const Icon(Icons.tune_rounded, size: 15),
+                    icon: const Icon(Icons.tune_rounded, size: 14),
                     label: Text(
                       _isId ? 'Ubah' : 'Edit',
                       style: const TextStyle(
@@ -844,12 +954,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
                 _isId ? _prog.goalTrack.labelId : _prog.goalTrack.labelEn,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 17,
+                  fontSize: 17.5,
                   fontWeight: FontWeight.w900,
                 ),
               ),
@@ -859,11 +969,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 child: LinearProgressIndicator(
                   value: est.progressRatio,
                   minHeight: 8,
-                  backgroundColor: Colors.white12,
-                  valueColor: AlwaysStoppedAnimation<Color>(personaAccent),
+                  backgroundColor: Colors.white.withValues(alpha: 0.24),
+                  valueColor:
+                      const AlwaysStoppedAnimation<Color>(Color(0xFFFEF08A)),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -871,27 +982,31 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                       _isId ? 'Progres' : 'Progress',
                       '${est.completedAyahs}/${est.totalAyahs}',
                       Colors.white,
+                      onGradient: true,
                     ),
                   ),
                   Expanded(
                     child: _miniMetric(
                       _isId ? 'Estimasi' : 'ETA',
                       est.durationLabel(isId: _isId),
-                      const Color(0xFF34D399),
+                      const Color(0xFFA7F3D0),
+                      onGradient: true,
                     ),
                   ),
                   Expanded(
                     child: _miniMetric(
                       'Mutqin',
                       '${_srs.overallMutqinPercent}%',
-                      const Color(0xFFFBBF24),
+                      const Color(0xFFFEF08A),
+                      onGradient: true,
                     ),
                   ),
                   Expanded(
                     child: _miniMetric(
                       _isId ? 'Aktif' : 'Days',
                       '${_prog.totalCompletedDays}h',
-                      const Color(0xFF38BDF8),
+                      const Color(0xFFBAE6FD),
+                      onGradient: true,
                     ),
                   ),
                 ],
@@ -903,38 +1018,43 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
 
         // 2b. Smart Daily Reminder Bar (Prayer-Anchored + Streak Rescue + .ics)
         InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           onTap: () {
             HapticFeedback.selectionClick();
             unawaited(HafizReminderSheet.show(context));
           },
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFF0E1F19),
-              borderRadius: BorderRadius.circular(16),
+              color: _cardBg,
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: _rem.enabled
-                    ? emerald.withValues(alpha: 0.50)
-                    : const Color(0xFFF59E0B).withValues(alpha: 0.40),
+                    ? emerald.withValues(alpha: 0.45)
+                    : const Color(0xFFF59E0B).withValues(alpha: 0.45),
               ),
+              boxShadow: _cardShadow,
             ),
             child: Row(
               children: [
                 Container(
-                  width: 36,
-                  height: 36,
+                  width: 38,
+                  height: 38,
                   decoration: BoxDecoration(
                     color: (_rem.enabled ? emerald : const Color(0xFFF59E0B))
-                        .withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(11),
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
                     _rem.enabled
                         ? Icons.notifications_active_rounded
                         : Icons.notification_add_rounded,
-                    color: _rem.enabled ? emerald : const Color(0xFFFBBF24),
-                    size: 19,
+                    color: _rem.enabled
+                        ? emerald
+                        : (_isDark
+                            ? const Color(0xFFFBBF24)
+                            : const Color(0xFFD97706)),
+                    size: 20,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -946,13 +1066,13 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         _isId
                             ? 'Pengingat Harian & Streak Rescue'
                             : 'Daily Reminders & Streak Rescue',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
+                        style: TextStyle(
+                          color: _primaryText,
+                          fontSize: 12.8,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(height: 1),
+                      const SizedBox(height: 2),
                       Text(
                         _rem.enabled
                             ? _rem.nextReminderSummary(isId: _isId)
@@ -963,9 +1083,13 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: _rem.enabled
-                              ? const Color(0xFF34D399)
-                              : const Color(0xFFFDE68A),
-                          fontSize: 11,
+                              ? (_isDark
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFF059669))
+                              : (_isDark
+                                  ? const Color(0xFFFDE68A)
+                                  : const Color(0xFFB45309)),
+                          fontSize: 11.2,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -975,18 +1099,17 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 const SizedBox(width: 6),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: (_rem.enabled ? emerald : const Color(0xFFF59E0B))
-                        .withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(9),
+                    color: _rem.enabled ? emerald : const Color(0xFFF59E0B),
+                    borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
                     _rem.enabled
                         ? (_isId ? 'Atur' : 'Edit')
                         : (_isId ? 'Aktifkan' : 'Enable'),
-                    style: TextStyle(
-                      color: _rem.enabled ? emerald : const Color(0xFFFBBF24),
+                    style: const TextStyle(
+                      color: Colors.white,
                       fontSize: 11,
                       fontWeight: FontWeight.w900,
                     ),
@@ -1002,33 +1125,46 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
         Container(
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
+            color: _cardBg,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: mission.isFullyDone
                   ? emerald.withValues(alpha: 0.65)
-                  : Colors.white.withValues(alpha: 0.12),
+                  : _cardBorder,
             ),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(
-                    mission.isFullyDone
-                        ? Icons.check_circle_rounded
-                        : (mission.isMurojaahOnly
-                            ? Icons.shield_rounded
-                            : Icons.today_rounded),
-                    color: mission.isFullyDone
-                        ? emerald
-                        : (mission.isMurojaahOnly
-                            ? const Color(0xFFF59E0B)
-                            : const Color(0xFF38BDF8)),
-                    size: 20,
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: (mission.isFullyDone
+                              ? emerald
+                              : (mission.isMurojaahOnly
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF0EA5E9)))
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      mission.isFullyDone
+                          ? Icons.check_circle_rounded
+                          : (mission.isMurojaahOnly
+                              ? Icons.shield_rounded
+                              : Icons.today_rounded),
+                      color: mission.isFullyDone
+                          ? emerald
+                          : (mission.isMurojaahOnly
+                              ? const Color(0xFFF59E0B)
+                              : const Color(0xFF0EA5E9)),
+                      size: 19,
+                    ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 9),
                   Expanded(
                     child: Text(
                       mission.isMurojaahOnly
@@ -1038,9 +1174,9 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                           : (_isId
                               ? 'Misi Hafalan Hari Ini (${mission.ayahCount} ayat)'
                               : 'Today\'s Memorization (${mission.ayahCount} ayahs)'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
+                      style: TextStyle(
+                        color: _primaryText,
+                        fontSize: 13.8,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -1048,15 +1184,15 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   if (mission.isFullyDone)
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
+                          horizontal: 9, vertical: 3),
                       decoration: BoxDecoration(
-                        color: emerald.withValues(alpha: 0.20),
+                        color: emerald,
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
                         _isId ? 'Sah Lulus ✅' : 'Done ✅',
                         style: const TextStyle(
-                          color: emerald,
+                          color: Colors.white,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w900,
                         ),
@@ -1064,13 +1200,20 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                     ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(13),
+                  color: _isDark
+                      ? Colors.black.withValues(alpha: 0.25)
+                      : const Color(0xFFF0F9FF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : const Color(0xFFBAE6FD),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -1080,17 +1223,19 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         children: [
                           Text(
                             '$surahName • ${_isId ? "Ayat" : "Ayah"} ${mission.startAyah}–${mission.endAyah}',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: _primaryText,
                               fontSize: 15,
                               fontWeight: FontWeight.w900,
                             ),
                           ),
                           Text(
                             QuranMetadata.getSurahNameArabic(mission.surah),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: 'AmiriQuran',
-                              color: Color(0xFF34D399),
+                              color: _isDark
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFF059669),
                               fontSize: 18,
                             ),
                           ),
@@ -1101,6 +1246,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF8B5CF6),
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 11, vertical: 8),
                           shape: RoundedRectangleBorder(
@@ -1132,6 +1278,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                     : 'Listen to Al-Husary before memorizing',
                 actionLabel: _isId ? 'Putar' : 'Play',
                 actionIcon: Icons.play_arrow_rounded,
+                accentColor: const Color(0xFFF59E0B),
                 onAction: () async {
                   HapticFeedback.selectionClick();
                   await _prog.setStepDone(talqin: true);
@@ -1169,6 +1316,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 actionIcon: _prog.persona.audioFirst
                     ? Icons.headphones_rounded
                     : Icons.repeat_rounded,
+                accentColor: const Color(0xFF8B5CF6),
                 onAction: () async {
                   HapticFeedback.selectionClick();
                   await _prog.setStepDone(tikrar: true);
@@ -1201,6 +1349,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         : 'Pass voice verification to seal today\'s target'),
                 actionLabel: _isId ? 'Setor' : 'Verify',
                 actionIcon: Icons.verified_rounded,
+                accentColor: const Color(0xFF0EA5E9),
                 highlight: !mission.tasmiDone,
                 onAction: () => _showTasmiScoreSheet(mission),
               ),
@@ -1208,7 +1357,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
 
               // Bonus Sunnah: Lock-in during Prayer (Sholat) -> Auto-loads Rakaat 1-2 in Prayer Mode!
               InkWell(
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(14),
                 onTap: () async {
                   HapticFeedback.mediumImpact();
                   await _prog.launchTodayMissionInPrayerMode();
@@ -1220,10 +1369,13 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(13),
+                    color: _isDark
+                        ? const Color(0xFFF59E0B).withValues(alpha: 0.14)
+                        : const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.36),
+                      color: const Color(0xFFF59E0B)
+                          .withValues(alpha: _isDark ? 0.36 : 0.45),
                     ),
                   ),
                   child: Row(
@@ -1232,7 +1384,9 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                         mission.sholatAppliedDone
                             ? Icons.check_circle_rounded
                             : Icons.mosque_rounded,
-                        color: const Color(0xFFFBBF24),
+                        color: _isDark
+                            ? const Color(0xFFFBBF24)
+                            : const Color(0xFFD97706),
                         size: 19,
                       ),
                       const SizedBox(width: 9),
@@ -1241,16 +1395,20 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                           _isId
                               ? 'Sunnah Pengunci (3× Lebih Kuat): Pasang otomatis di Raka\'at 1–2 Mode Sholat!'
                               : '3× Memory Lock: Auto-load into Rakaat 1–2 Prayer Mode!',
-                          style: const TextStyle(
-                            color: Color(0xFFFEF3C7),
+                          style: TextStyle(
+                            color: _isDark
+                                ? const Color(0xFFFEF3C7)
+                                : const Color(0xFF92400E),
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      const Icon(
+                      Icon(
                         Icons.chevron_right_rounded,
-                        color: Color(0xFFFBBF24),
+                        color: _isDark
+                            ? const Color(0xFFFBBF24)
+                            : const Color(0xFFD97706),
                         size: 18,
                       ),
                     ],
@@ -1268,11 +1426,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
 
         // 4. Kontrol Disiplin, Mode Sibuk & Rapor Ustadz/Keluarga
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: _cardBorder),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1281,9 +1440,9 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 _isId
                     ? 'Kontrol Harian & Pengaman Anti-Putus'
                     : 'Discipline Control & Anti-Dropout Guard',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.5,
+                style: TextStyle(
+                  color: _primaryText,
+                  fontSize: 13.8,
                   fontWeight: FontWeight.w900,
                 ),
               ),
@@ -1296,17 +1455,19 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   if (info == null) return const SizedBox.shrink();
                   return Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: emerald.withValues(alpha: 0.12),
+                      color: emerald.withValues(alpha: _isDark ? 0.16 : 0.10),
                       borderRadius: BorderRadius.circular(99),
                       border:
-                          Border.all(color: emerald.withValues(alpha: 0.30)),
+                          Border.all(color: emerald.withValues(alpha: 0.35)),
                     ),
                     child: Text(
                       '⏰ ${info.$1} • ${info.$2}',
-                      style: const TextStyle(
-                        color: Color(0xFF34D399),
+                      style: TextStyle(
+                        color: _isDark
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF047857),
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1323,8 +1484,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   _isId
                       ? 'Mode Musim Sibuk (Bertahan 3 Menit)'
                       : 'Busy Season Survival Mode (3 min/day)',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _primaryText,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -1333,8 +1494,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   _isId
                       ? 'Aktifkan saat panen / lembur / ujian: cukup 3 mnt audio agar streak tetap hidup'
                       : 'For harvest / exams / overtime: 3 min audio keeps your streak alive',
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                  style: TextStyle(
+                    color: _secondaryText,
                     fontSize: 11,
                   ),
                 ),
@@ -1358,8 +1519,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   _isId
                       ? 'Ringankan Porsi Sementara (-35%)'
                       : 'Lighten Daily Pace Temporarily (-35%)',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _primaryText,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -1368,24 +1529,22 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   _isId
                       ? 'Jika ayat pekan ini terasa panjang/sulit, turunkan porsi sementara'
                       : 'Reduce daily count temporarily when verses feel dense',
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                  style: TextStyle(
+                    color: _secondaryText,
                     fontSize: 11,
                   ),
                 ),
                 value: _prog.downshiftActive,
                 onChanged: (v) => _prog.setDownshiftActive(v),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF132D24),
-                        foregroundColor: const Color(0xFF34D399),
-                        side: BorderSide(
-                            color: emerald.withValues(alpha: 0.45)),
+                        backgroundColor: emerald,
+                        foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 11),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -1405,8 +1564,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: const BorderSide(color: Colors.white24),
+                      foregroundColor: _primaryText,
+                      side: BorderSide(color: _cardBorder),
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 11),
                       shape: RoundedRectangleBorder(
@@ -1433,7 +1592,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     final (Color color, IconData icon, String title, String body) =
         switch (mode) {
       HafizRescueMode.qadhaRingan => (
-          const Color(0xFF38BDF8),
+          const Color(0xFF0EA5E9),
           Icons.healing_rounded,
           _isId
               ? 'Terlewat 1 Hari — Mode Qadha Ringan'
@@ -1453,7 +1612,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
               : 'Pause new verses today and run 100% rescue muroja\'ah to protect memory.',
         ),
       HafizRescueMode.downshiftClinic => (
-          const Color(0xFFA855F7),
+          const Color(0xFF8B5CF6),
           Icons.speed_rounded,
           _isId
               ? 'Auto-Downshift & Klinik Pemantapan'
@@ -1483,9 +1642,12 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: color.withValues(alpha: _isDark ? 0.16 : 0.10),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withValues(alpha: 0.55), width: 1.4),
+        border: Border.all(
+          color: color.withValues(alpha: _isDark ? 0.55 : 0.45),
+          width: 1.4,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1497,8 +1659,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _primaryText,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w900,
                   ),
@@ -1509,8 +1671,10 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           const SizedBox(height: 6),
           Text(
             body,
-            style: const TextStyle(
-              color: Color(0xFFE2E8F0),
+            style: TextStyle(
+              color: _isDark
+                  ? const Color(0xFFE2E8F0)
+                  : const Color(0xFF334155),
               fontSize: 11.8,
               height: 1.4,
             ),
@@ -1523,7 +1687,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   child: FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: color,
-                      foregroundColor: Colors.black,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 9),
                     ),
                     onPressed: () async {
@@ -1543,7 +1707,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 Expanded(
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
+                      foregroundColor: _primaryText,
                       side: BorderSide(color: color),
                       padding: const EdgeInsets.symmetric(vertical: 9),
                     ),
@@ -1569,7 +1733,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: color,
-                      foregroundColor: Colors.black,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 10),
                     ),
                     onPressed: () async {
@@ -1594,7 +1758,7 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
+                      foregroundColor: _primaryText,
                       side: BorderSide(color: color),
                     ),
                     onPressed: () => _prog.setBusySurvivalMode(false),
@@ -1616,43 +1780,49 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     required String actionLabel,
     required IconData actionIcon,
     required VoidCallback onAction,
+    Color accentColor = const Color(0xFF0EA5E9),
     bool highlight = false,
   }) {
     const emerald = Color(0xFF10B981);
+    final activeAccent = done ? emerald : accentColor;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
       decoration: BoxDecoration(
         color: done
-            ? emerald.withValues(alpha: 0.12)
+            ? emerald.withValues(alpha: _isDark ? 0.14 : 0.08)
             : (highlight
-                ? const Color(0xFF0EA5E9).withValues(alpha: 0.10)
-                : Colors.white.withValues(alpha: 0.04)),
+                ? accentColor.withValues(alpha: _isDark ? 0.12 : 0.07)
+                : (_isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : const Color(0xFFF8FAFC))),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: done
               ? emerald.withValues(alpha: 0.45)
               : (highlight
-                  ? const Color(0xFF0EA5E9).withValues(alpha: 0.45)
-                  : Colors.white.withValues(alpha: 0.08)),
+                  ? accentColor.withValues(alpha: 0.45)
+                  : _cardBorder),
         ),
       ),
       child: Row(
         children: [
           Container(
-            width: 26,
-            height: 26,
+            width: 28,
+            height: 28,
             decoration: BoxDecoration(
-              color: done ? emerald : Colors.white12,
+              color: done
+                  ? emerald
+                  : activeAccent.withValues(alpha: _isDark ? 0.25 : 0.14),
               shape: BoxShape.circle,
             ),
             alignment: Alignment.center,
             child: done
                 ? const Icon(Icons.check_rounded,
-                    color: Colors.black, size: 16)
+                    color: Colors.white, size: 16)
                 : Text(
                     stepNum,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: done ? Colors.white : activeAccent,
                       fontSize: 12,
                       fontWeight: FontWeight.w900,
                     ),
@@ -1665,16 +1835,16 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _primaryText,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
                 Text(
                   subtitle,
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                  style: TextStyle(
+                    color: _secondaryText,
                     fontSize: 10.8,
                   ),
                 ),
@@ -1684,11 +1854,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
           const SizedBox(width: 6),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: done
-                  ? const Color(0xFF16382B)
-                  : (highlight ? emerald : const Color(0xFF18362B)),
-              foregroundColor:
-                  highlight && !done ? const Color(0xFF022014) : Colors.white,
+              backgroundColor: done ? emerald : activeAccent,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               minimumSize: Size.zero,
               shape: RoundedRectangleBorder(
@@ -1711,11 +1878,11 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
   Widget _sectionTitle(String text) {
     return Text(
       text,
-      style: const TextStyle(
-        color: Color(0xFF94A3B8),
-        fontSize: 12,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 0.3,
+      style: TextStyle(
+        color: _isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+        fontSize: 12.5,
+        fontWeight: FontWeight.w900,
+        letterSpacing: 0.2,
       ),
     );
   }
@@ -1726,8 +1893,8 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
       children: [
         Text(
           label,
-          style: const TextStyle(
-            color: Color(0xFF94A3B8),
+          style: TextStyle(
+            color: _secondaryText,
             fontSize: 11,
             fontWeight: FontWeight.w700,
           ),
@@ -1745,14 +1912,21 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     );
   }
 
-  Widget _miniMetric(String label, String value, Color color) {
+  Widget _miniMetric(
+    String label,
+    String value,
+    Color color, {
+    bool onGradient = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: const TextStyle(
-            color: Color(0xFF94A3B8),
+          style: TextStyle(
+            color: onGradient
+                ? Colors.white.withValues(alpha: 0.80)
+                : _secondaryText,
             fontSize: 10.5,
             fontWeight: FontWeight.w700,
           ),
@@ -1781,41 +1955,59 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
     );
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1F19),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _cardBorder),
+        boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.calendar_month_rounded,
-                color: Color(0xFF34D399),
-                size: 18,
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(
+                  Icons.calendar_month_rounded,
+                  color: Color(0xFF10B981),
+                  size: 18,
+                ),
               ),
-              const SizedBox(width: 7),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   _isId
                       ? 'Kalender Konsistensi 28 Hari'
                       : '28-Day Discipline Heatmap',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
+                  style: TextStyle(
+                    color: _primaryText,
+                    fontSize: 13.8,
                     fontWeight: FontWeight.w900,
                   ),
                 ),
               ),
-              Text(
-                '${_prog.disciplinePercent28}%',
-                style: const TextStyle(
-                  color: Color(0xFF34D399),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981)
+                      .withValues(alpha: _isDark ? 0.22 : 0.12),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  '${_prog.disciplinePercent28}%',
+                  style: TextStyle(
+                    color: _isDark
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFF059669),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
             ],
@@ -1827,21 +2019,21 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                 child: _miniMetric(
                   _isId ? '7 Hari Terakhir' : 'Last 7 Days',
                   '${_prog.completedDaysLast7}/7 ${_isId ? "hr" : "d"}',
-                  const Color(0xFF34D399),
+                  _isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
                 ),
               ),
               Expanded(
                 child: _miniMetric(
                   _isId ? 'Rata-rata AI' : 'Avg AI Score',
                   _prog.weeklyAvgScore > 0 ? '${_prog.weeklyAvgScore}%' : '—',
-                  const Color(0xFFFBBF24),
+                  _isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
                 ),
               ),
               Expanded(
                 child: _miniMetric(
                   _isId ? 'Ujian Lulus' : 'Juz Passed',
                   '${_prog.passedJuzCount}/30 Juz',
-                  const Color(0xFF38BDF8),
+                  _isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
                 ),
               ),
             ],
@@ -1867,7 +2059,9 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
               } else if (score != null && score > 0) {
                 bg = const Color(0xFFF59E0B);
               } else {
-                bg = Colors.white.withValues(alpha: 0.07);
+                bg = _isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFF1F5F9);
               }
               return Tooltip(
                 message:
@@ -1876,18 +2070,25 @@ class _HafizAdaptiveProgramTabState extends State<HafizAdaptiveProgramTab> {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: bg,
-                    borderRadius: BorderRadius.circular(7),
+                    borderRadius: BorderRadius.circular(8),
                     border: isToday
-                        ? Border.all(color: Colors.white, width: 1.6)
+                        ? Border.all(
+                            color: _isDark
+                                ? Colors.white
+                                : const Color(0xFF4F46E5),
+                            width: 1.8,
+                          )
                         : null,
                   ),
                   child: Text(
                     '${d.day}',
                     style: TextStyle(
                       color: score != null
-                          ? const Color(0xFF022014)
-                          : const Color(0xFF64748B),
-                      fontSize: 10,
+                          ? Colors.white
+                          : (_isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B)),
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w900,
                     ),
                   ),

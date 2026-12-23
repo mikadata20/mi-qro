@@ -713,6 +713,7 @@ class MiQroFlavorHomeView extends StatelessWidget {
 class MiHafizFlavorHomeView extends StatelessWidget {
   final HomePalette p;
   final HighlightingController controller;
+  final VoidCallback onOpenMushaf;
   final Future<void> Function({int initialTabIndex}) onOpenProStudio;
   final VoidCallback onOpenMoreHafalanTools;
   final VoidCallback onOpenSettings;
@@ -721,6 +722,7 @@ class MiHafizFlavorHomeView extends StatelessWidget {
     super.key,
     required this.p,
     required this.controller,
+    required this.onOpenMushaf,
     required this.onOpenProStudio,
     required this.onOpenMoreHafalanTools,
     required this.onOpenSettings,
@@ -922,9 +924,8 @@ class MiHafizFlavorHomeView extends StatelessWidget {
                                 children: [
                                   buildNavItem(
                                     icon: Icons.auto_stories_rounded,
-                                    label: isId ? 'Hafalan' : 'Memorize',
-                                    isSelected: true,
-                                    onTap: () {},
+                                    label: 'Mushaf',
+                                    onTap: onOpenMushaf,
                                   ),
                                   buildNavItem(
                                     icon: Icons.event_note_rounded,

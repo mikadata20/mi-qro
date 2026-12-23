@@ -365,6 +365,8 @@ class SettingsSheet extends StatelessWidget {
         final app = AppState.instance;
         final isId = app.isIndonesian;
         final isMiPrayOnly = AppFlavorConfig.current.flavor == AppFlavor.mipray;
+        final isMiHafizOnly =
+            AppFlavorConfig.current.flavor == AppFlavor.mihafiz;
         return SingleChildScrollView(
           physics: const ClampingScrollPhysics(),
           child: Column(
@@ -433,9 +435,13 @@ class SettingsSheet extends StatelessWidget {
                                         ? (isPremium
                                             ? 'Mi-Pray Premium Aktif'
                                             : 'Upgrade ke Mi-Pray Premium')
-                                        : (isPremium
-                                            ? 'Mi-Qro Premium Aktif'
-                                            : 'Upgrade ke Mi-Qro Premium'),
+                                        : isMiHafizOnly
+                                            ? (isPremium
+                                                ? 'Mi-Hafiz Premium Aktif'
+                                                : 'Upgrade ke Mi-Hafiz Premium')
+                                            : (isPremium
+                                                ? 'Mi-Qro Premium Aktif'
+                                                : 'Upgrade ke Mi-Qro Premium'),
                                     style: const TextStyle(
                                       fontFamily: 'cairo',
                                       fontSize: 14,
@@ -448,9 +454,13 @@ class SettingsSheet extends StatelessWidget {
                                         ? (isPremium
                                             ? 'Semua fitur Mode Imam & Sholat terbuka'
                                             : 'Mode Imam AI, Pencarian Ayat Suara & Sajadah Smart')
-                                        : (isPremium
-                                            ? 'Semua fitur PRO & AI terbuka'
-                                            : 'Tajwid AI, Iqro\' AI, Rekam Layar & Majlis'),
+                                        : isMiHafizOnly
+                                            ? (isPremium
+                                                ? 'Semua fitur Hafalan AI & Ujian terbuka'
+                                                : 'Auto-Talqin, Sambung Ayat, Mushaf Blur & Ujian AI')
+                                            : (isPremium
+                                                ? 'Semua fitur PRO & AI terbuka'
+                                                : 'Tajwid AI, Iqro\' AI, Rekam Layar & Majlis'),
                                     style: TextStyle(
                                       fontFamily: 'cairo',
                                       fontSize: 11.5,
@@ -614,42 +624,44 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
-                      SettingDivider(c: c),
+                      if (!isMiHafizOnly) ...[
+                        SettingDivider(c: c),
 
-                      // 2.0b Home Screen & Lock Screen / Standby Quran Widgets
-                      SettingTile(
-                        icon: Icons.widgets_rounded,
-                        title: isId
-                            ? 'Widget Layar Utama & Standby'
-                            : 'Home & Standby Screen Widgets',
-                        subtitle: isId
-                            ? 'Kurva sholat, jadwal 5 waktu & ayat harian di layar awal / kunci'
-                            : 'Sun-arc countdown, 5-prayer schedule & daily ayah widgets',
-                        c: c,
-                        trailing: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981)
-                                .withValues(alpha: isDark ? 0.18 : 0.10),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
+                        // 2.0b Home Screen & Lock Screen / Standby Quran Widgets
+                        SettingTile(
+                          icon: Icons.widgets_rounded,
+                          title: isId
+                              ? 'Widget Layar Utama & Standby'
+                              : 'Home & Standby Screen Widgets',
+                          subtitle: isId
+                              ? 'Kurva sholat, jadwal 5 waktu & ayat harian di layar awal / kunci'
+                              : 'Sun-arc countdown, 5-prayer schedule & daily ayah widgets',
+                          c: c,
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
                               color: const Color(0xFF10B981)
-                                  .withValues(alpha: isDark ? 0.38 : 0.24),
+                                  .withValues(alpha: isDark ? 0.18 : 0.10),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: isDark ? 0.38 : 0.24),
+                              ),
+                            ),
+                            child: Text(
+                              isId ? '4 Gaya' : '4 Styles',
+                              style: const TextStyle(
+                                color: Color(0xFF10B981),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                          child: Text(
-                            isId ? '4 Gaya' : '4 Styles',
-                            style: const TextStyle(
-                              color: Color(0xFF10B981),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
+                          onTap: () => QuranWidgetSetupSheet.show(context),
                         ),
-                        onTap: () => QuranWidgetSetupSheet.show(context),
-                      ),
-                      if (!isMiPrayOnly) ...[
+                      ],
+                      if (!isMiPrayOnly && !isMiHafizOnly) ...[
                       SettingDivider(c: c),
 
                       // 2.0c Smartwatch & Bluetooth AVRCP Remote Control
@@ -844,6 +856,8 @@ class SettingsSheet extends StatelessWidget {
                           ],
                         ),
                       ),
+                      ],
+                      if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
 
                       // 2.0d Kontrol Audio Murottal (Qari, Mode Arti ID, Speed, A-B Loop, Sleep Timer)
@@ -927,9 +941,13 @@ class SettingsSheet extends StatelessWidget {
                                 ? (isId
                                     ? 'Sensitivitas AI Suara Sholat'
                                     : 'Prayer AI Voice Sensitivity')
-                                : (isId
-                                    ? 'Sensitivitas AI Mushaf'
-                                    : 'AI Voice Sensitivity'),
+                                : isMiHafizOnly
+                                    ? (isId
+                                        ? 'Sensitivitas AI Hafalan'
+                                        : 'Hafalan AI Voice Sensitivity')
+                                    : (isId
+                                        ? 'Sensitivitas AI Mushaf'
+                                        : 'AI Voice Sensitivity'),
                             c: c,
                             bottom: AppSegmentedPillSelector(
                               labels: isId
@@ -950,7 +968,7 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
-                      if (!isMiPrayOnly) ...[
+                      if (!isMiPrayOnly && !isMiHafizOnly) ...[
                       SettingDivider(c: c),
 
                       // 2b. Mode Belajar Iqro' (Jilid 1-6)
@@ -1010,10 +1028,14 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
+                      ],
+                      if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
 
                       // 3. Offline Audio & Timing Download
                       QuranDownloadTile(c: c, isAr: isAr, isDark: isDark),
+                      ],
+                      if (!isMiPrayOnly && !isMiHafizOnly) ...[
 
                       // 3b. Rekaman Layar & Penyimpanan
                       SettingDivider(c: c),
@@ -1205,6 +1227,7 @@ class SettingsSheet extends StatelessWidget {
                           },
                         ),
                       ),
+                      if (!isMiHafizOnly)
                       ValueListenableBuilder<bool>(
                         valueListenable: app.buttonSoundNotifier,
                         builder: (context, btnSoundOn, _) {
@@ -1589,28 +1612,30 @@ class SettingsSheet extends StatelessWidget {
                       ),
                       ],
 
-                      // 5d. Sholat Mode (Prayer Mode - Landscape Imam)
-                      SettingDivider(c: c),
-                      SettingTile(
-                        icon: Icons.mosque_rounded,
-                        title: isId
-                            ? 'Sholat Mode (Landscape Imam)'
-                            : (isAr
-                                ? 'وضع الصلاة (أفقي للإمام)'
-                                : 'Prayer Mode (Landscape Imam)'),
-                        subtitle: isId
-                            ? 'Alur rakaat (Al-Fatihah + surah/ayat & jeda), auto-next & backlight perkata'
-                            : 'Rakaat flow (Al-Fatihah + surah/ayah & pause), auto-next & word backlight',
-                        c: c,
-                        trailing: const Icon(
-                          Icons.chevron_right_rounded,
-                          color: Color(0xFF10B981),
+                      if (!isMiHafizOnly) ...[
+                        // 5d. Sholat Mode (Prayer Mode - Landscape Imam)
+                        SettingDivider(c: c),
+                        SettingTile(
+                          icon: Icons.mosque_rounded,
+                          title: isId
+                              ? 'Sholat Mode (Landscape Imam)'
+                              : (isAr
+                                  ? 'وضع الصلاة (أفقي للإمام)'
+                                  : 'Prayer Mode (Landscape Imam)'),
+                          subtitle: isId
+                              ? 'Alur rakaat (Al-Fatihah + surah/ayat & jeda), auto-next & backlight perkata'
+                              : 'Rakaat flow (Al-Fatihah + surah/ayah & pause), auto-next & word backlight',
+                          c: c,
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Color(0xFF10B981),
+                          ),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            app.setPrayerMode(true);
+                          },
                         ),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          app.setPrayerMode(true);
-                        },
-                      ),
+                      ],
 
                       if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
@@ -1630,25 +1655,27 @@ class SettingsSheet extends StatelessWidget {
                           MurojaahAudioModeSheet.show(context);
                         },
                       ),
-                      SettingDivider(c: c),
-                      SettingTile(
-                        icon: Icons.graphic_eq_rounded,
-                        title: isId
-                            ? 'Tarannum & Perpustakaan Maqam'
-                            : 'Tarannum & Maqam Library',
-                        subtitle: isId
-                            ? '8 Maqam, Tuner ±cents, Ukur Rentang Vokal & kurva nada live'
-                            : '8 Maqamat, ±cents tuner, vocal range finder & live pitch ribbon',
-                        c: c,
-                        trailing: const Icon(
-                          Icons.chevron_right_rounded,
-                          color: Color(0xFF10B981),
+                      if (!isMiHafizOnly) ...[
+                        SettingDivider(c: c),
+                        SettingTile(
+                          icon: Icons.graphic_eq_rounded,
+                          title: isId
+                              ? 'Tarannum & Perpustakaan Maqam'
+                              : 'Tarannum & Maqam Library',
+                          subtitle: isId
+                              ? '8 Maqam, Tuner ±cents, Ukur Rentang Vokal & kurva nada live'
+                              : '8 Maqamat, ±cents tuner, vocal range finder & live pitch ribbon',
+                          c: c,
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: Color(0xFF10B981),
+                          ),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            PitchMaqamSheet.show(context);
+                          },
                         ),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          PitchMaqamSheet.show(context);
-                        },
-                      ),
+                      ],
 
                       // 6. Recite Player (Murottal Audio Tilawah)
                       SettingDivider(c: c),
@@ -1780,7 +1807,7 @@ class SettingsSheet extends StatelessWidget {
                       ),
 
                       // 7. Sliders in reading mode
-                      if (!app.isMushafMode) ...[
+                      if (!app.isMushafMode && !isMiHafizOnly) ...[
                         SettingDivider(c: c),
                         FontSliderTile(c: c, app: app, isAr: isAr),
                         SettingDivider(c: c),
