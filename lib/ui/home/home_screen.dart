@@ -1692,31 +1692,33 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
 
-            const SizedBox(width: 8),
+            if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+              const SizedBox(width: 8),
 
-            // Help & Complete App Guide Button
-            Tooltip(
-              message: isId
-                  ? 'Help & Panduan Semua Fitur'
-                  : (isAr ? 'المساعدة والدليل الشامل' : 'Help & Complete Guide'),
-              child: HomeTapScale(
-                onTap: () => DialogService.showAppGuide(context),
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: p.cardBgElevated,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: p.cardBorder, width: 1.0),
-                  ),
-                  child: Icon(
-                    Icons.help_outline_rounded,
-                    color: p.isDark ? Colors.white : p.emerald,
-                    size: 21,
+              // Help & Complete App Guide Button
+              Tooltip(
+                message: isId
+                    ? 'Help & Panduan Semua Fitur'
+                    : (isAr ? 'المساعدة والدليل الشامل' : 'Help & Complete Guide'),
+                child: HomeTapScale(
+                  onTap: () => DialogService.showAppGuide(context),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: p.cardBgElevated,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.cardBorder, width: 1.0),
+                    ),
+                    child: Icon(
+                      Icons.help_outline_rounded,
+                      color: p.isDark ? Colors.white : p.emerald,
+                      size: 21,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
 
             const SizedBox(width: 8),
 
@@ -2034,16 +2036,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         label: isId ? 'Sync QR' : 'Sync',
                         onTap: () => DialogService.showStudySync(context),
                       ),
-                      const SizedBox(width: 7),
-                      _HomeStudyChip(
-                        p: p,
-                        icon: Icons.headset_mic_rounded,
-                        accent: const Color(0xFF10B981),
-                        label: 'AI Voice Guide',
-                        onTap: () =>
-                            unawaited(VoiceAyatGuideScreen.show(context)),
-                      ),
                       if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+                        const SizedBox(width: 7),
+                        _HomeStudyChip(
+                          p: p,
+                          icon: Icons.headset_mic_rounded,
+                          accent: const Color(0xFF10B981),
+                          label: 'AI Voice Guide',
+                          onTap: () =>
+                              unawaited(VoiceAyatGuideScreen.show(context)),
+                        ),
                         const SizedBox(width: 7),
                         _HomeStudyChip(
                           p: p,
@@ -2117,14 +2119,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
               SizedBox(height: wideLandscape ? 14 : 8),
 
-              // Feature Grid (8 cols in PC/TV Landscape, 4x2 compact on Portrait/Mobile)
+              // Feature Grid:
+              // - Mi-Qro flavor: 6 tiles (3x2 mobile / 6x1 desktop) strictly Mi-Qro features + Setting
+              // - Full Super-App: 8 tiles (4x2 mobile / 8x1 desktop)
               GridView.count(
-                crossAxisCount: wideLandscape ? 8 : 4,
+                crossAxisCount: AppFlavorConfig.current.flavor == AppFlavor.miqro
+                    ? (wideLandscape ? 6 : 3)
+                    : (wideLandscape ? 8 : 4),
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: wideLandscape ? 8 : 6,
-                mainAxisSpacing: wideLandscape ? 8 : 6,
-                childAspectRatio: wideLandscape ? 0.98 : 0.94,
+                crossAxisSpacing: wideLandscape ? 8 : 7,
+                mainAxisSpacing: wideLandscape ? 8 : 7,
+                childAspectRatio:
+                    AppFlavorConfig.current.flavor == AppFlavor.miqro
+                        ? (wideLandscape ? 1.08 : 1.18)
+                        : (wideLandscape ? 0.98 : 0.94),
                 children: AppFlavorConfig.current.flavor == AppFlavor.miqro
                     ? [
                         _AlQuranGridTile(
@@ -2153,7 +2162,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           p: p,
                           icon: Icons.groups_rounded,
                           gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
-                          label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
+                          label: isId ? 'Ngaji\nBareng' : 'Live\nMajlis',
                           onTap: () => unawaited(_openMaglis()),
                         ),
                         _AlQuranGridTile(
@@ -2165,25 +2174,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         _AlQuranGridTile(
                           p: p,
-                          icon: Icons.headset_mic_rounded,
-                          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
-                          label: 'Voice\nGuide',
-                          onTap: () =>
-                              unawaited(VoiceAyatGuideScreen.show(context)),
-                        ),
-                        _AlQuranGridTile(
-                          p: p,
-                          icon: Icons.mic_rounded,
-                          gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
-                          label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
-                          onTap: () => unawaited(_openVoiceSearch()),
-                        ),
-                        _AlQuranGridTile(
-                          p: p,
-                          icon: Icons.list_alt_rounded,
-                          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
-                          label: isId ? 'Surat &\nJuz' : 'Surah &\nJuz',
-                          onTap: () => _openStudyNavigator(initialTab: 0),
+                          icon: Icons.settings_rounded,
+                          gradient: const [Color(0xFF94A3B8), Color(0xFF475569)],
+                          label: isId ? 'Setting' : 'Settings',
+                          onTap: () => DialogService.showSettings(
+                            context,
+                            controller: widget.controller,
+                          ),
                         ),
                       ]
                     : [
@@ -2252,49 +2249,49 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
 
-        SizedBox(height: wideLandscape ? 12 : 7),
+        if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+          SizedBox(height: wideLandscape ? 12 : 7),
 
-        // 5 & 6. Iqro & Juz 'Amma (Always Side-by-Side so all menus fit without scroll)
-        if (wideLandscape)
-          Row(
-            children: [
-              Expanded(child: _buildIqroHeroCard(p, app, isId)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildJuzAmmaHeroCard(p, isId)),
-            ],
-          )
-        else
-          Row(
-            children: [
-              Expanded(
-                child: _compactHomeCard(
-                  p: p,
-                  icon: Icons.menu_book_rounded,
-                  gradient: const [Color(0xFF22C55E), Color(0xFF065F46)],
-                  title: 'Iqro',
-                  subtitle: isId
-                      ? 'Jilid ${app.iqroJilid} • Hal ${app.iqroPage}'
-                      : 'Vol. ${app.iqroJilid} • P.${app.iqroPage}',
-                  onTap: () => unawaited(_openIqro()),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _compactHomeCard(
-                  p: p,
-                  icon: Icons.auto_stories_rounded,
-                  gradient: const [Color(0xFF10B981), Color(0xFF047857)],
-                  title: "Juz 'Amma",
-                  subtitle: isId ? 'Juz 30 • Tilawah' : 'Juz 30 • Quick Read',
-                  onTap: () => unawaited(
-                    _jumpToSurahAyah(78, 1, forceMushafMode: true),
+          // 5 & 6. Iqro & Juz 'Amma (Full Super-App)
+          if (wideLandscape)
+            Row(
+              children: [
+                Expanded(child: _buildIqroHeroCard(p, app, isId)),
+                const SizedBox(width: 12),
+                Expanded(child: _buildJuzAmmaHeroCard(p, isId)),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _compactHomeCard(
+                    p: p,
+                    icon: Icons.menu_book_rounded,
+                    gradient: const [Color(0xFF22C55E), Color(0xFF065F46)],
+                    title: 'Iqro',
+                    subtitle: isId
+                        ? 'Jilid ${app.iqroJilid} • Hal ${app.iqroPage}'
+                        : 'Vol. ${app.iqroJilid} • P.${app.iqroPage}',
+                    onTap: () => unawaited(_openIqro()),
                   ),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _compactHomeCard(
+                    p: p,
+                    icon: Icons.auto_stories_rounded,
+                    gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+                    title: "Juz 'Amma",
+                    subtitle: isId ? 'Juz 30 • Hafalan' : 'Juz 30 • Review',
+                    onTap: () => unawaited(
+                      _jumpToSurahAyah(78, 1, forceMushafMode: true),
+                    ),
+                  ),
+                ),
+              ],
+            ),
 
-        if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
           SizedBox(height: wideLandscape ? 11 : 7),
           if (wideLandscape)
             Row(
@@ -2335,86 +2332,54 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
-        ],
 
-        SizedBox(height: wideLandscape ? 16 : 8),
+          SizedBox(height: wideLandscape ? 16 : 8),
 
-        // 7. "Fitur Lainnya" Section (Opsi A — 100% Real Features)
-        Row(
-          children: [
-            Icon(Icons.star_rounded, color: p.gold, size: 19),
-            const SizedBox(width: 6),
-            Text(
-              isAr
-                  ? 'ميزات أخرى'
-                  : (isId ? 'Fitur Lainnya' : 'More Features'),
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 15.5,
-                fontWeight: FontWeight.w800,
+          // 7. "Fitur Lainnya" Section (Full Super-App only)
+          Row(
+            children: [
+              Icon(Icons.star_rounded, color: p.gold, size: 19),
+              const SizedBox(width: 6),
+              Text(
+                isAr
+                    ? 'ميزات أخرى'
+                    : (isId ? 'Fitur Lainnya' : 'More Features'),
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-            ),
-            const Spacer(),
-            GestureDetector(
-              onTap: () => unawaited(_showAllFeaturesSheet(p)),
-              child: Row(
-                children: [
-                  Text(
-                    isId ? 'Lihat Semua' : 'See All',
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+              const Spacer(),
+              GestureDetector(
+                onTap: () => unawaited(_showAllFeaturesSheet(p)),
+                child: Row(
+                  children: [
+                    Text(
+                      isId ? 'Lihat Semua' : 'See All',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: p.textSecondary,
-                    size: 16,
-                  ),
-                ],
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: p.textSecondary,
+                      size: 16,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
 
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
 
-        // Compact Quick Tools Row
-        Row(
-          children: [
-            if (AppFlavorConfig.current.flavor == AppFlavor.miqro) ...[
-              Expanded(
-                child: _MiniToolTile(
-                  p: p,
-                  icon: Icons.tv_rounded,
-                  gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
-                  label: 'TV Mode\n& Cast',
-                  onTap: () => unawaited(TvCastSheet.show(context)),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Expanded(
-                child: _MiniToolTile(
-                  p: p,
-                  icon: Icons.mic_rounded,
-                  gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
-                  label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
-                  onTap: () => unawaited(_openVoiceSearch()),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Expanded(
-                child: _MiniToolTile(
-                  p: p,
-                  icon: Icons.headphones_rounded,
-                  gradient: const [Color(0xFF2563EB), Color(0xFF1D4ED8)],
-                  label: isId ? 'Audio\nMurottal' : 'Murottal\nAudio',
-                  onTap: () => unawaited(_showMurottalQuickSheet(p)),
-                ),
-              ),
-            ] else ...[
+          // Compact Quick Tools Row
+          Row(
+            children: [
               Expanded(
                 child: _MiniToolTile(
                   p: p,
@@ -2444,34 +2409,34 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
                 ),
               ),
-            ],
-            const SizedBox(width: 5),
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.settings_rounded,
-                gradient: const [Color(0xFF94A3B8), Color(0xFF475569)],
-                label: isId ? 'Setting' : 'Settings',
-                onTap: () => DialogService.showSettings(
-                  context,
-                  controller: widget.controller,
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.settings_rounded,
+                  gradient: const [Color(0xFF94A3B8), Color(0xFF475569)],
+                  label: isId ? 'Setting' : 'Settings',
+                  onTap: () => DialogService.showSettings(
+                    context,
+                    controller: widget.controller,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 5),
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.help_outline_rounded,
-                gradient: const [Color(0xFF14B8A6), Color(0xFF0F766E)],
-                label: isId
-                    ? 'Help &\nPanduan'
-                    : (isAr ? 'مساعدة\nودليل' : 'Help &\nGuide'),
-                onTap: () => DialogService.showAppGuide(context),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.help_outline_rounded,
+                  gradient: const [Color(0xFF14B8A6), Color(0xFF0F766E)],
+                  label: isId
+                      ? 'Help &\nPanduan'
+                      : (isAr ? 'مساعدة\nودليل' : 'Help &\nGuide'),
+                  onTap: () => DialogService.showAppGuide(context),
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }
