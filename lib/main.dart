@@ -2151,10 +2151,24 @@ class _OrchestratorState extends State<_Orchestrator>
       _voiceSearchCtrl.clear();
       if (result != null && _ctrl != null) {
         final app = AppState.instance;
+        final bool keepPrayerMode =
+            AppFlavorConfig.current.flavor == AppFlavor.mipray ||
+                app.isPrayerMode;
         if (app.isHomeMode) app.setHomeMode(false);
         if (app.isIqroMode) app.setIqroMode(false);
-        if (app.isPrayerMode) app.setPrayerMode(false);
-        if (!app.isMushafMode) app.setMushafMode(true);
+        if (keepPrayerMode) {
+          if (!app.isPrayerMode) {
+            await app.setPrayerMode(true);
+          }
+          if (app.prayerFlowConfig.enabled) {
+            await app.setPrayerFlowConfig(
+              app.prayerFlowConfig.copyWith(enabled: false),
+            );
+          }
+        } else {
+          if (app.isPrayerMode) app.setPrayerMode(false);
+          if (!app.isMushafMode) app.setMushafMode(true);
+        }
 
         await _ctrl!.setTargetSurah(
           result.surah,
@@ -2168,7 +2182,9 @@ class _OrchestratorState extends State<_Orchestrator>
         if (mappedPage != null) {
           app.saveMushafPage(mappedPage);
         }
-        app.triggerMushafAyahSpotlight(result.surah, result.ayah);
+        if (!keepPrayerMode) {
+          app.triggerMushafAyahSpotlight(result.surah, result.ayah);
+        }
       } else {
         // Fallback: resume previous state if no Ayah was found
         _ctrl?.resumeTracking();

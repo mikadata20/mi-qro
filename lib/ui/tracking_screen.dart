@@ -21,6 +21,7 @@ import 'widgets/dialogs/ayah_detail_sheet.dart';
 import 'widgets/dialogs/dialog_service.dart';
 import 'widgets/dialogs/quran_tafsir_chat_sheet.dart';
 import 'widgets/dialogs/subscription_paywall_sheet.dart';
+import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import 'widgets/hafiz_live_tasmi_bar.dart';
 import 'widgets/mic_bar.dart';
@@ -843,9 +844,18 @@ class _TrackingScreenState extends State<TrackingScreen>
 
           final targetAyah = ayah ?? 1;
           final app = AppState.instance;
+          final bool keepPrayerMode =
+              AppFlavorConfig.current.flavor == AppFlavor.mipray ||
+                  app.isPrayerMode;
           if (app.isHomeMode) app.setHomeMode(false);
           if (app.isIqroMode) app.setIqroMode(false);
-          if (app.isPrayerMode) app.setPrayerMode(false);
+          if (keepPrayerMode) {
+            if (!app.isPrayerMode) {
+              await app.setPrayerMode(true);
+            }
+          } else {
+            if (app.isPrayerMode) app.setPrayerMode(false);
+          }
           await widget.controller.setTargetSurah(
             n,
             preserveOtherSurahStates: true,
@@ -858,7 +868,9 @@ class _TrackingScreenState extends State<TrackingScreen>
           if (mappedPage != null) {
             app.saveMushafPage(mappedPage);
           }
-          app.triggerMushafAyahSpotlight(n, targetAyah);
+          if (!keepPrayerMode) {
+            app.triggerMushafAyahSpotlight(n, targetAyah);
+          }
           unawaited(QuranTimingService.instance.ensureSurahLoaded(n));
           unawaited(QuranAudioService.ensureAyahDownloaded(n, 1));
 
@@ -2337,12 +2349,21 @@ class _TrackingScreenState extends State<TrackingScreen>
         key: const ValueKey('prayer_view_main'),
         controller: widget.controller,
         isRecording: widget.isRecording,
+        isVoiceSearching: widget.isVoiceSearching,
         onToggleRecord: widget.onToggleRecord,
+        onVoiceSearchToggle: widget.onVoiceSearchToggle,
         onSelectSurahTap: _showSurahPicker,
         onToggleTajweed: _handleToggleTajweed,
         onToggleAutoTalqin: _handleToggleAutoTalqin,
         onToggleSambungAyat: _handleToggleSambungAyat,
-        onExit: () => app.setPrayerMode(false),
+        onExit: () {
+          if (AppFlavorConfig.current.flavor == AppFlavor.mipray) {
+            app.setHomeMode(true);
+            unawaited(app.setPrayerMode(false));
+          } else {
+            app.setPrayerMode(false);
+          }
+        },
       );
     }
 

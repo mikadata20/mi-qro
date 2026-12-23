@@ -164,6 +164,25 @@ class _HomeScreenState extends State<HomeScreen> {
     await AppState.instance.setPrayerMode(true);
   }
 
+  Future<void> _openSurahInPrayerMode(int surah, int ayah) async {
+    final app = AppState.instance;
+    if (app.isIqroMode) await app.setIqroMode(false);
+    if (app.prayerFlowConfig.enabled) {
+      await app.setPrayerFlowConfig(
+        app.prayerFlowConfig.copyWith(enabled: false),
+      );
+    }
+    await widget.controller.setTargetSurah(
+      surah,
+      preserveOtherSurahStates: true,
+      clearTargetSurah: false,
+    );
+    widget.controller.setManualAyah(surah, ayah);
+    app.saveLastPosition(surah, ayah);
+    await app.setPrayerMode(true);
+    app.setHomeMode(false);
+  }
+
   Future<void> _openImamSetup() async {
     final app = AppState.instance;
     final result = await showPrayerFlowSetupDialog(
@@ -194,7 +213,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openVoiceSearch() async {
     final app = AppState.instance;
     if (app.isIqroMode) await app.setIqroMode(false);
-    if (app.isPrayerMode) await app.setPrayerMode(false);
+    if (AppFlavorConfig.current.flavor == AppFlavor.mipray) {
+      if (!app.isPrayerMode) await app.setPrayerMode(true);
+    } else {
+      if (app.isPrayerMode) await app.setPrayerMode(false);
+    }
     app.setHomeMode(false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.onVoiceSearchToggle();
@@ -1482,9 +1505,8 @@ class _HomeScreenState extends State<HomeScreen> {
           p: p,
           onOpenPrayerMode: () => unawaited(_openPrayerMode()),
           onOpenImamSetup: () => unawaited(_openImamSetup()),
-          onOpenJuzAmma: () => unawaited(
-            _jumpToSurahAyah(78, 1, forceMushafMode: true),
-          ),
+          onOpenVoiceSearch: () => unawaited(_openVoiceSearch()),
+          onOpenJuzAmma: () => unawaited(_openSurahInPrayerMode(78, 1)),
           onOpenSettings: onSettings,
         );
       case AppFlavor.mistudio:

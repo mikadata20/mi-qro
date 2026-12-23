@@ -7,6 +7,7 @@ import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/camcorder_sound_helper.dart';
+import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
@@ -258,7 +259,9 @@ class PrayerOpticalFontSolver {
 class PrayerModeView extends StatefulWidget {
   final HighlightingController controller;
   final bool isRecording;
+  final bool isVoiceSearching;
   final VoidCallback onToggleRecord;
+  final VoidCallback? onVoiceSearchToggle;
   final VoidCallback onSelectSurahTap;
   final VoidCallback? onToggleTajweed;
   final VoidCallback? onToggleAutoTalqin;
@@ -269,7 +272,9 @@ class PrayerModeView extends StatefulWidget {
     super.key,
     required this.controller,
     required this.isRecording,
+    this.isVoiceSearching = false,
     required this.onToggleRecord,
+    this.onVoiceSearchToggle,
     required this.onSelectSurahTap,
     this.onToggleTajweed,
     this.onToggleAutoTalqin,
@@ -2284,8 +2289,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                               const SizedBox(width: 5),
                                               rakaatFlowPill,
                                             ],
-                                            const SizedBox(width: 5),
-                                            mushafSwitchPill,
+                                            if (AppFlavorConfig.current.flavor !=
+                                                AppFlavor.mipray) ...[
+                                              const SizedBox(width: 5),
+                                              mushafSwitchPill,
+                                            ],
                                             const SizedBox(width: 5),
                                             interAyahPill,
                                           ],
@@ -2337,8 +2345,11 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           const SizedBox(width: 6),
                                           rakaatFlowPill,
                                         ],
-                                        const SizedBox(width: 6),
-                                        mushafSwitchPill,
+                                        if (AppFlavorConfig.current.flavor !=
+                                            AppFlavor.mipray) ...[
+                                          const SizedBox(width: 6),
+                                          mushafSwitchPill,
+                                        ],
                                         const SizedBox(width: 6),
                                         interAyahPill,
                                         if (isWide) ...[
@@ -2592,6 +2603,27 @@ class _PrayerModeViewState extends State<PrayerModeView>
                         onTap: widget.onToggleSambungAyat ?? () {},
                       );
 
+                      final bool isMiPrayOnly =
+                          AppFlavorConfig.current.flavor == AppFlavor.mipray;
+
+                      final Widget voiceSearchBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: Icons.mic_rounded,
+                        label: isId ? 'Cari Ayat' : 'Find Ayah',
+                        isActive: widget.isVoiceSearching,
+                        activeColor: const Color(0xFF10B981),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: () {
+                          CamcorderSoundHelper.instance
+                              .playToggleClick(isOn: true);
+                          widget.onVoiceSearchToggle?.call();
+                        },
+                      );
+
                       final Widget tesMicBtn = _MicSideFeatureButton(
                         compact: isPortrait,
                         large: isWide,
@@ -2807,17 +2839,25 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                     fit: BoxFit.scaleDown,
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        tajwidBtn,
-                                        const SizedBox(width: 8),
-                                        talqinBtn,
-                                        const SizedBox(width: 8),
-                                        sambungBtn,
-                                        const SizedBox(width: 8),
-                                        tesMicBtn,
-                                        const SizedBox(width: 8),
-                                        mushafBottomBtn,
-                                      ],
+                                      children: isMiPrayOnly
+                                          ? [
+                                              voiceSearchBtn,
+                                              const SizedBox(width: 8),
+                                              tesMicBtn,
+                                            ]
+                                          : [
+                                              tajwidBtn,
+                                              const SizedBox(width: 8),
+                                              talqinBtn,
+                                              const SizedBox(width: 8),
+                                              sambungBtn,
+                                              const SizedBox(width: 8),
+                                              voiceSearchBtn,
+                                              const SizedBox(width: 8),
+                                              tesMicBtn,
+                                              const SizedBox(width: 8),
+                                              mushafBottomBtn,
+                                            ],
                                     ),
                                   ),
                                   const SizedBox(height: 8),
@@ -2878,13 +2918,19 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           alignment: Alignment.centerRight,
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              tajwidBtn,
-                                              const SizedBox(width: 8),
-                                              talqinBtn,
-                                              const SizedBox(width: 12),
-                                              timerText,
-                                            ],
+                                            children: isMiPrayOnly
+                                                ? [
+                                                    voiceSearchBtn,
+                                                    const SizedBox(width: 12),
+                                                    timerText,
+                                                  ]
+                                                : [
+                                                    tajwidBtn,
+                                                    const SizedBox(width: 8),
+                                                    talqinBtn,
+                                                    const SizedBox(width: 12),
+                                                    timerText,
+                                                  ],
                                           ),
                                         ),
                                       ),
@@ -2897,15 +2943,23 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           alignment: Alignment.centerLeft,
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              waveform,
-                                              const SizedBox(width: 12),
-                                              sambungBtn,
-                                              const SizedBox(width: 8),
-                                              tesMicBtn,
-                                              const SizedBox(width: 8),
-                                              mushafBottomBtn,
-                                            ],
+                                            children: isMiPrayOnly
+                                                ? [
+                                                    waveform,
+                                                    const SizedBox(width: 12),
+                                                    tesMicBtn,
+                                                  ]
+                                                : [
+                                                    waveform,
+                                                    const SizedBox(width: 12),
+                                                    sambungBtn,
+                                                    const SizedBox(width: 8),
+                                                    voiceSearchBtn,
+                                                    const SizedBox(width: 8),
+                                                    tesMicBtn,
+                                                    const SizedBox(width: 8),
+                                                    mushafBottomBtn,
+                                                  ],
                                           ),
                                         ),
                                       ),
@@ -4690,49 +4744,55 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       ],
                     ),
                   ),
-                  ListTile(
-                leading: const Icon(Icons.auto_stories_rounded,
-                    color: Color(0xFF10B981)),
-                title: Text(
-                  isId ? 'Beralih ke Tampilan Mushaf' : 'Switch to Mushaf View',
-                  style: TextStyle(
-                      color: _localDark ? Colors.white : Colors.black87,
-                      fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  isId
-                      ? 'Baca tampilan halaman Mushaf tanpa memutus bacaan / Majlis'
-                      : 'Read full Mushaf pages keeping current position & Majlis',
-                  style: TextStyle(
-                    color: _localDark ? Colors.white60 : Colors.black54,
-                    fontSize: 12,
-                  ),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  unawaited(
-                    AppState.instance.switchPrayerToMushaf(enableMushaf: true),
-                  );
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.format_list_bulleted_rounded,
-                    color: Color(0xFF10B981)),
-                title: Text(
-                  isId
-                      ? 'Beralih ke Daftar Ayat'
-                      : 'Switch to Verse List View',
-                  style: TextStyle(
-                      color: _localDark ? Colors.white : Colors.black87,
-                      fontWeight: FontWeight.w700),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  unawaited(
-                    AppState.instance.switchPrayerToMushaf(enableMushaf: false),
-                  );
-                },
-              ),
+                  if (AppFlavorConfig.current.flavor != AppFlavor.mipray) ...[
+                    ListTile(
+                      leading: const Icon(Icons.auto_stories_rounded,
+                          color: Color(0xFF10B981)),
+                      title: Text(
+                        isId
+                            ? 'Beralih ke Tampilan Mushaf'
+                            : 'Switch to Mushaf View',
+                        style: TextStyle(
+                            color: _localDark ? Colors.white : Colors.black87,
+                            fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        isId
+                            ? 'Baca tampilan halaman Mushaf tanpa memutus bacaan / Majlis'
+                            : 'Read full Mushaf pages keeping current position & Majlis',
+                        style: TextStyle(
+                          color: _localDark ? Colors.white60 : Colors.black54,
+                          fontSize: 12,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        unawaited(
+                          AppState.instance
+                              .switchPrayerToMushaf(enableMushaf: true),
+                        );
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.format_list_bulleted_rounded,
+                          color: Color(0xFF10B981)),
+                      title: Text(
+                        isId
+                            ? 'Beralih ke Daftar Ayat'
+                            : 'Switch to Verse List View',
+                        style: TextStyle(
+                            color: _localDark ? Colors.white : Colors.black87,
+                            fontWeight: FontWeight.w700),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        unawaited(
+                          AppState.instance
+                              .switchPrayerToMushaf(enableMushaf: false),
+                        );
+                      },
+                    ),
+                  ],
               if (_isRakaatContext)
                 ListTile(
                   leading: const Icon(Icons.format_list_numbered_rounded,
@@ -4973,6 +5033,31 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.mic_rounded,
+                    color: Color(0xFF10B981)),
+                title: Text(
+                  isId
+                      ? 'Cari Surat / Ayat via Suara (Baca Ayat)'
+                      : 'Voice Search Surah / Ayah',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  isId
+                      ? 'Bacakan potongan ayat untuk langsung berpindah posisi'
+                      : 'Recite a verse snippet to jump directly to that ayah',
+                  style: TextStyle(
+                    color: _localDark ? Colors.white60 : Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onVoiceSearchToggle?.call();
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.menu_book_rounded,
                     color: Color(0xFF10B981)),
                 title: Text(
@@ -4994,11 +5079,17 @@ class _PrayerModeViewState extends State<PrayerModeView>
                 leading: const Icon(Icons.exit_to_app_rounded,
                     color: Color(0xFFEF4444)),
                 title: Text(
-                  _isRakaatContext
-                      ? (isId ? 'Keluar dari Sholat Mode' : 'Exit Prayer Mode')
-                      : (isId
-                          ? 'Kembali ke Tampilan Baca'
-                          : 'Back to Reading View'),
+                  AppFlavorConfig.current.flavor == AppFlavor.mipray
+                      ? (isId
+                          ? 'Kembali ke Beranda Mi-Pray'
+                          : 'Back to Mi-Pray Home')
+                      : (_isRakaatContext
+                          ? (isId
+                              ? 'Keluar dari Sholat Mode'
+                              : 'Exit Prayer Mode')
+                          : (isId
+                              ? 'Kembali ke Tampilan Baca'
+                              : 'Back to Reading View')),
                   style: TextStyle(
                       color: _localDark ? Colors.white : Colors.black87,
                       fontWeight: FontWeight.w600),

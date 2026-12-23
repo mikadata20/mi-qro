@@ -797,6 +797,7 @@ class MiPrayFlavorHomeView extends StatelessWidget {
   final HomePalette p;
   final VoidCallback onOpenPrayerMode;
   final VoidCallback onOpenImamSetup;
+  final VoidCallback onOpenVoiceSearch;
   final VoidCallback onOpenJuzAmma;
   final VoidCallback onOpenSettings;
 
@@ -805,6 +806,7 @@ class MiPrayFlavorHomeView extends StatelessWidget {
     required this.p,
     required this.onOpenPrayerMode,
     required this.onOpenImamSetup,
+    required this.onOpenVoiceSearch,
     required this.onOpenJuzAmma,
     required this.onOpenSettings,
   });
@@ -1237,11 +1239,34 @@ class MiPrayFlavorHomeView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
+        // 3. Voice Surah & Ayah Search (Baca Ayat -> langsung tampil di Mode Sholat)
+        _FlavorFeatureCard(
+          p: p,
+          icon: Icons.mic_rounded,
+          gradient: const [Color(0xFF059669), Color(0xFF0D9488)],
+          title: isId
+              ? 'Cari Surat & Ayat via Suara'
+              : 'Voice Surah & Ayah Search',
+          subtitle: isId
+              ? 'Bacakan potongan ayat Al-Qur\'an, AI langsung menemukan surat & ayat untuk Mode Sholat'
+              : 'Recite any verse snippet and AI immediately locates the surah & ayah for Prayer Mode',
+          badge: isId ? 'Baca Ayat' : 'Voice AI',
+          onTap: onOpenVoiceSearch,
+        ),
+        const SizedBox(height: 14),
+
         // Quick Actions Strip
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
+            _QuickPillButton(
+              p: p,
+              icon: Icons.mic_rounded,
+              accent: const Color(0xFF0D9488),
+              label: isId ? 'Cari Ayat via Suara' : 'Voice Search Ayah',
+              onTap: onOpenVoiceSearch,
+            ),
             _QuickPillButton(
               p: p,
               icon: Icons.play_circle_fill_rounded,

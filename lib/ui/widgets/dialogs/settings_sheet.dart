@@ -7,6 +7,7 @@ import '../../../audio/pitch_maqam_sheet.dart';
 import '../../../audio/quran_download_service.dart';
 import '../../../audio/quran_audio_service.dart';
 import '../../../audio/screen_recording_service.dart';
+import '../../../core/app_flavor.dart';
 import '../../../core/app_state.dart';
 import '../../../core/dev_admin_service.dart';
 import '../../../core/highlighting_controller.dart';
@@ -363,6 +364,7 @@ class SettingsSheet extends StatelessWidget {
       builder: (context, c, isAr, isDark) {
         final app = AppState.instance;
         final isId = app.isIndonesian;
+        final isMiPrayOnly = AppFlavorConfig.current.flavor == AppFlavor.mipray;
         return SingleChildScrollView(
           physics: const ClampingScrollPhysics(),
           child: Column(
@@ -427,9 +429,13 @@ class SettingsSheet extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    isPremium
-                                        ? 'Mi-Qro Premium Aktif'
-                                        : 'Upgrade ke Mi-Qro Premium',
+                                    isMiPrayOnly
+                                        ? (isPremium
+                                            ? 'Mi-Pray Premium Aktif'
+                                            : 'Upgrade ke Mi-Pray Premium')
+                                        : (isPremium
+                                            ? 'Mi-Qro Premium Aktif'
+                                            : 'Upgrade ke Mi-Qro Premium'),
                                     style: const TextStyle(
                                       fontFamily: 'cairo',
                                       fontSize: 14,
@@ -438,9 +444,13 @@ class SettingsSheet extends StatelessWidget {
                                     ),
                                   ),
                                   Text(
-                                    isPremium
-                                        ? 'Semua fitur PRO & AI terbuka'
-                                        : 'Tajwid AI, Iqro\' AI, Rekam Layar & Majlis',
+                                    isMiPrayOnly
+                                        ? (isPremium
+                                            ? 'Semua fitur Mode Imam & Sholat terbuka'
+                                            : 'Mode Imam AI, Pencarian Ayat Suara & Sajadah Smart')
+                                        : (isPremium
+                                            ? 'Semua fitur PRO & AI terbuka'
+                                            : 'Tajwid AI, Iqro\' AI, Rekam Layar & Majlis'),
                                     style: TextStyle(
                                       fontFamily: 'cairo',
                                       fontSize: 11.5,
@@ -639,6 +649,7 @@ class SettingsSheet extends StatelessWidget {
                         ),
                         onTap: () => QuranWidgetSetupSheet.show(context),
                       ),
+                      if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
 
                       // 2.0c Smartwatch & Bluetooth AVRCP Remote Control
@@ -874,6 +885,7 @@ class SettingsSheet extends StatelessWidget {
                           DialogService.showStudySync(context);
                         },
                       ),
+                      ],
                       SettingDivider(c: c),
 
                       // 2.0 Start at Home preference
@@ -911,9 +923,13 @@ class SettingsSheet extends StatelessWidget {
                           };
                           return SettingTile(
                             icon: Icons.graphic_eq_rounded,
-                            title: isId
-                                ? 'Sensitivitas AI Mushaf'
-                                : 'AI Voice Sensitivity',
+                            title: isMiPrayOnly
+                                ? (isId
+                                    ? 'Sensitivitas AI Suara Sholat'
+                                    : 'Prayer AI Voice Sensitivity')
+                                : (isId
+                                    ? 'Sensitivitas AI Mushaf'
+                                    : 'AI Voice Sensitivity'),
                             c: c,
                             bottom: AppSegmentedPillSelector(
                               labels: isId
@@ -934,6 +950,7 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
+                      if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
 
                       // 2b. Mode Belajar Iqro' (Jilid 1-6)
@@ -1136,6 +1153,7 @@ class SettingsSheet extends StatelessWidget {
                           _showEditNameDialog(context, app, isDark, isId, c);
                         },
                       ),
+                      ],
 
                       // 6. Peringatan Kesalahan (Suara & Getar)
                       SettingDivider(c: c),
@@ -1222,6 +1240,7 @@ class SettingsSheet extends StatelessWidget {
                         },
                       ),
 
+                      if (!isMiPrayOnly) ...[
                       // 5b. Auto-Talqin (Bantu Saat Lupa)
                       SettingDivider(c: c),
                       ValueListenableBuilder<bool>(
@@ -1568,6 +1587,7 @@ class SettingsSheet extends StatelessWidget {
                           );
                         },
                       ),
+                      ],
 
                       // 5d. Sholat Mode (Prayer Mode - Landscape Imam)
                       SettingDivider(c: c),
@@ -1592,6 +1612,7 @@ class SettingsSheet extends StatelessWidget {
                         },
                       ),
 
+                      if (!isMiPrayOnly) ...[
                       SettingDivider(c: c),
                       SettingTile(
                         icon: Icons.headphones_rounded,
@@ -1764,6 +1785,7 @@ class SettingsSheet extends StatelessWidget {
                         FontSliderTile(c: c, app: app, isAr: isAr),
                         SettingDivider(c: c),
                         AutoScrollSliderTile(c: c, app: app, isAr: isAr),
+                      ],
                       ],
 
                       // 8. Developer & Admin Menu (compile-time stripped on Play Store / App Store builds)
