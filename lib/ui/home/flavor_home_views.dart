@@ -8,6 +8,7 @@ import '../../audio/pitch_maqam_sheet.dart';
 import '../../audio/screen_recording_service.dart';
 import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
+import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/prayer_flow_models.dart';
 import '../../core/prayer_schedule_service.dart';
@@ -728,60 +729,261 @@ class MiHafizFlavorHomeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isId = AppState.instance.isIndonesian;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-          child: _FlavorTopBar(
-            config: AppFlavorConfig.mihafizConfig,
-            p: p,
-            brandIcon: Icons.workspace_premium_rounded,
-            onOpenSettings: onOpenSettings,
-            trailingExtra: Row(
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final Color pillBg =
+        p.isDark ? const Color(0xF205271B) : const Color(0xFAFFFFFF);
+    final Color pillBorder = p.isDark
+        ? const Color(0xFF34D399).withValues(alpha: 0.28)
+        : const Color(0xFF059669).withValues(alpha: 0.14);
+
+    Widget buildNavItem({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      bool isSelected = false,
+      int badgeCount = 0,
+    }) {
+      return Expanded(
+        child: HomeTapScale(
+          borderRadius: BorderRadius.circular(24),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: isSelected
+                ? BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: p.isDark
+                          ? const [
+                              Color(0xFF34D399),
+                              Color(0xFF10B981),
+                              Color(0xFF047857),
+                            ]
+                          : const [
+                              Color(0xFF10B981),
+                              Color(0xFF059669),
+                            ],
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: p.isDark ? 0.36 : 0.24),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  )
+                : null,
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _CircleActionBtn(
-                  p: p,
-                  icon: Icons.notifications_active_rounded,
-                  onTap: () => unawaited(HafizReminderSheet.show(context)),
-                ),
-                const SizedBox(width: 6),
-                Material(
-                  color: const Color(0xFF6366F1),
-                  borderRadius: BorderRadius.circular(12),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      unawaited(onOpenProStudio(initialTabIndex: 1));
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Text(
-                        isId ? 'Mode Pro' : 'Pro Mode',
-                        style: const TextStyle(
-                          fontFamily: 'cairo',
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 20,
+                      color: isSelected ? Colors.white : p.textMuted,
+                    ),
+                    if (badgeCount > 0)
+                      Positioned(
+                        top: -4,
+                        right: -8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            badgeCount > 99 ? '99+' : '$badgeCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isSelected ? Colors.white : p.textMuted,
+                    fontSize: 10,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                   ),
                 ),
               ],
             ),
           ),
         ),
-        Expanded(
-          child: HafizGuidedHubView(
-            controller: controller,
-            onOpenProTab: (tabIdx) =>
-                unawaited(onOpenProStudio(initialTabIndex: tabIdx)),
-            onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+      );
+    }
+
+    return Stack(
+      children: [
+        Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              child: _FlavorTopBar(
+                config: AppFlavorConfig.mihafizConfig,
+                p: p,
+                brandIcon: Icons.workspace_premium_rounded,
+                onOpenSettings: onOpenSettings,
+                trailingExtra: _CircleActionBtn(
+                  p: p,
+                  icon: Icons.notifications_active_rounded,
+                  onTap: () => unawaited(HafizReminderSheet.show(context)),
+                ),
+              ),
+            ),
+            Expanded(
+              child: HafizGuidedHubView(
+                controller: controller,
+                unifiedMode: true,
+                bottomPadding: safeBottom + 116,
+                onOpenProTab: (tabIdx) =>
+                    unawaited(onOpenProStudio(initialTabIndex: tabIdx)),
+                onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+              ),
+            ),
+          ],
+        ),
+
+        // Floating rounded-pill Bottom Navigation Bar (Mi-Qro / Mi-Pray style)
+        // with protruding glowing center Resume Hafalan orb button
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              14,
+              0,
+              14,
+              safeBottom > 0 ? safeBottom + 6 : 12,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 580),
+                child: SizedBox(
+                  height: 82,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          height: 62,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillBg,
+                            borderRadius: BorderRadius.circular(31),
+                            border: Border.all(color: pillBorder, width: 1.0),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: p.isDark ? 0.45 : 0.10,
+                                ),
+                                blurRadius: 22,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: ListenableBuilder(
+                            listenable: HafizSrsService.instance,
+                            builder: (_, __) {
+                              final dueCount =
+                                  HafizSrsService.instance.dueTodayCount;
+                              return Row(
+                                children: [
+                                  buildNavItem(
+                                    icon: Icons.auto_stories_rounded,
+                                    label: isId ? 'Hafalan' : 'Memorize',
+                                    isSelected: true,
+                                    onTap: () {},
+                                  ),
+                                  buildNavItem(
+                                    icon: Icons.event_note_rounded,
+                                    label: isId ? 'Program' : 'Program',
+                                    badgeCount: dueCount,
+                                    onTap: () => unawaited(
+                                      onOpenProStudio(initialTabIndex: 0),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 74),
+                                  buildNavItem(
+                                    icon: Icons.map_rounded,
+                                    label: isId ? 'Peta Juz' : '30 Juz',
+                                    onTap: () => unawaited(
+                                      onOpenProStudio(initialTabIndex: 1),
+                                    ),
+                                  ),
+                                  buildNavItem(
+                                    icon: Icons.settings_rounded,
+                                    label: isId ? 'Setting' : 'Settings',
+                                    onTap: onOpenSettings,
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        child: HomeShinyOrangeMicButton(
+                          key: const ValueKey('mihafiz_center_play_button'),
+                          isDark: p.isDark,
+                          isRecording: false,
+                          customIcon: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 34,
+                            color: Colors.white,
+                          ),
+                          tooltip: isId
+                              ? 'Lanjutkan Hafalan Aktif'
+                              : 'Resume Active Memorization',
+                          onTap: () => unawaited(
+                            HafizGuidedHubView.resumeActiveSession(
+                              context,
+                              controller: controller,
+                              onOpenProTab: (tabIdx) => unawaited(
+                                onOpenProStudio(initialTabIndex: tabIdx),
+                              ),
+                              onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],

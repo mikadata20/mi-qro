@@ -30,6 +30,7 @@ class HafizGuidedExamScreen extends StatefulWidget {
   final int surah;
   final int startAyah;
   final int endAyah;
+  final VoidCallback? onOpenMhqExam;
 
   const HafizGuidedExamScreen({
     super.key,
@@ -37,6 +38,7 @@ class HafizGuidedExamScreen extends StatefulWidget {
     required this.surah,
     required this.startAyah,
     required this.endAyah,
+    this.onOpenMhqExam,
   });
 
   static Future<void> show(
@@ -45,6 +47,7 @@ class HafizGuidedExamScreen extends StatefulWidget {
     required int surah,
     required int startAyah,
     required int endAyah,
+    VoidCallback? onOpenMhqExam,
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -53,6 +56,7 @@ class HafizGuidedExamScreen extends StatefulWidget {
           surah: surah,
           startAyah: startAyah,
           endAyah: endAyah,
+          onOpenMhqExam: onOpenMhqExam,
         ),
       ),
     );
@@ -786,6 +790,54 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                   ],
                 ),
               ),
+              if (widget.onOpenMhqExam != null) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    final cb = widget.onOpenMhqExam!;
+                    Navigator.of(context).pop();
+                    WidgetsBinding.instance.addPostFrameCallback((_) => cb());
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF6366F1)
+                          .withValues(alpha: isDark ? 0.24 : 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFF6366F1)
+                            .withValues(alpha: isDark ? 0.55 : 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.emoji_events_rounded,
+                          size: 13.5,
+                          color: isDark
+                              ? const Color(0xFFA5B4FC)
+                              : const Color(0xFF4F46E5),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'MHQ',
+                          style: TextStyle(
+                            color: isDark
+                                ? const Color(0xFFA5B4FC)
+                                : const Color(0xFF4F46E5),
+                            fontSize: 11.2,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               _sfxToggleBtn(c, isDark),
               const SizedBox(width: 6),
               Container(

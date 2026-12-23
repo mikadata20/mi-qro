@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../audio/quran_audio_service.dart';
+import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import '../core/hafiz_program_service.dart';
 import '../core/hafiz_srs_service.dart';
@@ -140,8 +141,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   @override
   void initState() {
     super.initState();
-    _isProMode =
-        widget.initialTabIndex > 0 || widget.initialTikrarBlock != null;
+    _isProMode = AppFlavorConfig.current.flavor == AppFlavor.mihafiz ||
+        widget.initialTabIndex > 0 ||
+        widget.initialTikrarBlock != null;
     _tabController = TabController(
       length: 5,
       vsync: this,
@@ -941,19 +943,22 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _isId ? 'Hafiz Studio Pro' : 'Hafiz Studio Pro',
+              AppFlavorConfig.current.flavor == AppFlavor.mihafiz
+                  ? 'Mi-Hafiz Studio'
+                  : 'Hafiz Studio Pro',
               style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
             ),
             Text(
               _isId
-                  ? '30 Juz • SRS • 8 Teknik • MHQ'
-                  : '30 Juz • SRS • 8 Drills • MHQ',
+                  ? 'Program • 30 Juz • SRS • 8 Teknik • MHQ'
+                  : 'Program • 30 Juz • SRS • 8 Drills • MHQ',
               style: const TextStyle(fontSize: 10.2, color: Color(0xFF94A3B8)),
             ),
           ],
         ),
         actions: [
-          Center(child: _buildModeSwitcherPill(isDark: true)),
+          if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
+            Center(child: _buildModeSwitcherPill(isDark: true)),
           IconButton(
             tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
             onPressed: () {

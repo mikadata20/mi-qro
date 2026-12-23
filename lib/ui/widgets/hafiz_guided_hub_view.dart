@@ -27,13 +27,78 @@ class HafizGuidedHubView extends StatefulWidget {
   final HighlightingController controller;
   final void Function(int proTabIndex) onOpenProTab;
   final VoidCallback? onOpenMoreHafalanTools;
+  final bool unifiedMode;
+  final double bottomPadding;
 
   const HafizGuidedHubView({
     super.key,
     required this.controller,
     required this.onOpenProTab,
     this.onOpenMoreHafalanTools,
+    this.unifiedMode = false,
+    this.bottomPadding = 28.0,
   });
+
+  /// Immediately resumes the user's active Surah/block session (used by both
+  /// the orange Lanjutkan card and Mi-Hafiz's center glowing Play button).
+  static Future<void> resumeActiveSession(
+    BuildContext context, {
+    required HighlightingController controller,
+    required void Function(int proTabIndex) onOpenProTab,
+    VoidCallback? onOpenMoreHafalanTools,
+  }) async {
+    final store = HafizGuidedSessionStore.instance;
+    final prog = HafizProgramService.instance;
+    await store.ensureLoaded();
+    await prog.ensureLoaded();
+    if (!context.mounted) return;
+    final (s, a1, a2) = store.lastUpdatedAtMs > 0
+        ? (store.lastSurah, store.lastStartAyah, store.lastEndAyah)
+        : (prog.isEnrolled
+            ? (
+                prog.todayMission.surah,
+                prog.todayMission.startAyah,
+                prog.todayMission.endAyah,
+              )
+            : (store.lastSurah, store.lastStartAyah, store.lastEndAyah));
+    HapticFeedback.selectionClick();
+    switch (store.lastStepMode) {
+      case 'ziyadah':
+      case 'murojaah':
+        await HafizGuidedPracticeScreen.show(
+          context,
+          controller: controller,
+          surah: s,
+          startAyah: a1,
+          endAyah: a2,
+          mode: store.lastStepMode,
+          autoEnterDrill: true,
+          onOpenRandomExam: () => onOpenProTab(4),
+          onOpenKhatamMap: () => onOpenProTab(1),
+          onOpenProDrills: () => onOpenProTab(3),
+          onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+        );
+        break;
+      case 'uji':
+        await HafizGuidedExamScreen.show(
+          context,
+          controller: controller,
+          surah: s,
+          startAyah: a1,
+          endAyah: a2,
+          onOpenMhqExam: () => onOpenProTab(4),
+        );
+        break;
+      default:
+        await HafizGuidedListenScreen.show(
+          context,
+          controller: controller,
+          surah: s,
+          startAyah: a1,
+          endAyah: a2,
+        );
+    }
+  }
 
   @override
   State<HafizGuidedHubView> createState() => _HafizGuidedHubViewState();
@@ -72,41 +137,12 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
   }
 
   Future<void> _resumeActiveStep() async {
-    final (s, a1, a2) = _activeBlock();
-    HapticFeedback.selectionClick();
-    switch (_store.lastStepMode) {
-      case 'ziyadah':
-      case 'murojaah':
-        await HafizGuidedPracticeScreen.show(
-          context,
-          controller: widget.controller,
-          surah: s,
-          startAyah: a1,
-          endAyah: a2,
-          mode: _store.lastStepMode,
-          autoEnterDrill: true,
-          onOpenRandomExam: () => widget.onOpenProTab(4),
-          onOpenKhatamMap: () => widget.onOpenProTab(1),
-        );
-        break;
-      case 'uji':
-        await HafizGuidedExamScreen.show(
-          context,
-          controller: widget.controller,
-          surah: s,
-          startAyah: a1,
-          endAyah: a2,
-        );
-        break;
-      default:
-        await HafizGuidedListenScreen.show(
-          context,
-          controller: widget.controller,
-          surah: s,
-          startAyah: a1,
-          endAyah: a2,
-        );
-    }
+    await HafizGuidedHubView.resumeActiveSession(
+      context,
+      controller: widget.controller,
+      onOpenProTab: widget.onOpenProTab,
+      onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools,
+    );
   }
 
   Future<void> _showSurahBlockPicker() async {
@@ -307,7 +343,7 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
         final doneInSurah = _store.completedBlocksCountForSurah(activeSurah);
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          padding: EdgeInsets.fromLTRB(16, 12, 16, widget.bottomPadding),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -496,6 +532,39 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (widget.unifiedMode) ...[
+                              const SizedBox(height: 8),
+                              GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  widget.onOpenProTab(
+                                    _srs.dueTodayCount > 0 ? 2 : 0,
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        Colors.black.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _isId
+                                        ? '📅 Program Harian · Muroja\'ah SRS: ${_srs.dueTodayCount}'
+                                        : '📅 Daily Program · SRS Due: ${_srs.dueTodayCount}',
+                                    style: TextStyle(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.94),
+                                      fontSize: 10.8,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -550,8 +619,12 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                 accentColor: const Color(0xFF8B5CF6),
                 title: _isId ? 'Latih Bertahap' : 'Progressive Practice',
                 subtitle: _isId
-                    ? 'Ziyadah & Murojaah — teks terbuka kata demi kata lewat AI'
-                    : 'Ziyadah & Murojaah — words reveal aloud via AI',
+                    ? (widget.unifiedMode
+                        ? 'Ziyadah, Murojaah, Kitabah, 8 Teknik & Blur AI'
+                        : 'Ziyadah & Murojaah — teks terbuka kata demi kata lewat AI')
+                    : (widget.unifiedMode
+                        ? 'Ziyadah, Murojaah, Writing, 8 Drills & AI Blur'
+                        : 'Ziyadah & Murojaah — words reveal aloud via AI'),
                 c: c,
                 isDark: isDark,
                 onTap: () {
@@ -565,6 +638,8 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                       endAyah: activeEnd,
                       onOpenRandomExam: () => widget.onOpenProTab(4),
                       onOpenKhatamMap: () => widget.onOpenProTab(1),
+                      onOpenProDrills: () => widget.onOpenProTab(3),
+                      onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools,
                     ),
                   );
                 },
@@ -576,8 +651,12 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                 accentColor: const Color(0xFF06B6D4),
                 title: _isId ? 'Uji Setoran AI' : 'AI Memory Test',
                 subtitle: _isId
-                    ? 'Uji tanpa teks per ayat, dinilai AI & bandingkan suara vs Qari'
-                    : 'No-text per-ayah test with AI scoring & Qari comparison',
+                    ? (widget.unifiedMode
+                        ? 'Uji setoran per ayat, bandingkan vs Qari & Ujian MHQ'
+                        : 'Uji tanpa teks per ayat, dinilai AI & bandingkan suara vs Qari')
+                    : (widget.unifiedMode
+                        ? 'Per-ayah AI test, Qari comparison & MHQ Exam'
+                        : 'No-text per-ayah test with AI scoring & Qari comparison'),
                 c: c,
                 isDark: isDark,
                 onTap: () {
@@ -589,6 +668,7 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                       surah: activeSurah,
                       startAyah: activeStart,
                       endAyah: activeEnd,
+                      onOpenMhqExam: () => widget.onOpenProTab(4),
                     ),
                   );
                 },
@@ -632,68 +712,70 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
+              if (!widget.unifiedMode) ...[
+                const SizedBox(height: 18),
 
-              // ── 5. Quick Access Strip to Mode Pro (Preserves ALL Pro Tools!) ──
-              Text(
-                _isId
-                    ? 'FITUR LANJUTAN (MODE PRO)'
-                    : 'ADVANCED TOOLS (PRO MODE)',
-                style: TextStyle(
-                  color: c.muted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.9,
+                // ── 5. Quick Access Strip to Mode Pro (Preserves ALL Pro Tools!) ──
+                Text(
+                  _isId
+                      ? 'FITUR LANJUTAN (MODE PRO)'
+                      : 'ADVANCED TOOLS (PRO MODE)',
+                  style: TextStyle(
+                    color: c.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _proQuickChip(
-                    label: _isId ? '🧭 Program Harian' : '🧭 Daily Program',
-                    c: c,
-                    isDark: isDark,
-                    onTap: () => widget.onOpenProTab(0),
-                  ),
-                  _proQuickChip(
-                    label: _isId ? '🗺️ Peta 30 Juz' : '🗺️ 30-Juz Map',
-                    c: c,
-                    isDark: isDark,
-                    onTap: () => widget.onOpenProTab(1),
-                  ),
-                  _proQuickChip(
-                    label: _isId
-                        ? '📅 3-Track SRS (${_srs.dueTodayCount})'
-                        : '📅 3-Track SRS (${_srs.dueTodayCount})',
-                    c: c,
-                    isDark: isDark,
-                    onTap: () => widget.onOpenProTab(2),
-                  ),
-                  _proQuickChip(
-                    label: _isId ? '🔁 8 Teknik Pro' : '🔁 8 Pro Drills',
-                    c: c,
-                    isDark: isDark,
-                    onTap: () => widget.onOpenProTab(3),
-                  ),
-                  _proQuickChip(
-                    label: _isId ? '🎯 Ujian MHQ' : '🎯 MHQ Exam',
-                    c: c,
-                    isDark: isDark,
-                    onTap: () => widget.onOpenProTab(4),
-                  ),
-                  if (widget.onOpenMoreHafalanTools != null)
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                     _proQuickChip(
-                      label: _isId
-                          ? '🧰 Blur, Kitabah & Talqin'
-                          : '🧰 Blur, Writing & Talqin',
+                      label: _isId ? '🧭 Program Harian' : '🧭 Daily Program',
                       c: c,
                       isDark: isDark,
-                      onTap: widget.onOpenMoreHafalanTools!,
+                      onTap: () => widget.onOpenProTab(0),
                     ),
-                ],
-              ),
+                    _proQuickChip(
+                      label: _isId ? '🗺️ Peta 30 Juz' : '🗺️ 30-Juz Map',
+                      c: c,
+                      isDark: isDark,
+                      onTap: () => widget.onOpenProTab(1),
+                    ),
+                    _proQuickChip(
+                      label: _isId
+                          ? '📅 3-Track SRS (${_srs.dueTodayCount})'
+                          : '📅 3-Track SRS (${_srs.dueTodayCount})',
+                      c: c,
+                      isDark: isDark,
+                      onTap: () => widget.onOpenProTab(2),
+                    ),
+                    _proQuickChip(
+                      label: _isId ? '🔁 8 Teknik Pro' : '🔁 8 Pro Drills',
+                      c: c,
+                      isDark: isDark,
+                      onTap: () => widget.onOpenProTab(3),
+                    ),
+                    _proQuickChip(
+                      label: _isId ? '🎯 Ujian MHQ' : '🎯 MHQ Exam',
+                      c: c,
+                      isDark: isDark,
+                      onTap: () => widget.onOpenProTab(4),
+                    ),
+                    if (widget.onOpenMoreHafalanTools != null)
+                      _proQuickChip(
+                        label: _isId
+                            ? '🧰 Blur, Kitabah & Talqin'
+                            : '🧰 Blur, Writing & Talqin',
+                        c: c,
+                        isDark: isDark,
+                        onTap: widget.onOpenMoreHafalanTools!,
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         );

@@ -1,7 +1,7 @@
 name: the_great_quran
 description: "ngabar — Real-time recitation tracker"
 publish_to: 'none'
-version: 1.4.43+168
+version: 1.4.44+169
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

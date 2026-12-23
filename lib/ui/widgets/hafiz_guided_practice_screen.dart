@@ -34,6 +34,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
   final bool autoEnterDrill;
   final VoidCallback? onOpenRandomExam;
   final VoidCallback? onOpenKhatamMap;
+  final VoidCallback? onOpenProDrills;
+  final VoidCallback? onOpenMoreHafalanTools;
 
   const HafizGuidedPracticeScreen({
     super.key,
@@ -45,6 +47,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
     this.autoEnterDrill = false,
     this.onOpenRandomExam,
     this.onOpenKhatamMap,
+    this.onOpenProDrills,
+    this.onOpenMoreHafalanTools,
   });
 
   static Future<void> show(
@@ -57,6 +61,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
     bool autoEnterDrill = false,
     VoidCallback? onOpenRandomExam,
     VoidCallback? onOpenKhatamMap,
+    VoidCallback? onOpenProDrills,
+    VoidCallback? onOpenMoreHafalanTools,
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -69,6 +75,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
           autoEnterDrill: autoEnterDrill,
           onOpenRandomExam: onOpenRandomExam,
           onOpenKhatamMap: onOpenKhatamMap,
+          onOpenProDrills: onOpenProDrills,
+          onOpenMoreHafalanTools: onOpenMoreHafalanTools,
         ),
       ),
     );
@@ -1199,6 +1207,68 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                   ],
                 ),
               ),
+              if (widget.onOpenProDrills != null ||
+                  widget.onOpenMoreHafalanTools != null) ...[
+                const SizedBox(height: 10),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.onOpenProDrills != null)
+                        Expanded(
+                          child: _colorfulMethodCard(
+                            icon: Icons.repeat_rounded,
+                            title: _isId ? '8 Teknik Latihan' : '8 Smart Drills',
+                            subtitle: _isId
+                                ? 'Tikrar, Rabt & Drill AI'
+                                : 'Tikrar, Rabt & AI drills',
+                            lightGradient: const [
+                              Color(0xFFE0F2FE),
+                              Color(0xFFF0F9FF),
+                            ],
+                            accent: const Color(0xFF0284C7),
+                            isDark: isDark,
+                            c: c,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              final cb = widget.onOpenProDrills!;
+                              Navigator.of(context).pop();
+                              WidgetsBinding.instance
+                                  .addPostFrameCallback((_) => cb());
+                            },
+                          ),
+                        ),
+                      if (widget.onOpenProDrills != null &&
+                          widget.onOpenMoreHafalanTools != null)
+                        const SizedBox(width: 10),
+                      if (widget.onOpenMoreHafalanTools != null)
+                        Expanded(
+                          child: _colorfulMethodCard(
+                            icon: Icons.visibility_off_rounded,
+                            title: _isId ? 'Blur & Alat Lain' : 'Blur & Tools',
+                            subtitle: _isId
+                                ? 'Mushaf Blur & Auto-Talqin'
+                                : 'Blur Mushaf & Auto-Talqin',
+                            lightGradient: const [
+                              Color(0xFFCCFBF1),
+                              Color(0xFFF0FDFA),
+                            ],
+                            accent: const Color(0xFF0D9488),
+                            isDark: isDark,
+                            c: c,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              final cb = widget.onOpenMoreHafalanTools!;
+                              Navigator.of(context).pop();
+                              WidgetsBinding.instance
+                                  .addPostFrameCallback((_) => cb());
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
 
               // ── 7. Statistik Hafalan Card ──
