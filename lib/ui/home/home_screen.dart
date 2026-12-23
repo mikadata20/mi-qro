@@ -786,6 +786,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAllFeaturesSheet(HomePalette p) async {
     final app = AppState.instance;
     final isId = app.isIndonesian;
+    final bool isMiQroOnly = AppFlavorConfig.current.flavor == AppFlavor.miqro;
 
     await _showHomeActionSheet(
       p: p,
@@ -794,37 +795,62 @@ class _HomeScreenState extends State<HomeScreen> {
           ? 'Akses cepat seluruh alat bantu tilawah & pembelajaran'
           : 'Quick access to every recitation & learning tool',
       actions: [
-        _QuickSheetAction(
-          icon: Icons.menu_book_rounded,
-          gradient: const [Color(0xFF10B981), Color(0xFF047857)],
-          title: isId
-              ? 'Akademi Tajwid Modern (Lab & Talaqqi)'
-              : 'Modern Tajweed Academy (Labs & Quiz)',
-          subtitle: isId
-              ? 'Kurikulum Tajwid, Lab Makhraj 28 Huruf, Meter Harakat Live, Talaqqi A/B & Kuis'
-              : 'Structured lessons, 28-letter Makhraj Lab, Live Mad Meter, Talaqqi A/B & Quiz',
-          badge: 'BARU',
-          onTap: () {
-            unawaited(TajweedAcademyScreen.show(
-              context,
-              controller: widget.controller,
-              onOpenAiTajweedMode: () => unawaited(_openTajweedMode()),
-            ));
-          },
-        ),
-        _QuickSheetAction(
-          icon: Icons.movie_creation_rounded,
-          gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
-          title: isId
-              ? 'Murottal Video Studio (9:16 TikTok & Shorts)'
-              : 'Murottal Video Studio (9:16 TikTok & Shorts)',
-          subtitle: isId
-              ? 'Upload foto, pilih Qori / audio Practice Studio, backlight ayat & share ke TikTok/Shorts'
-              : 'Upload photo, pick Qari or Practice Studio audio, live ayah backlight & share',
-          onTap: () {
-            unawaited(MurottalVideoStudioScreen.show(context));
-          },
-        ),
+        if (isMiQroOnly) ...[
+          _QuickSheetAction(
+            icon: Icons.tv_rounded,
+            gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
+            title: isId ? 'TV Mode & Cast Layar Lebar' : 'TV Mode & Big Screen Cast',
+            subtitle: isId
+                ? 'Tampilkan Mushaf & sorotan ayat live ke Smart TV atau proyektor'
+                : 'Cast live Mushaf & word backlight to Smart TV or projector',
+            onTap: () {
+              unawaited(TvCastSheet.show(context));
+            },
+          ),
+          _QuickSheetAction(
+            icon: Icons.groups_rounded,
+            gradient: const [Color(0xFF14B8A6), Color(0xFF0284C7)],
+            title: isId ? 'Ngaji Bareng (Live Majelis)' : 'Live Majlis Recitation',
+            subtitle: isId
+                ? 'Ruang tadarus bersama dengan suara jernih & Mushaf tersinkron'
+                : 'Group recitation room with live audio & synced Mushaf',
+            onTap: () {
+              unawaited(_openMaglis());
+            },
+          ),
+        ] else ...[
+          _QuickSheetAction(
+            icon: Icons.menu_book_rounded,
+            gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+            title: isId
+                ? 'Akademi Tajwid Modern (Lab & Talaqqi)'
+                : 'Modern Tajweed Academy (Labs & Quiz)',
+            subtitle: isId
+                ? 'Kurikulum Tajwid, Lab Makhraj 28 Huruf, Meter Harakat Live, Talaqqi A/B & Kuis'
+                : 'Structured lessons, 28-letter Makhraj Lab, Live Mad Meter, Talaqqi A/B & Quiz',
+            badge: 'BARU',
+            onTap: () {
+              unawaited(TajweedAcademyScreen.show(
+                context,
+                controller: widget.controller,
+                onOpenAiTajweedMode: () => unawaited(_openTajweedMode()),
+              ));
+            },
+          ),
+          _QuickSheetAction(
+            icon: Icons.movie_creation_rounded,
+            gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+            title: isId
+                ? 'Murottal Video Studio (9:16 TikTok & Shorts)'
+                : 'Murottal Video Studio (9:16 TikTok & Shorts)',
+            subtitle: isId
+                ? 'Upload foto, pilih Qori / audio Practice Studio, backlight ayat & share ke TikTok/Shorts'
+                : 'Upload photo, pick Qari or Practice Studio audio, live ayah backlight & share',
+            onTap: () {
+              unawaited(MurottalVideoStudioScreen.show(context));
+            },
+          ),
+        ],
         _QuickSheetAction(
           icon: Icons.headset_mic_rounded,
           gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
@@ -832,28 +858,29 @@ class _HomeScreenState extends State<HomeScreen> {
               ? 'AI Voice Guide (Tuntunan Headset)'
               : 'AI Voice Guide (Headset Guidance)',
           subtitle: isId
-              ? 'Dituntun perlahan per-kata / per-ayat / bisik hafalan via headset dengan AI Mode Prayer'
-              : 'Guided slowly phrase-by-phrase, ayah-by-ayah, or whisper prompt via headset',
+              ? 'Dituntun perlahan per-kata / per-ayat via headset saat tilawah'
+              : 'Guided slowly phrase-by-phrase or ayah-by-ayah via headset',
           onTap: () {
             unawaited(VoiceAyatGuideScreen.show(context));
           },
         ),
-        _QuickSheetAction(
-          icon: Icons.explore_rounded,
-          gradient: const [Color(0xFF10B981), Color(0xFFD97706)],
-          title: isId ? 'Sajadah Smart & Kompas Kiblat' : 'Smart Sajadah & Qibla',
-          subtitle: isId
-              ? 'Kompas kiblat presisi, sensor sujud, jadwal 5 waktu & tasbih'
-              : 'Precision Qibla compass, sujud fusion, prayer schedule & tasbih',
-          onTap: () {
-            unawaited(
-              SajadahSmartScreen.show(
-                context,
-                onOpenImamMode: () => unawaited(_openImamSetup()),
-              ),
-            );
-          },
-        ),
+        if (!isMiQroOnly)
+          _QuickSheetAction(
+            icon: Icons.explore_rounded,
+            gradient: const [Color(0xFF10B981), Color(0xFFD97706)],
+            title: isId ? 'Sajadah Smart & Kompas Kiblat' : 'Smart Sajadah & Qibla',
+            subtitle: isId
+                ? 'Kompas kiblat presisi, sensor sujud, jadwal 5 waktu & tasbih'
+                : 'Precision Qibla compass, sujud fusion, prayer schedule & tasbih',
+            onTap: () {
+              unawaited(
+                SajadahSmartScreen.show(
+                  context,
+                  onOpenImamMode: () => unawaited(_openImamSetup()),
+                ),
+              );
+            },
+          ),
         _QuickSheetAction(
           icon: Icons.mic_rounded,
           gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
@@ -865,32 +892,34 @@ class _HomeScreenState extends State<HomeScreen> {
             unawaited(_openVoiceSearch());
           },
         ),
-        _QuickSheetAction(
-          icon: Icons.graphic_eq_rounded,
-          gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
-          title: isId
-              ? 'Practice Studio (PitchLab Pro)'
-              : 'Practice Studio (PitchLab Pro)',
-          subtitle: isId
-              ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
-              : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
-          onTap: () {
-            PitchMaqamSheet.show(context);
-          },
-        ),
-        _QuickSheetAction(
-          icon: Icons.library_music_rounded,
-          gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
-          title: isId
-              ? 'Perpustakaan Maqam & Tuner'
-              : 'Maqam Library & Tuner',
-          subtitle: isId
-              ? 'Notasi 8 Maqam interaktif, contoh Qari Loop A–B & Drill Bidik Nada'
-              : 'Interactive 8 Maqamat cards, Qari A–B loops & ±cents drill',
-          onTap: () {
-            PitchMaqamSheet.show(context);
-          },
-        ),
+        if (!isMiQroOnly) ...[
+          _QuickSheetAction(
+            icon: Icons.graphic_eq_rounded,
+            gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
+            title: isId
+                ? 'Practice Studio (PitchLab Pro)'
+                : 'Practice Studio (PitchLab Pro)',
+            subtitle: isId
+                ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
+                : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
+            onTap: () {
+              PitchMaqamSheet.show(context);
+            },
+          ),
+          _QuickSheetAction(
+            icon: Icons.library_music_rounded,
+            gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
+            title: isId
+                ? 'Perpustakaan Maqam & Tuner'
+                : 'Maqam Library & Tuner',
+            subtitle: isId
+                ? 'Notasi 8 Maqam interaktif, contoh Qari Loop A–B & Drill Bidik Nada'
+                : 'Interactive 8 Maqamat cards, Qari A–B loops & ±cents drill',
+            onTap: () {
+              PitchMaqamSheet.show(context);
+            },
+          ),
+        ],
         _QuickSheetAction(
           icon: Icons.download_for_offline_rounded,
           gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
@@ -902,17 +931,18 @@ class _HomeScreenState extends State<HomeScreen> {
             DialogService.showAudioDownload(context);
           },
         ),
-        _QuickSheetAction(
-          icon: Icons.video_call_rounded,
-          gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
-          title: isId ? 'Rekam Layar & Live RTMP' : 'Screen Record & Live',
-          subtitle: isId
-              ? 'Galeri rekaman tilawah & siaran langsung'
-              : 'Recordings gallery & live broadcasting',
-          onTap: () {
-            unawaited(_showRekamLiveQuickSheet(p));
-          },
-        ),
+        if (!isMiQroOnly)
+          _QuickSheetAction(
+            icon: Icons.video_call_rounded,
+            gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+            title: isId ? 'Rekam Layar & Live RTMP' : 'Screen Record & Live',
+            subtitle: isId
+                ? 'Galeri rekaman tilawah & siaran langsung'
+                : 'Recordings gallery & live broadcasting',
+            onTap: () {
+              unawaited(_showRekamLiveQuickSheet(p));
+            },
+          ),
         _QuickSheetAction(
           icon: Icons.watch_rounded,
           gradient: const [Color(0xFF0EA5E9), Color(0xFF2563EB)],
@@ -1189,9 +1219,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final p = HomePalette.of(app.isDarkMode);
         final bool isHomeVisible = app.isHomeMode;
         final layout = app.layoutMetrics(context);
-        final bool isStandaloneFlavor = AppFlavorConfig.current.isStandalone;
+        final bool isDedicatedFlavorShell =
+            AppFlavorConfig.current.isStandalone &&
+                AppFlavorConfig.current.flavor != AppFlavor.miqro;
         final bool useSideMenu =
-            !isStandaloneFlavor && layout.useDesktopOrTvMenu;
+            !isDedicatedFlavorShell && layout.useDesktopOrTvMenu;
 
         final Widget mainStack = Stack(
           children: [
@@ -1205,7 +1237,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     constraints: BoxConstraints(
                       maxWidth: layout.homeContentMaxWidth,
                     ),
-                    child: isStandaloneFlavor
+                    child: isDedicatedFlavorShell
                         ? _buildStandaloneFlavorHome(p)
                         : IndexedStack(
                             index: _tabIndex,
@@ -1267,7 +1299,7 @@ class _HomeScreenState extends State<HomeScreen> {
               left: 14,
               right: 14,
               bottom: MediaQuery.paddingOf(context).bottom +
-                  (useSideMenu || isStandaloneFlavor ? 18 : 98),
+                  (useSideMenu || isDedicatedFlavorShell ? 18 : 98),
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -1278,8 +1310,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Bottom Navigation Bar (Full Super-App Portrait/Tablet only)
-            if (!useSideMenu && !isStandaloneFlavor)
+            // Bottom Navigation Bar (Full Super-App & Mi-Qro Portrait/Tablet)
+            if (!useSideMenu && !isDedicatedFlavorShell)
               Positioned(
                 left: 0,
                 right: 0,
@@ -1688,9 +1720,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
             const SizedBox(width: 8),
 
-            // Glowing "Sholat Mode" Pill Button
+            // Glowing Top Right Pill ("TV Mode" on Mi-Qro flavor, "Sholat Mode" on Full)
             HomeTapScale(
-              onTap: () => unawaited(_openPrayerMode()),
+              onTap: () {
+                if (AppFlavorConfig.current.flavor == AppFlavor.miqro) {
+                  unawaited(TvCastSheet.show(context));
+                } else {
+                  unawaited(_openPrayerMode());
+                }
+              },
               child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
@@ -1716,15 +1754,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.mosque_rounded,
+                      AppFlavorConfig.current.flavor == AppFlavor.miqro
+                          ? Icons.tv_rounded
+                          : Icons.mosque_rounded,
                       size: 16,
                       color: p.glowLime,
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      isAr
-                          ? 'وضع الصلاة'
-                          : (isId ? 'Sholat Mode' : 'Prayer Mode'),
+                      AppFlavorConfig.current.flavor == AppFlavor.miqro
+                          ? 'TV Mode'
+                          : (isAr
+                              ? 'وضع الصلاة'
+                              : (isId ? 'Sholat Mode' : 'Prayer Mode')),
                       style: TextStyle(
                         color: p.textPrimary,
                         fontSize: 12,
@@ -1752,12 +1794,18 @@ class _HomeScreenState extends State<HomeScreen> {
               : null,
           onTap: () => unawaited(_openMaglis()),
           onOpenMushaf: () => unawaited(_openQuranReading(mushafMode: true)),
-          onOpenHafalan: () => unawaited(_openHafizStudio(palette: p)),
+          onOpenHafalan: AppFlavorConfig.current.flavor == AppFlavor.miqro
+              ? () => unawaited(_showMurottalQuickSheet(p))
+              : () => unawaited(_openHafizStudio(palette: p)),
           onOpenTerjemahan: () =>
               unawaited(_openQuranReading(mushafMode: false)),
           onOpenVoiceSearch: () => unawaited(_openVoiceSearch()),
-          onOpenTajweed: () => unawaited(_openTajweedMode()),
-          onOpenMaqamStudio: () => PitchMaqamSheet.show(context),
+          onOpenTajweed: AppFlavorConfig.current.flavor == AppFlavor.miqro
+              ? () => unawaited(_openIqro())
+              : () => unawaited(_openTajweedMode()),
+          onOpenMaqamStudio: AppFlavorConfig.current.flavor == AppFlavor.miqro
+              ? () => unawaited(TvCastSheet.show(context))
+              : () => PitchMaqamSheet.show(context),
           onOpenSettings: () => DialogService.showSettings(
             context,
             controller: widget.controller,
@@ -1995,15 +2043,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         onTap: () =>
                             unawaited(VoiceAyatGuideScreen.show(context)),
                       ),
-                      const SizedBox(width: 7),
-                      _HomeStudyChip(
-                        p: p,
-                        icon: Icons.movie_creation_rounded,
-                        accent: const Color(0xFFF59E0B),
-                        label: 'Video 9:16',
-                        onTap: () =>
-                            unawaited(MurottalVideoStudioScreen.show(context)),
-                      ),
+                      if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+                        const SizedBox(width: 7),
+                        _HomeStudyChip(
+                          p: p,
+                          icon: Icons.movie_creation_rounded,
+                          accent: const Color(0xFFF59E0B),
+                          label: 'Video 9:16',
+                          onTap: () =>
+                              unawaited(MurottalVideoStudioScreen.show(context)),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -2014,7 +2064,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
         SizedBox(height: wideLandscape ? 14 : 7),
 
-        // 4. Main "Al-Quran" Card with 2x3 Feature Grid
+        // 4. Main "Al-Quran" Card with Feature Grid
         HomeGlowCard(
           p: p,
           padding: EdgeInsets.all(wideLandscape ? 15 : 10),
@@ -2075,66 +2125,128 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisSpacing: wideLandscape ? 8 : 6,
                 mainAxisSpacing: wideLandscape ? 8 : 6,
                 childAspectRatio: wideLandscape ? 0.98 : 0.94,
-                children: [
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.headphones_rounded,
-                    gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
-                    label: 'Murottal',
-                    onTap: () => unawaited(_showMurottalQuickSheet(p)),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.menu_book_rounded,
-                    gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                    label: isId ? 'Terjemah' : 'Translate',
-                    onTap: () =>
-                        unawaited(_openQuranReading(mushafMode: false)),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.star_rounded,
-                    gradient: const [Color(0xFFFDE047), Color(0xFFEAB308)],
-                    label: 'Hafalan',
-                    onTap: () => unawaited(_openHafizStudio(palette: p)),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.mosque_rounded,
-                    gradient: const [Color(0xFF4ADE80), Color(0xFF15803D)],
-                    label: 'Imam',
-                    onTap: () => unawaited(_openImamSetup()),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.headset_mic_rounded,
-                    gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
-                    label: 'Voice\nGuide',
-                    onTap: () => unawaited(VoiceAyatGuideScreen.show(context)),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.auto_stories_rounded,
-                    gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
-                    label: isId ? 'Tajwid &\nTafsir' : 'Tajweed &\nTafsir',
-                    onTap: () => unawaited(_showTajwidTafsirQuickSheet(p)),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.groups_rounded,
-                    gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
-                    label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
-                    onTap: () => unawaited(_openMaglis()),
-                  ),
-                  _AlQuranGridTile(
-                    p: p,
-                    icon: Icons.movie_creation_rounded,
-                    gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
-                    label: 'Video\n9:16',
-                    onTap: () =>
-                        unawaited(MurottalVideoStudioScreen.show(context)),
-                  ),
-                ],
+                children: AppFlavorConfig.current.flavor == AppFlavor.miqro
+                    ? [
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.headphones_rounded,
+                          gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
+                          label: 'Murottal',
+                          onTap: () => unawaited(_showMurottalQuickSheet(p)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.menu_book_rounded,
+                          gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                          label: isId ? 'Terjemah' : 'Translate',
+                          onTap: () =>
+                              unawaited(_openQuranReading(mushafMode: false)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.school_rounded,
+                          gradient: const [Color(0xFF22C55E), Color(0xFF047857)],
+                          label: 'Iqro 1–6',
+                          onTap: () => unawaited(_openIqro()),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.groups_rounded,
+                          gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
+                          label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
+                          onTap: () => unawaited(_openMaglis()),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.tv_rounded,
+                          gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
+                          label: 'TV Mode',
+                          onTap: () => unawaited(TvCastSheet.show(context)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.headset_mic_rounded,
+                          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+                          label: 'Voice\nGuide',
+                          onTap: () =>
+                              unawaited(VoiceAyatGuideScreen.show(context)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.mic_rounded,
+                          gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
+                          label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
+                          onTap: () => unawaited(_openVoiceSearch()),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.list_alt_rounded,
+                          gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
+                          label: isId ? 'Surat &\nJuz' : 'Surah &\nJuz',
+                          onTap: () => _openStudyNavigator(initialTab: 0),
+                        ),
+                      ]
+                    : [
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.headphones_rounded,
+                          gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
+                          label: 'Murottal',
+                          onTap: () => unawaited(_showMurottalQuickSheet(p)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.menu_book_rounded,
+                          gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                          label: isId ? 'Terjemah' : 'Translate',
+                          onTap: () =>
+                              unawaited(_openQuranReading(mushafMode: false)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.star_rounded,
+                          gradient: const [Color(0xFFFDE047), Color(0xFFEAB308)],
+                          label: 'Hafalan',
+                          onTap: () => unawaited(_openHafizStudio(palette: p)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.mosque_rounded,
+                          gradient: const [Color(0xFF4ADE80), Color(0xFF15803D)],
+                          label: 'Imam',
+                          onTap: () => unawaited(_openImamSetup()),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.headset_mic_rounded,
+                          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+                          label: 'Voice\nGuide',
+                          onTap: () =>
+                              unawaited(VoiceAyatGuideScreen.show(context)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.auto_stories_rounded,
+                          gradient: const [Color(0xFF38BDF8), Color(0xFF0369A1)],
+                          label: isId ? 'Tajwid &\nTafsir' : 'Tajweed &\nTafsir',
+                          onTap: () => unawaited(_showTajwidTafsirQuickSheet(p)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.groups_rounded,
+                          gradient: const [Color(0xFF34D399), Color(0xFF0284C7)],
+                          label: isId ? 'Ngaji\nBersama' : 'Live\nMajlis',
+                          onTap: () => unawaited(_openMaglis()),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.movie_creation_rounded,
+                          gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+                          label: 'Video\n9:16',
+                          onTap: () =>
+                              unawaited(MurottalVideoStudioScreen.show(context)),
+                        ),
+                      ],
               ),
             ],
           ),
@@ -2173,7 +2285,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icons.auto_stories_rounded,
                   gradient: const [Color(0xFF10B981), Color(0xFF047857)],
                   title: "Juz 'Amma",
-                  subtitle: isId ? 'Juz 30 • Hafalan' : 'Juz 30 • Review',
+                  subtitle: isId ? 'Juz 30 • Tilawah' : 'Juz 30 • Quick Read',
                   onTap: () => unawaited(
                     _jumpToSurahAyah(78, 1, forceMushafMode: true),
                   ),
@@ -2182,46 +2294,48 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
 
-        SizedBox(height: wideLandscape ? 11 : 7),
-        if (wideLandscape)
-          Row(
-            children: [
-              Expanded(child: _buildSajadahSmartHeroCard(p, isId)),
-              const SizedBox(width: 12),
-              Expanded(child: _buildSholatTutorHeroCard(p, isId)),
-            ],
-          )
-        else
-          Row(
-            children: [
-              Expanded(
-                child: _compactHomeCard(
-                  p: p,
-                  icon: Icons.explore_rounded,
-                  gradient: const [Color(0xFF0EA5E9), Color(0xFF0369A1)],
-                  title: 'Sajadah Smart',
-                  subtitle: isId ? 'Kiblat + AI' : 'Qibla + AI',
-                  onTap: () => unawaited(
-                    SajadahSmartScreen.show(
-                      context,
-                      onOpenImamMode: () => unawaited(_openImamSetup()),
+        if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+          SizedBox(height: wideLandscape ? 11 : 7),
+          if (wideLandscape)
+            Row(
+              children: [
+                Expanded(child: _buildSajadahSmartHeroCard(p, isId)),
+                const SizedBox(width: 12),
+                Expanded(child: _buildSholatTutorHeroCard(p, isId)),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _compactHomeCard(
+                    p: p,
+                    icon: Icons.explore_rounded,
+                    gradient: const [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+                    title: 'Sajadah Smart',
+                    subtitle: isId ? 'Kiblat + AI' : 'Qibla + AI',
+                    onTap: () => unawaited(
+                      SajadahSmartScreen.show(
+                        context,
+                        onOpenImamMode: () => unawaited(_openImamSetup()),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _compactHomeCard(
-                  p: p,
-                  icon: Icons.accessibility_new_rounded,
-                  gradient: const [Color(0xFF16A34A), Color(0xFF15803D)],
-                  title: isId ? 'Panduan Sholat' : 'Prayer Guide',
-                  subtitle: isId ? 'Otonom 5 Waktu' : '5 Daily Prayers',
-                  onTap: () => unawaited(SholatTutorScreen.show(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _compactHomeCard(
+                    p: p,
+                    icon: Icons.accessibility_new_rounded,
+                    gradient: const [Color(0xFF16A34A), Color(0xFF15803D)],
+                    title: isId ? 'Panduan Sholat' : 'Prayer Guide',
+                    subtitle: isId ? 'Otonom 5 Waktu' : '5 Daily Prayers',
+                    onTap: () => unawaited(SholatTutorScreen.show(context)),
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+        ],
 
         SizedBox(height: wideLandscape ? 16 : 8),
 
@@ -2267,38 +2381,70 @@ class _HomeScreenState extends State<HomeScreen> {
 
         const SizedBox(height: 10),
 
-        // Compact Quick Tools Row (Practice Studio + Voice Search + Live + Setting + Help)
+        // Compact Quick Tools Row
         Row(
           children: [
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.graphic_eq_rounded,
-                gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-                label: 'Practice\nStudio',
-                onTap: () => PitchMaqamSheet.show(context),
+            if (AppFlavorConfig.current.flavor == AppFlavor.miqro) ...[
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.tv_rounded,
+                  gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
+                  label: 'TV Mode\n& Cast',
+                  onTap: () => unawaited(TvCastSheet.show(context)),
+                ),
               ),
-            ),
-            const SizedBox(width: 5),
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.mic_rounded,
-                gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
-                label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
-                onTap: () => unawaited(_openVoiceSearch()),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.mic_rounded,
+                  gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                  label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
+                  onTap: () => unawaited(_openVoiceSearch()),
+                ),
               ),
-            ),
-            const SizedBox(width: 5),
-            Expanded(
-              child: _MiniToolTile(
-                p: p,
-                icon: Icons.videocam_rounded,
-                gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
-                label: isId ? 'Rekam /\nLive' : 'Record /\nLive',
-                onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.headphones_rounded,
+                  gradient: const [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+                  label: isId ? 'Audio\nMurottal' : 'Murottal\nAudio',
+                  onTap: () => unawaited(_showMurottalQuickSheet(p)),
+                ),
               ),
-            ),
+            ] else ...[
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.graphic_eq_rounded,
+                  gradient: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+                  label: 'Practice\nStudio',
+                  onTap: () => PitchMaqamSheet.show(context),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.mic_rounded,
+                  gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                  label: isId ? 'Cari\nSuara' : 'Voice\nSearch',
+                  onTap: () => unawaited(_openVoiceSearch()),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _MiniToolTile(
+                  p: p,
+                  icon: Icons.videocam_rounded,
+                  gradient: const [Color(0xFFF43F5E), Color(0xFFBE123C)],
+                  label: isId ? 'Rekam /\nLive' : 'Record /\nLive',
+                  onTap: () => unawaited(_showRekamLiveQuickSheet(p)),
+                ),
+              ),
+            ],
             const SizedBox(width: 5),
             Expanded(
               child: _MiniToolTile(
@@ -3103,13 +3249,23 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     SizedBox(height: isTv ? 8 : 5),
                     buildTile(
-                      icon: Icons.mosque_rounded,
-                      label: isAr
-                          ? 'وضع الصلاة'
-                          : (isId ? 'Mode Sholat' : 'Prayer Mode'),
+                      icon: AppFlavorConfig.current.flavor == AppFlavor.miqro
+                          ? Icons.tv_rounded
+                          : Icons.mosque_rounded,
+                      label: AppFlavorConfig.current.flavor == AppFlavor.miqro
+                          ? 'TV Mode & Cast'
+                          : (isAr
+                              ? 'وضع الصلاة'
+                              : (isId ? 'Mode Sholat' : 'Prayer Mode')),
                       selected: false,
                       accentColor: p.gold,
-                      onTap: () => unawaited(_openPrayerMode()),
+                      onTap: () {
+                        if (AppFlavorConfig.current.flavor == AppFlavor.miqro) {
+                          unawaited(TvCastSheet.show(context));
+                        } else {
+                          unawaited(_openPrayerMode());
+                        }
+                      },
                     ),
                     SizedBox(height: isTv ? 8 : 5),
                     if (isTv) ...[

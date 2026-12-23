@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../audio/mistake_audio_service.dart';
 import '../../audio/murojaah_audio_mode_sheet.dart';
 import '../../audio/pitch_maqam_sheet.dart';
+import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/mushaf_study_lens_service.dart';
@@ -72,9 +73,13 @@ class HomeBelajarTab extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              isId
-                  ? 'Latihan membaca dari dasar Iqro hingga Tahsin & Hafalan AI'
-                  : 'From Iqro fundamentals to AI Tajweed & Memorization',
+              AppFlavorConfig.current.flavor == AppFlavor.miqro
+                  ? (isId
+                      ? 'Latihan membaca dari dasar Iqro 1–6 hingga Mushaf & Juz \'Amma'
+                      : 'Learn from Iqro 1–6 fundamentals to Mushaf & Juz \'Amma')
+                  : (isId
+                      ? 'Latihan membaca dari dasar Iqro hingga Tahsin & Hafalan AI'
+                      : 'From Iqro fundamentals to AI Tajweed & Memorization'),
               style: TextStyle(color: p.textSecondary, fontSize: 12.5),
             ),
             const SizedBox(height: 16),
@@ -217,7 +222,9 @@ class HomeBelajarTab extends StatelessWidget {
 
             const SizedBox(height: 14),
             Text(
-              isId ? 'Latihan AI & Tahsin' : 'AI Practice & Tahsin',
+              AppFlavorConfig.current.flavor == AppFlavor.miqro
+                  ? (isId ? 'Alat Bantu Tilawah' : 'Recitation Tools')
+                  : (isId ? 'Latihan AI & Tahsin' : 'AI Practice & Tahsin'),
               style: TextStyle(
                 color: p.textPrimary,
                 fontSize: 15.5,
@@ -226,97 +233,101 @@ class HomeBelajarTab extends StatelessWidget {
             ),
             const SizedBox(height: 10),
 
-            _LearnActionTile(
-              p: p,
-              icon: Icons.sensors_rounded,
-              gradient: const [Color(0xFF059669), Color(0xFF0D9488)],
-              title: isId
-                  ? 'Mode Live Sholat (Sajadah Pintar)'
-                  : 'Live Sholat Mode (Smart Prayer Mat)',
-              subtitle: isId
-                  ? 'Praktek sholat langsung layar gambar penuh + Mic + Proximity + Rapor'
-                  : 'Hands-free full-screen posture guide with Mic, Proximity & Report',
-              badge: 'LIVE',
-              onTap: () => unawaited(LiveSholatScreen.show(context)),
-            ),
-            const SizedBox(height: 9),
+            if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+              _LearnActionTile(
+                p: p,
+                icon: Icons.sensors_rounded,
+                gradient: const [Color(0xFF059669), Color(0xFF0D9488)],
+                title: isId
+                    ? 'Mode Live Sholat (Sajadah Pintar)'
+                    : 'Live Sholat Mode (Smart Prayer Mat)',
+                subtitle: isId
+                    ? 'Praktek sholat langsung layar gambar penuh + Mic + Proximity + Rapor'
+                    : 'Hands-free full-screen posture guide with Mic, Proximity & Report',
+                badge: 'LIVE',
+                onTap: () => unawaited(LiveSholatScreen.show(context)),
+              ),
+              const SizedBox(height: 9),
 
-            _LearnActionTile(
-              p: p,
-              icon: Icons.accessibility_new_rounded,
-              gradient: const [Color(0xFF10B981), Color(0xFF047857)],
-              title: isId
-                  ? 'Panduan Sholat Otonom (Niat – Salam)'
-                  : 'Autonomous Sholat Tutor (Niat – Salam)',
-              subtitle: isId
-                  ? 'Putar otomatis animasi gerakan sholat 5 waktu, suara Qori & Latin/Arti'
-                  : 'Auto-play 5-daily prayer animations, Qori audio, Latin & meaning',
-              badge: isId ? 'OTONOM' : 'AUTO',
-              onTap: () => unawaited(SholatTutorScreen.show(context)),
-            ),
-            const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.accessibility_new_rounded,
+                gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+                title: isId
+                    ? 'Panduan Sholat Otonom (Niat – Salam)'
+                    : 'Autonomous Sholat Tutor (Niat – Salam)',
+                subtitle: isId
+                    ? 'Putar otomatis animasi gerakan sholat 5 waktu, suara Qori & Latin/Arti'
+                    : 'Auto-play 5-daily prayer animations, Qori audio, Latin & meaning',
+                badge: isId ? 'OTONOM' : 'AUTO',
+                onTap: () => unawaited(SholatTutorScreen.show(context)),
+              ),
+              const SizedBox(height: 9),
 
-            _LearnActionTile(
-              p: p,
-              icon: Icons.menu_book_rounded,
-              gradient: const [Color(0xFF10B981), Color(0xFF047857)],
-              title: isId
-                  ? 'Akademi Tajwid Modern'
-                  : 'Modern Tajweed Academy',
-              subtitle: isId
-                  ? 'Kurikulum 12 Bab, Lab Makhraj, Meter Harakat Live, Talaqqi A/B & Kuis'
-                  : '12 Lessons, Makhraj Lab, Live Mad Meter, Talaqqi A/B & Ear Quiz',
-              badge: 'BARU',
-              onTap: () {
-                unawaited(TajweedAcademyScreen.show(
-                  context,
-                  controller: controller,
-                  onOpenAiTajweedMode: onOpenTajweedMode,
-                ));
-              },
-            ),
-            const SizedBox(height: 9),
-            _LearnActionTile(
-              p: p,
-              icon: Icons.auto_awesome_rounded,
-              gradient: const [Color(0xFF34D399), Color(0xFF059669)],
-              title: isId ? 'Mode Tajwid AI' : 'AI Tajweed Checker',
-              subtitle: isId
-                  ? 'Deteksi hukum tajwid, mad & ghunnah secara real-time'
-                  : 'Real-time tajweed, madd & ghunnah pronunciation check',
-              badge: isPro ? null : 'PRO',
-              onTap: onOpenTajweedMode,
-            ),
-            const SizedBox(height: 9),
-            _LearnActionTile(
-              p: p,
-              icon: Icons.record_voice_over_rounded,
-              gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
-              title: 'Auto-Talqin',
-              subtitle: isId
-                  ? 'AI membacakan potongan ayat dulu, lalu Anda ikuti'
-                  : 'AI recites verse chunks first, then you repeat',
-              badge: isPro ? null : 'PRO',
-              onTap: onOpenAutoTalqin,
-            ),
-            const SizedBox(height: 9),
-            _LearnActionTile(
-              p: p,
-              icon: Icons.link_rounded,
-              gradient: const [Color(0xFF818CF8), Color(0xFF4F46E5)],
-              title: isId ? 'Sambung Ayat AI' : 'Continue Ayah AI',
-              subtitle: isId
-                  ? 'Latihan hafalan: berhenti membaca, AI lanjutkan ayat'
-                  : 'Pause recitation and AI continues the next verse',
-              badge: isPro ? null : 'PRO',
-              onTap: onOpenSambungAyat,
-            ),
-            const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.menu_book_rounded,
+                gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+                title: isId
+                    ? 'Akademi Tajwid Modern'
+                    : 'Modern Tajweed Academy',
+                subtitle: isId
+                    ? 'Kurikulum 12 Bab, Lab Makhraj, Meter Harakat Live, Talaqqi A/B & Kuis'
+                    : '12 Lessons, Makhraj Lab, Live Mad Meter, Talaqqi A/B & Ear Quiz',
+                badge: 'BARU',
+                onTap: () {
+                  unawaited(TajweedAcademyScreen.show(
+                    context,
+                    controller: controller,
+                    onOpenAiTajweedMode: onOpenTajweedMode,
+                  ));
+                },
+              ),
+              const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.auto_awesome_rounded,
+                gradient: const [Color(0xFF34D399), Color(0xFF059669)],
+                title: isId ? 'Mode Tajwid AI' : 'AI Tajweed Checker',
+                subtitle: isId
+                    ? 'Deteksi hukum tajwid, mad & ghunnah secara real-time'
+                    : 'Real-time tajweed, madd & ghunnah pronunciation check',
+                badge: isPro ? null : 'PRO',
+                onTap: onOpenTajweedMode,
+              ),
+              const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.record_voice_over_rounded,
+                gradient: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                title: 'Auto-Talqin',
+                subtitle: isId
+                    ? 'AI membacakan potongan ayat dulu, lalu Anda ikuti'
+                    : 'AI recites verse chunks first, then you repeat',
+                badge: isPro ? null : 'PRO',
+                onTap: onOpenAutoTalqin,
+              ),
+              const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.link_rounded,
+                gradient: const [Color(0xFF818CF8), Color(0xFF4F46E5)],
+                title: isId ? 'Sambung Ayat AI' : 'Continue Ayah AI',
+                subtitle: isId
+                    ? 'Latihan hafalan: berhenti membaca, AI lanjutkan ayat'
+                    : 'Pause recitation and AI continues the next verse',
+                badge: isPro ? null : 'PRO',
+                onTap: onOpenSambungAyat,
+              ),
+              const SizedBox(height: 9),
+            ],
             _LearnActionTile(
               p: p,
               icon: Icons.headphones_rounded,
               gradient: const [Color(0xFFF59E0B), Color(0xFFD97706)],
-              title: "Audio-Only Muroja'ah",
+              title: AppFlavorConfig.current.flavor == AppFlavor.miqro
+                  ? (isId ? 'Audio Murottal Hands-Free' : 'Hands-Free Murottal Audio')
+                  : "Audio-Only Muroja'ah",
               subtitle: isId
                   ? 'Mode hands-free: dengar ayat → jeda baca → lanjut otomatis'
                   : 'Hands-free listen → recite pause → auto-advance',
@@ -331,8 +342,8 @@ class HomeBelajarTab extends StatelessWidget {
                   ? 'Mushaf Belajar Al-Qosbah (Blok & Pen 3x)'
                   : 'Study Mushaf (Color Blocks & Pen 3x)',
               subtitle: isId
-                  ? 'Blok hafalan warna, Tajwid langsung, transliterasi & QR halaman'
-                  : 'Color Hifz blocks, Tajweed ink, Latin per-word & page QR',
+                  ? 'Blok warna, Tajwid langsung, transliterasi & QR halaman'
+                  : 'Color blocks, Tajweed ink, Latin per-word & page QR',
               onTap: () {
                 final lens = MushafStudyLensService.instance;
                 unawaited(lens.setShowColorBlocks(true));
@@ -342,38 +353,40 @@ class HomeBelajarTab extends StatelessWidget {
                 onOpenTajweedMode();
               },
             ),
-            const SizedBox(height: 9),
-            _LearnActionTile(
-              p: p,
-              icon: Icons.graphic_eq_rounded,
-              gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
-              title: isId
-                  ? 'Practice Studio (PitchLab Pro)'
-                  : 'Practice Studio (PitchLab Pro)',
-              subtitle: isId
-                  ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
-                  : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
-              onTap: () => PitchMaqamSheet.show(context),
-            ),
-            const SizedBox(height: 9),
-            _LearnActionTile(
-              p: p,
-              icon: Icons.library_music_rounded,
-              gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
-              title: isId
-                  ? 'Perpustakaan 8 Maqam & Tuner ¼ Nada'
-                  : '8-Maqam Library & Microtonal Tuner',
-              subtitle: isId
-                  ? 'Kartu not interaktif, contoh Qari + Loop A–B & Drill Bidik Nada'
-                  : 'Tappable scale notes, Qari A–B clips & live ±cents pitch drill',
-              onTap: () => PitchMaqamSheet.show(context),
-            ),
+            if (AppFlavorConfig.current.flavor != AppFlavor.miqro) ...[
+              const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.graphic_eq_rounded,
+                gradient: const [Color(0xFFEC4899), Color(0xFFBE185D)],
+                title: isId
+                    ? 'Practice Studio (PitchLab Pro)'
+                    : 'Practice Studio (PitchLab Pro)',
+                subtitle: isId
+                    ? 'DAW Pitch Live, Skor /10, Metronome, Tuner ¼ Nada & 32 Klip Maqam-478'
+                    : 'Dark DAW Pitch Tracker, /10 Score, Metronome, Tuner & Maqam-478 Clips',
+                onTap: () => PitchMaqamSheet.show(context),
+              ),
+              const SizedBox(height: 9),
+              _LearnActionTile(
+                p: p,
+                icon: Icons.library_music_rounded,
+                gradient: const [Color(0xFF6366F1), Color(0xFF4338CA)],
+                title: isId
+                    ? 'Perpustakaan 8 Maqam & Tuner ¼ Nada'
+                    : '8-Maqam Library & Microtonal Tuner',
+                subtitle: isId
+                    ? 'Kartu not interaktif, contoh Qari + Loop A–B & Drill Bidik Nada'
+                    : 'Tappable scale notes, Qari A–B clips & live ±cents pitch drill',
+                onTap: () => PitchMaqamSheet.show(context),
+              ),
+            ],
             const SizedBox(height: 9),
             _LearnActionTile(
               p: p,
               icon: Icons.menu_book_rounded,
               gradient: const [Color(0xFF10B981), Color(0xFF047857)],
-              title: isId ? "Hafalan Juz 'Amma (Juz 30)" : "Juz 'Amma (Juz 30)",
+              title: isId ? "Juz 'Amma (Juz 30)" : "Juz 'Amma (Juz 30)",
               subtitle: isId
                   ? "Mulai langsung dari An-Naba' sampai An-Nas"
                   : "Jump directly to Surah An-Naba' (78:1)",
@@ -386,8 +399,8 @@ class HomeBelajarTab extends StatelessWidget {
               gradient: const [Color(0xFF64748B), Color(0xFF334155)],
               title: isId ? 'Panduan Penggunaan' : 'App Guide',
               subtitle: isId
-                  ? 'Cara pakai Mushaf AI, Tajwid, Majelis & Sholat Mode'
-                  : 'How to use AI Mushaf, Tajweed, Majlis & Prayer Mode',
+                  ? 'Cara pakai Mushaf AI, Murottal, Iqro, Majelis & TV Mode'
+                  : 'How to use AI Mushaf, Murottal, Iqro, Majlis & TV Mode',
               onTap: () => DialogService.showAppGuide(context),
             ),
           ],
