@@ -1957,6 +1957,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             startAyah: _tikrarStart,
             endAyah: _tikrarEnd,
             isRabtMode: false,
+            forceDark: true,
             onDrillCompleted: () => _showSnack(
               _isId
                   ? '✅ Latihan Isi Kata selesai! Langkah 2 tercentang.'
@@ -1970,6 +1971,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             startAyah: _tikrarStart,
             endAyah: _tikrarEnd,
             isRabtMode: true,
+            forceDark: true,
             onDrillCompleted: () => _showSnack(
               _isId
                   ? '✅ Latihan Sambung Awal–Akhir selesai! Langkah 2 tercentang.'

@@ -1,27 +1,35 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:record/record.dart';
 
+import '../../audio/hafiz_celebration_sound.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import 'hafiz_celebration_widgets.dart';
 
-/// Guided Active-Recall Practice Tools embedded inside Tab 3 (`Latihan`):
-/// 1. **Isi Kata Rumpang (Cloze / Awa'il-Awakhir Drill)** — hides words in the
-///    active block and tests active recall via 4 Arabic word choices or tap-peek.
-/// 2. **Rabt Sambung Awal–Akhir Ayat** — specifically trains the #1 memory weak
-///    spot in Hifz: transitioning from the closing words of Ayah N to the
-///    opening of Ayah N+1.
+/// Colorful Active-Recall Practice Tools:
+/// 1. **Tebak Ayat / Isi Kata Rumpang** (`isRabtMode: false`) — hides words in the
+///    active block and tests active recall via 4 Arabic word choices.
+/// 2. **Sambung Ayat / Rabt Awal–Akhir** (`isRabtMode: true`) — trains transitioning
+///    from the closing words of Ayah N to Ayah N+1, featuring:
+///    - **🎙️ Mode Suara AI (Default)**: Hands-free real-time Sherpa-ONNX Arabic voice
+///      recognition (`HighlightingController`) + word bounce sparkles + Auto-Talqin whisper
+///      + Auto-Advance to the next ayah transition!
+///    - **🔘 Mode Pilihan Ganda**: Tap-based 4-choice fallback for quiet environments.
 class HafizPracticeDrillsView extends StatefulWidget {
   final HighlightingController controller;
   final int surah;
   final int startAyah;
   final int endAyah;
-  final bool isRabtMode; // false = Cloze Kata Rumpang, true = Sambung Awal-Akhir
+  final bool isRabtMode; // false = Tebak Ayat (Cloze), true = Sambung Ayat (Rabt)
+  final bool forceDark;
   final VoidCallback? onDrillCompleted;
 
   const HafizPracticeDrillsView({
@@ -31,6 +39,7 @@ class HafizPracticeDrillsView extends StatefulWidget {
     required this.startAyah,
     required this.endAyah,
     required this.isRabtMode,
+    this.forceDark = false,
     this.onDrillCompleted,
   });
 
@@ -60,6 +69,7 @@ class _RabtStep {
   final int nextAyah;
   final String promptEnding;
   final String correctOpening;
+  final List<String> nextWords;
   final List<String> choices;
 
   const _RabtStep({
@@ -67,6 +77,7 @@ class _RabtStep {
     required this.nextAyah,
     required this.promptEnding,
     required this.correctOpening,
+    required this.nextWords,
     required this.choices,
   });
 }
@@ -75,8 +86,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   final QuranAudioService _audio = QuranAudioService.instance;
   final math.Random _rng = math.Random();
 
-  // Cloze state
-  int _clozeLevel = 1; // 0=30%, 1=50%, 2=Awa'il & Awakhir
+  // Cloze (Tebak Ayat) state
+  int _clozeLevel = 1; // 0=35%, 1=55%, 2=Awa'il & Awakhir
   List<_ClozeStep> _clozeSteps = [];
   int _clozeIndex = 0;
   String? _selectedClozeChoice;
@@ -84,7 +95,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   int _clozeCorrectCount = 0;
   bool _clozeFinished = false;
 
-  // Rabt Awal-Akhir state
+  // Rabt (Sambung Ayat) state
   List<_RabtStep> _rabtSteps = [];
   int _rabtIndex = 0;
   String? _selectedRabtChoice;
@@ -93,11 +104,38 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   final List<int> _weakRabtAyahs = [];
   bool _rabtFinished = false;
 
+  // Rabt AI Voice Continuation state
+  bool _rabtVoiceMode = true; // Default ON: AI Voice Sambung Ayat
+  bool _rabtFullAyahTarget = false; // false = 3 kata awal, true = 1 ayat penuh
+  bool _autoTalqin = true;
+  bool _autoPancingQari = false;
+  final Set<int> _voiceMatchedWords = <int>{};
+  final Set<int> _voiceHintedWords = <int>{};
+  bool _voiceStepUsedHint = false;
+  bool _voiceStepCompleted = false;
+
+  // Single-mic Sherpa-ONNX ASR pipeline
+  AudioRecorder? _recorder;
+  StreamSubscription<Uint8List>? _micSub;
+  final Float32List _asrChunkBuf = Float32List(7680); // 480ms @ 16kHz
+  int _asrChunkFill = 0;
+  bool _listening = false;
+  bool _startingMic = false;
+  bool _ctrlListenerAttached = false;
+  double _liveMicLevel = 0.0;
+  String? _voiceStatusMsg;
+  Timer? _stallTimer;
+  Timer? _autoNextTimer;
+  DateTime _lastProgressAt = DateTime.now();
+  DateTime _lastWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   bool get _isId => AppState.instance.isIndonesian;
+  bool get _dark => widget.forceDark || AppState.instance.isDarkMode;
 
   @override
   void initState() {
     super.initState();
+    unawaited(HafizCelebrationSound.instance.ensureLoaded());
     _rebuildDrills();
   }
 
@@ -108,8 +146,18 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         oldWidget.startAyah != widget.startAyah ||
         oldWidget.endAyah != widget.endAyah ||
         oldWidget.isRabtMode != widget.isRabtMode) {
+      unawaited(_stopVoiceRabt());
       _rebuildDrills();
     }
+  }
+
+  @override
+  void dispose() {
+    _autoNextTimer?.cancel();
+    _stallTimer?.cancel();
+    unawaited(_stopVoiceRabt());
+    unawaited(_audio.stop());
+    super.dispose();
   }
 
   List<String> _words(int surah, int ayah) {
@@ -136,7 +184,6 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     final sA = widget.startAyah.clamp(1, maxA);
     final eA = widget.endAyah.clamp(sA, maxA);
 
-    // Collect distractor word pool from this surah (or nearby ayahs)
     final pool = <String>{};
     final poolStart = math.max(1, sA - 4);
     final poolEnd = math.min(maxA, eA + 6);
@@ -154,7 +201,6 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
 
       final hidden = <int>{};
       if (_clozeLevel == 2 && w.length >= 3) {
-        // Awa'il & Awakhir: keep first & last word visible, hide middle
         for (int i = 1; i < w.length - 1; i++) {
           hidden.add(i);
         }
@@ -202,12 +248,11 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   }
 
   void _buildRabtSteps() {
+    _autoNextTimer?.cancel();
     final maxA = QuranMetadata.getAyahCount(widget.surah).clamp(1, 286);
     final sA = widget.startAyah.clamp(1, maxA);
-    // Need at least 2 consecutive ayahs for transition drill
     final eA = math.min(maxA, math.max(widget.endAyah, sA + 1));
 
-    // Collect plausible openings from this surah
     final openingsPool = <String>[];
     final poolStart = math.max(1, sA - 3);
     final poolEnd = math.min(maxA, eA + 8);
@@ -247,6 +292,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           nextAyah: a + 1,
           promptEnding: ending,
           correctOpening: correctOpen,
+          nextWords: nextW,
           choices: choices,
         ),
       );
@@ -260,14 +306,381 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       _rabtCorrectCount = 0;
       _weakRabtAyahs.clear();
       _rabtFinished = false;
+      _voiceMatchedWords.clear();
+      _voiceHintedWords.clear();
+      _voiceStepUsedHint = false;
+      _voiceStepCompleted = false;
+      _voiceStatusMsg = null;
     });
   }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // AI VOICE SAMBUNG AYAT ENGINE (SHERPA-ONNX VIA HIGHLIGHTING CONTROLLER)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  int _targetWordCountFor(_RabtStep step) {
+    if (step.nextWords.isEmpty) return 0;
+    return _rabtFullAyahTarget
+        ? step.nextWords.length
+        : math.min(3, step.nextWords.length);
+  }
+
+  Future<void> _toggleVoiceRabt() async {
+    if (_listening || _startingMic) {
+      await _stopVoiceRabt();
+    } else {
+      await _startVoiceRabt();
+    }
+  }
+
+  Future<void> _bindControllerToCurrentRabtAyah() async {
+    if (_rabtIndex >= _rabtSteps.length) return;
+    final step = _rabtSteps[_rabtIndex];
+    final ctrl = widget.controller;
+    await ctrl.setTargetSurah(
+      widget.surah,
+      preserveOtherSurahStates: false,
+      clearTargetSurah: true,
+    );
+    ctrl.setManualAyah(widget.surah, step.nextAyah);
+    ctrl.startRecordingSession();
+    _lastProgressAt = DateTime.now();
+  }
+
+  Future<void> _startVoiceRabt() async {
+    if (_startingMic || _listening || _rabtIndex >= _rabtSteps.length) return;
+    HapticFeedback.mediumImpact();
+    await _audio.stop();
+    setState(() {
+      _startingMic = true;
+      _voiceStatusMsg = _isId
+          ? 'Menyiapkan AI Deteksi Suara...'
+          : 'Preparing On-Device AI Voice...';
+    });
+
+    try {
+      // 1. Ensure existing Sherpa-ONNX model is ready
+      final ensureAi = AppState.instance.onPracticeStudioEnsureAiReady;
+      if (ensureAi != null) {
+        final ok = await ensureAi(context);
+        if (!mounted) return;
+        if (!ok) {
+          setState(() {
+            _startingMic = false;
+            _voiceStatusMsg = _isId
+                ? 'Model AI belum aktif. Kamu bisa pindah ke mode Pilihan Ganda di atas.'
+                : 'AI model not active yet. You can switch to Multiple Choice above.';
+          });
+          return;
+        }
+      }
+
+      // 2. Optional Qari prompt cue before listening
+      final step = _rabtSteps[_rabtIndex];
+      if (_autoPancingQari) {
+        unawaited(
+          _audio.play(
+            surah: widget.surah,
+            ayah: step.promptAyah,
+            continuous: false,
+          ),
+        );
+      }
+
+      // 3. Open single 16kHz PCM mic stream
+      final rec = AudioRecorder();
+      final allowed = await rec.hasPermission();
+      if (!allowed) {
+        await rec.dispose();
+        if (mounted) {
+          setState(() {
+            _startingMic = false;
+            _voiceStatusMsg = _isId
+                ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Sambung Ayat AI.'
+                : 'Microphone permission denied.';
+          });
+        }
+        return;
+      }
+
+      Stream<Uint8List> stream;
+      try {
+        stream = await rec.startStream(
+          const RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+            echoCancel: true,
+            noiseSuppress: true,
+            autoGain: true,
+          ),
+        );
+      } catch (_) {
+        stream = await rec.startStream(
+          const RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+        );
+      }
+
+      if (!mounted) {
+        await rec.stop();
+        await rec.dispose();
+        return;
+      }
+
+      // 4. Bind HighlightingController to nextAyah (the continuation target!)
+      await _bindControllerToCurrentRabtAyah();
+      if (!_ctrlListenerAttached) {
+        widget.controller.globalRevision.addListener(_onRabtAsrTick);
+        _ctrlListenerAttached = true;
+      }
+
+      _recorder = rec;
+      _asrChunkFill = 0;
+      _listening = true;
+      _startingMic = false;
+      _lastProgressAt = DateTime.now();
+
+      _micSub = stream.listen(
+        (bytes) {
+          if (!mounted || !_listening || bytes.length < 4) return;
+          final aligned = bytes.offsetInBytes % 2 != 0
+              ? Uint8List.fromList(bytes)
+              : bytes;
+          final bd = ByteData.sublistView(aligned);
+          final samples = aligned.lengthInBytes ~/ 2;
+          double sumSq = 0.0;
+          for (int i = 0; i < samples; i++) {
+            final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+            sumSq += s * s;
+            _asrChunkBuf[_asrChunkFill++] = s;
+            if (_asrChunkFill >= _asrChunkBuf.length) {
+              AppState.instance.onPracticeStudioAsrFeedChunk?.call(
+                Float32List.fromList(_asrChunkBuf),
+              );
+              _asrChunkFill = 0;
+            }
+          }
+          final rms = math.sqrt(sumSq / math.max(1, samples));
+          final lvl = (rms * 5.0).clamp(0.0, 1.0);
+          if ((lvl - _liveMicLevel).abs() > 0.06) {
+            setState(() => _liveMicLevel = lvl);
+          }
+        },
+        onError: (_) => unawaited(_stopVoiceRabt()),
+      );
+
+      // 5. Auto-Talqin whisper watchdog when stalled > 4.5s
+      _stallTimer?.cancel();
+      _stallTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _checkRabtAutoTalqin(),
+      );
+
+      if (mounted) {
+        setState(() {
+          _voiceStatusMsg = _isId
+              ? 'Mendengarkan... sambung langsung Ayat ${step.nextAyah}!'
+              : 'Listening... recite the continuation of Ayah ${step.nextAyah}!';
+        });
+      }
+    } catch (e) {
+      await _stopVoiceRabt();
+      if (mounted) {
+        setState(() {
+          _startingMic = false;
+          _voiceStatusMsg = 'Mic error: $e';
+        });
+      }
+    }
+  }
+
+  void _onRabtAsrTick() {
+    if (!mounted ||
+        !_listening ||
+        _voiceStepCompleted ||
+        _rabtIndex >= _rabtSteps.length) {
+      return;
+    }
+    final step = _rabtSteps[_rabtIndex];
+    final targetCount = _targetWordCountFor(step);
+    if (targetCount <= 0) return;
+
+    int newlyMatched = 0;
+    for (int i = 0; i < targetCount; i++) {
+      if (widget.controller.isWordRead(step.nextAyah, i, surah: widget.surah)) {
+        if (_voiceMatchedWords.add(i)) {
+          newlyMatched++;
+          _lastProgressAt = DateTime.now();
+        }
+      }
+    }
+
+    if (newlyMatched > 0) {
+      final isDone = _voiceMatchedWords.length >= targetCount;
+      if (isDone) {
+        _completeCurrentVoiceRabtStep(step);
+      } else {
+        HapticFeedback.lightImpact();
+        unawaited(
+          HafizCelebrationSound.instance.playWordPop(
+            comboIndex: _voiceMatchedWords.length - 1,
+          ),
+        );
+        setState(() {});
+      }
+    }
+  }
+
+  void _completeCurrentVoiceRabtStep(_RabtStep step) {
+    _voiceStepCompleted = true;
+    _rabtWasCorrect = true;
+    if (_voiceStepUsedHint) {
+      _weakRabtAyahs.add(step.nextAyah);
+      unawaited(
+        HafizSrsService.instance.recordWordMistake(
+          widget.surah,
+          step.nextAyah,
+          0,
+          wordText: step.nextWords.isNotEmpty ? step.nextWords.first : '',
+        ),
+      );
+    } else {
+      _rabtCorrectCount++;
+    }
+
+    HapticFeedback.heavyImpact();
+    unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
+
+    setState(() {
+      _voiceStatusMsg = _isId
+          ? '✅ MasyaAllah! Sambungan Ayat ${step.nextAyah} tepat!'
+          : '✅ MashaAllah! Ayah ${step.nextAyah} connected!';
+    });
+
+    // Hands-free auto-advance after 1.9s!
+    _autoNextTimer?.cancel();
+    _autoNextTimer = Timer(const Duration(milliseconds: 1900), () {
+      if (!mounted || !_voiceStepCompleted) return;
+      unawaited(_advanceRabtStep());
+    });
+  }
+
+  void _checkRabtAutoTalqin() {
+    if (!mounted ||
+        !_listening ||
+        !_autoTalqin ||
+        _voiceStepCompleted ||
+        _rabtIndex >= _rabtSteps.length) {
+      return;
+    }
+    final step = _rabtSteps[_rabtIndex];
+    final targetCount = _targetWordCountFor(step);
+    if (targetCount == 0 || _voiceMatchedWords.length >= targetCount) return;
+
+    final now = DateTime.now();
+    if (now.difference(_lastProgressAt).inMilliseconds < 4500) return;
+    if (now.difference(_lastWhisperAt).inMilliseconds < 6500) return;
+
+    int nextIdx = 0;
+    for (int i = 0; i < targetCount; i++) {
+      if (!_voiceMatchedWords.contains(i) && !_voiceHintedWords.contains(i)) {
+        nextIdx = i;
+        break;
+      }
+    }
+    _lastWhisperAt = now;
+    _voiceStepUsedHint = true;
+    final endIdx = math.min(targetCount - 1, nextIdx + 1);
+    setState(() {
+      _voiceHintedWords.add(nextIdx);
+      _voiceStatusMsg = _isId
+          ? '💡 Bisikan Talqin: "${step.nextWords.sublist(nextIdx, endIdx + 1).join(' ')}"'
+          : '💡 Whisper hint: "${step.nextWords.sublist(nextIdx, endIdx + 1).join(' ')}"';
+    });
+    unawaited(
+      _audio.playWord(
+        surah: widget.surah,
+        ayah: step.nextAyah,
+        wordIndex: nextIdx,
+        endWordIndex: endIdx,
+      ),
+    );
+  }
+
+  void _peekNextVoiceRabtWord() {
+    if (_rabtIndex >= _rabtSteps.length) return;
+    final step = _rabtSteps[_rabtIndex];
+    final targetCount = _targetWordCountFor(step);
+    for (int i = 0; i < targetCount; i++) {
+      if (!_voiceMatchedWords.contains(i) && !_voiceHintedWords.contains(i)) {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _voiceStepUsedHint = true;
+          _voiceHintedWords.add(i);
+        });
+        unawaited(
+          _audio.playWord(
+            surah: widget.surah,
+            ayah: step.nextAyah,
+            wordIndex: i,
+            endWordIndex: i,
+          ),
+        );
+        return;
+      }
+    }
+  }
+
+  Future<void> _skipCurrentVoiceRabtStep() async {
+    if (_rabtIndex >= _rabtSteps.length) return;
+    final step = _rabtSteps[_rabtIndex];
+    _weakRabtAyahs.add(step.nextAyah);
+    await _advanceRabtStep();
+  }
+
+  Future<void> _stopVoiceRabt() async {
+    _listening = false;
+    _startingMic = false;
+    _liveMicLevel = 0.0;
+    _stallTimer?.cancel();
+    _stallTimer = null;
+    if (_ctrlListenerAttached) {
+      widget.controller.globalRevision.removeListener(_onRabtAsrTick);
+      _ctrlListenerAttached = false;
+    }
+    try {
+      await _micSub?.cancel();
+    } catch (_) {}
+    _micSub = null;
+    final rec = _recorder;
+    _recorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+        await rec.dispose();
+      } catch (_) {}
+    }
+    if (mounted) setState(() {});
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // STEP ADVANCEMENT (BOTH CLOZE & RABT)
+  // ═══════════════════════════════════════════════════════════════════════════
 
   void _pickClozeChoice(String choice) {
     if (_clozeWasCorrect != null || _clozeIndex >= _clozeSteps.length) return;
     final step = _clozeSteps[_clozeIndex];
     final correct = choice == step.words[step.targetHiddenIndex];
     HapticFeedback.selectionClick();
+    if (correct) {
+      unawaited(
+        HafizCelebrationSound.instance.playWordPop(comboIndex: _clozeCorrectCount),
+      );
+    }
     setState(() {
       _selectedClozeChoice = choice;
       _clozeWasCorrect = correct;
@@ -283,6 +696,14 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         _clozeWasCorrect = null;
       });
     } else {
+      final pct = _clozeSteps.isEmpty
+          ? 0
+          : ((_clozeCorrectCount / _clozeSteps.length) * 100)
+              .round()
+              .clamp(0, 100);
+      if (pct >= 70) {
+        unawaited(HafizCelebrationSound.instance.playBlockTriumphFanfare());
+      }
       setState(() => _clozeFinished = true);
       unawaited(HafizProgramService.instance.setStepDone(tikrar: true));
       widget.onDrillCompleted?.call();
@@ -294,6 +715,11 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     final step = _rabtSteps[_rabtIndex];
     final correct = choice == step.correctOpening;
     HapticFeedback.selectionClick();
+    if (correct) {
+      unawaited(
+        HafizCelebrationSound.instance.playWordPop(comboIndex: _rabtCorrectCount),
+      );
+    }
     setState(() {
       _selectedRabtChoice = choice;
       _rabtWasCorrect = correct;
@@ -305,30 +731,87 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     });
   }
 
-  void _nextRabtStep() {
+  Future<void> _advanceRabtStep() async {
+    _autoNextTimer?.cancel();
     if (_rabtIndex + 1 < _rabtSteps.length) {
       setState(() {
         _rabtIndex++;
         _selectedRabtChoice = null;
         _rabtWasCorrect = null;
+        _voiceMatchedWords.clear();
+        _voiceHintedWords.clear();
+        _voiceStepUsedHint = false;
+        _voiceStepCompleted = false;
       });
+      if (_listening) {
+        final nextStep = _rabtSteps[_rabtIndex];
+        await _bindControllerToCurrentRabtAyah();
+        if (_autoPancingQari) {
+          unawaited(
+            _audio.play(
+              surah: widget.surah,
+              ayah: nextStep.promptAyah,
+              continuous: false,
+            ),
+          );
+        }
+        if (mounted) {
+          setState(() {
+            _voiceStatusMsg = _isId
+                ? 'Mendengarkan... sambung langsung Ayat ${nextStep.nextAyah}!'
+                : 'Listening... recite the continuation of Ayah ${nextStep.nextAyah}!';
+          });
+        }
+      } else {
+        setState(() => _voiceStatusMsg = null);
+      }
     } else {
+      await _stopVoiceRabt();
+      final pct = _rabtSteps.isEmpty
+          ? 0
+          : ((_rabtCorrectCount / _rabtSteps.length) * 100)
+              .round()
+              .clamp(0, 100);
+      if (pct >= 70) {
+        unawaited(HafizCelebrationSound.instance.playBlockTriumphFanfare());
+      }
       setState(() => _rabtFinished = true);
       unawaited(HafizProgramService.instance.setStepDone(tikrar: true));
       widget.onDrillCompleted?.call();
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // COLORFUL LIGHT / DARK ADAPTIVE PALETTE HELPERS
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Color get _cardSurface =>
+      _dark ? const Color(0xFF102029) : Colors.white;
+  Color get _inkPrimary =>
+      _dark ? Colors.white : const Color(0xFF0F2942);
+  Color get _inkSecondary =>
+      _dark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+  Color get _inkMuted =>
+      _dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  Color get _subtleBorder => _dark
+      ? Colors.white.withValues(alpha: 0.14)
+      : const Color(0xFFCBD5E1).withValues(alpha: 0.55);
+
   @override
   Widget build(BuildContext context) {
     return widget.isRabtMode ? _buildRabtView() : _buildClozeView();
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TEBAK AYAT (CLOZE) — COLORFUL ROSE/PINK THEME
+  // ═══════════════════════════════════════════════════════════════════════════
+
   Widget _buildClozeView() {
+    const rose = Color(0xFFDB2777);
     if (_clozeSteps.isEmpty) {
       return _emptyBox(
         _isId
-            ? 'Teks ayat belum siap untuk latihan kata rumpang.'
+            ? 'Teks ayat belum siap untuk latihan tebak ayat.'
             : 'Verse words are not ready for cloze drill.',
       );
     }
@@ -338,9 +821,10 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           ((_clozeCorrectCount / _clozeSteps.length) * 100).round().clamp(0, 100);
       return _finishCard(
         title: _isId
-            ? 'Latihan Isi Kata Selesai!'
+            ? 'Latihan Tebak Ayat Selesai!'
             : 'Cloze Recall Drill Complete!',
         scorePct: pct,
+        accent: rose,
         detail: _isId
             ? 'Benar $_clozeCorrectCount dari ${_clozeSteps.length} ayat (${_surahLatin(widget.surah)} ${widget.startAyah}–${widget.endAyah}).'
             : '$_clozeCorrectCount / ${_clozeSteps.length} correct (${_surahLatin(widget.surah)} ${widget.startAyah}–${widget.endAyah}).',
@@ -359,8 +843,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           children: [
             Text(
               _isId ? 'Tingkat Uji:' : 'Difficulty:',
-              style: const TextStyle(
-                color: Color(0xFF94A3B8),
+              style: TextStyle(
+                color: _inkMuted,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
               ),
@@ -371,45 +855,69 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    _levelChip(0, _isId ? '35% Rumpang' : '35% Blank'),
+                    _levelChip(0, _isId ? '35% Rumpang' : '35% Blank', rose),
                     const SizedBox(width: 6),
-                    _levelChip(1, _isId ? '55% Rumpang' : '55% Blank'),
+                    _levelChip(1, _isId ? '55% Rumpang' : '55% Blank', rose),
                     const SizedBox(width: 6),
-                    _levelChip(2, _isId ? 'Awa\'il–Awakhir' : 'First & Last'),
+                    _levelChip(2, _isId ? 'Awa\'il–Awakhir' : 'First & Last', rose),
                   ],
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
 
-        // Verse Box with highlighted target blank
+        // Colorful Rose-Pastel Verse Box
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF0A1713),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: const Color(0xFF10B981).withValues(alpha: 0.40),
+            gradient: LinearGradient(
+              colors: _dark
+                  ? [
+                      rose.withValues(alpha: 0.22),
+                      const Color(0xFF102029),
+                    ]
+                  : const [Color(0xFFFDF2F8), Color(0xFFFFFFFF)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: rose.withValues(alpha: _dark ? 0.40 : 0.28),
+              width: 1.3,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: rose.withValues(alpha: _dark ? 0.14 : 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  Text(
-                    '${_surahLatin(widget.surah)} : ${step.ayah}  •  ${_clozeIndex + 1}/${_clozeSteps.length}',
-                    style: const TextStyle(
-                      color: Color(0xFF34D399),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: rose.withValues(alpha: _dark ? 0.28 : 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '${_surahLatin(widget.surah)} : ${step.ayah}  •  ${_clozeIndex + 1}/${_clozeSteps.length}',
+                      style: TextStyle(
+                        color: _dark ? const Color(0xFFF9A8D4) : rose,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                   const Spacer(),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
+                  _qariCuePill(
                     onTap: () => unawaited(
                       _audio.play(
                         surah: widget.surah,
@@ -417,37 +925,16 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                         continuous: false,
                       ),
                     ),
-                    child: const Padding(
-                      padding: EdgeInsets.all(4),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.volume_up_rounded,
-                            color: Color(0xFFFBBF24),
-                            size: 16,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Qori',
-                            style: TextStyle(
-                              color: Color(0xFFFDE68A),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
               Directionality(
                 textDirection: TextDirection.rtl,
                 child: Wrap(
                   alignment: WrapAlignment.center,
                   spacing: 8,
-                  runSpacing: 8,
+                  runSpacing: 9,
                   children: [
                     for (int i = 0; i < step.words.length; i++)
                       _buildClozeWordChip(
@@ -463,53 +950,61 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           ),
         ),
 
-        const SizedBox(height: 12),
-
+        const SizedBox(height: 14),
         Text(
           _isId
               ? 'Pilih kata yang tepat untuk kotak kuning (?):'
               : 'Select the missing word for the amber box (?):',
-          style: const TextStyle(
-            color: Color(0xFFCBD5E1),
-            fontSize: 12,
+          style: TextStyle(
+            color: _inkSecondary,
+            fontSize: 12.2,
             fontWeight: FontWeight.w800,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 9),
 
-        // 2x2 Arabic Choice Grid
+        // 2x2 Colorful Arabic Choice Grid
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
+          mainAxisSpacing: 9,
+          crossAxisSpacing: 9,
           childAspectRatio: 2.35,
           children: step.choices.map((c) {
             final answered = _clozeWasCorrect != null;
             final isRight = c == correctWord;
             final isPicked = c == _selectedClozeChoice;
-            Color bg = const Color(0xFF10241D);
-            Color border = Colors.white12;
+            Color bg = _cardSurface;
+            Color border = _subtleBorder;
             if (answered) {
               if (isRight) {
-                bg = const Color(0xFF10B981).withValues(alpha: 0.25);
+                bg = const Color(0xFF10B981)
+                    .withValues(alpha: _dark ? 0.28 : 0.16);
                 border = const Color(0xFF10B981);
               } else if (isPicked) {
-                bg = const Color(0xFFEF4444).withValues(alpha: 0.25);
+                bg = const Color(0xFFEF4444)
+                    .withValues(alpha: _dark ? 0.28 : 0.14);
                 border = const Color(0xFFEF4444);
               }
             }
             return InkWell(
-              borderRadius: BorderRadius.circular(13),
+              borderRadius: BorderRadius.circular(16),
               onTap: answered ? null : () => _pickClozeChoice(c),
               child: Container(
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
                   color: bg,
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: border, width: 1.3),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: border, width: 1.4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: _dark ? 0.16 : 0.04),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
                 child: Directionality(
                   textDirection: TextDirection.rtl,
@@ -517,8 +1012,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                     c,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: _inkPrimary,
                       fontSize: 22,
                       fontFamily: 'HafsSmart',
                     ),
@@ -530,16 +1025,16 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         ),
 
         if (_clozeWasCorrect != null) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: _clozeWasCorrect!
                   ? const Color(0xFF10B981)
                   : const Color(0xFFF59E0B),
-              foregroundColor: const Color(0xFF022014),
-              padding: const EdgeInsets.symmetric(vertical: 12),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
               ),
             ),
             onPressed: _nextClozeStep,
@@ -547,7 +1042,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
               _clozeIndex + 1 < _clozeSteps.length
                   ? Icons.arrow_forward_rounded
                   : Icons.check_circle_rounded,
-              size: 18,
+              size: 19,
             ),
             label: Text(
               _clozeIndex + 1 < _clozeSteps.length
@@ -561,12 +1056,19 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SAMBUNG AYAT (RABT) — COLORFUL ORANGE/PEACH THEME + AI VOICE MODE
+  // ═══════════════════════════════════════════════════════════════════════════
+
   Widget _buildRabtView() {
+    const orange = Color(0xFFEA580C);
+    const emerald = Color(0xFF10B981);
+
     if (_rabtSteps.isEmpty) {
       return _emptyBox(
         _isId
-            ? 'Pilih minimal 2 ayat berurutan untuk melatih Sambung Awal–Akhir Ayat.'
-            : 'Select at least 2 consecutive ayahs for transition Rabt drill.',
+            ? 'Pilih minimal 2 ayat berurutan untuk melatih Sambung Ayat.'
+            : 'Select at least 2 consecutive ayahs for transition drill.',
       );
     }
 
@@ -578,23 +1080,25 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         children: [
           _finishCard(
             title: _isId
-                ? 'Latihan Rabt Sambung Ayat Selesai!'
-                : 'Rabt Transition Drill Complete!',
+                ? 'Latihan Sambung Ayat Selesai!'
+                : 'Sambung Ayat Drill Complete!',
             scorePct: pct,
+            accent: orange,
             detail: _isId
-                ? 'Transisi benar $_rabtCorrectCount dari ${_rabtSteps.length} sambungan ayat.'
-                : '$_rabtCorrectCount / ${_rabtSteps.length} verse transitions correct.',
+                ? 'Sambungan lancar $_rabtCorrectCount dari ${_rabtSteps.length} transisi ayat.'
+                : '$_rabtCorrectCount / ${_rabtSteps.length} verse transitions mastered.',
             onRetry: _buildRabtSteps,
           ),
           if (_weakRabtAyahs.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFFBBF24),
-                side: BorderSide(
-                  color: const Color(0xFFF59E0B).withValues(alpha: 0.55),
+                foregroundColor: _dark ? const Color(0xFFFBBF24) : orange,
+                side: BorderSide(color: orange.withValues(alpha: 0.55)),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
                 ),
-                padding: const EdgeInsets.symmetric(vertical: 11),
               ),
               onPressed: () async {
                 for (final a in _weakRabtAyahs.toSet()) {
@@ -606,19 +1110,20 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                     SnackBar(
                       content: Text(
                         _isId
-                            ? '✅ ${_weakRabtAyahs.toSet().length} titik sambungan ragu dimasukkan ke Muroja\'ah SRS!'
+                            ? '✅ ${_weakRabtAyahs.toSet().length} titik sambungan ragu dimasukkan ke Murojaah SRS!'
                             : '✅ Queued ${_weakRabtAyahs.toSet().length} weak transitions to SRS!',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-                      backgroundColor: const Color(0xFF065F46),
+                      backgroundColor: const Color(0xFF059669),
+                      behavior: SnackBarBehavior.floating,
                     ),
                   );
                 }
               },
-              icon: const Icon(Icons.event_repeat_rounded, size: 17),
+              icon: const Icon(Icons.event_repeat_rounded, size: 18),
               label: Text(
                 _isId
-                    ? 'Masukkan ${_weakRabtAyahs.toSet().length} Transisi Ragu ke Muroja\'ah'
+                    ? 'Masukkan ${_weakRabtAyahs.toSet().length} Transisi Ragu ke Murojaah'
                     : 'Queue ${_weakRabtAyahs.toSet().length} Weak Transitions to SRS',
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
@@ -629,34 +1134,208 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     }
 
     final step = _rabtSteps[_rabtIndex];
+    final targetCount = _targetWordCountFor(step);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0E251D),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: const Color(0xFF38BDF8).withValues(alpha: 0.42),
+        // ── 1. Mode Switcher (🎙️ Suara AI | 🔘 Pilihan Ganda) + SFX Mute ──
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: _dark
+                      ? Colors.white.withValues(alpha: 0.07)
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: _subtleBorder),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _modeSwitchTab(
+                        selected: _rabtVoiceMode,
+                        icon: Icons.mic_rounded,
+                        label: _isId ? 'Suara AI' : 'AI Voice',
+                        activeColor: orange,
+                        onTap: () {
+                          if (_rabtVoiceMode) return;
+                          HapticFeedback.selectionClick();
+                          setState(() => _rabtVoiceMode = true);
+                        },
+                      ),
+                    ),
+                    Expanded(
+                      child: _modeSwitchTab(
+                        selected: !_rabtVoiceMode,
+                        icon: Icons.touch_app_rounded,
+                        label: _isId ? 'Pilihan Ganda' : 'Choices',
+                        activeColor: const Color(0xFF7C3AED),
+                        onTap: () {
+                          if (!_rabtVoiceMode) return;
+                          HapticFeedback.selectionClick();
+                          unawaited(_stopVoiceRabt());
+                          setState(() => _rabtVoiceMode = false);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<bool>(
+              valueListenable: HafizCelebrationSound.instance.sfxEnabledNotifier,
+              builder: (_, sfxOn, __) {
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(HafizCelebrationSound.instance.toggleSfx());
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: sfxOn
+                          ? const Color(0xFFF59E0B)
+                              .withValues(alpha: _dark ? 0.22 : 0.16)
+                          : _cardSurface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: sfxOn
+                            ? const Color(0xFFF59E0B).withValues(alpha: 0.55)
+                            : _subtleBorder,
+                      ),
+                    ),
+                    child: Icon(
+                      sfxOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                      size: 18,
+                      color: sfxOn ? const Color(0xFFD97706) : _inkMuted,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // ── 2. Voice Challenge Options Strip (only in AI Voice Mode) ──
+        if (_rabtVoiceMode) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _miniPill(
+                  active: !_rabtFullAyahTarget,
+                  icon: Icons.bolt_rounded,
+                  label: _isId ? 'Cepat (3 Kata)' : 'Fast (3 Words)',
+                  color: orange,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _rabtFullAyahTarget = false;
+                      _voiceMatchedWords.clear();
+                      _voiceHintedWords.clear();
+                    });
+                  },
+                ),
+                const SizedBox(width: 6),
+                _miniPill(
+                  active: _rabtFullAyahTarget,
+                  icon: Icons.auto_stories_rounded,
+                  label: _isId ? 'Penuh (1 Ayat)' : 'Full Ayah',
+                  color: const Color(0xFF7C3AED),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _rabtFullAyahTarget = true;
+                      _voiceMatchedWords.clear();
+                      _voiceHintedWords.clear();
+                    });
+                  },
+                ),
+                const SizedBox(width: 6),
+                _miniPill(
+                  active: _autoTalqin,
+                  icon: Icons.record_voice_over_rounded,
+                  label: 'Talqin',
+                  color: emerald,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _autoTalqin = !_autoTalqin);
+                  },
+                ),
+                const SizedBox(width: 6),
+                _miniPill(
+                  active: _autoPancingQari,
+                  icon: Icons.headphones_rounded,
+                  label: _isId ? 'Auto Pancing' : 'Auto Cue',
+                  color: const Color(0xFF0284C7),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _autoPancingQari = !_autoPancingQari);
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // ── 3. Vibrant Orange-Peach Prompt Card (Akhir Ayat N) ──
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: _dark
+                  ? [
+                      const Color(0xFF9A3412).withValues(alpha: 0.42),
+                      const Color(0xFF7C2D12).withValues(alpha: 0.24),
+                    ]
+                  : const [Color(0xFFFFF4E6), Color(0xFFFFE5CC)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: orange.withValues(alpha: _dark ? 0.45 : 0.35),
+              width: 1.4,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: orange.withValues(alpha: _dark ? 0.16 : 0.10),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  Text(
-                    '${_isId ? "Akhir Ayat" : "End of Ayah"} ${step.promptAyah} → ${step.nextAyah}  (${_rabtIndex + 1}/${_rabtSteps.length})',
-                    style: const TextStyle(
-                      color: Color(0xFF38BDF8),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w900,
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: orange.withValues(alpha: _dark ? 0.35 : 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '${_isId ? "Akhir Ayat" : "End Ayah"} ${step.promptAyah} → ${step.nextAyah}  •  ${_rabtIndex + 1}/${_rabtSteps.length}',
+                      style: TextStyle(
+                        color: _dark ? const Color(0xFFFDBA74) : orange,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                   const Spacer(),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
+                  _qariCuePill(
+                    label: _isId ? 'Pancing Qari' : 'Qari Cue',
                     onTap: () => unawaited(
                       _audio.play(
                         surah: widget.surah,
@@ -664,37 +1343,19 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                         continuous: false,
                       ),
                     ),
-                    child: const Row(
-                      children: [
-                        Icon(
-                          Icons.volume_up_rounded,
-                          color: Color(0xFFFBBF24),
-                          size: 16,
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Qori',
-                          style: TextStyle(
-                            color: Color(0xFFFDE68A),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Directionality(
                 textDirection: TextDirection.rtl,
                 child: Text(
                   '... ${step.promptEnding} ﴿${step.promptAyah}﴾',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 25,
-                    height: 1.6,
+                  style: TextStyle(
+                    color: _inkPrimary,
+                    fontSize: 27,
+                    height: 1.65,
                     fontFamily: 'HafsSmart',
                   ),
                 ),
@@ -702,118 +1363,535 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
             ],
           ),
         ),
+        const SizedBox(height: 14),
 
-        const SizedBox(height: 12),
-        Text(
-          _isId
-              ? 'Pilih sambungan awal Ayat ${step.nextAyah}:'
-              : 'Pick the opening of Ayah ${step.nextAyah}:',
-          style: const TextStyle(
-            color: Color(0xFFCBD5E1),
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-
-        for (final choice in step.choices) ...[
-          Builder(
-            builder: (_) {
-              final answered = _rabtWasCorrect != null;
-              final isRight = choice == step.correctOpening;
-              final isPicked = choice == _selectedRabtChoice;
-              Color bg = const Color(0xFF10241D);
-              Color border = Colors.white12;
-              if (answered) {
-                if (isRight) {
-                  bg = const Color(0xFF10B981).withValues(alpha: 0.25);
-                  border = const Color(0xFF10B981);
-                } else if (isPicked) {
-                  bg = const Color(0xFFEF4444).withValues(alpha: 0.25);
-                  border = const Color(0xFFEF4444);
-                }
-              }
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(13),
-                  onTap: answered ? null : () => _pickRabtChoice(choice),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
+        // ── 4A. AI VOICE CONTINUATION PANEL ──
+        if (_rabtVoiceMode) ...[
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _cardSurface,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: _voiceStepCompleted
+                    ? emerald
+                    : _listening
+                        ? orange.withValues(alpha: 0.7)
+                        : _subtleBorder,
+                width: (_voiceStepCompleted || _listening) ? 1.8 : 1.1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: _dark ? 0.20 : 0.05),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      _voiceStepCompleted
+                          ? Icons.verified_rounded
+                          : Icons.record_voice_over_rounded,
+                      size: 16,
+                      color: _voiceStepCompleted ? emerald : orange,
                     ),
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: border, width: 1.3),
-                    ),
-                    child: Directionality(
-                      textDirection: TextDirection.rtl,
+                    const SizedBox(width: 6),
+                    Expanded(
                       child: Text(
-                        '$choice ...',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          height: 1.45,
-                          fontFamily: 'HafsSmart',
+                        _isId
+                            ? 'Ucapkan sambungan Ayat ${step.nextAyah} (${_voiceMatchedWords.length}/$targetCount kata)'
+                            : 'Recite Ayah ${step.nextAyah} (${_voiceMatchedWords.length}/$targetCount words)',
+                        style: TextStyle(
+                          color: _voiceStepCompleted ? emerald : _inkSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 10,
+                    children: List.generate(targetCount, (i) {
+                      final matched = _voiceMatchedWords.contains(i);
+                      final hinted = _voiceHintedWords.contains(i);
+                      final revealed = matched || hinted || _voiceStepCompleted;
+                      return HafizWordBounceChip(
+                        matched: matched,
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _voiceStepUsedHint = true;
+                              _voiceHintedWords.add(i);
+                            });
+                            unawaited(
+                              _audio.playWord(
+                                surah: widget.surah,
+                                ayah: step.nextAyah,
+                                wordIndex: i,
+                                endWordIndex: i,
+                              ),
+                            );
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: matched
+                                  ? emerald.withValues(
+                                      alpha: _dark ? 0.28 : 0.16)
+                                  : hinted
+                                      ? const Color(0xFFF59E0B).withValues(
+                                          alpha: _dark ? 0.22 : 0.15)
+                                      : (_dark
+                                          ? Colors.white.withValues(alpha: 0.08)
+                                          : const Color(0xFFF1F5F9)),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: matched
+                                    ? emerald
+                                    : hinted
+                                        ? const Color(0xFFF59E0B)
+                                        : _subtleBorder,
+                                width: matched ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Text(
+                              revealed ? step.nextWords[i] : '••••',
+                              style: TextStyle(
+                                fontFamily: revealed ? 'HafsSmart' : null,
+                                color: revealed
+                                    ? (matched
+                                        ? (_dark
+                                            ? const Color(0xFF6EE7B7)
+                                            : const Color(0xFF065F46))
+                                        : _inkPrimary)
+                                    : _inkMuted.withValues(alpha: 0.6),
+                                fontSize: revealed ? 27 : 18,
+                                height: revealed ? 1.7 : 1.35,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+                if (!_rabtFullAyahTarget &&
+                    step.nextWords.length > targetCount) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _isId
+                        ? '... (cukup 3 kata pembuka Ayat ${step.nextAyah})'
+                        : '... (first 3 opening words of Ayah ${step.nextAyah})',
+                    style: TextStyle(
+                      color: _inkMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                if (_voiceStatusMsg != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: (_voiceStepCompleted ? emerald : orange)
+                          .withValues(alpha: _dark ? 0.20 : 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _voiceStatusMsg!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _inkPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Helper Buttons: Intip 1 Kata | Dengar Sambungan | Lewati
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _inkPrimary,
+                    backgroundColor: _cardSurface,
+                    side: BorderSide(color: _subtleBorder),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: _peekNextVoiceRabtWord,
+                  icon: const Icon(Icons.visibility_outlined, size: 17),
+                  label: Text(
+                    _isId ? 'Intip 1 Kata' : 'Hint Word',
+                    style: const TextStyle(
+                        fontSize: 11.8, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _inkPrimary,
+                    backgroundColor: _cardSurface,
+                    side: BorderSide(color: _subtleBorder),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _voiceStepUsedHint = true);
+                    unawaited(
+                      _audio.play(
+                        surah: widget.surah,
+                        ayah: step.nextAyah,
+                        continuous: false,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.volume_up_rounded, size: 17),
+                  label: Text(
+                    _isId ? 'Dengar Ayat' : 'Play Ayah',
+                    style: const TextStyle(
+                        fontSize: 11.8, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: _isId ? 'Lewati sambungan ini' : 'Skip transition',
+                onPressed: () => unawaited(_skipCurrentVoiceRabtStep()),
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Primary Big AI Mic Action Button (or Next if completed)
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _listening
+                        ? const Color(0xFFEF4444)
+                        : orange,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  onPressed: _startingMic ? null : _toggleVoiceRabt,
+                  icon: Icon(
+                    _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                    size: 22,
+                  ),
+                  label: Text(
+                    _startingMic
+                        ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
+                        : _listening
+                            ? (_isId
+                                ? 'Berhenti (${(_liveMicLevel * 100).round()}%)'
+                                : 'Stop Listening')
+                            : (_isId
+                                ? 'Mulai Sambung (Suara AI)'
+                                : 'Start Voice Sambung (AI)'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                ),
+              ),
+              if (_voiceStepCompleted) ...[
+                const SizedBox(width: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: emerald,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                  ),
+                  onPressed: () => unawaited(_advanceRabtStep()),
+                  child: Text(
+                    _isId ? 'Lanjut →' : 'Next →',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ] else ...[
+          // ── 4B. MULTIPLE CHOICE FALLBACK PANEL ──
+          Text(
+            _isId
+                ? 'Pilih sambungan awal Ayat ${step.nextAyah}:'
+                : 'Pick the opening of Ayah ${step.nextAyah}:',
+            style: TextStyle(
+              color: _inkSecondary,
+              fontSize: 12.2,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 9),
+
+          for (final choice in step.choices) ...[
+            Builder(
+              builder: (_) {
+                final answered = _rabtWasCorrect != null;
+                final isRight = choice == step.correctOpening;
+                final isPicked = choice == _selectedRabtChoice;
+                Color bg = _cardSurface;
+                Color border = _subtleBorder;
+                if (answered) {
+                  if (isRight) {
+                    bg = emerald.withValues(alpha: _dark ? 0.28 : 0.16);
+                    border = emerald;
+                  } else if (isPicked) {
+                    bg = const Color(0xFFEF4444)
+                        .withValues(alpha: _dark ? 0.28 : 0.14);
+                    border = const Color(0xFFEF4444);
+                  }
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: answered ? null : () => _pickRabtChoice(choice),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: border, width: 1.4),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: _dark ? 0.16 : 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Directionality(
+                        textDirection: TextDirection.rtl,
+                        child: Text(
+                          '$choice ...',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: _inkPrimary,
+                            fontSize: 23,
+                            height: 1.5,
+                            fontFamily: 'HafsSmart',
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
-        ],
+                );
+              },
+            ),
+          ],
 
-        if (_rabtWasCorrect != null) ...[
-          const SizedBox(height: 6),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: _rabtWasCorrect!
-                  ? const Color(0xFF10B981)
-                  : const Color(0xFFF59E0B),
-              foregroundColor: const Color(0xFF022014),
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+          if (_rabtWasCorrect != null) ...[
+            const SizedBox(height: 6),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor:
+                    _rabtWasCorrect! ? emerald : const Color(0xFFF59E0B),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              onPressed: () => unawaited(_advanceRabtStep()),
+              icon: Icon(
+                _rabtIndex + 1 < _rabtSteps.length
+                    ? Icons.arrow_forward_rounded
+                    : Icons.check_circle_rounded,
+                size: 19,
+              ),
+              label: Text(
+                _rabtIndex + 1 < _rabtSteps.length
+                    ? (_isId ? 'Sambungan Berikutnya' : 'Next Transition')
+                    : (_isId ? 'Selesai Latihan Sambung' : 'Finish Drill'),
+                style: const TextStyle(fontWeight: FontWeight.w900),
               ),
             ),
-            onPressed: _nextRabtStep,
-            icon: Icon(
-              _rabtIndex + 1 < _rabtSteps.length
-                  ? Icons.arrow_forward_rounded
-                  : Icons.check_circle_rounded,
-              size: 18,
-            ),
-            label: Text(
-              _rabtIndex + 1 < _rabtSteps.length
-                  ? (_isId ? 'Sambungan Berikutnya' : 'Next Transition')
-                  : (_isId ? 'Selesai Latihan Rabt' : 'Finish Rabt Drill'),
-              style: const TextStyle(fontWeight: FontWeight.w900),
-            ),
-          ),
+          ],
         ],
       ],
     );
   }
 
-  Widget _levelChip(int level, String label) {
+  // ═══════════════════════════════════════════════════════════════════════════
+  // REUSABLE COLORFUL UI PARTS
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Widget _modeSwitchTab({
+    required bool selected,
+    required IconData icon,
+    required String label,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 170),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: selected ? Colors.white : _inkMuted),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : _inkSecondary,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniPill({
+    required bool active,
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6.5),
+        decoration: BoxDecoration(
+          color: active
+              ? color.withValues(alpha: _dark ? 0.25 : 0.15)
+              : _cardSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: active ? color : _subtleBorder,
+            width: active ? 1.3 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: active ? color : _inkMuted),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? (_dark ? Colors.white : color) : _inkSecondary,
+                fontSize: 11.2,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _qariCuePill({
+    String label = 'Qori',
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF59E0B)
+              .withValues(alpha: _dark ? 0.22 : 0.16),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.volume_up_rounded,
+              color: Color(0xFFD97706),
+              size: 15,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: _dark
+                    ? const Color(0xFFFDE68A)
+                    : const Color(0xFFB45309),
+                fontSize: 11.2,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _levelChip(int level, String label, Color accent) {
     final sel = _clozeLevel == level;
     return ChoiceChip(
       label: Text(
         label,
         style: TextStyle(
-          color: sel ? const Color(0xFF022014) : Colors.white70,
-          fontSize: 11,
+          color: sel ? Colors.white : _inkSecondary,
+          fontSize: 11.2,
           fontWeight: FontWeight.w800,
         ),
       ),
       selected: sel,
-      selectedColor: const Color(0xFF10B981),
-      backgroundColor: const Color(0xFF10241D),
+      selectedColor: accent,
+      backgroundColor: _cardSurface,
+      side: BorderSide(color: sel ? accent : _subtleBorder),
       onSelected: (_) {
         setState(() => _clozeLevel = level);
         _buildClozeSteps();
@@ -834,16 +1912,17 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
             : EdgeInsets.zero,
         decoration: isTarget
             ? BoxDecoration(
-                color: const Color(0xFF10B981).withValues(alpha: 0.25),
-                borderRadius: BorderRadius.circular(8),
+                color: const Color(0xFF10B981)
+                    .withValues(alpha: _dark ? 0.26 : 0.16),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: const Color(0xFF10B981)),
               )
             : null,
         child: Text(
           word,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 24,
+          style: TextStyle(
+            color: _inkPrimary,
+            fontSize: 25,
             height: 1.55,
             fontFamily: 'HafsSmart',
           ),
@@ -853,16 +1932,17 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
 
     if (isTarget) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
         decoration: BoxDecoration(
-          color: const Color(0xFFF59E0B).withValues(alpha: 0.22),
-          borderRadius: BorderRadius.circular(9),
+          color: const Color(0xFFF59E0B)
+              .withValues(alpha: _dark ? 0.25 : 0.18),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(color: const Color(0xFFF59E0B), width: 1.6),
         ),
         child: const Text(
           '؟',
           style: TextStyle(
-            color: Color(0xFFFBBF24),
+            color: Color(0xFFD97706),
             fontSize: 22,
             fontWeight: FontWeight.w900,
           ),
@@ -871,29 +1951,31 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     }
 
     return Container(
-      width: 42,
+      width: 44,
       height: 28,
       margin: const EdgeInsets.symmetric(vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: Colors.white12),
+        color: _dark
+            ? Colors.white.withValues(alpha: 0.10)
+            : const Color(0xFFE2E8F0),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _subtleBorder),
       ),
     );
   }
 
   Widget _emptyBox(String msg) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1F19),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white12),
+        color: _cardSurface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _subtleBorder),
       ),
       child: Text(
         msg,
         textAlign: TextAlign.center,
-        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5),
+        style: TextStyle(color: _inkMuted, fontSize: 13),
       ),
     );
   }
@@ -901,30 +1983,43 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   Widget _finishCard({
     required String title,
     required int scorePct,
+    required Color accent,
     required String detail,
     required VoidCallback onRetry,
   }) {
-    final col = scorePct >= 85
+    final col = scorePct >= 80
         ? const Color(0xFF10B981)
-        : (scorePct >= 60 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+        : (scorePct >= 60 ? const Color(0xFFF59E0B) : accent);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0E2920), Color(0xFF091712)],
-        ),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: col.withValues(alpha: 0.55)),
+        color: _cardSurface,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: col.withValues(alpha: 0.45), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: col.withValues(alpha: _dark ? 0.20 : 0.12),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         children: [
-          Icon(Icons.emoji_events_rounded, color: col, size: 34),
-          const SizedBox(height: 6),
+          if (scorePct >= 45)
+            HafizResultsCelebrationBanner(
+              scorePercent: scorePct,
+              isId: _isId,
+            )
+          else
+            Icon(Icons.emoji_events_rounded, color: col, size: 42),
+          const SizedBox(height: 8),
           Text(
             title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 15,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: _inkPrimary,
+              fontSize: 16.5,
               fontWeight: FontWeight.w900,
             ),
           ),
@@ -933,7 +2028,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
             '$scorePct%',
             style: TextStyle(
               color: col,
-              fontSize: 38,
+              fontSize: 40,
               fontWeight: FontWeight.w900,
             ),
           ),
@@ -941,18 +2036,23 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           Text(
             detail,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12),
+            style: TextStyle(color: _inkSecondary, fontSize: 12.5),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF10B981),
-              foregroundColor: const Color(0xFF022014),
+              foregroundColor: Colors.white,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
             onPressed: onRetry,
-            icon: const Icon(Icons.refresh_rounded, size: 17),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
             label: Text(
-              _isId ? 'Ulangi Latihan Acak' : 'Practice Again',
+              _isId ? 'Ulangi Latihan' : 'Practice Again',
               style: const TextStyle(fontWeight: FontWeight.w900),
             ),
           ),

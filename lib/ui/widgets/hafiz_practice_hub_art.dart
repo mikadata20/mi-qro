@@ -441,84 +441,191 @@ class _HafizDrillRouteScreenState extends State<HafizDrillRouteScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppState.instance.colors;
+    final isDark = AppState.instance.isDarkMode;
     final accent = widget.isRabtMode
         ? const Color(0xFFEA580C) // Vibrant Orange (Sambung Ayat)
-        : const Color(0xFFDB2777); // Vibrant Pink (Tebak Ayat)
+        : const Color(0xFFDB2777); // Vibrant Rose Pink (Tebak Ayat)
+    final heroLightGrad = widget.isRabtMode
+        ? const [Color(0xFFFFF3E4), Color(0xFFFFE4CC)]
+        : const [Color(0xFFFDF2F8), Color(0xFFFCE7F3)];
     final title = widget.isRabtMode
         ? (_isId ? 'Sambung Ayat' : 'Connect Ayahs')
         : (_isId ? 'Tebak Ayat' : 'Guess Missing Words');
+    final subtitle = widget.isRabtMode
+        ? (_isId
+            ? 'Sambung ayat otomatis dengan suara AI Sherpa-ONNX'
+            : 'Recite the next ayah aloud via on-device AI')
+        : (_isId
+            ? 'Uji ingatan kata rumpang di setiap ayat'
+            : 'Test word-level memory recall per ayah');
 
     return Scaffold(
-      backgroundColor: const Color(0xFF07130F),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1C16),
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
-            ),
-            Text(
-              '${_surahName(_surah)} · ${_isId ? "Ayat" : "Ayah"} $_startAyah–$_endAyah',
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.72),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: ActionChip(
-              backgroundColor: accent.withValues(alpha: 0.22),
-              side: BorderSide(color: accent.withValues(alpha: 0.55)),
-              avatar: Icon(Icons.swap_horiz_rounded, size: 16, color: accent),
-              label: Text(
-                _isId ? 'Ganti Blok' : 'Switch',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              onPressed: _pickSurahBlock,
-            ),
-          ),
-        ],
-      ),
+      backgroundColor:
+          isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-              child: HafizPracticeDrillsView(
-                key: ValueKey('${_surah}_${_startAyah}_${_endAyah}_${widget.isRabtMode}'),
-                controller: widget.controller,
-                surah: _surah,
-                startAyah: _startAyah,
-                endAyah: _endAyah,
-                isRabtMode: widget.isRabtMode,
-                onDrillCompleted: () {
-                  HapticFeedback.heavyImpact();
-                  unawaited(
-                    HafizCelebrationSound.instance.playAyahCompleteChime(),
-                  );
-                  unawaited(
-                    HafizGuidedSessionStore.instance.recordActivity(
-                      surah: _surah,
-                      startAyah: _startAyah,
-                      endAyah: _endAyah,
-                      stepMode: widget.isRabtMode ? 'ziyadah' : 'murojaah',
-                      addStars: 2,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Colorful Hero Header Banner matching Latihan Hafalan UI
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: isDark
+                            ? [
+                                accent.withValues(alpha: 0.28),
+                                const Color(0xFF0F2029),
+                              ]
+                            : heroLightGrad,
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: accent.withValues(alpha: isDark ? 0.35 : 0.28),
+                      ),
                     ),
-                  );
-                },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => Navigator.of(context).pop(),
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.10)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                      color: c.border.withValues(alpha: 0.28)),
+                                ),
+                                child: Icon(
+                                  Icons.chevron_left_rounded,
+                                  color: c.text,
+                                  size: 24,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : const Color(0xFF0F2942),
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_surahName(_surah)} · ${_isId ? "Ayat" : "Ayah"} $_startAyah–$_endAyah',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white.withValues(alpha: 0.8)
+                                          : accent,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: _pickSurahBlock,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? accent.withValues(alpha: 0.25)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: accent.withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.swap_horiz_rounded,
+                                        size: 16, color: accent),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _isId ? 'Ganti Blok' : 'Switch',
+                                      style: TextStyle(
+                                        color: isDark ? Colors.white : accent,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.78)
+                                : const Color(0xFF475569),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  HafizPracticeDrillsView(
+                    key: ValueKey(
+                      '${_surah}_${_startAyah}_${_endAyah}_${widget.isRabtMode}',
+                    ),
+                    controller: widget.controller,
+                    surah: _surah,
+                    startAyah: _startAyah,
+                    endAyah: _endAyah,
+                    isRabtMode: widget.isRabtMode,
+                    forceDark: false,
+                    onDrillCompleted: () {
+                      HapticFeedback.heavyImpact();
+                      unawaited(
+                        HafizCelebrationSound.instance.playAyahCompleteChime(),
+                      );
+                      unawaited(
+                        HafizGuidedSessionStore.instance.recordActivity(
+                          surah: _surah,
+                          startAyah: _startAyah,
+                          endAyah: _endAyah,
+                          stepMode: widget.isRabtMode ? 'ziyadah' : 'murojaah',
+                          addStars: 2,
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ),
