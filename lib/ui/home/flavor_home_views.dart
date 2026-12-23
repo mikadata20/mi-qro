@@ -739,6 +739,7 @@ class MiHafizFlavorHomeView extends StatelessWidget {
         : const Color(0xFF059669).withValues(alpha: 0.14);
 
     Widget buildNavItem({
+      Key? key,
       required IconData icon,
       required String label,
       required VoidCallback onTap,
@@ -747,16 +748,17 @@ class MiHafizFlavorHomeView extends StatelessWidget {
     }) {
       return Expanded(
         child: HomeTapScale(
+          key: key,
           borderRadius: BorderRadius.circular(24),
-          onTap: () {
-            HapticFeedback.selectionClick();
-            onTap();
-          },
+          onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
+            width: double.infinity,
+            height: double.infinity,
+            alignment: Alignment.center,
             margin: const EdgeInsets.symmetric(horizontal: 2),
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.symmetric(vertical: 4),
             decoration: isSelected
                 ? BoxDecoration(
                     gradient: LinearGradient(
@@ -923,6 +925,7 @@ class MiHafizFlavorHomeView extends StatelessWidget {
                               return Row(
                                 children: [
                                   buildNavItem(
+                                    key: const ValueKey('mihafiz_nav_mushaf'),
                                     icon: Icons.auto_stories_rounded,
                                     label: 'Mushaf',
                                     onTap: onOpenMushaf,

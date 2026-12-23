@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../audio/quran_audio_service.dart';
 import '../../../audio/pitch_maqam_sheet.dart';
+import '../../../core/app_flavor.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/mutasyabihat_service.dart';
@@ -396,53 +397,56 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                 ),
                 const Spacer(),
                 // Tanya Tafsir Chatbot Button
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    Navigator.of(context).pop();
-                    QuranTafsirChatSheet.show(
-                      context,
-                      contextSurah: widget.surah,
-                      contextAyah: widget.ayah,
-                    );
-                  },
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981)
-                          .withValues(alpha: isDark ? 0.22 : 0.12),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.45),
-                        width: 0.8,
+                if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz) ...[
+                  InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(context).pop();
+                      QuranTafsirChatSheet.show(
+                        context,
+                        contextSurah: widget.surah,
+                        contextAyah: widget.ayah,
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
                       ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 13.5,
-                          color: Color(0xFF10B981),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: isDark ? 0.22 : 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color:
+                              const Color(0xFF10B981).withValues(alpha: 0.45),
+                          width: 0.8,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          app.isIndonesian ? 'Tanya AI' : 'Ask Tafsir',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 13.5,
                             color: Color(0xFF10B981),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Text(
+                            app.isIndonesian ? 'Tanya AI' : 'Ask Tafsir',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
+                  const SizedBox(width: 6),
+                ],
                 // International Language Button
                 InkWell(
                   onTap: _openLanguagePicker,

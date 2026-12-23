@@ -926,6 +926,8 @@ class _TrackingScreenState extends State<TrackingScreen>
         final surahName = _getSurahName(effectiveSurah, app.isArabic);
         final maglis = MaglisController.instance;
         final int peerCount = maglis.participantCount;
+        final bool isMiHafizOnly =
+            AppFlavorConfig.current.flavor == AppFlavor.mihafiz;
 
         return BottomActionBar(
           key: ValueKey(isSideRail ? 'adaptive_side_rail' : 'unified_dock_bar'),
@@ -971,11 +973,13 @@ class _TrackingScreenState extends State<TrackingScreen>
               ? () => IqroPickerSheet.show(context)
               : _showSurahPicker,
           isIqroMode: app.isIqroMode,
-          onIqroTap: () {
-            app.dismissBanner();
-            IqroPickerSheet.show(context);
-          },
-          onPrayerViewTap: app.isIqroMode
+          onIqroTap: isMiHafizOnly
+              ? null
+              : () {
+                  app.dismissBanner();
+                  IqroPickerSheet.show(context);
+                },
+          onPrayerViewTap: (app.isIqroMode || isMiHafizOnly)
               ? null
               : () => app.setPrayerMode(true, fromPrayerMenu: false),
           isAutoTalqin: app.autoTalqinEnabled,
@@ -1047,17 +1051,19 @@ class _TrackingScreenState extends State<TrackingScreen>
           onMaglisChatTap: () {
             DialogService.showMaglisChat(context);
           },
-          onMaglisTap: () async {
-            app.recordMaglisTap();
-            if (!app.hasSeenMaglisExplanation) {
-              await DialogService.showMaglisExplanation(context);
-              if (context.mounted) {
-                DialogService.showMaglisEntry(context);
-              }
-            } else {
-              DialogService.showMaglisEntry(context);
-            }
-          },
+          onMaglisTap: isMiHafizOnly
+              ? null
+              : () async {
+                  app.recordMaglisTap();
+                  if (!app.hasSeenMaglisExplanation) {
+                    await DialogService.showMaglisExplanation(context);
+                    if (context.mounted) {
+                      DialogService.showMaglisEntry(context);
+                    }
+                  } else {
+                    DialogService.showMaglisEntry(context);
+                  }
+                },
           onMaglisExitTap: () async {
             if (widget.isRecording) {
               widget.onToggleRecord();
@@ -2640,51 +2646,53 @@ class _MushafLiveTranslationSubtitleState
                             ),
                           ),
                         ),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            QuranTafsirChatSheet.show(
-                              context,
-                              contextSurah: surah,
-                              contextAyah: ayah,
-                            );
-                          },
-                          child: Container(
-                            margin: const EdgeInsets.only(right: 4),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: headerAccent.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: headerAccent.withValues(alpha: 0.42),
-                                width: 0.8,
+                        if (AppFlavorConfig.current.flavor !=
+                            AppFlavor.mihafiz)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              QuranTafsirChatSheet.show(
+                                context,
+                                contextSurah: surah,
+                                contextAyah: ayah,
+                              );
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: headerAccent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: headerAccent.withValues(alpha: 0.42),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 11.5,
+                                    color: headerAccent,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    widget.app.isIndonesian ? 'Tafsir' : 'Ask',
+                                    style: const TextStyle(
+                                      color: headerAccent,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.auto_awesome_rounded,
-                                  size: 11.5,
-                                  color: headerAccent,
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  widget.app.isIndonesian ? 'Tafsir' : 'Ask',
-                                  style: const TextStyle(
-                                    color: headerAccent,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
                           ),
-                        ),
                         if (!widget.isRecording && !isAudioPlaying) ...[
                           InkWell(
                             borderRadius: BorderRadius.circular(8),

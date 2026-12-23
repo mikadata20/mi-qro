@@ -590,7 +590,7 @@ class AppState extends ChangeNotifier {
   bool _returnToHomeOnPrayerExit = false;
 
   void setHomeMode(bool value) {
-    if (isHomeMode == value) return;
+    if (isHomeMode == value && homeModeNotifier.value == value) return;
     if (value && isMushafTraceMode) {
       isMushafTraceMode = false;
       mushafTraceModeNotifier.value = false;
@@ -1060,7 +1060,7 @@ class AppState extends ChangeNotifier {
   }
 
   void setMushafMode(bool value) async {
-    if (isMushafMode != value) {
+    if (isMushafMode != value || mushafModeNotifier.value != value) {
       if (!value && isMushafTraceMode) {
         isMushafTraceMode = false;
         mushafTraceModeNotifier.value = false;

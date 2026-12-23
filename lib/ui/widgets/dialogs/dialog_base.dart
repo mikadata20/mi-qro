@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import '../../../core/app_flavor.dart';
 import '../../../core/app_state.dart';
 import '../../../core/platform_utils.dart';
 
@@ -480,23 +481,37 @@ class QuranReadingViewSelector extends StatelessWidget {
         app.prayerModeNotifier,
       ]),
       builder: (context, _) {
-        final int selected =
-            app.isPrayerMode ? 2 : (app.isMushafMode ? 1 : 0);
+        final bool hidePrayerMode =
+            AppFlavorConfig.current.flavor == AppFlavor.mihafiz;
+        final int selected = (!hidePrayerMode && app.isPrayerMode)
+            ? 2
+            : (app.isMushafMode ? 1 : 0);
         return AppSegmentedPillSelector(
-          icons: const [
-            Icons.format_list_bulleted_rounded,
-            Icons.auto_stories_rounded,
-            Icons.center_focus_strong_rounded,
-          ],
-          labels: isAr
-              ? const ['الآيات', 'المصحف', 'التركيز']
-              : (isId
-                  ? const ['Daftar Ayat', 'Mushaf', 'Mode Prayer']
-                  : const ['Verse List', 'Mushaf', 'Prayer View']),
+          icons: hidePrayerMode
+              ? const [
+                  Icons.format_list_bulleted_rounded,
+                  Icons.auto_stories_rounded,
+                ]
+              : const [
+                  Icons.format_list_bulleted_rounded,
+                  Icons.auto_stories_rounded,
+                  Icons.center_focus_strong_rounded,
+                ],
+          labels: hidePrayerMode
+              ? (isAr
+                  ? const ['الآيات', 'المصحف']
+                  : (isId
+                      ? const ['Daftar Ayat', 'Mushaf']
+                      : const ['Verse List', 'Mushaf']))
+              : (isAr
+                  ? const ['الآيات', 'المصحف', 'التركيز']
+                  : (isId
+                      ? const ['Daftar Ayat', 'Mushaf', 'Mode Prayer']
+                      : const ['Verse List', 'Mushaf', 'Prayer View'])),
           selected: selected,
           c: c,
           onSelected: (i) {
-            if (i == 2) {
+            if (!hidePrayerMode && i == 2) {
               if (popOnPrayerSelect && Navigator.of(context).canPop()) {
                 Navigator.of(context).pop();
               }

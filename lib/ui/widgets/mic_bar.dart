@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/platform_utils.dart';
+import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
 import '../../core/tv_cast_service.dart';
 import '../../core/tv_voice_remote_service.dart';
@@ -1074,9 +1075,11 @@ class BottomActionBar extends StatelessWidget {
     final bool isTv = layout.isTv;
     final bool isVeryNarrow = !layout.isWide && maxW < 345.0;
     final bool isNarrow = !layout.isWide && maxW < 385.0;
+    final bool isMiHafizOnly =
+        AppFlavorConfig.current.flavor == AppFlavor.mihafiz;
     final bool showTracePen = !isIqroMode && app.isMushafMode;
-    final bool showAiChatBtn = !isIqroMode;
-    final bool showMaglisBtn = !isIqroMode && onMaglisTap != null;
+    final bool showAiChatBtn = !isIqroMode && !isMiHafizOnly;
+    final bool showMaglisBtn = !isIqroMode && !isMiHafizOnly && onMaglisTap != null;
     final bool showTranslateBtn = !isIqroMode;
     final bool hasExtraButtons =
         showTracePen || showAiChatBtn || showMaglisBtn || showTranslateBtn;
@@ -1729,19 +1732,20 @@ class BottomActionBar extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
-                            buildRecIcon(
-                              key: const ValueKey('recording_prayer_mode_btn'),
-                              customIcon: SujudIcon(
-                                size: isNarrow ? 22.0 : 24.0,
+                            if (onPrayerViewTap != null)
+                              buildRecIcon(
+                                key: const ValueKey('recording_prayer_mode_btn'),
+                                customIcon: SujudIcon(
+                                  size: isNarrow ? 22.0 : 24.0,
+                                  color: const Color(0xFF0EA5E9),
+                                ),
                                 color: const Color(0xFF0EA5E9),
+                                tooltip: isId
+                                    ? 'Mode Prayer'
+                                    : (isAr ? 'وضع الصلاة' : 'Prayer View'),
+                                isActive: false,
+                                onTap: onPrayerViewTap,
                               ),
-                              color: const Color(0xFF0EA5E9),
-                              tooltip: isId
-                                  ? 'Mode Prayer'
-                                  : (isAr ? 'وضع الصلاة' : 'Prayer View'),
-                              isActive: false,
-                              onTap: onPrayerViewTap,
-                            ),
                             buildRecIcon(
                               key: const ValueKey('recording_sambung_btn'),
                               icon: Icons.menu_book_rounded,
@@ -2121,7 +2125,9 @@ class BottomActionBar extends StatelessWidget {
                                 },
                               ),
                             ),
-                          if (!isIqroMode)
+                          if (!isIqroMode &&
+                              AppFlavorConfig.current.flavor !=
+                                  AppFlavor.mihafiz)
                             buildRailBtn(
                               icon: Icons.auto_awesome_rounded,
                               label: isId ? 'Tafsir AI' : 'Tafsir AI',
@@ -2658,11 +2664,18 @@ class BottomActionBar extends StatelessWidget {
                             Padding(
                               padding: const EdgeInsets.only(left: 4, bottom: 6),
                               child: Text(
-                                isId
-                                    ? 'Tampilan Bacaan (Mushaf / Mode Prayer)'
-                                    : (isAr
-                                        ? 'وضع عرض الآيات'
-                                        : 'Reading View (Mushaf / Prayer View)'),
+                                AppFlavorConfig.current.flavor ==
+                                        AppFlavor.mihafiz
+                                    ? (isId
+                                        ? 'Tampilan Bacaan (Daftar Ayat / Mushaf)'
+                                        : (isAr
+                                            ? 'وضع عرض الآيات'
+                                            : 'Reading View (Verse List / Mushaf)'))
+                                    : (isId
+                                        ? 'Tampilan Bacaan (Mushaf / Mode Prayer)'
+                                        : (isAr
+                                            ? 'وضع عرض الآيات'
+                                            : 'Reading View (Mushaf / Prayer View)')),
                                 style: TextStyle(
                                   color: subCol,
                                   fontSize: 11.5,
@@ -2758,23 +2771,26 @@ class BottomActionBar extends StatelessWidget {
                       },
                     ),
                     const SizedBox(height: 8),
-                    _buildToolsTile(
-                      icon: Icons.auto_stories_rounded,
-                      title: isId
-                          ? "Buka Belajar Iqro' (Jilid 1–6)"
-                          : (isAr ? 'فتح تعلم اقرأ (١-٦)' : "Open Iqro' (1–6)"),
-                      subtitle: isId
-                          ? 'Belajar huruf Hijaiyah interaktif dengan pengenalan suara AI'
-                          : 'Learn Hijaiyah letters with AI voice matching',
-                      isDark: isDark,
-                      textCol: textCol,
-                      subCol: subCol,
-                      onTap: () {
-                        Navigator.of(sheetCtx).pop();
-                        IqroPickerSheet.show(context);
-                      },
-                    ),
-                    const SizedBox(height: 8),
+                    if (AppFlavorConfig.current.flavor !=
+                        AppFlavor.mihafiz) ...[
+                      _buildToolsTile(
+                        icon: Icons.auto_stories_rounded,
+                        title: isId
+                            ? "Buka Belajar Iqro' (Jilid 1–6)"
+                            : (isAr ? 'فتح تعلم اقرأ (١-٦)' : "Open Iqro' (1–6)"),
+                        subtitle: isId
+                            ? 'Belajar huruf Hijaiyah interaktif dengan pengenalan suara AI'
+                            : 'Learn Hijaiyah letters with AI voice matching',
+                        isDark: isDark,
+                        textCol: textCol,
+                        subCol: subCol,
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          IqroPickerSheet.show(context);
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (onScreenRecordTap != null) ...[
                       _buildToolsTile(
                         icon: screenRecActive

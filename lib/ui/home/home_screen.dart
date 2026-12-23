@@ -88,10 +88,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openQuranReading({required bool mushafMode}) async {
     final app = AppState.instance;
+    if (mushafMode && !MushafProvider.instance.isReady) {
+      unawaited(MushafProvider.instance.loadData());
+    }
     if (app.isIqroMode) await app.setIqroMode(false);
     if (app.isPrayerMode) await app.setPrayerMode(false);
     app.setMushafMode(mushafMode);
     app.setHomeMode(false);
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   Future<void> _jumpToSurahAyah(
@@ -1326,7 +1332,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   (useSideMenu ||
                           (isDedicatedFlavorShell &&
                               AppFlavorConfig.current.flavor !=
-                                  AppFlavor.mipray)
+                                  AppFlavor.mipray &&
+                              AppFlavorConfig.current.flavor !=
+                                  AppFlavor.mihafiz)
                       ? 18
                       : 98),
               child: Center(

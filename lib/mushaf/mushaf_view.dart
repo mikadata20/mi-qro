@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../audio/quran_audio_service.dart';
+import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/mushaf_study_lens_service.dart';
@@ -2878,60 +2879,64 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                 ],
 
                 // Chip 5: Tanya Tafsir (Hybrid Offline-First & Strict RAG Chatbot)
-                const SizedBox(width: 5),
-                pillChip(
-                  key: const ValueKey('mushaf_header_tafsir_chat_chip'),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  customBorder: emerald.withValues(alpha: 0.42),
-                  child: Tooltip(
-                    message: isId
-                        ? 'Tanya Tafsir Al-Qur\'an (Anti-Halusinasi • Offline & Online)'
-                        : 'Ask Quran & Tafsir Assistant (Zero-Hallucination)',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        final int selSurah = controller.targetSurah > 0
-                            ? controller.targetSurah
-                            : domSurah;
-                        final int selAyah =
-                            controller.activeAyah.value ?? (first?.$2 ?? 1);
-                        final bool onPage = MushafProvider.instance.isAyahOnPage(
-                          pageNumber: page,
-                          surah: selSurah,
-                          ayah: selAyah,
-                        );
-                        final int ctxSurah =
-                            onPage ? selSurah : (first?.$1 ?? domSurah);
-                        final int ctxAyah = onPage ? selAyah : (first?.$2 ?? 1);
-                        QuranTafsirChatSheet.show(
-                          context,
-                          contextSurah: ctxSurah,
-                          contextAyah: ctxAyah,
-                        );
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 13.5,
-                            color: emerald,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Tafsir',
-                            style: TextStyle(
+                if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz) ...[
+                  const SizedBox(width: 5),
+                  pillChip(
+                    key: const ValueKey('mushaf_header_tafsir_chat_chip'),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    customBorder: emerald.withValues(alpha: 0.42),
+                    child: Tooltip(
+                      message: isId
+                          ? 'Tanya Tafsir Al-Qur\'an (Anti-Halusinasi • Offline & Online)'
+                          : 'Ask Quran & Tafsir Assistant (Zero-Hallucination)',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          final int selSurah = controller.targetSurah > 0
+                              ? controller.targetSurah
+                              : domSurah;
+                          final int selAyah =
+                              controller.activeAyah.value ?? (first?.$2 ?? 1);
+                          final bool onPage =
+                              MushafProvider.instance.isAyahOnPage(
+                            pageNumber: page,
+                            surah: selSurah,
+                            ayah: selAyah,
+                          );
+                          final int ctxSurah =
+                              onPage ? selSurah : (first?.$1 ?? domSurah);
+                          final int ctxAyah =
+                              onPage ? selAyah : (first?.$2 ?? 1);
+                          QuranTafsirChatSheet.show(
+                            context,
+                            contextSurah: ctxSurah,
+                            contextAyah: ctxAyah,
+                          );
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 13.5,
                               color: emerald,
-                              fontSize: 10.8,
-                              fontWeight: FontWeight.w800,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 4),
+                            Text(
+                              'Tafsir',
+                              style: TextStyle(
+                                color: emerald,
+                                fontSize: 10.8,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
