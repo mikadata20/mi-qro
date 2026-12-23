@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="continue_reading"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_book"
+        android:shortcutShortLabel="@string/shortcut_continue_short"
+        android:shortcutLongLabel="@string/shortcut_continue_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/continue?src=shortcut"
+            android:targetPackage="com.ngabar.hafiz"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="start_recite"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_crescent"
+        android:shortcutShortLabel="@string/shortcut_recite_short"
+        android:shortcutLongLabel="@string/shortcut_recite_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/recite?src=shortcut"
+            android:targetPackage="com.ngabar.hafiz"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </shortcut>
+</shortcuts>

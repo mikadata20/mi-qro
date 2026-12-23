@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ngabar</string>
     <string name="shortcut_continue_short">متابعة التلاوة</string>
     <string name="shortcut_continue_long">متابعة آخر تلاوة</string>
     <string name="shortcut_recite_short">ابدأ التلاوة</string>

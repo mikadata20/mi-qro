@@ -42,6 +42,7 @@ _flutter/
 **/.wrangler/
 *.aab
 *.apk
+/dist/
 .kotlin
 
 # ASR Models (never commit to git)

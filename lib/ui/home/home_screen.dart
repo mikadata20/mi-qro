@@ -7,6 +7,7 @@ import '../../audio/pitch_maqam_sheet.dart';
 import '../../audio/quran_audio_service.dart';
 import '../../audio/quran_timing_service.dart';
 import '../../audio/screen_recording_service.dart';
+import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_reminder_service.dart';
@@ -37,6 +38,7 @@ import '../widgets/dialogs/tv_cast_sheet.dart';
 import '../widgets/hafiz_reminder_sheet.dart';
 import '../widgets/home_hafiz_mission_card.dart';
 import '../widgets/prayer_posture_widget.dart';
+import 'flavor_home_views.dart';
 import 'home_tabs.dart';
 import 'home_visuals.dart';
 
@@ -1187,7 +1189,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final p = HomePalette.of(app.isDarkMode);
         final bool isHomeVisible = app.isHomeMode;
         final layout = app.layoutMetrics(context);
-        final bool useSideMenu = layout.useDesktopOrTvMenu;
+        final bool isStandaloneFlavor = AppFlavorConfig.current.isStandalone;
+        final bool useSideMenu =
+            !isStandaloneFlavor && layout.useDesktopOrTvMenu;
 
         final Widget mainStack = Stack(
           children: [
@@ -1201,50 +1205,58 @@ class _HomeScreenState extends State<HomeScreen> {
                     constraints: BoxConstraints(
                       maxWidth: layout.homeContentMaxWidth,
                     ),
-                    child: IndexedStack(
-                      index: _tabIndex,
-                      children: [
-                        _buildBerandaTab(p, app, layout),
-                        HomeBelajarTab(
-                          p: p,
-                          controller: widget.controller,
-                          onOpenIqroJilid: (j) =>
-                              unawaited(_openIqro(jilid: j)),
-                          onOpenTajweedMode: () =>
-                              unawaited(_openTajweedMode()),
-                          onOpenAutoTalqin: () =>
-                              unawaited(_openAutoTalqin()),
-                          onOpenSambungAyat: () =>
-                              unawaited(_openSambungAyat()),
-                          onOpenJuzAmma: () => unawaited(
-                            _jumpToSurahAyah(78, 1, forceMushafMode: true),
+                    child: isStandaloneFlavor
+                        ? _buildStandaloneFlavorHome(p)
+                        : IndexedStack(
+                            index: _tabIndex,
+                            children: [
+                              _buildBerandaTab(p, app, layout),
+                              HomeBelajarTab(
+                                p: p,
+                                controller: widget.controller,
+                                onOpenIqroJilid: (j) =>
+                                    unawaited(_openIqro(jilid: j)),
+                                onOpenTajweedMode: () =>
+                                    unawaited(_openTajweedMode()),
+                                onOpenAutoTalqin: () =>
+                                    unawaited(_openAutoTalqin()),
+                                onOpenSambungAyat: () =>
+                                    unawaited(_openSambungAyat()),
+                                onOpenJuzAmma: () => unawaited(
+                                  _jumpToSurahAyah(
+                                    78,
+                                    1,
+                                    forceMushafMode: true,
+                                  ),
+                                ),
+                              ),
+                              HomeProgressTab(
+                                p: p,
+                                controller: widget.controller,
+                                getSurahName: _getSurahName,
+                                onResumeReading: () => unawaited(
+                                  _openQuranReading(
+                                    mushafMode: app.isMushafMode,
+                                  ),
+                                ),
+                                onOpenIqroJilid: (j) =>
+                                    unawaited(_openIqro(jilid: j)),
+                                onJumpToVerse: (s, a, {page}) => unawaited(
+                                  _jumpToSurahAyah(
+                                    s,
+                                    a,
+                                    forceMushafMode: page != null ? true : null,
+                                  ),
+                                ),
+                              ),
+                              HomeProfilTab(
+                                p: p,
+                                controller: widget.controller,
+                                onEditProfileName: () =>
+                                    unawaited(_showEditProfileNameDialog(p)),
+                              ),
+                            ],
                           ),
-                        ),
-                        HomeProgressTab(
-                          p: p,
-                          controller: widget.controller,
-                          getSurahName: _getSurahName,
-                          onResumeReading: () => unawaited(
-                            _openQuranReading(mushafMode: app.isMushafMode),
-                          ),
-                          onOpenIqroJilid: (j) =>
-                              unawaited(_openIqro(jilid: j)),
-                          onJumpToVerse: (s, a, {page}) => unawaited(
-                            _jumpToSurahAyah(
-                              s,
-                              a,
-                              forceMushafMode: page != null ? true : null,
-                            ),
-                          ),
-                        ),
-                        HomeProfilTab(
-                          p: p,
-                          controller: widget.controller,
-                          onEditProfileName: () =>
-                              unawaited(_showEditProfileNameDialog(p)),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ),
@@ -1255,7 +1267,7 @@ class _HomeScreenState extends State<HomeScreen> {
               left: 14,
               right: 14,
               bottom: MediaQuery.paddingOf(context).bottom +
-                  (useSideMenu ? 18 : 98),
+                  (useSideMenu || isStandaloneFlavor ? 18 : 98),
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -1266,8 +1278,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Bottom Navigation Bar (Portrait, Phone, and Tablet)
-            if (!useSideMenu)
+            // Bottom Navigation Bar (Full Super-App Portrait/Tablet only)
+            if (!useSideMenu && !isStandaloneFlavor)
               Positioned(
                 left: 0,
                 right: 0,
@@ -1392,6 +1404,63 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       },
     );
+  }
+
+  /// Dedicated standalone home view when compiled as Mi-Qro / Mi-Hafiz /
+  /// Mi-Pray / Mi-Studio product flavor.
+  Widget _buildStandaloneFlavorHome(HomePalette p) {
+    final onSettings = () => DialogService.showSettings(
+          context,
+          controller: widget.controller,
+        );
+    switch (AppFlavorConfig.current.flavor) {
+      case AppFlavor.miqro:
+        return MiQroFlavorHomeView(
+          p: p,
+          controller: widget.controller,
+          getSurahName: _getSurahName,
+          onOpenQuranReading: _openQuranReading,
+          onJumpToSurahAyah: _jumpToSurahAyah,
+          onOpenStudyNavigator: () => _openStudyNavigator(initialTab: 0),
+          onOpenMurottal: () => unawaited(_showMurottalQuickSheet(p)),
+          onOpenIqro: _openIqro,
+          onOpenMaglis: () => unawaited(_openMaglis()),
+          onOpenVoiceSearch: () => unawaited(_openVoiceSearch()),
+          onOpenSettings: onSettings,
+        );
+      case AppFlavor.mihafiz:
+        return MiHafizFlavorHomeView(
+          p: p,
+          controller: widget.controller,
+          onOpenProStudio: ({int initialTabIndex = 0}) => _openHafizStudio(
+            initialTabIndex: initialTabIndex,
+            palette: p,
+          ),
+          onOpenMoreHafalanTools: () => unawaited(_showHafalanQuickSheet(p)),
+          onOpenSettings: onSettings,
+        );
+      case AppFlavor.mipray:
+        return MiPrayFlavorHomeView(
+          p: p,
+          onOpenPrayerMode: () => unawaited(_openPrayerMode()),
+          onOpenImamSetup: () => unawaited(_openImamSetup()),
+          onOpenJuzAmma: () => unawaited(
+            _jumpToSurahAyah(78, 1, forceMushafMode: true),
+          ),
+          onOpenSettings: onSettings,
+        );
+      case AppFlavor.mistudio:
+        return MiStudioFlavorHomeView(
+          p: p,
+          controller: widget.controller,
+          onOpenAiTajweed: () => unawaited(_openTajweedMode()),
+          onOpenMushaf: () => unawaited(_openQuranReading(mushafMode: true)),
+          onOpenMurottal: () => unawaited(_showMurottalQuickSheet(p)),
+          onOpenSettings: onSettings,
+        );
+      case AppFlavor.full:
+        return const SizedBox.shrink();
+    }
   }
 
   /// Tab 0: Beranda — Mirrors the attached reference image with 100% real features.

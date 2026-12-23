@@ -32,6 +32,49 @@ android {
         versionName = flutter.versionName
     }
 
+    buildFeatures {
+        resValues = true
+    }
+
+    flavorDimensions += "app"
+
+    productFlavors {
+        // Default Super-App flavor (all features; preserves existing com.ngabar.app)
+        create("full") {
+            dimension = "app"
+            applicationId = "com.ngabar.app"
+            resValue("string", "app_name", "Mi-Qro")
+        }
+
+        // 1. Mi-Qro: Al-Qur'an Mushaf & Terjemah, Murottal, Iqro 1-6, Ngaji Bareng, TV Mode
+        create("miqro") {
+            dimension = "app"
+            applicationId = "com.ngabar.app"
+            resValue("string", "app_name", "Mi-Qro")
+        }
+
+        // 2. Mi-Hafiz: Studio Hafalan AI 3 Langkah + Mode Pro (Ziyadah, Murojaah, Kitabah, Tasmi', SRS)
+        create("mihafiz") {
+            dimension = "app"
+            applicationId = "com.ngabar.hafiz"
+            resValue("string", "app_name", "Mi-Hafiz")
+        }
+
+        // 3. Mi-Pray: Prayer Mode / Mode Imam, Sajadah Smart (Kiblat + Sujud + Tasbih), Panduan Sholat 5 Waktu
+        create("mipray") {
+            dimension = "app"
+            applicationId = "com.ngabar.pray"
+            resValue("string", "app_name", "Mi-Pray")
+        }
+
+        // 4. Mi-Studio: Video Murottal Studio 9:16, Practice Studio (Pitch/Maqam DAW), Tajwid Academy
+        create("mistudio") {
+            dimension = "app"
+            applicationId = "com.ngabar.studio"
+            resValue("string", "app_name", "Mi-Studio")
+        }
+    }
+
     signingConfigs {
         create("release") {
             if (hasKeyProperties) {
@@ -67,6 +110,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
         }
     }
 

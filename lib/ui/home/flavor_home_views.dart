@@ -1,0 +1,1467 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../audio/murojaah_audio_mode_sheet.dart';
+import '../../audio/pitch_maqam_sheet.dart';
+import '../../audio/screen_recording_service.dart';
+import '../../core/app_flavor.dart';
+import '../../core/app_state.dart';
+import '../../core/highlighting_controller.dart';
+import '../../core/prayer_flow_models.dart';
+import '../../core/prayer_schedule_service.dart';
+import '../../core/qibla_math.dart';
+import '../../core/quran_study_service.dart';
+import '../../maglis/maglis_controller.dart';
+import '../murottal_video_studio_screen.dart';
+import '../sajadah_smart_view.dart';
+import '../sholat_tutor_view.dart';
+import '../tajweed_academy_screen.dart';
+import '../voice_ayat_guide_screen.dart';
+import '../widgets/dialogs/dialog_service.dart';
+import '../widgets/dialogs/tv_cast_sheet.dart';
+import '../widgets/hafiz_guided_hub_view.dart';
+import '../widgets/hafiz_reminder_sheet.dart';
+import 'home_visuals.dart';
+
+/// Shared colorful header bar used by the 4 standalone flavor apps
+/// (`Mi-Qro`, `Mi-Hafiz`, `Mi-Pray`, `Mi-Studio`).
+class _FlavorTopBar extends StatelessWidget {
+  final AppFlavorConfig config;
+  final HomePalette p;
+  final IconData brandIcon;
+  final Widget? trailingExtra;
+  final VoidCallback onOpenSettings;
+
+  const _FlavorTopBar({
+    required this.config,
+    required this.p,
+    required this.brandIcon,
+    required this.onOpenSettings,
+    this.trailingExtra,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    return Row(
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: config.heroGradient.take(2).toList(),
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(13),
+            boxShadow: [
+              BoxShadow(
+                color: config.primaryColor.withValues(alpha: 0.30),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Icon(brandIcon, color: Colors.white, size: 22),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                config.appName,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  color: p.textPrimary,
+                  height: 1.05,
+                ),
+              ),
+              Text(
+                config.tagline(isId: app.isIndonesian),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: p.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (trailingExtra != null) ...[
+          trailingExtra!,
+          const SizedBox(width: 6),
+        ],
+        _CircleActionBtn(
+          p: p,
+          icon: app.isDarkMode
+              ? Icons.light_mode_rounded
+              : Icons.dark_mode_rounded,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            app.setTheme(app.isDarkMode ? AppTheme.white : AppTheme.black);
+          },
+        ),
+        const SizedBox(width: 6),
+        _CircleActionBtn(
+          p: p,
+          icon: Icons.tune_rounded,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onOpenSettings();
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _CircleActionBtn extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _CircleActionBtn({
+    required this.p,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: p.cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: p.cardBorder),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: Icon(icon, size: 19, color: p.textPrimary),
+        ),
+      ),
+    );
+  }
+}
+
+class _FlavorFeatureCard extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final List<Color> gradient;
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final VoidCallback onTap;
+
+  const _FlavorFeatureCard({
+    required this.p,
+    required this.icon,
+    required this.gradient,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.badge,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HomeTapScale(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              gradient.first.withValues(alpha: p.isDark ? 0.24 : 0.12),
+              gradient.last.withValues(alpha: p.isDark ? 0.14 : 0.06),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: gradient.first.withValues(alpha: p.isDark ? 0.45 : 0.30),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: gradient,
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(13),
+                    boxShadow: [
+                      BoxShadow(
+                        color: gradient.first.withValues(alpha: 0.32),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 22),
+                ),
+                const Spacer(),
+                if (badge != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: gradient.first.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badge!,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: p.isDark ? Colors.white : gradient.last,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 14.5,
+                fontWeight: FontWeight.w900,
+                color: p.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'cairo',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: p.textMuted,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FlavorHeroBannerCard extends StatelessWidget {
+  final List<Color> gradient;
+  final Widget child;
+
+  const _FlavorHeroBannerCard({
+    required this.gradient,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: gradient,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: gradient.first.withValues(alpha: 0.30),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _QuickPillButton extends StatelessWidget {
+  final HomePalette p;
+  final IconData icon;
+  final Color accent;
+  final String label;
+  final VoidCallback onTap;
+
+  const _QuickPillButton({
+    required this.p,
+    required this.icon,
+    required this.accent,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: accent.withValues(alpha: p.isDark ? 0.18 : 0.10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: accent.withValues(alpha: p.isDark ? 0.42 : 0.28),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: accent),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: p.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// 1. MI-QRO STANDALONE HOME
+//    Al-Qur'an Mushaf & Terjemah • Murottal • Iqro 1–6 • Ngaji Bareng • TV Mode
+// =============================================================================
+class MiQroFlavorHomeView extends StatelessWidget {
+  final HomePalette p;
+  final HighlightingController controller;
+  final String Function(int surah, bool isAr) getSurahName;
+  final Future<void> Function({required bool mushafMode}) onOpenQuranReading;
+  final Future<void> Function(int surah, int ayah, {bool? forceMushafMode})
+      onJumpToSurahAyah;
+  final VoidCallback onOpenStudyNavigator;
+  final VoidCallback onOpenMurottal;
+  final Future<void> Function({int? jilid}) onOpenIqro;
+  final VoidCallback onOpenMaglis;
+  final VoidCallback onOpenVoiceSearch;
+  final VoidCallback onOpenSettings;
+
+  const MiQroFlavorHomeView({
+    super.key,
+    required this.p,
+    required this.controller,
+    required this.getSurahName,
+    required this.onOpenQuranReading,
+    required this.onJumpToSurahAyah,
+    required this.onOpenStudyNavigator,
+    required this.onOpenMurottal,
+    required this.onOpenIqro,
+    required this.onOpenMaglis,
+    required this.onOpenVoiceSearch,
+    required this.onOpenSettings,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppState.instance;
+    final isId = app.isIndonesian;
+    final isAr = app.isArabic;
+    final maglis = MaglisController.instance;
+    final pin = QuranStudyService.instance.primaryPin;
+    final int surah = pin?.surah ?? app.lastSurah;
+    final int ayah = pin?.ayah ?? app.lastAyah;
+    final int page = pin?.page ?? app.currentMushafPage.value;
+    final String surahName = getSurahName(surah, isAr);
+    final int juz = QuranJuzCatalog.juzForPage(page);
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        MediaQuery.paddingOf(context).bottom + 28,
+      ),
+      children: [
+        _FlavorTopBar(
+          config: AppFlavorConfig.miqroConfig,
+          p: p,
+          brandIcon: Icons.menu_book_rounded,
+          onOpenSettings: onOpenSettings,
+        ),
+        const SizedBox(height: 14),
+
+        // Hero Resume Card
+        _FlavorHeroBannerCard(
+          gradient: AppFlavorConfig.miqroConfig.heroGradient,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      pin != null
+                          ? (isId ? '📌 Batas Baca' : '📌 Primary Bookmark')
+                          : (isId ? '✨ Terakhir Dibaca' : '✨ Last Read'),
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    'Juz $juz • ${isId ? 'Hal' : 'P.'} $page',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white.withValues(alpha: 0.90),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                surahName.isEmpty ? 'Al-Fatihah' : surahName,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 23,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  height: 1.1,
+                ),
+              ),
+              Text(
+                isId
+                    ? 'Surah $surah • Ayat $ayah — Siap lanjut tilawah'
+                    : 'Surah $surah • Ayah $ayah — Ready to resume',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withValues(alpha: 0.88),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF065F46),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () =>
+                          unawaited(onOpenQuranReading(mushafMode: true)),
+                      icon: const Icon(Icons.auto_stories_rounded, size: 18),
+                      label: Text(
+                        isId ? 'Buka Mushaf' : 'Open Mushaf',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.55),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () =>
+                          unawaited(onOpenQuranReading(mushafMode: false)),
+                      icon: const Icon(Icons.translate_rounded, size: 18),
+                      label: Text(
+                        isId ? 'Terjemah' : 'Translation',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Core 2x2 Feature Grid: Murottal, Iqro, Ngaji Bareng, TV Mode
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 1.08,
+          children: [
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.headphones_rounded,
+              gradient: const [Color(0xFF38BDF8), Color(0xFF2563EB)],
+              title: 'Murottal',
+              subtitle: isId
+                  ? 'Audio Qari dunia & sorotan per ayat'
+                  : 'World Qaris with synced ayah audio',
+              badge: 'HD Audio',
+              onTap: onOpenMurottal,
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.school_rounded,
+              gradient: const [Color(0xFF22C55E), Color(0xFF047857)],
+              title: 'Iqro 1–6',
+              subtitle: isId
+                  ? 'Jilid ${app.iqroJilid} • Hal ${app.iqroPage}'
+                  : 'Vol ${app.iqroJilid} • P.${app.iqroPage}',
+              badge: isId ? 'Interaktif' : 'Guided',
+              onTap: () => unawaited(onOpenIqro()),
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.groups_rounded,
+              gradient: const [Color(0xFF14B8A6), Color(0xFF0284C7)],
+              title: isId ? 'Ngaji Bareng' : 'Live Majlis',
+              subtitle: maglis.inSession
+                  ? (isId
+                      ? 'Aktif • ${maglis.participantCount} peserta'
+                      : 'Live • ${maglis.participantCount} peers')
+                  : (isId
+                      ? 'Majelis tadarus & simak suara langsung'
+                      : 'Group recitation room with audio'),
+              badge: maglis.inSession ? 'LIVE' : 'Majelis',
+              onTap: onOpenMaglis,
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.tv_rounded,
+              gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
+              title: 'TV Mode & Cast',
+              subtitle: isId
+                  ? 'Tampilkan mushaf layar lebar ke TV'
+                  : 'Cast live Mushaf & audio to TV',
+              badge: 'Big Screen',
+              onTap: () => unawaited(TvCastSheet.show(context)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Quick Tools Wrap
+        Text(
+          isId ? 'AKSES CEPAT AL-QUR\'AN' : 'QUICK QURAN TOOLS',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+            color: p.textMuted,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _QuickPillButton(
+              p: p,
+              icon: Icons.mic_rounded,
+              accent: const Color(0xFF10B981),
+              label: isId ? 'Cari Ayat via Suara' : 'Voice Search',
+              onTap: onOpenVoiceSearch,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.list_alt_rounded,
+              accent: const Color(0xFF0EA5E9),
+              label: isId ? 'Daftar Surat & Juz' : 'Surah & Juz Index',
+              onTap: onOpenStudyNavigator,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.bookmark_rounded,
+              accent: const Color(0xFFF59E0B),
+              label: "Juz 'Amma",
+              onTap: () => unawaited(
+                onJumpToSurahAyah(78, 1, forceMushafMode: true),
+              ),
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.headset_mic_rounded,
+              accent: const Color(0xFF8B5CF6),
+              label: 'Voice Guide',
+              onTap: () => unawaited(VoiceAyatGuideScreen.show(context)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Iqro Quick Jilid Strip
+        Text(
+          isId ? 'PILIH JILID IQRO' : 'IQRO VOLUMES',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+            color: p.textMuted,
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: 6,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, idx) {
+              final jilid = idx + 1;
+              final active = app.iqroJilid == jilid;
+              return ChoiceChip(
+                selected: active,
+                label: Text(
+                  'Iqro $jilid',
+                  style: TextStyle(
+                    fontFamily: 'cairo',
+                    fontWeight: FontWeight.w800,
+                    color: active ? Colors.white : p.textPrimary,
+                  ),
+                ),
+                selectedColor: const Color(0xFF10B981),
+                backgroundColor: p.cardBg,
+                side: BorderSide(color: p.cardBorder),
+                onSelected: (_) => unawaited(onOpenIqro(jilid: jilid)),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// 2. MI-HAFIZ STANDALONE HOME
+//    Opens straight into Studio Hafalan 3 Langkah + 1-tap Mode Pro & Pengingat
+// =============================================================================
+class MiHafizFlavorHomeView extends StatelessWidget {
+  final HomePalette p;
+  final HighlightingController controller;
+  final Future<void> Function({int initialTabIndex}) onOpenProStudio;
+  final VoidCallback onOpenMoreHafalanTools;
+  final VoidCallback onOpenSettings;
+
+  const MiHafizFlavorHomeView({
+    super.key,
+    required this.p,
+    required this.controller,
+    required this.onOpenProStudio,
+    required this.onOpenMoreHafalanTools,
+    required this.onOpenSettings,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isId = AppState.instance.isIndonesian;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: _FlavorTopBar(
+            config: AppFlavorConfig.mihafizConfig,
+            p: p,
+            brandIcon: Icons.workspace_premium_rounded,
+            onOpenSettings: onOpenSettings,
+            trailingExtra: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _CircleActionBtn(
+                  p: p,
+                  icon: Icons.notifications_active_rounded,
+                  onTap: () => unawaited(HafizReminderSheet.show(context)),
+                ),
+                const SizedBox(width: 6),
+                Material(
+                  color: const Color(0xFF6366F1),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      unawaited(onOpenProStudio(initialTabIndex: 1));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        isId ? 'Mode Pro' : 'Pro Mode',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: HafizGuidedHubView(
+            controller: controller,
+            onOpenProTab: (tabIdx) =>
+                unawaited(onOpenProStudio(initialTabIndex: tabIdx)),
+            onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// 3. MI-PRAY STANDALONE HOME
+//    Jadwal Sholat 5 Waktu • Prayer Mode / Mode Imam • Sajadah Smart • Panduan Sholat
+// =============================================================================
+class MiPrayFlavorHomeView extends StatelessWidget {
+  final HomePalette p;
+  final VoidCallback onOpenPrayerMode;
+  final VoidCallback onOpenImamSetup;
+  final VoidCallback onOpenJuzAmma;
+  final VoidCallback onOpenSettings;
+
+  const MiPrayFlavorHomeView({
+    super.key,
+    required this.p,
+    required this.onOpenPrayerMode,
+    required this.onOpenImamSetup,
+    required this.onOpenJuzAmma,
+    required this.onOpenSettings,
+  });
+
+  void _showCityPicker(BuildContext context) {
+    final isId = AppState.instance.isIndonesian;
+    final current = PrayerScheduleService.instance.cityNotifier.value;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.cardBgElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: p.textMuted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_on_rounded,
+                        color: Color(0xFF0D9488)),
+                    const SizedBox(width: 8),
+                    Text(
+                      isId ? 'Pilih Kota Jadwal Sholat' : 'Select Prayer City',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: PrayerCityPreset.presets.length,
+                  itemBuilder: (_, idx) {
+                    final city = PrayerCityPreset.presets[idx];
+                    final selected = city.id == current.id;
+                    return ListTile(
+                      leading: Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.location_city_rounded,
+                        color: selected ? const Color(0xFF0D9488) : p.textMuted,
+                      ),
+                      title: Text(
+                        city.name,
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w800,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      subtitle: Text(
+                        city.countryLabel,
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11,
+                          color: p.textMuted,
+                        ),
+                      ),
+                      onTap: () {
+                        unawaited(PrayerScheduleService.instance.setCity(city));
+                        Navigator.of(ctx).pop();
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isId = AppState.instance.isIndonesian;
+    final svc = PrayerScheduleService.instance;
+    final city = svc.cityNotifier.value;
+    final snap = svc.computeSchedule();
+    final qiblaDeg = QiblaMath.bearingDeg(city.latitude, city.longitude);
+    final qiblaKm = QiblaMath.distanceKm(city.latitude, city.longitude);
+    final slots = const [
+      PrayerSlotKind.subuh,
+      PrayerSlotKind.dzuhur,
+      PrayerSlotKind.ashar,
+      PrayerSlotKind.maghrib,
+      PrayerSlotKind.isya,
+    ];
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        MediaQuery.paddingOf(context).bottom + 28,
+      ),
+      children: [
+        _FlavorTopBar(
+          config: AppFlavorConfig.miprayConfig,
+          p: p,
+          brandIcon: Icons.mosque_rounded,
+          onOpenSettings: onOpenSettings,
+          trailingExtra: Material(
+            color: const Color(0xFF0D9488).withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _showCityPicker(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.location_on_rounded,
+                        size: 14, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 4),
+                    Text(
+                      city.name,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Live Prayer Countdown + 5-Waktu Hero Card
+        _FlavorHeroBannerCard(
+          gradient: AppFlavorConfig.miprayConfig.heroGradient,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '🕌 ${isId ? 'Berikutnya' : 'Next'}: ${snap.nextSlot.label(isId: isId)}',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '🧭 ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white.withValues(alpha: 0.90),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    PrayerScheduleSnapshot.formatHm(snap.nextSlotTime),
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 32,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      height: 1.0,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      isId
+                          ? 'dalam ${snap.formatCountdown(isId: true)}'
+                          : 'in ${snap.formatCountdown(isId: false)}',
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white.withValues(alpha: 0.92),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ValueListenableBuilder<Set<PrayerSlotKind>>(
+                valueListenable: svc.completedTodayNotifier,
+                builder: (_, doneSet, __) {
+                  return Row(
+                    children: slots.map((slot) {
+                      final isNext = snap.nextSlot == slot;
+                      final isDone = doneSet.contains(slot);
+                      return Expanded(
+                        child: GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            unawaited(svc.toggleSlotCompleted(slot));
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isNext
+                                  ? Colors.white.withValues(alpha: 0.28)
+                                  : Colors.black.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isNext
+                                    ? Colors.white.withValues(alpha: 0.7)
+                                    : Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  slot.label(isId: isId),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  PrayerScheduleSnapshot.formatHm(
+                                    snap.timeForSlot(slot),
+                                  ),
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Icon(
+                                  isDone
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 13,
+                                  color: isDone
+                                      ? const Color(0xFFA7F3D0)
+                                      : Colors.white.withValues(alpha: 0.6),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 1. Prayer Mode / Mode Imam (Full-width featured card)
+        _FlavorFeatureCard(
+          p: p,
+          icon: Icons.mosque_rounded,
+          gradient: const [Color(0xFF10B981), Color(0xFF047857)],
+          title: isId ? 'Prayer Mode & Mode Imam AI' : 'Prayer & Imam AI Mode',
+          subtitle: isId
+              ? 'Atur alur rakaat, surat pilihan, Qunut Subuh & pengingat ayat otomatis saat sholat'
+              : 'Configure rakaat flow, chosen surahs, Qunut & live AI verse tracking during prayer',
+          badge: isId ? 'Rakaat Flow' : 'Imam AI',
+          onTap: onOpenImamSetup,
+        ),
+        const SizedBox(height: 12),
+
+        // 2. Sajadah Smart & Panduan Sholat 5 Waktu (Side-by-side)
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 0.98,
+          children: [
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.explore_rounded,
+              gradient: const [Color(0xFF0EA5E9), Color(0xFF1D4ED8)],
+              title: 'Sajadah Smart',
+              subtitle: isId
+                  ? 'Kompas Kiblat akurat, penghitung sujud & tasbih digital'
+                  : 'Precision Qibla compass, sujud counter & digital tasbih',
+              badge: 'Kiblat + AI',
+              onTap: () => unawaited(
+                SajadahSmartScreen.show(
+                  context,
+                  onOpenImamMode: onOpenImamSetup,
+                ),
+              ),
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.menu_book_rounded,
+              gradient: const [Color(0xFFF59E0B), Color(0xFFEA580C)],
+              title: isId ? 'Panduan Sholat' : 'Salah Tutor',
+              subtitle: isId
+                  ? 'Gerakan sholat, bacaan Arab/Latin/Arti & audio lengkap'
+                  : 'Step-by-step postures, recitations & audio guide',
+              badge: isId ? '5 Waktu' : 'Guide',
+              onTap: () => unawaited(SholatTutorScreen.show(context)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Quick Actions Strip
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _QuickPillButton(
+              p: p,
+              icon: Icons.play_circle_fill_rounded,
+              accent: const Color(0xFF10B981),
+              label: isId ? 'Mulai Prayer Mode Langsung' : 'Quick Prayer Mode',
+              onTap: onOpenPrayerMode,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.auto_stories_rounded,
+              accent: const Color(0xFFF59E0B),
+              label: isId ? "Surat Pendek (Juz 'Amma)" : "Short Surahs (Juz 30)",
+              onTap: onOpenJuzAmma,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// 4. MI-STUDIO STANDALONE HOME
+//    Video Murottal Studio 9:16 • Practice Studio (Pitch & Maqam DAW) • Tajwid • Recorder
+// =============================================================================
+class MiStudioFlavorHomeView extends StatelessWidget {
+  final HomePalette p;
+  final HighlightingController controller;
+  final VoidCallback onOpenAiTajweed;
+  final VoidCallback onOpenMushaf;
+  final VoidCallback onOpenMurottal;
+  final VoidCallback onOpenSettings;
+
+  const MiStudioFlavorHomeView({
+    super.key,
+    required this.p,
+    required this.controller,
+    required this.onOpenAiTajweed,
+    required this.onOpenMushaf,
+    required this.onOpenMurottal,
+    required this.onOpenSettings,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isId = AppState.instance.isIndonesian;
+    final sr = ScreenRecordingService.instance;
+    final bool isRec = sr.isRecordingNotifier.value;
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        MediaQuery.paddingOf(context).bottom + 28,
+      ),
+      children: [
+        _FlavorTopBar(
+          config: AppFlavorConfig.mistudioConfig,
+          p: p,
+          brandIcon: Icons.graphic_eq_rounded,
+          onOpenSettings: onOpenSettings,
+        ),
+        const SizedBox(height: 14),
+
+        // Hero Studio Banner
+        _FlavorHeroBannerCard(
+          gradient: AppFlavorConfig.mistudioConfig.heroGradient,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  isId
+                      ? '🎬 Creator & Practice DAW Al-Qur\'an'
+                      : '🎬 Quran Creator & Practice DAW',
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                isId
+                    ? 'Produksi Video Murottal &\nLatih Irama Maqam'
+                    : 'Create Murottal Videos &\nMaster Maqam Pitch',
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                  height: 1.18,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF4F46E5),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () =>
+                          unawaited(MurottalVideoStudioScreen.show(context)),
+                      icon: const Icon(Icons.movie_creation_rounded, size: 18),
+                      label: Text(
+                        isId ? 'Video 9:16' : '9:16 Studio',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.58),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () => PitchMaqamSheet.show(context),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: Text(
+                        isId ? 'Practice DAW' : 'Pitch DAW',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 2x2 Studio Tools Grid
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
+          childAspectRatio: 1.02,
+          children: [
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.video_camera_back_rounded,
+              gradient: const [Color(0xFFEC4899), Color(0xFFF59E0B)],
+              title: isId ? 'Video Studio' : 'Video Studio',
+              subtitle: isId
+                  ? 'Reels, Shorts & TikTok ayat 9:16 + audio Qari'
+                  : 'Vertical 9:16 ayah videos with Qari sync',
+              badge: '9:16 HD',
+              onTap: () => unawaited(MurottalVideoStudioScreen.show(context)),
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.graphic_eq_rounded,
+              gradient: const [Color(0xFF6366F1), Color(0xFF9333EA)],
+              title: isId ? 'Practice Studio' : 'Practice Studio',
+              subtitle: isId
+                  ? 'Pitch monitor, 7 Maqam, Mad meter & synth'
+                  : 'Live pitch monitor, 7 Maqams & Mad meter',
+              badge: 'DAW',
+              onTap: () => PitchMaqamSheet.show(context),
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.record_voice_over_rounded,
+              gradient: const [Color(0xFF10B981), Color(0xFF0D9488)],
+              title: isId ? 'Tajwid Academy' : 'Tajweed Academy',
+              subtitle: isId
+                  ? 'Makhraj interaktif, sifat huruf & hukum tajwid'
+                  : 'Interactive Makhraj points & tajweed rules',
+              badge: 'Makhraj',
+              onTap: () => unawaited(
+                TajweedAcademyScreen.show(
+                  context,
+                  controller: controller,
+                  onOpenAiTajweedMode: onOpenAiTajweed,
+                ),
+              ),
+            ),
+            _FlavorFeatureCard(
+              p: p,
+              icon: Icons.repeat_rounded,
+              gradient: const [Color(0xFF38BDF8), Color(0xFF2563EB)],
+              title: isId ? 'Audio Loop' : 'Audio Loop',
+              subtitle: isId
+                  ? 'Murojaah & pengulangan audio per rentang ayat'
+                  : 'Ayah-range audio looping for vocal drill',
+              badge: 'Practice',
+              onTap: () => unawaited(MurojaahAudioModeSheet.show(context)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Quick Creator Actions
+        Text(
+          isId ? 'ALAT REKAM & REFERENSI' : 'RECORDING & REFERENCE',
+          style: TextStyle(
+            fontFamily: 'cairo',
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+            color: p.textMuted,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _QuickPillButton(
+              p: p,
+              icon: isRec
+                  ? Icons.stop_circle_rounded
+                  : Icons.fiber_manual_record_rounded,
+              accent: const Color(0xFFEF4444),
+              label: isRec
+                  ? (isId ? 'Hentikan Rekam Layar' : 'Stop Screen Rec')
+                  : (isId ? 'Rekam Layar Tilawah' : 'Record Tilawah'),
+              onTap: () {
+                if (isRec) {
+                  unawaited(sr.stopRecording());
+                } else {
+                  final app = AppState.instance;
+                  unawaited(
+                    sr.startRecording(
+                      isMaglis: false,
+                      surah: app.lastSurah,
+                      surahName:
+                          QuranMetadata.getSurahNameEnglish(app.lastSurah),
+                      ayah: app.lastAyah,
+                      isExternalMicActive: false,
+                    ),
+                  );
+                }
+              },
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.auto_fix_high_rounded,
+              accent: const Color(0xFFF59E0B),
+              label: isId ? 'AI Tajwid Live' : 'AI Tajweed Live',
+              onTap: onOpenAiTajweed,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.menu_book_rounded,
+              accent: const Color(0xFF10B981),
+              label: isId ? 'Buka Mushaf' : 'Open Mushaf',
+              onTap: onOpenMushaf,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.headphones_rounded,
+              accent: const Color(0xFF6366F1),
+              label: isId ? 'Murottal Qari' : 'Qari Audio',
+              onTap: onOpenMurottal,
+            ),
+            _QuickPillButton(
+              p: p,
+              icon: Icons.help_outline_rounded,
+              accent: const Color(0xFF14B8A6),
+              label: isId ? 'Panduan' : 'Guide',
+              onTap: () => DialogService.showAppGuide(context),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

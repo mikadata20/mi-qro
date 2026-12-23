@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="play_murottal"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_sun"
+        android:shortcutShortLabel="@string/shortcut_murottal_short"
+        android:shortcutLongLabel="@string/shortcut_murottal_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="natlu://assistant/play?src=shortcut"
+            android:targetPackage="com.ngabar.studio"
+            android:targetClass="com.ngabar.app.MainActivity" />
+    </shortcut>
+</shortcuts>

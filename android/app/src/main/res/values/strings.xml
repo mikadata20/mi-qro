@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Mi-Qro</string>
+    <!-- app_name is injected per productFlavor via resValue in android/app/build.gradle.kts -->
 
     <!-- Quran & Prayer Home Screen / Lock Screen (Standby) Widgets -->
     <string name="widget_quran_arc_label">Mi-Qro • Kurva Waktu Sholat</string>

@@ -28,6 +28,7 @@ import 'package:in_app_update/in_app_update.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
+import 'core/app_flavor.dart';
 import 'core/app_state.dart';
 import 'core/hafiz_reminder_service.dart';
 import 'core/quran_study_service.dart';
@@ -68,7 +69,12 @@ import 'audio/screen_recording_service.dart';
 import 'ui/widgets/dialogs/dialog_service.dart';
 import 'ui/widgets/intro_bismillah_page.dart';
 
-void main() async {
+void main() => runMiQroApp();
+
+Future<void> runMiQroApp({AppFlavor? flavor}) async {
+  if (flavor != null) {
+    AppFlavorConfig.setFlavor(flavor);
+  }
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
@@ -256,7 +262,7 @@ class QuranApp extends StatelessWidget {
           navigatorKey: QuranApp.navigatorKey,
           debugShowCheckedModeBanner: false,
           navigatorObservers: [AppModalRouteObserver.instance],
-          title: 'Mi-Qro',
+          title: AppFlavorConfig.current.appName,
           theme: ThemeData(
             useMaterial3: true,
             brightness: isDark ? Brightness.dark : Brightness.light,
