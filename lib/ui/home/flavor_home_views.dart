@@ -1335,10 +1335,15 @@ class MiPrayFlavorHomeView extends StatelessWidget {
                           child: Row(
                             children: [
                               buildNavItem(
-                                icon: Icons.home_rounded,
-                                label: isId ? 'Beranda' : 'Home',
-                                isSelected: true,
-                                onTap: () {},
+                                icon: Icons.fingerprint_rounded,
+                                label: isId ? 'Dzikir' : 'Dhikr',
+                                onTap: () => unawaited(
+                                  SajadahSmartScreen.show(
+                                    context,
+                                    initialTab: 2,
+                                    onOpenImamMode: onOpenImamSetup,
+                                  ),
+                                ),
                               ),
                               buildNavItem(
                                 icon: Icons.explore_rounded,

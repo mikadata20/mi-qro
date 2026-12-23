@@ -266,6 +266,7 @@ class PrayerModeView extends StatefulWidget {
   final VoidCallback? onToggleTajweed;
   final VoidCallback? onToggleAutoTalqin;
   final VoidCallback? onToggleSambungAyat;
+  final VoidCallback? onHomeTap;
   final VoidCallback onExit;
 
   const PrayerModeView({
@@ -279,6 +280,7 @@ class PrayerModeView extends StatefulWidget {
     this.onToggleTajweed,
     this.onToggleAutoTalqin,
     this.onToggleSambungAyat,
+    this.onHomeTap,
     required this.onExit,
   });
 
@@ -2606,6 +2608,28 @@ class _PrayerModeViewState extends State<PrayerModeView>
                       final bool isMiPrayOnly =
                           AppFlavorConfig.current.flavor == AppFlavor.mipray;
 
+                      final Widget homeBtn = _MicSideFeatureButton(
+                        compact: isPortrait,
+                        large: isWide,
+                        icon: Icons.home_rounded,
+                        label: isId ? 'Home' : 'Home',
+                        isActive: false,
+                        activeColor: const Color(0xFF10B981),
+                        pillBg: pillBg,
+                        pillBorder: pillBorder,
+                        fg: primaryText,
+                        muted: mutedText,
+                        onTap: () {
+                          CamcorderSoundHelper.instance
+                              .playToggleClick(isOn: false);
+                          if (widget.onHomeTap != null) {
+                            widget.onHomeTap!();
+                          } else {
+                            widget.onExit();
+                          }
+                        },
+                      );
+
                       final Widget voiceSearchBtn = _MicSideFeatureButton(
                         compact: isPortrait,
                         large: isWide,
@@ -2841,11 +2865,15 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                       mainAxisSize: MainAxisSize.min,
                                       children: isMiPrayOnly
                                           ? [
+                                              homeBtn,
+                                              const SizedBox(width: 8),
                                               voiceSearchBtn,
                                               const SizedBox(width: 8),
                                               tesMicBtn,
                                             ]
                                           : [
+                                              homeBtn,
+                                              const SizedBox(width: 8),
                                               tajwidBtn,
                                               const SizedBox(width: 8),
                                               talqinBtn,
@@ -2920,11 +2948,15 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                             mainAxisSize: MainAxisSize.min,
                                             children: isMiPrayOnly
                                                 ? [
+                                                    homeBtn,
+                                                    const SizedBox(width: 8),
                                                     voiceSearchBtn,
                                                     const SizedBox(width: 12),
                                                     timerText,
                                                   ]
                                                 : [
+                                                    homeBtn,
+                                                    const SizedBox(width: 8),
                                                     tajwidBtn,
                                                     const SizedBox(width: 8),
                                                     talqinBtn,

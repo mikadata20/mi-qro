@@ -2356,6 +2356,13 @@ class _TrackingScreenState extends State<TrackingScreen>
         onToggleTajweed: _handleToggleTajweed,
         onToggleAutoTalqin: _handleToggleAutoTalqin,
         onToggleSambungAyat: _handleToggleSambungAyat,
+        onHomeTap: () {
+          if (widget.isRecording) {
+            widget.onToggleRecord();
+          }
+          app.setHomeMode(true);
+          unawaited(app.setPrayerMode(false));
+        },
         onExit: () {
           if (AppFlavorConfig.current.flavor == AppFlavor.mipray) {
             app.setHomeMode(true);
