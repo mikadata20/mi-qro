@@ -912,14 +912,94 @@ class MiPrayFlavorHomeView extends StatelessWidget {
       PrayerSlotKind.isya,
     ];
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        12,
-        16,
-        MediaQuery.paddingOf(context).bottom + 28,
-      ),
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final Color pillBg =
+        p.isDark ? const Color(0xF205271B) : const Color(0xFAFFFFFF);
+    final Color pillBorder = p.isDark
+        ? const Color(0xFF34D399).withValues(alpha: 0.28)
+        : const Color(0xFF059669).withValues(alpha: 0.14);
+
+    Widget buildNavItem({
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+      bool isSelected = false,
+    }) {
+      return Expanded(
+        child: HomeTapScale(
+          borderRadius: BorderRadius.circular(24),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: isSelected
+                ? BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: p.isDark
+                          ? const [
+                              Color(0xFF34D399),
+                              Color(0xFF10B981),
+                              Color(0xFF047857),
+                            ]
+                          : const [
+                              Color(0xFF10B981),
+                              Color(0xFF059669),
+                            ],
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: p.isDark ? 0.36 : 0.24),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  )
+                : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: isSelected ? Colors.white : p.textMuted,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isSelected ? Colors.white : p.textMuted,
+                    fontSize: 10,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Stack(
       children: [
+        ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            safeBottom + 116,
+          ),
+          children: [
         _FlavorTopBar(
           config: AppFlavorConfig.miprayConfig,
           p: p,
@@ -1177,6 +1257,111 @@ class MiPrayFlavorHomeView extends StatelessWidget {
               onTap: onOpenJuzAmma,
             ),
           ],
+        ),
+      ],
+        ),
+
+        // Floating rounded-pill Bottom Navigation Bar (Mi-Qro style) with
+        // protruding glowing center Sholat orb button
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              14,
+              0,
+              14,
+              safeBottom > 0 ? safeBottom + 6 : 12,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 580),
+                child: SizedBox(
+                  height: 82,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          height: 62,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillBg,
+                            borderRadius: BorderRadius.circular(31),
+                            border: Border.all(color: pillBorder, width: 1.0),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: p.isDark ? 0.45 : 0.10,
+                                ),
+                                blurRadius: 22,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              buildNavItem(
+                                icon: Icons.home_rounded,
+                                label: isId ? 'Beranda' : 'Home',
+                                isSelected: true,
+                                onTap: () {},
+                              ),
+                              buildNavItem(
+                                icon: Icons.explore_rounded,
+                                label: 'Sajadah',
+                                onTap: () => unawaited(
+                                  SajadahSmartScreen.show(
+                                    context,
+                                    onOpenImamMode: onOpenImamSetup,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 74),
+                              buildNavItem(
+                                icon: Icons.menu_book_rounded,
+                                label: isId ? 'Panduan' : 'Tutor',
+                                onTap: () => unawaited(
+                                  SholatTutorScreen.show(context),
+                                ),
+                              ),
+                              buildNavItem(
+                                icon: Icons.settings_rounded,
+                                label: isId ? 'Setting' : 'Settings',
+                                onTap: onOpenSettings,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        child: HomeShinyOrangeMicButton(
+                          key: const ValueKey('mipray_center_sholat_button'),
+                          isDark: p.isDark,
+                          isRecording: false,
+                          icon: Icons.mosque_rounded,
+                          tooltip: isId
+                              ? 'Mulai Prayer Mode Sholat (Tahan: Atur Rakaat)'
+                              : 'Start Prayer Mode (Hold: Imam Setup)',
+                          onTap: onOpenPrayerMode,
+                          onLongPress: onOpenImamSetup,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );

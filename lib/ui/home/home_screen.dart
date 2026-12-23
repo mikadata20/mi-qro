@@ -1300,7 +1300,12 @@ class _HomeScreenState extends State<HomeScreen> {
               left: 14,
               right: 14,
               bottom: MediaQuery.paddingOf(context).bottom +
-                  (useSideMenu || isDedicatedFlavorShell ? 18 : 98),
+                  (useSideMenu ||
+                          (isDedicatedFlavorShell &&
+                              AppFlavorConfig.current.flavor !=
+                                  AppFlavor.mipray)
+                      ? 18
+                      : 98),
               child: Center(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(

@@ -902,6 +902,7 @@ class HomeShinyOrangeMicButton extends StatefulWidget {
   final bool isDark;
   final bool isRecording;
   final String tooltip;
+  final IconData icon;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -910,6 +911,7 @@ class HomeShinyOrangeMicButton extends StatefulWidget {
     required this.isDark,
     required this.isRecording,
     required this.tooltip,
+    this.icon = Icons.menu_book_rounded,
     required this.onTap,
     this.onLongPress,
   });
@@ -1107,7 +1109,7 @@ class _HomeShinyOrangeMicButtonState extends State<HomeShinyOrangeMicButton>
                     ),
 
                     Icon(
-                      Icons.menu_book_rounded,
+                      widget.icon,
                       size: 28,
                       color: Colors.white,
                       shadows: const [
