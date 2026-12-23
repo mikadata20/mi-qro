@@ -32,6 +32,7 @@ import '../sholat_tutor_view.dart';
 import '../tajweed_academy_screen.dart';
 import '../voice_ayat_guide_screen.dart';
 import '../widgets/dialogs/dialog_service.dart';
+import '../widgets/dialogs/quran_tafsir_chat_sheet.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
 import '../widgets/dialogs/tv_cast_sheet.dart';
@@ -2119,21 +2120,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
               SizedBox(height: wideLandscape ? 14 : 8),
 
-              // Feature Grid:
-              // - Mi-Qro flavor: 6 tiles (3x2 mobile / 6x1 desktop) strictly Mi-Qro features + Setting
-              // - Full Super-App: 8 tiles (4x2 mobile / 8x1 desktop)
+              // Feature Grid (8 cols in PC/TV Landscape, 4x2 compact on Portrait/Mobile)
               GridView.count(
-                crossAxisCount: AppFlavorConfig.current.flavor == AppFlavor.miqro
-                    ? (wideLandscape ? 6 : 3)
-                    : (wideLandscape ? 8 : 4),
+                crossAxisCount: wideLandscape ? 8 : 4,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: wideLandscape ? 8 : 7,
-                mainAxisSpacing: wideLandscape ? 8 : 7,
-                childAspectRatio:
-                    AppFlavorConfig.current.flavor == AppFlavor.miqro
-                        ? (wideLandscape ? 1.08 : 1.18)
-                        : (wideLandscape ? 0.98 : 0.94),
+                crossAxisSpacing: wideLandscape ? 8 : 6,
+                mainAxisSpacing: wideLandscape ? 8 : 6,
+                childAspectRatio: wideLandscape ? 0.98 : 0.94,
                 children: AppFlavorConfig.current.flavor == AppFlavor.miqro
                     ? [
                         _AlQuranGridTile(
@@ -2171,6 +2165,34 @@ class _HomeScreenState extends State<HomeScreen> {
                           gradient: const [Color(0xFF8B5CF6), Color(0xFF4F46E5)],
                           label: 'TV Mode',
                           onTap: () => unawaited(TvCastSheet.show(context)),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.draw_rounded,
+                          gradient: const [Color(0xFFF472B6), Color(0xFFDB2777)],
+                          label: 'Kitabah',
+                          onTap: () => unawaited(
+                            KitabahCanvasScreen.show(
+                              context,
+                              controller: widget.controller,
+                            ),
+                          ),
+                        ),
+                        _AlQuranGridTile(
+                          p: p,
+                          icon: Icons.auto_awesome_rounded,
+                          gradient: const [Color(0xFF10B981), Color(0xFF0EA5E9)],
+                          label: 'Chat AI',
+                          onTap: () => unawaited(
+                            QuranTafsirChatSheet.show(
+                              context,
+                              contextSurah: app.lastSurah,
+                              contextAyah: app.lastAyah,
+                              onJumpToAyah: (s, a) => unawaited(
+                                _jumpToSurahAyah(s, a, forceMushafMode: true),
+                              ),
+                            ),
+                          ),
                         ),
                         _AlQuranGridTile(
                           p: p,
