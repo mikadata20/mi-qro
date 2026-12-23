@@ -85,6 +85,8 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
           endAyah: a2,
           mode: _store.lastStepMode,
           autoEnterDrill: true,
+          onOpenRandomExam: () => widget.onOpenProTab(4),
+          onOpenKhatamMap: () => widget.onOpenProTab(1),
         );
         break;
       case 'uji':
@@ -561,6 +563,8 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
                       surah: activeSurah,
                       startAyah: activeStart,
                       endAyah: activeEnd,
+                      onOpenRandomExam: () => widget.onOpenProTab(4),
+                      onOpenKhatamMap: () => widget.onOpenProTab(1),
                     ),
                   );
                 },

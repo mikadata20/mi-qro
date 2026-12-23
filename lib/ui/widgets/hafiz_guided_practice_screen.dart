@@ -13,13 +13,16 @@ import '../../core/hafiz_guided_session_store.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import '../kitabah_canvas_screen.dart';
 import 'hafiz_celebration_widgets.dart';
 import 'hafiz_guided_exam_screen.dart';
+import 'hafiz_guided_listen_screen.dart';
+import 'hafiz_practice_hub_art.dart';
 
-/// **Step 2: Latih Bertahap — Ziyadah vs Murojaah + AI Progressive Word Reveal**.
+/// **Step 2: Latihan Hafalan — Colorful Hub + AI Progressive Word Reveal**.
 ///
-/// Phase A: Friendly Mode Selector (Ziyadah = new blocks, Murojaah = review blocks,
-///          plus "Terakhir Kamu Latih" 1-tap resume).
+/// Phase A: Vibrant Mode & Method Hub (Ziyadah, Murojaah, Kitabah, Tasmi', Talqin,
+///          Sambung Ayat, Tebak Ayat, Hafalan Acak, Statistik Hafalan, & Quick Resume).
 /// Phase B: Interactive Voice-Driven Progressive Reveal powered by mi-qro's existing
 ///          on-device Sherpa-ONNX Arabic ASR (`HighlightingController`) + Auto-Talqin 2-word whisper.
 class HafizGuidedPracticeScreen extends StatefulWidget {
@@ -29,6 +32,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
   final int initialEndAyah;
   final String initialMode; // 'ziyadah' | 'murojaah'
   final bool autoEnterDrill;
+  final VoidCallback? onOpenRandomExam;
+  final VoidCallback? onOpenKhatamMap;
 
   const HafizGuidedPracticeScreen({
     super.key,
@@ -38,6 +43,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
     required this.initialEndAyah,
     this.initialMode = 'ziyadah',
     this.autoEnterDrill = false,
+    this.onOpenRandomExam,
+    this.onOpenKhatamMap,
   });
 
   static Future<void> show(
@@ -48,6 +55,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
     required int endAyah,
     String mode = 'ziyadah',
     bool autoEnterDrill = false,
+    VoidCallback? onOpenRandomExam,
+    VoidCallback? onOpenKhatamMap,
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -58,6 +67,8 @@ class HafizGuidedPracticeScreen extends StatefulWidget {
           initialEndAyah: endAyah,
           initialMode: mode,
           autoEnterDrill: autoEnterDrill,
+          onOpenRandomExam: onOpenRandomExam,
+          onOpenKhatamMap: onOpenKhatamMap,
         ),
       ),
     );
@@ -728,7 +739,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     );
   }
 
-  // ── Phase A: Ziyadah vs Murojaah Mode Chooser ──
+  // ── Phase A: Colorful Latihan Hafalan Hub (Ziyadah, Murojaah, 6 Metode & Statistik) ──
   Widget _buildModeChooser(ThemeColors c, bool isDark) {
     return AnimatedBuilder(
       animation: Listenable.merge([_srs, _store]),
@@ -737,160 +748,593 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
         final murojaahCount =
             _srs.unitsByStage(HafizTrackStage.sabqi).length +
                 _srs.unitsByStage(HafizTrackStage.manzil).length;
+        final dueCount = _srs.dueTodayCount;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header
-              Row(
-                children: [
-                  _roundBackBtn(
-                    isDark: isDark,
-                    c: c,
-                    onTap: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    _isId ? 'Latihan Hafalan' : 'Memorization Practice',
-                    style: TextStyle(
-                      color: c.text,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Friendly Voice Prompt Banner
+              // ── 1. Colorful Hero Header + Custom Vector Al-Qur'an & Mosque Artwork ──
               Container(
-                padding: const EdgeInsets.all(16),
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF7C2D12).withValues(alpha: 0.25)
-                      : const Color(0xFFFFF1EB),
-                  borderRadius: BorderRadius.circular(20),
+                  gradient: LinearGradient(
+                    colors: isDark
+                        ? const [Color(0xFF0F2636), Color(0xFF0A1721)]
+                        : const [Color(0xFFE7F3FE), Color(0xFFF6FBFF)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(24),
                   border: Border.all(
-                    color: const Color(0xFFFB923C).withValues(alpha: 0.45),
+                    color: isDark
+                        ? const Color(0xFF38BDF8).withValues(alpha: 0.18)
+                        : const Color(0xFFBFDBFE).withValues(alpha: 0.55),
                   ),
                 ),
-                child: Row(
+                child: Stack(
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Icon(
-                        Icons.star_rounded,
-                        color: Color(0xFFF59E0B),
-                        size: 28,
+                    Positioned(
+                      right: -4,
+                      bottom: -4,
+                      child: IgnorePointer(
+                        child: HafizPracticeHeroIllustration(isDark: isDark),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 152, 16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Row(
+                            children: [
+                              _roundBackBtn(
+                                isDark: isDark,
+                                c: c,
+                                onTap: () => Navigator.of(context).pop(),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _isId ? 'Latihan Hafalan' : 'Practice Hub',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F2942),
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
                           Text(
                             _isId
-                                ? 'Ucapkan hafalanmu!'
-                                : 'Recite your memorization!',
+                                ? "Latih hafalan Al-Qur'an dengan metode terbaik bersama mi-qro"
+                                : 'Master your Quran memorization with mi-qro smart drills',
                             style: TextStyle(
                               color: isDark
-                                  ? const Color(0xFFFDBA74)
-                                  : const Color(0xFF9A3412),
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _isId
-                                ? 'Baca dengan suara, teks terbuka kata demi kata mengikuti AI'
-                                : 'Recite aloud — words reveal step-by-step via on-device AI',
-                            style: TextStyle(
-                              color: c.textSecondary,
+                                  ? Colors.white.withValues(alpha: 0.78)
+                                  : const Color(0xFF334E68),
                               fontSize: 12.2,
-                              height: 1.35,
+                              fontWeight: FontWeight.w600,
+                              height: 1.38,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const Icon(Icons.mic_rounded,
-                        color: Color(0xFFEA580C), size: 22),
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 14),
 
-              Text(
-                _isId ? 'PILIH MODE' : 'CHOOSE MODE',
-                style: TextStyle(
-                  color: c.muted,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.0,
+              // ── 2. Warm Voice Prompt Banner (Tap for instant AI voice drill!) ──
+              InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _enterDrill(
+                  mode: _store.lastStepMode == 'murojaah'
+                      ? 'murojaah'
+                      : 'ziyadah',
+                  surah: _surah,
+                  startAyah: _startAyah,
+                  endAyah: _endAyah,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: isDark
+                          ? [
+                              const Color(0xFF7C2D12).withValues(alpha: 0.34),
+                              const Color(0xFF9A3412).withValues(alpha: 0.22),
+                            ]
+                          : const [Color(0xFFFFF4EC), Color(0xFFFFE9DB)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFFFB923C).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFFF59E0B).withValues(alpha: 0.22)
+                              : const Color(0xFFFDE6C4),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(
+                          Icons.star_rounded,
+                          color: Color(0xFFE58E0B),
+                          size: 27,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId
+                                  ? 'Ucapkan hafalanmu!'
+                                  : 'Recite your memorization!',
+                              style: TextStyle(
+                                color: isDark
+                                    ? const Color(0xFFFDBA74)
+                                    : const Color(0xFF9A3412),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _isId
+                                  ? 'Baca dengan suara, teks terbuka kata demi kata mengikuti AI'
+                                  : 'Recite aloud — words reveal step-by-step via on-device AI',
+                              style: TextStyle(
+                                color: c.textSecondary,
+                                fontSize: 11.9,
+                                height: 1.35,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.mic_rounded,
+                          color: Color(0xFFEA580C), size: 23),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
 
-              // Ziyadah Card (Vibrant Fresh Green)
+              // ── 3. Ziyadah Vibrant Gradient Card ──
               _modeGradientCard(
-                gradient: const [Color(0xFF84CC16), Color(0xFF22C55E)],
+                gradient: const [Color(0xFF65CC1B), Color(0xFF16B948)],
                 icon: Icons.eco_rounded,
                 iconBgColor: Colors.white,
-                iconColor: const Color(0xFF16A34A),
+                iconColor: const Color(0xFF15803D),
                 title: 'Ziyadah',
                 subtitle: _isId ? 'Latih hafalan baru' : 'Practice new blocks',
-                badges: [
-                  _isId
-                      ? '${math.max(1, sabaqCount)} sedang dihafal'
-                      : '${math.max(1, sabaqCount)} in progress',
-                  _isId ? '+ Mulai di sini' : '+ Start here',
+                badgeItems: [
+                  (
+                    Icons.calendar_today_rounded,
+                    _isId
+                        ? '${math.max(1, sabaqCount)} sedang dihafal'
+                        : '${math.max(1, sabaqCount)} in progress',
+                  ),
+                  (
+                    Icons.add_rounded,
+                    _isId ? 'Mulai di sini' : 'Start here',
+                  ),
                 ],
                 onTap: () => _showPickUnitSheet(isMurojaah: false),
               ),
               const SizedBox(height: 12),
 
-              // Murojaah Card (Vibrant Soft Purple)
+              // ── 4. Murojaah Vibrant Gradient Card ──
               _modeGradientCard(
                 gradient: const [Color(0xFFA78BFA), Color(0xFF7C3AED)],
                 icon: Icons.history_rounded,
                 iconBgColor: Colors.white,
-                iconColor: const Color(0xFF7C3AED),
+                iconColor: const Color(0xFF6D28D9),
                 title: 'Murojaah',
                 subtitle:
                     _isId ? 'Latih hafalan lama' : 'Strengthen past blocks',
-                badges: [
-                  _isId
-                      ? '$murojaahCount sudah hafal'
-                      : '$murojaahCount memorized',
-                  if (_srs.dueTodayCount > 0)
+                badgeItems: [
+                  (
+                    Icons.schedule_rounded,
                     _isId
-                        ? '${_srs.dueTodayCount} jatuh tempo'
-                        : '${_srs.dueTodayCount} due today',
+                        ? '$murojaahCount sudah hafal'
+                        : '$murojaahCount memorized',
+                  ),
+                  (
+                    Icons.event_note_rounded,
+                    _isId
+                        ? '$dueCount jatuh tempo'
+                        : '$dueCount due today',
+                  ),
                 ],
                 onTap: () => _showPickUnitSheet(isMurojaah: true),
               ),
+              const SizedBox(height: 20),
 
-              const SizedBox(height: 24),
+              // ── 5. Section Divider: METODE LATIHAN LAINNYA ──
+              Row(
+                children: [
+                  Expanded(
+                    child: Divider(
+                      color: c.border.withValues(alpha: 0.35),
+                      thickness: 1,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      _isId
+                          ? 'METODE LATIHAN LAINNYA'
+                          : 'OTHER PRACTICE METHODS',
+                      style: TextStyle(
+                        color: c.textSecondary,
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Divider(
+                      color: c.border.withValues(alpha: 0.35),
+                      thickness: 1,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // ── 6. Colorful 2x3 Practice Method Pastel Grid ──
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.edit_rounded,
+                        title: 'Kitabah',
+                        subtitle:
+                            _isId ? 'Menulis hafalan' : 'Write from memory',
+                        badgeText: _isId
+                            ? 'Sangat direkomendasikan'
+                            : 'Highly recommended',
+                        lightGradient: const [
+                          Color(0xFFF3E8FF),
+                          Color(0xFFEDE9FE),
+                        ],
+                        accent: const Color(0xFF7C3AED),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            KitabahCanvasScreen.show(
+                              context,
+                              controller: widget.controller,
+                              initialSurah: _surah,
+                              initialAyah: _startAyah,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.mic_rounded,
+                        title: "Tasmi'",
+                        subtitle: _isId ? 'Setoran suara' : 'Voice recitation',
+                        lightGradient: const [
+                          Color(0xFFDCFCE7),
+                          Color(0xFFE6FAF0),
+                        ],
+                        accent: const Color(0xFF059669),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            HafizGuidedExamScreen.show(
+                              context,
+                              controller: widget.controller,
+                              surah: _surah,
+                              startAyah: _startAyah,
+                              endAyah: _endAyah,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.headphones_rounded,
+                        title: 'Talqin',
+                        subtitle: _isId ? 'Dengar dan ikuti' : 'Listen & follow',
+                        lightGradient: const [
+                          Color(0xFFDBEAFE),
+                          Color(0xFFEFF6FF),
+                        ],
+                        accent: const Color(0xFF2563EB),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            HafizGuidedListenScreen.show(
+                              context,
+                              controller: widget.controller,
+                              surah: _surah,
+                              startAyah: _startAyah,
+                              endAyah: _endAyah,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.extension_rounded,
+                        title: _isId ? 'Sambung Ayat' : 'Connect Ayah',
+                        subtitle:
+                            _isId ? 'Melanjutkan ayat' : 'Continue next ayah',
+                        lightGradient: const [
+                          Color(0xFFFFEDD5),
+                          Color(0xFFFFF4E6),
+                        ],
+                        accent: const Color(0xFFEA580C),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            HafizDrillRouteScreen.show(
+                              context,
+                              controller: widget.controller,
+                              surah: _surah,
+                              startAyah: _startAyah,
+                              endAyah: _endAyah,
+                              isRabtMode: true,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.psychology_rounded,
+                        title: _isId ? 'Tebak Ayat' : 'Guess Ayah',
+                        subtitle: _isId ? 'Uji ingatan' : 'Memory cloze drill',
+                        lightGradient: const [
+                          Color(0xFFFCE7F3),
+                          Color(0xFFFDF2F8),
+                        ],
+                        accent: const Color(0xFFDB2777),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            HafizDrillRouteScreen.show(
+                              context,
+                              controller: widget.controller,
+                              surah: _surah,
+                              startAyah: _startAyah,
+                              endAyah: _endAyah,
+                              isRabtMode: false,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _colorfulMethodCard(
+                        icon: Icons.shuffle_rounded,
+                        title: _isId ? 'Hafalan Acak' : 'Random Test',
+                        subtitle: _isId ? 'Tes hafalan' : 'Randomized exam',
+                        lightGradient: const [
+                          Color(0xFFFEF3C7),
+                          Color(0xFFFFFBEB),
+                        ],
+                        accent: const Color(0xFFD97706),
+                        isDark: isDark,
+                        c: c,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          if (widget.onOpenRandomExam != null) {
+                            final cb = widget.onOpenRandomExam!;
+                            Navigator.of(context).pop();
+                            WidgetsBinding.instance
+                                .addPostFrameCallback((_) => cb());
+                          } else {
+                            unawaited(
+                              HafizGuidedExamScreen.show(
+                                context,
+                                controller: widget.controller,
+                                surah: _surah,
+                                startAyah: _startAyah,
+                                endAyah: _endAyah,
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // ── 7. Statistik Hafalan Card ──
+              InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  unawaited(
+                    HafizStatsDetailSheet.show(
+                      context,
+                      controller: widget.controller,
+                      onOpenKhatamMap: widget.onOpenKhatamMap == null
+                          ? null
+                          : () {
+                              final cb = widget.onOpenKhatamMap!;
+                              Navigator.of(context).pop();
+                              WidgetsBinding.instance
+                                  .addPostFrameCallback((_) => cb());
+                            },
+                    ),
+                  );
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF102029) : Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFF10B981)
+                          .withValues(alpha: isDark ? 0.28 : 0.22),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black
+                            .withValues(alpha: isDark ? 0.2 : 0.04),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981)
+                              .withValues(alpha: isDark ? 0.22 : 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(
+                          Icons.bar_chart_rounded,
+                          color: Color(0xFF16A34A),
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId ? 'Statistik Hafalan' : 'Memorization Stats',
+                              style: TextStyle(
+                                color: c.text,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _isId
+                                  ? 'Progress, capaian (${_store.totalStars} ⭐) dan riwayat latihan Anda'
+                                  : 'Progress, rewards (${_store.totalStars} ⭐) & practice history',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: c.muted,
+                                fontSize: 11.4,
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981)
+                              .withValues(alpha: isDark ? 0.22 : 0.14),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _isId ? 'Lihat Detail' : 'Details',
+                              style: TextStyle(
+                                color: isDark
+                                    ? const Color(0xFF6EE7B7)
+                                    : const Color(0xFF059669),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: isDark
+                                  ? const Color(0xFF6EE7B7)
+                                  : const Color(0xFF059669),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // ── 8. Compact "Terakhir Kamu Latih" Resume Card ──
               Text(
                 _isId ? 'TERAKHIR KAMU LATIH' : 'RECENTLY PRACTICED',
                 style: TextStyle(
                   color: c.muted,
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.0,
                 ),
               ),
-              const SizedBox(height: 10),
-
+              const SizedBox(height: 8),
               InkWell(
                 borderRadius: BorderRadius.circular(18),
                 onTap: () => _enterDrill(
@@ -902,25 +1346,25 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                   endAyah: _store.lastEndAyah,
                 ),
                 child: Container(
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(13),
                   decoration: BoxDecoration(
                     color: isDark ? const Color(0xFF112028) : Colors.white,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: c.border.withValues(alpha: 0.28)),
+                    border: Border.all(color: c.border.withValues(alpha: 0.26)),
                   ),
                   child: Row(
                     children: [
                       Container(
-                        width: 42,
-                        height: 42,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
                           color: const Color(0xFF22C55E).withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: const Icon(Icons.eco_rounded,
-                            color: Color(0xFF16A34A), size: 22),
+                            color: Color(0xFF16A34A), size: 21),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 11),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -931,7 +1375,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: c.text,
-                                fontSize: 14,
+                                fontSize: 13.8,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
@@ -940,7 +1384,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                               '${_isId ? "Ayat" : "Ayah"} ${_store.lastStartAyah}–${_store.lastEndAyah} · ${_store.lastUpdatedLabel(isId: _isId)}',
                               style: TextStyle(
                                 color: c.muted,
-                                fontSize: 11.6,
+                                fontSize: 11.4,
                               ),
                             ),
                           ],
@@ -981,6 +1425,148 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     );
   }
 
+  Widget _colorfulMethodCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? badgeText,
+    required List<Color> lightGradient,
+    required Color accent,
+    required bool isDark,
+    required ThemeColors c,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 13, 10, 12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? [
+                    accent.withValues(alpha: 0.22),
+                    accent.withValues(alpha: 0.11),
+                  ]
+                : lightGradient,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: accent.withValues(alpha: isDark ? 0.34 : 0.22),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: accent, size: 28),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isDark ? Colors.white : const Color(0xFF1E293B),
+                          fontSize: 13.8,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.72)
+                              : const Color(0xFF475569),
+                          fontSize: 11.1,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    color: isDark ? Colors.white : accent,
+                    size: 16,
+                  ),
+                ),
+              ],
+            ),
+            if (badgeText != null) ...[
+              const SizedBox(height: 9),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF16A34A).withValues(alpha: 0.28)
+                      : const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFF22C55E).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      size: 12,
+                      color: Color(0xFF16A34A),
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        badgeText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFF15803D),
+                          fontSize: 9.8,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _modeGradientCard({
     required List<Color> gradient,
     required IconData icon,
@@ -988,7 +1574,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     required Color iconColor,
     required String title,
     required String subtitle,
-    required List<String> badges,
+    required List<(IconData, String)> badgeItems,
     required VoidCallback onTap,
   }) {
     return InkWell(
@@ -1014,8 +1600,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
         child: Row(
           children: [
             Container(
-              width: 50,
-              height: 50,
+              width: 52,
+              height: 52,
               decoration: BoxDecoration(
                 color: iconBgColor,
                 borderRadius: BorderRadius.circular(16),
@@ -1031,7 +1617,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                     title,
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 18,
+                      fontSize: 18.5,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
@@ -1047,21 +1633,28 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 5,
-                    children: badges.map((b) {
+                    children: badgeItems.map((b) {
                       return Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 3.5),
+                            horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.92),
+                          color: Colors.white.withValues(alpha: 0.94),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Text(
-                          b,
-                          style: TextStyle(
-                            color: iconColor,
-                            fontSize: 10.8,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(b.$1, size: 11.5, color: iconColor),
+                            const SizedBox(width: 4),
+                            Text(
+                              b.$2,
+                              style: TextStyle(
+                                color: iconColor,
+                                fontSize: 10.8,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     }).toList(),
