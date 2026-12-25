@@ -677,619 +677,976 @@ class _SvrcStudioViewState extends State<SvrcStudioView> {
   Widget build(BuildContext context) {
     final engine = _manager.activeEngine;
     final ready = _manager.status == SvrcEngineStatus.ready;
-    final hasAiResult = _lastResult?.success == true && _lastResult?.outputWavBytes != null;
+    final hasAiResult =
+        _lastResult?.success == true && _lastResult?.outputWavBytes != null;
 
-    return ListView(
-      padding: EdgeInsets.all(widget.isDesktop ? 16 : 12),
-      children: [
-        // HEADER
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: StudioPalette.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: StudioPalette.goldGlow.withValues(alpha: 0.35)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.auto_awesome_rounded,
-                  color: StudioPalette.goldGlow, size: 22),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'MAQOM VOICE STUDIO',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                        color: StudioPalette.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      'AI Singing Voice Conversion • Your voice recordings stay on your device.',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 10.5,
-                        color: StudioPalette.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: 'Panduan SVRC',
-                onPressed: () => unawaited(_showSvrcUserGuide()),
-                icon: const Icon(Icons.help_outline_rounded,
-                    color: StudioPalette.cyan, size: 20),
-              ),
-            ],
-          ),
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFFF0F9FF), Color(0xFFF5F3FF), Color(0xFFECFDF5)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
         ),
-        const SizedBox(height: 12),
-
-        // SECTION 1: SOURCE VOICE
-        _sectionCard(
-          title: '1. SOURCE VOICE',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _isRecording
-                            ? StudioPalette.recordRed
-                            : StudioPalette.proBlue,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => unawaited(_toggleRecordSource()),
-                      icon: Icon(
-                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        _isRecording ? 'Stop ($_recSec s)' : 'Record',
-                        style: const TextStyle(
-                            fontFamily: 'cairo', fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: StudioPalette.textPrimary,
-                        side: const BorderSide(color: StudioPalette.border),
-                      ),
-                      onPressed: _isRecording
-                          ? null
-                          : () => unawaited(_importSourceAudio()),
-                      icon: const Icon(Icons.upload_file_rounded, size: 16),
-                      label: const Text(
-                        'Import Audio',
-                        style: TextStyle(
-                            fontFamily: 'cairo', fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
+      ),
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          widget.isDesktop ? 20 : 14,
+          14,
+          widget.isDesktop ? 20 : 14,
+          28,
+        ),
+        children: [
+          // HERO BANNER — Colorful MI-Hafiz Pro Style
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [
+                  Color(0xFF6366F1),
+                  Color(0xFF8B5CF6),
+                  Color(0xFF0EA5E9),
                 ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              const SizedBox(height: 8),
-              Text(
-                _sourceLabel,
-                style: const TextStyle(
-                  fontFamily: 'cairo',
-                  fontSize: 11,
-                  color: StudioPalette.textSecondary,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF6366F1).withValues(alpha: 0.28),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
                 ),
-              ),
-              if (_sourceWaveform.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                SizedBox(
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(15),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: Color(0xFF7C3AED),
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'MAQOM VOICE STUDIO',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'AI Singing Voice Conversion • Your voice recordings stay on your device.',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFE0F2FE),
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  width: 36,
                   height: 36,
-                  child: CustomPaint(
-                    painter: DawWaveformStripPainter(
-                      bars: _sourceWaveform,
-                      progress: 0.0,
-                      referenceCurve: const [],
-                      hasActiveReference: false,
-                      seedKey: 'svrc_src',
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.20),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: 'Panduan SVRC',
+                    onPressed: () => unawaited(_showSvrcUserGuide()),
+                    icon: const Icon(
+                      Icons.help_outline_rounded,
+                      color: Colors.white,
+                      size: 20,
                     ),
                   ),
                 ),
               ],
-              if (_sourceWavBytes != null) ...[
-                const SizedBox(height: 8),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // SECTION 1: SOURCE VOICE (Sky Blue Pack)
+          _sectionCard(
+            title: '1. SOURCE VOICE',
+            subtitle: 'Rekam bacaan atau impor audio dari perangkat',
+            icon: Icons.mic_rounded,
+            colorStart: const Color(0xFF0EA5E9),
+            colorEnd: const Color(0xFF2563EB),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Row(
                   children: [
-                    TextButton.icon(
-                      onPressed: () =>
-                          unawaited(_playWavBytes(_sourceWavBytes!, 'source')),
-                      icon: Icon(
-                        _synth.isPlaying && _activePlayingTag == 'source'
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 18,
-                      ),
-                      label: Text(
-                        _synth.isPlaying && _activePlayingTag == 'source'
-                            ? 'Pause'
-                            : 'Play',
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _isRecording
+                              ? StudioPalette.recordRed
+                              : const Color(0xFF0EA5E9),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () => unawaited(_toggleRecordSource()),
+                        icon: Icon(
+                          _isRecording
+                              ? Icons.stop_rounded
+                              : Icons.mic_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _isRecording ? 'Stop ($_recSec s)' : 'Record',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
-                    const Spacer(),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                          foregroundColor: StudioPalette.recordRed),
-                      onPressed: _deleteSourceAudio,
-                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                      label: const Text('Delete'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1D4ED8),
+                          backgroundColor: const Color(0xFFEFF6FF),
+                          side: const BorderSide(color: Color(0xFFBFDBFE)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: _isRecording
+                            ? null
+                            : () => unawaited(_importSourceAudio()),
+                        icon: const Icon(Icons.upload_file_rounded, size: 18),
+                        label: const Text(
+                          'Import Audio',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // SECTION 2: REFERENCE VOICE
-        _sectionCard(
-          title: '2. REFERENCE VOICE',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: StudioPalette.cyan,
-                        side: const BorderSide(color: StudioPalette.cyan),
-                      ),
-                      onPressed: () => unawaited(_openPresetPickerSheet()),
-                      icon: const Icon(Icons.library_music_rounded, size: 16),
-                      label: const Text(
-                        'Select Reference Audio',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontFamily: 'cairo', fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: StudioPalette.textPrimary,
-                      side: const BorderSide(color: StudioPalette.border),
-                    ),
-                    onPressed: () => unawaited(_importReferenceAudio()),
-                    icon: const Icon(Icons.add_rounded, size: 16),
-                    label: const Text('Import'),
-                  ),
-                ],
-              ),
-              if (_selectedPreset != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                   decoration: BoxDecoration(
-                    color: StudioPalette.bgCanvas,
-                    borderRadius: BorderRadius.circular(8),
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: StudioPalette.border),
                   ),
                   child: Row(
                     children: [
+                      const Icon(
+                        Icons.graphic_eq_rounded,
+                        size: 16,
+                        color: Color(0xFF0EA5E9),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _selectedPreset!.name,
-                              style: const TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: StudioPalette.textPrimary,
-                              ),
-                            ),
-                            Text(
-                              '${_selectedPreset!.category.label} • ${_selectedPreset!.durationSec.toStringAsFixed(1)}s',
-                              style: const TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 10,
-                                color: StudioPalette.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Edit Nama Preset',
-                        onPressed: () => unawaited(_renameSelectedPreset()),
-                        icon: const Icon(Icons.edit_rounded,
-                            size: 16, color: StudioPalette.textSecondary),
-                      ),
-                      IconButton(
-                        tooltip: 'Preview Reference',
-                        onPressed: () => unawaited(_previewReference()),
-                        icon: Icon(
-                          _synth.isPlaying && _activePlayingTag == 'ref'
-                              ? Icons.pause_circle_filled_rounded
-                              : Icons.play_circle_filled_rounded,
-                          size: 24,
-                          color: StudioPalette.goldGlow,
+                        child: Text(
+                          _sourceLabel,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: StudioPalette.textSecondary,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // SECTION 3: VOICE SETTINGS
-        _sectionCard(
-          title: '3. VOICE SETTINGS',
-          child: Column(
-            children: [
-              _sliderRow(
-                'Pitch Control (${_settings.pitchSemitones >= 0 ? "+" : ""}${_settings.pitchSemitones.round()} st)',
-                _settings.pitchSemitones,
-                -12.0,
-                12.0,
-                (v) => setState(() =>
-                    _settings = _settings.copyWith(pitchSemitones: v)),
-              ),
-              _sliderRow(
-                'Voice Similarity (${(_settings.voiceSimilarity * 100).round()}%)',
-                _settings.voiceSimilarity,
-                0.0,
-                1.0,
-                (v) => setState(() =>
-                    _settings = _settings.copyWith(voiceSimilarity: v)),
-              ),
-              _sliderRow(
-                'Conversion Strength (${(_settings.conversionStrength * 100).round()}%)',
-                _settings.conversionStrength,
-                0.0,
-                1.0,
-                (v) => setState(() =>
-                    _settings = _settings.copyWith(conversionStrength: v)),
-              ),
-              _sliderRow(
-                'Volume (${(_settings.volume * 100).round()}%)',
-                _settings.volume,
-                0.1,
-                1.0,
-                (v) => setState(() => _settings = _settings.copyWith(volume: v)),
-              ),
-              SwitchListTile.adaptive(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'F0 Condition (Pertahankan Melodi & Tajwid)',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 11.5,
-                    color: StudioPalette.textPrimary,
-                  ),
-                ),
-                value: _settings.f0Condition,
-                onChanged: (v) => setState(
-                    () => _settings = _settings.copyWith(f0Condition: v)),
-              ),
-              SwitchListTile.adaptive(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Vocal Enhancement',
-                  style: TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 11.5,
-                    color: StudioPalette.textPrimary,
-                  ),
-                ),
-                value: _settings.vocalEnhancement,
-                onChanged: (v) => setState(
-                    () => _settings = _settings.copyWith(vocalEnhancement: v)),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // SECTION 4: CONVERSION + ON-DEVICE ENGINE AUDIT STATUS
-        _sectionCard(
-          title: '4. CONVERSION (ON-DEVICE AI ENGINE)',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  for (final e in _manager.engines)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: ChoiceChip(
-                          label: Text(
-                            e.type == SvrcEngineType.seedVc ? 'Seed-VC' : 'RVC v2',
-                            style: const TextStyle(
-                                fontFamily: 'cairo', fontSize: 11),
-                          ),
-                          selected: _manager.selectedEngineType == e.type,
-                          onSelected: (_) =>
-                              unawaited(_manager.selectEngine(e.type)),
+                if (_sourceWaveform.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: SizedBox(
+                      height: 38,
+                      child: CustomPaint(
+                        painter: DawWaveformStripPainter(
+                          bars: _sourceWaveform,
+                          progress: 0.0,
+                          referenceCurve: const [],
+                          hasActiveReference: false,
+                          seedKey: 'svrc_src',
                         ),
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: StudioPalette.bgCanvas,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: ready
-                        ? StudioPalette.accEmerald
-                        : StudioPalette.accAmber.withValues(alpha: 0.65),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                ],
+                if (_sourceWavBytes != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () => unawaited(
+                            _playWavBytes(_sourceWavBytes!, 'source')),
+                        icon: Icon(
+                          _synth.isPlaying && _activePlayingTag == 'source'
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _synth.isPlaying && _activePlayingTag == 'source'
+                              ? 'Pause'
+                              : 'Play',
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: StudioPalette.recordRed,
+                        ),
+                        onPressed: _deleteSourceAudio,
+                        icon:
+                            const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text('Delete'),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // SECTION 2: REFERENCE VOICE (Emerald-Teal Pack)
+          _sectionCard(
+            title: '2. REFERENCE VOICE',
+            subtitle: 'Pilih warna suara Qori / vokal target',
+            icon: Icons.record_voice_over_rounded,
+            colorStart: const Color(0xFF10B981),
+            colorEnd: const Color(0xFF0D9488),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Text(
-                      ready
-                          ? '● ${engine.displayName} — Siap Offline'
-                          : '● ${engine.displayName} — Model Belum Tersedia di Perangkat',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11.2,
-                        fontWeight: FontWeight.w800,
-                        color: ready
-                            ? StudioPalette.accEmerald
-                            : StudioPalette.accAmber,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${engine.architectureNote}\nLisensi: ${engine.licenseInfo}',
-                      style: const TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 10,
-                        color: StudioPalette.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Material(
-                      type: MaterialType.transparency,
-                      child: SwitchListTile.adaptive(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Unduh otomatis model setelah install (0 KB di APK)',
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF0F766E),
+                          backgroundColor: const Color(0xFFECFDF5),
+                          side: const BorderSide(color: Color(0xFF6EE7B7)),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () => unawaited(_openPresetPickerSheet()),
+                        icon: const Icon(Icons.library_music_rounded, size: 17),
+                        label: const Text(
+                          'Select Reference Audio',
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontFamily: 'cairo',
-                            fontSize: 10.8,
-                            color: StudioPalette.textPrimary,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        value: _manager.autoDownloadEnabled,
-                        onChanged: (v) =>
-                            unawaited(_manager.setAutoDownloadEnabled(v)),
                       ),
                     ),
-                    if (_manager.isDownloading) ...[
-                      LinearProgressIndicator(value: _manager.downloadProgress),
-                      const SizedBox(height: 4),
-                    ],
-                    if (_manager.downloadStatusText.isNotEmpty) ...[
-                      Text(
-                        _manager.downloadStatusText,
-                        style: const TextStyle(
-                          fontFamily: 'cairo',
-                          fontSize: 10,
-                          color: StudioPalette.cyan,
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: StudioPalette.textPrimary,
+                        backgroundColor: const Color(0xFFF8FAFC),
+                        side: const BorderSide(color: StudioPalette.border),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                    ],
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _manager.isDownloading
-                              ? null
-                              : () => unawaited(_configureModelCdnUrl()),
-                          icon: const Icon(Icons.link_rounded, size: 14),
-                          label: const Text('URL CDN Model',
-                              style: TextStyle(fontSize: 11)),
+                      onPressed: () => unawaited(_importReferenceAudio()),
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text(
+                        'Import',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontWeight: FontWeight.w800,
                         ),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: StudioPalette.proBlue,
-                            foregroundColor: Colors.white,
-                          ),
-                          onPressed: _manager.isDownloading
-                              ? null
-                              : () => unawaited(_manager.downloadRequiredModels()),
-                          icon: const Icon(Icons.cloud_download_rounded, size: 14),
-                          label: const Text('Unduh Model',
-                              style: TextStyle(fontSize: 11)),
-                        ),
-                        if (ready)
-                          TextButton(
-                            onPressed: () =>
-                                unawaited(_manager.deleteDownloadedModels()),
-                            child: const Text('Hapus Cache',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: StudioPalette.recordRed)),
-                          ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              if (_isConverting) ...[
-                LinearProgressIndicator(value: _convertProgress),
-                const SizedBox(height: 6),
-                Text(
-                  _convertStage,
-                  style: const TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 11,
-                    color: StudioPalette.textSecondary,
+                if (_selectedPreset != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFF0FDF4), Color(0xFFECFEFF)],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: const Icon(
+                            Icons.music_note_rounded,
+                            color: Color(0xFF059669),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _selectedPreset!.name,
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: StudioPalette.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                '${_selectedPreset!.category.label} • ${_selectedPreset!.durationSec.toStringAsFixed(1)}s',
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: StudioPalette.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Edit Nama Preset',
+                          onPressed: () => unawaited(_renameSelectedPreset()),
+                          icon: const Icon(Icons.edit_rounded,
+                              size: 17, color: StudioPalette.textSecondary),
+                        ),
+                        IconButton(
+                          tooltip: 'Preview Reference',
+                          onPressed: () => unawaited(_previewReference()),
+                          icon: Icon(
+                            _synth.isPlaying && _activePlayingTag == 'ref'
+                                ? Icons.pause_circle_filled_rounded
+                                : Icons.play_circle_filled_rounded,
+                            size: 30,
+                            color: const Color(0xFF10B981),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // SECTION 3: VOICE SETTINGS (Amber-Orange Pack)
+          _sectionCard(
+            title: '3. VOICE SETTINGS',
+            subtitle: 'Atur nada, kemiripan & kejernihan vokal',
+            icon: Icons.tune_rounded,
+            colorStart: const Color(0xFFF59E0B),
+            colorEnd: const Color(0xFFEA580C),
+            child: Column(
+              children: [
+                _sliderRow(
+                  'Pitch Control',
+                  '${_settings.pitchSemitones >= 0 ? "+" : ""}${_settings.pitchSemitones.round()} st',
+                  _settings.pitchSemitones,
+                  -12.0,
+                  12.0,
+                  const Color(0xFFF59E0B),
+                  (v) => setState(
+                      () => _settings = _settings.copyWith(pitchSemitones: v)),
                 ),
-                const SizedBox(height: 6),
-                OutlinedButton(
-                  onPressed: () => setState(() => _cancelRequested = true),
-                  child: const Text('Cancel'),
+                _sliderRow(
+                  'Voice Similarity',
+                  '${(_settings.voiceSimilarity * 100).round()}%',
+                  _settings.voiceSimilarity,
+                  0.0,
+                  1.0,
+                  const Color(0xFF0EA5E9),
+                  (v) => setState(
+                      () => _settings = _settings.copyWith(voiceSimilarity: v)),
                 ),
-              ] else
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: StudioPalette.goldGlow,
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onPressed: () => unawaited(_runConversion()),
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: const Text(
-                    '✨ CONVERT VOICE',
+                _sliderRow(
+                  'Conversion Strength',
+                  '${(_settings.conversionStrength * 100).round()}%',
+                  _settings.conversionStrength,
+                  0.0,
+                  1.0,
+                  const Color(0xFF8B5CF6),
+                  (v) => setState(() =>
+                      _settings = _settings.copyWith(conversionStrength: v)),
+                ),
+                _sliderRow(
+                  'Volume',
+                  '${(_settings.volume * 100).round()}%',
+                  _settings.volume,
+                  0.1,
+                  1.0,
+                  const Color(0xFF10B981),
+                  (v) => setState(
+                      () => _settings = _settings.copyWith(volume: v)),
+                ),
+                const Divider(height: 16, color: StudioPalette.border),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeTrackColor: const Color(0xFF10B981),
+                  title: const Text(
+                    'F0 Condition (Pertahankan Melodi & Tajwid)',
                     style: TextStyle(
                       fontFamily: 'cairo',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: StudioPalette.textPrimary,
                     ),
                   ),
+                  value: _settings.f0Condition,
+                  onChanged: (v) => setState(
+                      () => _settings = _settings.copyWith(f0Condition: v)),
                 ),
-            ],
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  activeTrackColor: const Color(0xFF8B5CF6),
+                  title: const Text(
+                    'Vocal Enhancement',
+                    style: TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: StudioPalette.textPrimary,
+                    ),
+                  ),
+                  value: _settings.vocalEnhancement,
+                  onChanged: (v) => setState(() =>
+                      _settings = _settings.copyWith(vocalEnhancement: v)),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-        // SECTION 5: RESULT (A/B COMPARISON & EXPORT)
-        _sectionCard(
-          title: '5. RESULT (A/B COMPARISON)',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('Original Voice')),
-                      selected: !_abListenAi,
-                      onSelected: (_) => setState(() => _abListenAi = false),
+          // SECTION 4: CONVERSION + ON-DEVICE ENGINE (Violet-Purple Pack)
+          _sectionCard(
+            title: '4. CONVERSION (ON-DEVICE AI ENGINE)',
+            subtitle: 'Proses konversi vokal lokal tanpa internet',
+            icon: Icons.memory_rounded,
+            colorStart: const Color(0xFF8B5CF6),
+            colorEnd: const Color(0xFF6D28D9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    for (final e in _manager.engines)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            selectedColor: const Color(0xFFEDE9FE),
+                            checkmarkColor: const Color(0xFF6D28D9),
+                            label: Text(
+                              e.type == SvrcEngineType.seedVc
+                                  ? 'Seed-VC'
+                                  : 'RVC v2',
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _manager.selectedEngineType == e.type
+                                    ? const Color(0xFF5B21B6)
+                                    : StudioPalette.textSecondary,
+                              ),
+                            ),
+                            selected: _manager.selectedEngineType == e.type,
+                            onSelected: (_) =>
+                                unawaited(_manager.selectEngine(e.type)),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: ready
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: ready
+                          ? const Color(0xFF6EE7B7)
+                          : const Color(0xFFFCD34D),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      label: const Center(child: Text('AI Voice')),
-                      selected: _abListenAi,
-                      onSelected: (_) => setState(() => _abListenAi = true),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (_abListenAi && !hasAiResult)
-                Text(
-                  _lastResult?.errorMessage ??
-                      'Output AI belum tersedia karena model ONNX Seed-VC/RVC belum terpasang di perangkat.',
-                  style: const TextStyle(
-                    fontFamily: 'cairo',
-                    fontSize: 11,
-                    color: StudioPalette.accAmber,
-                  ),
-                )
-              else if (_sourceWavBytes != null)
-                OutlinedButton.icon(
-                  onPressed: () {
-                    final bytes = (_abListenAi && hasAiResult)
-                        ? _lastResult!.outputWavBytes!
-                        : _sourceWavBytes!;
-                    unawaited(_playWavBytes(
-                      bytes,
-                      _abListenAi ? 'result_ai' : 'result_orig',
-                    ));
-                  },
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: Text(
-                    _abListenAi ? 'Play AI Voice' : 'Play Original Voice',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ready
+                            ? '● ${engine.displayName} — Siap Offline'
+                            : '● ${engine.displayName} — Model Belum Tersedia di Perangkat',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          color: ready
+                              ? const Color(0xFF047857)
+                              : const Color(0xFFB45309),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${engine.architectureNote}\nLisensi: ${engine.licenseInfo}',
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10.5,
+                          color: StudioPalette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile.adaptive(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          activeTrackColor: const Color(0xFF7C3AED),
+                          title: const Text(
+                            'Unduh otomatis model setelah install (0 KB di APK)',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: StudioPalette.textPrimary,
+                            ),
+                          ),
+                          value: _manager.autoDownloadEnabled,
+                          onChanged: (v) =>
+                              unawaited(_manager.setAutoDownloadEnabled(v)),
+                        ),
+                      ),
+                      if (_manager.isDownloading) ...[
+                        LinearProgressIndicator(
+                          value: _manager.downloadProgress,
+                          color: const Color(0xFF7C3AED),
+                        ),
+                        const SizedBox(height: 4),
+                      ],
+                      if (_manager.downloadStatusText.isNotEmpty) ...[
+                        Text(
+                          _manager.downloadStatusText,
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: StudioPalette.cyan,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: StudioPalette.textPrimary,
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(
+                                  color: StudioPalette.border),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: _manager.isDownloading
+                                ? null
+                                : () => unawaited(_configureModelCdnUrl()),
+                            icon: const Icon(Icons.link_rounded, size: 15),
+                            label: const Text('URL CDN Model',
+                                style: TextStyle(fontSize: 11)),
+                          ),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF4F46E5),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: _manager.isDownloading
+                                ? null
+                                : () => unawaited(
+                                    _manager.downloadRequiredModels()),
+                            icon: const Icon(Icons.cloud_download_rounded,
+                                size: 15),
+                            label: const Text('Unduh Model',
+                                style: TextStyle(fontSize: 11)),
+                          ),
+                          if (ready)
+                            TextButton(
+                              onPressed: () => unawaited(
+                                  _manager.deleteDownloadedModels()),
+                              child: const Text(
+                                'Hapus Cache',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: StudioPalette.recordRed,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => unawaited(_exportAudio(asMp3: false)),
-                      child: const Text('Save Audio',
-                          style: TextStyle(fontSize: 11)),
+                const SizedBox(height: 12),
+                if (_isConverting) ...[
+                  LinearProgressIndicator(
+                    value: _convertProgress,
+                    color: const Color(0xFF7C3AED),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _convertStage,
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 11,
+                      color: StudioPalette.textSecondary,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => unawaited(_exportAudio(asMp3: false)),
-                      child: const Text('Export WAV',
-                          style: TextStyle(fontSize: 11)),
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    onPressed: () => setState(() => _cancelRequested = true),
+                    child: const Text('Cancel'),
+                  ),
+                ] else
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF7C3AED), Color(0xFF2563EB)],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF7C3AED).withValues(alpha: 0.32),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shadowColor: Colors.transparent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      onPressed: () => unawaited(_runConversion()),
+                      icon: const Icon(Icons.auto_awesome_rounded,
+                          size: 19, color: Color(0xFFFDE047)),
+                      label: const Text(
+                        '✨ CONVERT VOICE',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => unawaited(_exportAudio(asMp3: true)),
-                      child: const Text('Export MP3',
-                          style: TextStyle(fontSize: 11)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 12),
+
+          // SECTION 5: RESULT (Pink-Rose Pack)
+          _sectionCard(
+            title: '5. RESULT (A/B COMPARISON)',
+            subtitle: 'Bandingkan suara asli vs hasil AI & ekspor',
+            icon: Icons.compare_arrows_rounded,
+            colorStart: const Color(0xFFEC4899),
+            colorEnd: const Color(0xFFE11D48),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        selectedColor: const Color(0xFFFCE7F3),
+                        checkmarkColor: const Color(0xFFBE185D),
+                        label: const Center(
+                          child: Text(
+                            'Original Voice',
+                            style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        selected: !_abListenAi,
+                        onSelected: (_) => setState(() => _abListenAi = false),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        selectedColor: const Color(0xFFEDE9FE),
+                        checkmarkColor: const Color(0xFF6D28D9),
+                        label: const Center(
+                          child: Text(
+                            'AI Voice',
+                            style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        selected: _abListenAi,
+                        onSelected: (_) => setState(() => _abListenAi = true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (_abListenAi && !hasAiResult)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Text(
+                      _lastResult?.errorMessage ??
+                          'Output AI belum tersedia karena model ONNX Seed-VC/RVC belum terpasang di perangkat.',
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  )
+                else if (_sourceWavBytes != null)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFEC4899),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () {
+                      final bytes = (_abListenAi && hasAiResult)
+                          ? _lastResult!.outputWavBytes!
+                          : _sourceWavBytes!;
+                      unawaited(_playWavBytes(
+                        bytes,
+                        _abListenAi ? 'result_ai' : 'result_orig',
+                      ));
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                    label: Text(
+                      _abListenAi ? 'Play AI Voice' : 'Play Original Voice',
+                      style: const TextStyle(
+                          fontFamily: 'cairo', fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: StudioPalette.textPrimary,
+                          side: const BorderSide(color: StudioPalette.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () =>
+                            unawaited(_exportAudio(asMp3: false)),
+                        child: const Text('Save Audio',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: StudioPalette.textPrimary,
+                          side: const BorderSide(color: StudioPalette.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () =>
+                            unawaited(_exportAudio(asMp3: false)),
+                        child: const Text('Export WAV',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: StudioPalette.textPrimary,
+                          side: const BorderSide(color: StudioPalette.border),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => unawaited(_exportAudio(asMp3: true)),
+                        child: const Text('Export MP3',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _sectionCard({required String title, required Widget child}) {
+  Widget _sectionCard({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color colorStart,
+    required Color colorEnd,
+    required Widget child,
+  }) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: StudioPalette.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: StudioPalette.border),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colorStart.withValues(alpha: 0.24)),
+        boxShadow: [
+          BoxShadow(
+            color: colorEnd.withValues(alpha: 0.08),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontFamily: 'cairo',
-              fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.7,
-              color: StudioPalette.cyan,
-            ),
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [colorStart, colorEnd],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: colorEnd.withValues(alpha: 0.28),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Icon(icon, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                        color: colorEnd,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: StudioPalette.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Material(
             type: MaterialType.transparency,
             child: child,
@@ -1301,29 +1658,61 @@ class _SvrcStudioViewState extends State<SvrcStudioView> {
 
   Widget _sliderRow(
     String label,
+    String valueBadge,
     double value,
     double min,
     double max,
+    Color accentColor,
     ValueChanged<double> onChanged,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontFamily: 'cairo',
-            fontSize: 11,
-            color: StudioPalette.textSecondary,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w700,
+                  color: StudioPalette.textPrimary,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                valueBadge,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: accentColor,
+                ),
+              ),
+            ),
+          ],
         ),
-        Slider(
-          value: value.clamp(min, max),
-          min: min,
-          max: max,
-          activeColor: StudioPalette.goldGlow,
-          inactiveColor: StudioPalette.border,
-          onChanged: onChanged,
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 5,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 15),
+          ),
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            activeColor: accentColor,
+            inactiveColor: accentColor.withValues(alpha: 0.18),
+            onChanged: onChanged,
+          ),
         ),
       ],
     );

@@ -2,29 +2,32 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'pitch_maqam_analyzer.dart';
 
-/// Shared Dark DAW color palette inspired by pro audio pitch-lab workstations.
+/// Shared Colorful Pro Studio palette aligned with MI-Hafiz Studio's joyful,
+/// high-clarity aesthetic while keeping deep sapphire-indigo audio monitors.
 class StudioPalette {
   StudioPalette._();
 
-  static const Color bgDeep = Color(0xFF0E1117);
-  static const Color bgCanvas = Color(0xFF10151E);
-  static const Color surface = Color(0xFF171C26);
-  static const Color surfaceElevated = Color(0xFF1E2532);
-  static const Color border = Color(0xFF2B3445);
-  static const Color cyan = Color(0xFF2DD4BF);
-  static const Color sky = Color(0xFF38BDF8);
-  static const Color proBlue = Color(0xFF0EA5E9);
+  static const Color bgDeep = Color(0xFFF0F7FF);
+  static const Color bgCanvas = Color(0xFFF8FAFC);
+  static const Color surface = Color(0xFFFFFFFF);
+  static const Color surfaceElevated = Color(0xFFEEF5FF);
+  static const Color border = Color(0xFFD6E4F5);
+  static const Color cyan = Color(0xFF0D9488);
+  static const Color sky = Color(0xFF0284C7);
+  static const Color proBlue = Color(0xFF2563EB);
+  static const Color violet = Color(0xFF7C3AED);
+  static const Color pink = Color(0xFFEC4899);
   static const Color recordRed = Color(0xFFEF4444);
-  static const Color gold = Color(0xFFF59E0B);
-  static const Color goldGlow = Color(0xFFF6DDA0);
-  static const Color stageBgTop = Color(0xFF15120D);
-  static const Color stageBgBot = Color(0xFF1D1811);
-  static const Color accEmerald = Color(0xFF34C79A);
-  static const Color accAmber = Color(0xFFE0A94A);
-  static const Color accCoral = Color(0xFFE86A5C);
-  static const Color emerald = Color(0xFF22C55E);
-  static const Color textPrimary = Color(0xFFF1F5F9);
-  static const Color textSecondary = Color(0xFF94A3B8);
+  static const Color gold = Color(0xFFD97706);
+  static const Color goldGlow = Color(0xFFF59E0B);
+  static const Color stageBgTop = Color(0xFF0F172A);
+  static const Color stageBgBot = Color(0xFF1E1B4B);
+  static const Color accEmerald = Color(0xFF10B981);
+  static const Color accAmber = Color(0xFFF59E0B);
+  static const Color accCoral = Color(0xFFF43F5E);
+  static const Color emerald = Color(0xFF10B981);
+  static const Color textPrimary = Color(0xFF0F172A);
+  static const Color textSecondary = Color(0xFF475569);
   static const Color textMuted = Color(0xFF64748B);
 
   /// 3-zone cent accuracy color matching Practice Studio reference:
@@ -248,8 +251,8 @@ class DawPitchCanvasPainter extends CustomPainter {
               fontSize: isCompact ? 9.5 : 10.5,
               fontWeight: isZero ? FontWeight.w800 : FontWeight.w600,
               color: isZero
-                  ? StudioPalette.textPrimary
-                  : StudioPalette.textSecondary,
+                  ? const Color(0xFFF8FAFC)
+                  : const Color(0xFF94A3B8),
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -510,7 +513,9 @@ class DawPitchCanvasPainter extends CustomPainter {
           fontFamily: 'cairo',
           fontSize: isCompact ? 8.5 : 9.5,
           fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
-          color: highlight ? StudioPalette.textPrimary : StudioPalette.textMuted,
+          color: highlight
+              ? const Color(0xFFF8FAFC)
+              : const Color(0xFF94A3B8),
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -780,7 +785,7 @@ class DawComparePitchPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRRect(
       RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
-      Paint()..color = StudioPalette.bgCanvas,
+      Paint()..color = const Color(0xFF111827),
     );
 
     const double padX = 12.0;
