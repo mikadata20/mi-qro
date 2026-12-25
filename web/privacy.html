@@ -5,37 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kebijakan Privasi — Mi-Qro</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.65; color: #1e293b; background: #f8fafc; }
-    h1 { color: #059669; }
-    h2 { margin-top: 28px; color: #0f172a; }
-    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.04); }
-    .muted { color: #64748b; font-size: 0.9rem; }
+    :root { --accent: #059669; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 780px; margin: 36px auto; padding: 0 20px 40px; line-height: 1.7; color: #1e293b; background: #f8fafc; }
+    h1 { color: var(--accent); margin-bottom: 6px; font-size: 1.75rem; }
+    h2 { margin-top: 26px; color: #0f172a; font-size: 1.15rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
+    .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 30px; box-shadow: 0 6px 24px rgba(15,23,42,0.05); }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 20px; }
+    .pill { background: #f1f5f9; color: #334155; font-size: 0.85rem; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+    .muted { color: #64748b; font-size: 0.9rem; margin-top: 0; }
+    code { background: #f1f5f9; padding: 2px 6px; border-radius: 6px; font-size: 0.9em; color: #0f172a; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 14px 16px; margin: 18px 0; font-size: 0.94rem; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>Kebijakan Privasi Mi-Qro (Privacy Policy)</h1>
-    <p class="muted">Terakhir diperbarui: 1 Desember 2026</p>
+    <p class="muted">Terakhir diperbarui / Last updated: 25 Desember 2026</p>
+    <div class="meta">
+      <span class="pill">Aplikasi: Mi-Qro</span>
+      <span class="pill">Paket Android: <code>com.ngabar.app</code></span>
+      <span class="pill">Pengembang: Mikadata</span>
+    </div>
 
-    <p>Mi-Qro berkomitmen melindungi privasi pengguna saat membaca, menghafal, dan mempelajari Al-Qur'an maupun Iqro'.</p>
+    <!-- FLAVOR_INTRO -->
+    <p><strong>Mi-Qro</strong> (<code>com.ngabar.app</code>), dikembangkan oleh <strong>Mikadata</strong>, berkomitmen melindungi privasi Anda saat membaca, menghafal, dan mempelajari Al-Qur'an maupun Iqro'. Kebijakan Privasi ini menjelaskan secara transparan bagaimana aplikasi mengumpulkan, memproses, menyimpan, dan melindungi informasi Anda.</p>
+    <!-- /FLAVOR_INTRO -->
 
-    <h2>1. Pemrosesan Audio &amp; Mikrofon (RECORD_AUDIO)</h2>
-    <p>Izin mikrofon digunakan untuk pelacakan bacaan Al-Qur'an secara real-time, pencarian ayat dengan suara, fitur Sambung Ayat, Auto-Talqin, dan Sholat Mode. Pengenalan suara AI dijalankan langsung di perangkat (on-device). Audio hanya dikirim ke rekan sesi apabila Anda secara sadar bergabung ke sesi Majelis bersama.</p>
+    <div class="box">
+      <strong>Ringkasan Privasi Utama:</strong> Aplikasi tidak mewajibkan pembuatan akun, tidak menjual data pribadi pengguna, dan menjalankan pemrosesan pengenalan suara Al-Qur'an (AI) secara langsung di perangkat (<em>on-device</em>).
+    </div>
 
-    <h2>2. Pemrosesan Kamera (CAMERA)</h2>
-    <p>Izin kamera hanya digunakan saat Anda memilih fitur Scan Mushaf Fisik (OCR offline) untuk mendeteksi teks ayat secara lokal di perangkat. Gambar tidak diunggah atau disimpan ke server eksternal.</p>
+    <h2>1. Pemrosesan Audio &amp; Mikrofon (<code>RECORD_AUDIO</code>)</h2>
+    <p>Izin mikrofon hanya digunakan secara aktif saat Anda memulai fitur berbasis suara — seperti pelacakan bacaan Al-Qur'an real-time, pencarian ayat dengan suara, Auto-Talqin, latihan Tajwid/Mad Meter, dan Mode Imam / Sholat. Pengenalan suara AI dijalankan langsung di perangkat (<em>on-device</em>) dan <strong>rekaman suara tidak dikirim atau disimpan di server kami</strong>. Audio hanya ditransmisikan ke peserta lain apabila Anda secara sadar bergabung ke sesi Majelis / Ngaji Bareng.</p>
 
-    <h2>3. Rekam Layar (Media Projection)</h2>
-    <p>Izin rekam layar hanya aktif saat Anda menekan tombol rekam layar untuk menyimpan video bacaan secara lokal di perangkat Anda.</p>
+    <!-- FLAVOR_SENSORS -->
+    <h2>2. Sensor Perangkat &amp; Preferensi Lokasi/Kota</h2>
+    <p>Untuk fitur arah Kiblat, penghitung sujud Sajadah Smart, dan jadwal sholat 5 waktu, aplikasi menggunakan sensor bawaan perangkat (magnetometer/kompas, sensor jarak/<em>proximity</em>, dan sensor cahaya) serta kota/koordinat yang Anda pilih. Data sensor diproses secara lokal di perangkat secara real-time dan tidak pernah dikirim atau dibagikan ke pihak ketiga.</p>
+    <!-- /FLAVOR_SENSORS -->
 
-    <h2>4. Pembayaran &amp; Langganan</h2>
-    <p>Pembelian langganan Mi-Qro Premium di aplikasi Android diproses secara aman melalui Google Play Billing. Kami tidak menyimpan nomor kartu kredit atau data pembayaran sensitif Anda.</p>
+    <h2>3. Kamera (<code>CAMERA</code>)</h2>
+    <p>Izin kamera bersifat opsional dan hanya digunakan apabila Anda membuka pemindai kode QR (Majelis/TV) atau fitur pindai mushaf fisik (OCR lokal). Gambar diproses secara lokal di perangkat dan tidak diunggah ke server eksternal.</p>
 
-    <h2>5. Penyimpanan Data Lokal</h2>
-    <p>Preferensi bacaan, progres surat/ayat, jadwal sholat, dan status langganan disimpan secara lokal pada perangkat menggunakan penyimpanan aplikasi standar.</p>
+    <h2>4. Rekam Layar &amp; Media (<code>FOREGROUND_SERVICE_MEDIA_PROJECTION</code>)</h2>
+    <p>Izin rekam layar hanya aktif ketika Anda secara eksplisit menekan tombol rekam layar atau ekspor video bacaan, dan hasilnya disimpan secara lokal pada perangkat Anda.</p>
 
-    <h2>6. Kontak &amp; Penghapusan Data</h2>
-    <p>Anda dapat menghapus seluruh data lokal aplikasi kapan saja melalui menu Pengaturan atau dengan menghapus instalasi aplikasi. Untuk pertanyaan privasi, hubungi pengembang melalui repositori atau kontak resmi Mi-Qro (<code>mikadata.id@gmail.com</code>).</p>
+    <h2>5. Notifikasi (<code>POST_NOTIFICATIONS</code>)</h2>
+    <p>Izin notifikasi digunakan untuk pengingat jadwal sholat, pengingat murajaah/hafalan harian, dan kontrol pemutaran audio murottal lokal. Anda dapat menonaktifkan notifikasi kapan saja melalui pengaturan perangkat.</p>
+
+    <h2>6. Pembayaran &amp; Langganan (Google Play Billing)</h2>
+    <p>Pembelian langganan Premium di aplikasi Android diproses sepenuhnya melalui <strong>Google Play Billing</strong> (dan App Store untuk iOS / Xendit untuk akses web). Kami <strong>tidak</strong> mengumpulkan, melihat, atau menyimpan nomor kartu kredit, rekening bank, maupun kredensial pembayaran sensitif Anda.</p>
+
+    <h2>7. Penyimpanan Data &amp; Berbagi Data dengan Pihak Ketiga</h2>
+    <ul>
+      <li>Seluruh preferensi aplikasi, riwayat bacaan, progres hafalan/tajwid, jadwal sholat, dan status langganan disimpan secara lokal di perangkat Anda (<em>local storage / SharedPreferences</em>).</li>
+      <li>Aplikasi dapat mengunduh aset publik bacaan Al-Qur'an, audio qori, atau file model AI ke penyimpanan perangkat agar dapat digunakan secara offline.</li>
+      <li>Kami <strong>tidak menjual, menyewakan, atau membagikan</strong> data pribadi pengguna kepada pengiklan maupun broker data pihak ketiga.</li>
+    </ul>
+
+    <h2>8. Privasi Anak</h2>
+    <p>Aplikasi ini dirancang ramah keluarga dan dapat digunakan oleh anak-anak bersama orang tua/guru. Kami tidak secara sadar mengumpulkan informasi pribadi yang dapat mengidentifikasi anak-anak di bawah umur.</p>
+
+    <h2>9. Penghapusan Data &amp; Hak Pengguna</h2>
+    <p>Karena seluruh data pengguna disimpan secara lokal pada perangkat Anda, Anda dapat menghapus seluruh data aplikasi kapan saja melalui menu <strong>Pengaturan → Reset Data</strong> di dalam aplikasi, melalui <em>Pengaturan Android → Aplikasi → Hapus Data</em>, atau dengan menghapus instalasi aplikasi. Untuk permintaan penghapusan data terkait transaksi langganan atau pertanyaan privasi, silakan hubungi email resmi di bawah ini.</p>
+
+    <h2>10. Kontak Pengembang</h2>
+    <p>Jika Anda memiliki pertanyaan terkait Kebijakan Privasi <strong>Mi-Qro</strong> (<code>com.ngabar.app</code>), hubungi kami di:<br />
+    <strong>Email:</strong> <code>mikadata.id@gmail.com</code><br />
+    <strong>Pengembang:</strong> Mikadata</p>
   </div>
 </body>
 </html>

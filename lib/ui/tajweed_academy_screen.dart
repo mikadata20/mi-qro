@@ -15,6 +15,7 @@ import '../iqro/iqro_audio_service.dart';
 import 'kitabah_canvas_screen.dart';
 import 'widgets/mad_harakat_arena.dart';
 import 'widgets/tajweed_chapter_exam_screen.dart';
+import 'widgets/tajweed_five_pack_hub.dart';
 import 'widgets/tajweed_flashcard_drill_screen.dart';
 import 'widgets/tajweed_makhraj_atlas.dart';
 
@@ -137,8 +138,7 @@ class TajweedAcademyScreen extends StatefulWidget {
   State<TajweedAcademyScreen> createState() => _TajweedAcademyScreenState();
 }
 
-class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
-    with SingleTickerProviderStateMixin {
+class _TajweedAcademyScreenState extends State<TajweedAcademyScreen> {
   static const String _masteredPrefsKey = 'tajweed_academy_mastered_v1';
 
   static const List<_TajweedLesson> _lessons = [
@@ -594,7 +594,8 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     ),
   ];
 
-  late final TabController _tabController;
+  // null = 5-Pack Colorful Bento Studio Hub; 0..4 = Active Pack Full View
+  int? _activePackIndex;
   final QuranAudioService _quranAudio = QuranAudioService.instance;
   final IqroAudioService _iqroAudio = IqroAudioService.instance;
 
@@ -629,18 +630,27 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
     unawaited(_loadMastered());
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
     unawaited(_stopTalaqqiRecording(keepAudio: false));
     unawaited(_talaqqiPlayer?.dispose());
     unawaited(_quranAudio.stop());
     unawaited(_iqroAudio.stop());
     super.dispose();
+  }
+
+  void _openPack(int index) {
+    final target = index.clamp(0, 4);
+    if (!mounted) return;
+    setState(() => _activePackIndex = target);
+  }
+
+  void _returnToPackHub() {
+    if (!mounted) return;
+    setState(() => _activePackIndex = null);
   }
 
   bool get _isId => AppState.instance.isIndonesian;
@@ -914,81 +924,233 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Widget _buildActivePackBody({
+    required int packIndex,
+    required bool isDark,
+    required Color card,
+    required Color fg,
+    required Color sub,
+  }) {
+    switch (packIndex) {
+      case 0:
+        return _buildCurriculumTab(isDark: isDark, card: card, fg: fg, sub: sub);
+      case 1:
+        return _buildMakhrajLabTab(isDark: isDark, card: card, fg: fg, sub: sub);
+      case 2:
+        return const MadHarakatArena();
+      case 3:
+        return _buildTalaqqiTab(isDark: isDark, card: card, fg: fg, sub: sub);
+      case 4:
+      default:
+        return _buildEarQuizTab(isDark: isDark, card: card, fg: fg, sub: sub);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = AppState.instance.isDarkMode;
-    final bg = isDark ? const Color(0xFF07130F) : const Color(0xFFF8FAFC);
+    final bg = isDark ? const Color(0xFF07130F) : const Color(0xFFF3FAF8);
     final card = isDark ? const Color(0xFF0E1F19) : Colors.white;
     final fg = isDark ? Colors.white : const Color(0xFF0F172A);
     final sub = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
 
-    return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
-        backgroundColor: isDark ? const Color(0xFF0B1C16) : Colors.white,
-        foregroundColor: fg,
-        elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _isId ? 'Akademi Tajwid Modern' : 'Modern Tajweed Academy',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
-            ),
-            Text(
-              _isId
-                  ? 'Kurikulum • Lab Makhraj • Harakat Live • Talaqqi A/B • Kuis'
-                  : 'Curriculum • Makhraj Lab • Live Mad • Talaqqi A/B • Quiz',
-              style: TextStyle(fontSize: 10.5, color: sub),
-            ),
-          ],
-        ),
-        actions: [
-          if (widget.onOpenAiTajweedMode != null)
-            TextButton.icon(
-              onPressed: () {
-                Navigator.of(context).pop();
-                widget.onOpenAiTajweedMode!();
-              },
-              icon: const Icon(Icons.auto_awesome_rounded,
-                  size: 16, color: Color(0xFF10B981)),
-              label: Text(
-                _isId ? 'Mushaf AI' : 'AI Mode',
-                style: const TextStyle(
-                  color: Color(0xFF10B981),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w900,
-                ),
+    final int? activeIdx = _activePackIndex;
+    final TajweedPackMeta? activePack =
+        activeIdx != null ? kTajweedPacks[activeIdx] : null;
+    final int passedExams =
+        _examScores.values.where((score) => score >= 70).length;
+
+    return PopScope(
+      canPop: activeIdx == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && activeIdx != null) {
+          _returnToPackHub();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: bg,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          flexibleSpace: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: activePack != null
+                    ? [activePack.colorStart, activePack.colorEnd]
+                    : const [Color(0xFF059669), Color(0xFF0EA5E9)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
             ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          indicatorColor: const Color(0xFF10B981),
-          labelColor: const Color(0xFF10B981),
-          unselectedLabelColor: sub,
-          labelStyle:
-              const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
-          tabs: [
-            Tab(text: _isId ? '1. Kurikulum' : '1. Lessons'),
-            Tab(text: _isId ? '2. Lab Makhraj' : '2. Makhraj Lab'),
-            Tab(text: _isId ? '3. Meter Harakat' : '3. Mad Meter'),
-            Tab(text: _isId ? '4. Talaqqi A/B' : '4. Talaqqi A/B'),
-            Tab(text: _isId ? '5. Kuis Telinga' : '5. Ear Quiz'),
+          ),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+            tooltip: activePack != null
+                ? (_isId ? 'Kembali ke 5 Pack' : 'Back to 5 Packs')
+                : null,
+            onPressed: () {
+              if (activePack != null) {
+                HapticFeedback.selectionClick();
+                _returnToPackHub();
+              } else {
+                Navigator.of(context).pop();
+              }
+            },
+          ),
+          title: activePack == null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isId ? 'Akademi Tajwid Modern' : 'Modern Tajweed Academy',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Text(
+                      _isId
+                          ? '5 Pack Pro • Kurikulum • Makhraj • Mad • Talaqqi • Kuis'
+                          : '5 Pro Packs • Lessons • Makhraj • Mad • Talaqqi • Quiz',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Text(activePack.emoji, style: const TextStyle(fontSize: 20)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pack ${activePack.index + 1} · ${activePack.title(_isId)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            activePack.subtitle(_isId),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.white.withValues(alpha: 0.88),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+          actions: [
+            if (widget.onOpenAiTajweedMode != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onOpenAiTajweedMode!();
+                  },
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 15,
+                          color: Color(0xFFFDE047),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _isId ? 'Mushaf AI' : 'AI Mode',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildCurriculumTab(isDark: isDark, card: card, fg: fg, sub: sub),
-          _buildMakhrajLabTab(isDark: isDark, card: card, fg: fg, sub: sub),
-          const MadHarakatArena(),
-          _buildTalaqqiTab(isDark: isDark, card: card, fg: fg, sub: sub),
-          _buildEarQuizTab(isDark: isDark, card: card, fg: fg, sub: sub),
-        ],
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 280),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.03),
+                end: Offset.zero,
+              ).animate(anim),
+              child: child,
+            ),
+          ),
+          child: activeIdx == null
+              ? KeyedSubtree(
+                  key: const ValueKey<String>('tajweed_five_pack_hub'),
+                  child: TajweedFivePackHub(
+                    masteredCount: _masteredIds.length,
+                    totalLessons: _lessons.length,
+                    passedExamsCount: passedExams,
+                    quizScore: _quizScore,
+                    quizStreak: _quizStreak,
+                    onSelectPack: _openPack,
+                    onOpenAiTajweedMode: widget.onOpenAiTajweedMode != null
+                        ? () {
+                            Navigator.of(context).pop();
+                            widget.onOpenAiTajweedMode!();
+                          }
+                        : null,
+                  ),
+                )
+              : KeyedSubtree(
+                  key: ValueKey<int>(activeIdx),
+                  child: _buildActivePackBody(
+                    packIndex: activeIdx,
+                    isDark: isDark,
+                    card: card,
+                    fg: fg,
+                    sub: sub,
+                  ),
+                ),
+        ),
+        bottomNavigationBar: activeIdx != null
+            ? TajweedFivePackDock(
+                activePackIndex: activeIdx,
+                onReturnToHub: _returnToPackHub,
+                onSelectPack: _openPack,
+              )
+            : null,
       ),
     );
   }
@@ -1589,8 +1751,10 @@ class _TajweedAcademyScreenState extends State<TajweedAcademyScreen>
                                   ),
                                   onPressed: () {
                                     final idx = _lessons.indexOf(lesson);
-                                    setState(() => _talaqqiLessonIdx = idx);
-                                    _tabController.animateTo(3);
+                                    setState(() {
+                                      _talaqqiLessonIdx = idx;
+                                      _activePackIndex = 3;
+                                    });
                                   },
                                   icon: const Icon(Icons.mic_rounded, size: 15),
                                   label: const Text(

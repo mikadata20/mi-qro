@@ -19,6 +19,7 @@ case "${FLAVOR}" in
   miqro)
     ENTRY_FILE="lib/main_miqro.dart"
     APP_NAME="Mi-Qro"
+    APP_PACKAGE="com.ngabar.app"
     APP_DESC="Mi-Qro — Al-Qur'an Mushaf & Terjemah, Murottal, Iqro 1-6, Ngaji Bareng & TV Mode"
     THEME_COLOR="#059669"
     MANIFEST_ID="mi-qro-app"
@@ -27,6 +28,7 @@ case "${FLAVOR}" in
   mihafiz)
     ENTRY_FILE="lib/main_mihafiz.dart"
     APP_NAME="Mi-Hafiz"
+    APP_PACKAGE="com.ngabar.hafiz"
     APP_DESC="Mi-Hafiz — Studio Hafalan Al-Qur'an AI 3 Langkah, Ziyadah, Murojaah, Kitabah & Tasmi'"
     THEME_COLOR="#4F46E5"
     MANIFEST_ID="mi-hafiz-app"
@@ -35,6 +37,7 @@ case "${FLAVOR}" in
   mipray)
     ENTRY_FILE="lib/main_mipray.dart"
     APP_NAME="Mi-Pray"
+    APP_PACKAGE="com.ngabar.pray"
     APP_DESC="Mi-Pray — Jadwal Sholat 5 Waktu, Mode Imam AI, Sajadah Smart Kiblat & Panduan Sholat"
     THEME_COLOR="#0F766E"
     MANIFEST_ID="mi-pray-app"
@@ -43,6 +46,7 @@ case "${FLAVOR}" in
   mistudio)
     ENTRY_FILE="lib/main_mistudio.dart"
     APP_NAME="Mi-Studio"
+    APP_PACKAGE="com.ngabar.studio"
     APP_DESC="Mi-Studio — Video Murottal Studio 9:16, Practice Studio Pitch Maqam DAW & Tajwid Academy"
     THEME_COLOR="#7C3AED"
     MANIFEST_ID="mi-studio-app"
@@ -52,6 +56,7 @@ case "${FLAVOR}" in
     FLAVOR="full"
     ENTRY_FILE="lib/main.dart"
     APP_NAME="Mi-Qro"
+    APP_PACKAGE="com.ngabar.app"
     APP_DESC="Mi-Qro — Quran Digital, Murottal, Hafalan AI, Iqro, Sajadah Smart & Video Studio"
     THEME_COLOR="#059669"
     MANIFEST_ID="mi-qro-app"
@@ -101,6 +106,7 @@ if [ "${FLAVOR}" != "full" ]; then
   if command -v node >/dev/null 2>&1; then
     FLAVOR="${FLAVOR}" \
     APP_NAME="${APP_NAME}" \
+    APP_PACKAGE="${APP_PACKAGE}" \
     APP_DESC="${APP_DESC}" \
     THEME_COLOR="${THEME_COLOR}" \
     MANIFEST_ID="${MANIFEST_ID}" \
@@ -108,6 +114,7 @@ if [ "${FLAVOR}" != "full" ]; then
       const fs = require("fs");
       const flavor = process.env.FLAVOR;
       const appName = process.env.APP_NAME;
+      const appPackage = process.env.APP_PACKAGE;
       const appDesc = process.env.APP_DESC;
       const themeColor = process.env.THEME_COLOR;
       const manifestId = process.env.MANIFEST_ID;
@@ -146,6 +153,34 @@ if [ "${FLAVOR}" != "full" ]; then
         let sw = fs.readFileSync(swPath, "utf8");
         sw = sw.replace(/const CACHE_NAME = '\''([^'\'']+)'\'';/, `const CACHE_NAME = '\''$1-${flavor}'\'';`);
         fs.writeFileSync(swPath, sw);
+      }
+
+      // 4. Customize privacy.html & terms.html for the target Play Store app flavor
+      const introByFlavor = {
+        mipray: `<p><strong>Mi-Pray</strong> (<code>${appPackage}</code>), dikembangkan oleh <strong>Mikadata</strong>, adalah aplikasi pendamping ibadah sholat yang menghadirkan Jadwal Sholat 5 Waktu, Mode Imam AI, Sajadah Smart (Kiblat, Penghitung Sujud, Tasbih), dan Panduan Sholat. Kebijakan Privasi ini menjelaskan secara transparan bagaimana Mi-Pray mengumpulkan, memproses, dan melindungi data Anda.</p>`,
+        mihafiz: `<p><strong>Mi-Hafiz</strong> (<code>${appPackage}</code>), dikembangkan oleh <strong>Mikadata</strong>, adalah studio hafalan Al-Qur'\''an berbasis AI (Ziyadah, Murojaah, Kitabah, Tasmi'\'', Auto-Talqin, dan 3-Track SRS). Kebijakan Privasi ini menjelaskan secara transparan bagaimana Mi-Hafiz memproses dan melindungi data Anda.</p>`,
+        mistudio: `<p><strong>Mi-Studio</strong> (<code>${appPackage}</code>), dikembangkan oleh <strong>Mikadata</strong>, adalah studio latihan qiroah &amp; konten islami (Video Murottal 9:16, Practice Studio Pitch/Maqam DAW, dan Akademi Tajwid Modern). Kebijakan Privasi ini menjelaskan secara transparan bagaimana Mi-Studio memproses dan melindungi data Anda.</p>`
+      };
+
+      const privacyPath = "build/web/privacy.html";
+      if (fs.existsSync(privacyPath)) {
+        let p = fs.readFileSync(privacyPath, "utf8");
+        p = p.replace(/--accent:\s*#059669;/g, `--accent: ${themeColor};`);
+        p = p.replace(/Mi-Qro/g, appName);
+        p = p.replace(/com\.ngabar\.app/g, appPackage);
+        if (introByFlavor[flavor]) {
+          p = p.replace(/<!-- FLAVOR_INTRO -->[\s\S]*?<!-- \/FLAVOR_INTRO -->/, `<!-- FLAVOR_INTRO -->\n    ${introByFlavor[flavor]}\n    <!-- /FLAVOR_INTRO -->`);
+        }
+        fs.writeFileSync(privacyPath, p);
+      }
+
+      const termsPath = "build/web/terms.html";
+      if (fs.existsSync(termsPath)) {
+        let t = fs.readFileSync(termsPath, "utf8");
+        t = t.replace(/--accent:\s*#059669;/g, `--accent: ${themeColor};`);
+        t = t.replace(/Mi-Qro/g, appName);
+        t = t.replace(/com\.ngabar\.app/g, appPackage);
+        fs.writeFileSync(termsPath, t);
       }
     '
   fi
