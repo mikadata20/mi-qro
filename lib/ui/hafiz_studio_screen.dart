@@ -182,6 +182,26 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   }
 
   bool get _isId => AppState.instance.isIndonesian;
+  bool get _dark => AppState.instance.isDarkMode;
+  Color get _cardBg => _dark ? const Color(0xFF102029) : Colors.white;
+  Color get _fieldBg =>
+      _dark ? const Color(0xFF162B36) : const Color(0xFFF1F5F9);
+  Color get _ink => _dark ? Colors.white : const Color(0xFF0F172A);
+  Color get _inkSub =>
+      _dark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+  Color get _inkMuted =>
+      _dark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
+  Color get _cardBorder =>
+      _dark ? Colors.white12 : const Color(0xFFE2E8F0);
+  List<BoxShadow>? get _cardShadow => _dark
+      ? null
+      : [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ];
 
   String _surahLatin(int surah) {
     final meta = widget.controller.repository.surahMetadata;
@@ -498,7 +518,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E1B16),
+      backgroundColor: _cardBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -522,8 +542,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               children: [
                 Text(
                   _isId ? 'Tambah Target Hafalan' : 'Add Memorization Target',
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _ink,
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
                   ),
@@ -536,13 +556,20 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   children: [
                     ActionChip(
                       avatar: const Icon(Icons.bolt_rounded,
-                          size: 16, color: Color(0xFF10B981)),
+                          size: 16, color: Color(0xFF059669)),
                       label: Text(_isId ? '+ Juz 30 Pendek' : '+ Short Juz 30'),
-                      backgroundColor: const Color(0xFF13261F),
-                      labelStyle: const TextStyle(
-                          color: Colors.white,
+                      backgroundColor: _dark
+                          ? const Color(0xFF13261F)
+                          : const Color(0xFFECFDF5),
+                      side: BorderSide(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.4),
+                      ),
+                      labelStyle: TextStyle(
+                          color: _dark
+                              ? Colors.white
+                              : const Color(0xFF065F46),
                           fontSize: 11.5,
-                          fontWeight: FontWeight.w700),
+                          fontWeight: FontWeight.w800),
                       onPressed: () async {
                         final added = await _srs.addPresetPack('juz30_short');
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -553,15 +580,22 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     ),
                     ActionChip(
                       avatar: const Icon(Icons.auto_awesome_rounded,
-                          size: 16, color: Color(0xFFF59E0B)),
+                          size: 16, color: Color(0xFFD97706)),
                       label: Text(_isId
                           ? '+ Surat Pilihan (Mulk/Yasin/Kahfi)'
                           : '+ Selected Surahs'),
-                      backgroundColor: const Color(0xFF13261F),
-                      labelStyle: const TextStyle(
-                          color: Colors.white,
+                      backgroundColor: _dark
+                          ? const Color(0xFF13261F)
+                          : const Color(0xFFFFFBEB),
+                      side: BorderSide(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                      ),
+                      labelStyle: TextStyle(
+                          color: _dark
+                              ? Colors.white
+                              : const Color(0xFF92400E),
                           fontSize: 11.5,
-                          fontWeight: FontWeight.w700),
+                          fontWeight: FontWeight.w800),
                       onPressed: () async {
                         final added = await _srs.addPresetPack('pilihan');
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -572,25 +606,27 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     ),
                   ],
                 ),
-                const Divider(color: Colors.white12, height: 24),
+                Divider(color: _cardBorder, height: 24),
                 Text(
-                  _isId ? 'Atau Pilih Surat & Rentang Ayat:' : 'Or Custom Surah & Ayahs:',
-                  style: const TextStyle(
-                      color: Color(0xFF94A3B8),
+                  _isId
+                      ? 'Atau Pilih Surat & Rentang Ayat:'
+                      : 'Or Custom Surah & Ayahs:',
+                  style: TextStyle(
+                      color: _inkSub,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<int>(
                   initialValue: selectedSurah,
-                  dropdownColor: const Color(0xFF13261F),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  dropdownColor: _cardBg,
+                  style: TextStyle(color: _ink, fontSize: 13),
                   decoration: InputDecoration(
                     filled: true,
-                    fillColor: const Color(0xFF13261F),
+                    fillColor: _fieldBg,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFF234136)),
+                      borderSide: BorderSide(color: _cardBorder),
                     ),
                   ),
                   items: List.generate(114, (i) {
@@ -618,19 +654,20 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: startA,
-                        dropdownColor: const Color(0xFF13261F),
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        dropdownColor: _cardBg,
+                        style: TextStyle(color: _ink, fontSize: 13),
                         decoration: InputDecoration(
                           labelText: _isId ? 'Dari Ayat' : 'From Ayah',
-                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                          labelStyle: TextStyle(color: _inkSub),
                           filled: true,
-                          fillColor: const Color(0xFF13261F),
+                          fillColor: _fieldBg,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
                         items: List.generate(maxA, (i) => i + 1)
-                            .map((a) => DropdownMenuItem(value: a, child: Text('Ayat $a')))
+                            .map((a) => DropdownMenuItem(
+                                value: a, child: Text('Ayat $a')))
                             .toList(),
                         onChanged: (v) {
                           if (v == null) return;
@@ -645,19 +682,20 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         initialValue: endA,
-                        dropdownColor: const Color(0xFF13261F),
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        dropdownColor: _cardBg,
+                        style: TextStyle(color: _ink, fontSize: 13),
                         decoration: InputDecoration(
                           labelText: _isId ? 'Sampai Ayat' : 'To Ayah',
-                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                          labelStyle: TextStyle(color: _inkSub),
                           filled: true,
-                          fillColor: const Color(0xFF13261F),
+                          fillColor: _fieldBg,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
                         items: List.generate(maxA - startA + 1, (i) => startA + i)
-                            .map((a) => DropdownMenuItem(value: a, child: Text('Ayat $a')))
+                            .map((a) => DropdownMenuItem(
+                                value: a, child: Text('Ayat $a')))
                             .toList(),
                         onChanged: (v) {
                           if (v == null) return;
@@ -671,6 +709,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -705,7 +744,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     final name = _surahLatin(unit.surah);
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0E1B16),
+      backgroundColor: _cardBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -717,8 +756,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           children: [
             Text(
               '${_isId ? "Nilai Setoran" : "Rate Review"} • $name ${unit.startAyah}–${unit.endAyah}',
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: _ink,
                 fontSize: 15,
                 fontWeight: FontWeight.w900,
               ),
@@ -728,7 +767,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               _isId
                   ? 'Jadwal muroja\'ah otomatis menyesuaikan kelancaran bacaan Anda.'
                   : 'Next review date adapts automatically to your fluency.',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+              style: TextStyle(color: _inkSub, fontSize: 12),
             ),
             const SizedBox(height: 14),
             Row(
@@ -935,8 +974,6 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
 
     final scaffoldBg =
         isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC);
-    final tabDarkSurface =
-        isDark ? const Color(0xFF0A1419) : const Color(0xFF0F2230);
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -1080,9 +1117,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 },
                 onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
               ),
-              Container(color: tabDarkSurface, child: _buildSrsTab()),
-              Container(color: tabDarkSurface, child: _buildTikrarTab()),
-              Container(color: tabDarkSurface, child: _buildTasmiExamTab()),
+              _buildSrsTab(),
+              _buildTikrarTab(),
+              _buildTasmiExamTab(),
             ],
           ),
         ),
@@ -1109,13 +1146,19 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF0E2920), Color(0xFF0A1D17)],
+                gradient: LinearGradient(
+                  colors: _dark
+                      ? const [Color(0xFF0E2920), Color(0xFF0A1D17)]
+                      : const [Color(0xFFECFDF5), Color(0xFFE0F2FE)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                  color: const Color(0xFF10B981)
+                      .withValues(alpha: _dark ? 0.35 : 0.30),
                 ),
+                boxShadow: _cardShadow,
               ),
               child: Row(
                 children: [
@@ -1128,19 +1171,19 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   _metricPill(
                     label: _isId ? 'Total Ayat' : 'Ayahs',
                     value: '${_srs.totalMemorizedAyahs}',
-                    color: const Color(0xFF38BDF8),
+                    color: const Color(0xFF0284C7),
                   ),
                   const SizedBox(width: 8),
                   _metricPill(
                     label: _isId ? 'Streak' : 'Streak',
                     value: '${_srs.streakDays}🔥',
-                    color: const Color(0xFFF59E0B),
+                    color: const Color(0xFFD97706),
                   ),
                   const SizedBox(width: 8),
                   _metricPill(
                     label: _isId ? 'Hari Ini' : 'Today',
                     value: '${_srs.todayReviews}',
-                    color: const Color(0xFFA78BFA),
+                    color: const Color(0xFF7C3AED),
                   ),
                 ],
               ),
@@ -1157,35 +1200,36 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0E1F19),
-                    borderRadius: BorderRadius.circular(14),
+                    color: _dark ? const Color(0xFF0E1F19) : const Color(0xFFF0F9FF),
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.40),
                     ),
+                    boxShadow: _cardShadow,
                   ),
                   child: Row(
                     children: [
                       const Icon(Icons.calendar_view_week_rounded,
-                          color: Color(0xFF38BDF8), size: 20),
+                          color: Color(0xFF0284C7), size: 20),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              _isId
-                                  ? '📖 Fami bi Syauqin • ${todayHizb.arabicMnemonic}'
-                                  : '📖 Fami bi Syauqin • ${todayHizb.arabicMnemonic}',
-                              style: const TextStyle(
-                                color: Color(0xFF38BDF8),
+                              '📖 Fami bi Syauqin • ${todayHizb.arabicMnemonic}',
+                              style: TextStyle(
+                                color: _dark
+                                    ? const Color(0xFF38BDF8)
+                                    : const Color(0xFF0369A1),
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w900,
                               ),
                             ),
                             Text(
                               _isId ? todayHizb.titleId : todayHizb.titleEn,
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: _ink,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -1212,31 +1256,34 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEF4444).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(14),
+                    color: const Color(0xFFEF4444)
+                        .withValues(alpha: _dark ? 0.14 : 0.08),
+                    borderRadius: BorderRadius.circular(16),
                     border: Border.all(
-                      color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.42),
                     ),
                   ),
                   child: Row(
                     children: [
                       const Icon(Icons.local_fire_department_rounded,
-                          color: Color(0xFFF87171), size: 20),
+                          color: Color(0xFFEF4444), size: 20),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           _isId
                               ? '🔥 ${_srs.weakSpotCount} Titik Rawan terdeteksi — Latih di Klinik Heatmap'
                               : '🔥 ${_srs.weakSpotCount} Weak Spots detected — Open Heatmap Clinic',
-                          style: const TextStyle(
-                            color: Color(0xFFFCA5A5),
+                          style: TextStyle(
+                            color: _dark
+                                ? const Color(0xFFFCA5A5)
+                                : const Color(0xFFB91C1C),
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
                       const Icon(Icons.chevron_right_rounded,
-                          color: Color(0xFFF87171), size: 18),
+                          color: Color(0xFFEF4444), size: 18),
                     ],
                   ),
                 ),
@@ -1252,13 +1299,14 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       HafizProgramService.instance.pendingSholatSrsUnitIds;
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0E1F19),
-                      borderRadius: BorderRadius.circular(15),
+                      color: _cardBg,
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.42),
+                        color: const Color(0xFF10B981).withValues(alpha: 0.35),
                       ),
+                      boxShadow: _cardShadow,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1266,15 +1314,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         Row(
                           children: [
                             const Icon(Icons.mosque_rounded,
-                                color: Color(0xFF34D399), size: 18),
+                                color: Color(0xFF059669), size: 18),
                             const SizedBox(width: 7),
                             Expanded(
                               child: Text(
                                 _isId
                                     ? '🕌 Muroja\'ah dalam Sholat (FSRS → Rakaat 1 & 2)'
                                     : '🕌 Prayer-Driven Muroja\'ah (FSRS → Rakaat 1 & 2)',
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: _ink,
                                   fontSize: 12.2,
                                   fontWeight: FontWeight.w900,
                                 ),
@@ -1297,9 +1345,16 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                                   padding: const EdgeInsets.only(right: 6),
                                   child: ChoiceChip(
                                     label: Text(slot.label(isId: _isId),
-                                        style: const TextStyle(fontSize: 10.5)),
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _sholatSrsSlot == slot
+                                              ? Colors.white
+                                              : _inkMuted,
+                                        )),
                                     selected: _sholatSrsSlot == slot,
                                     selectedColor: const Color(0xFF10B981),
+                                    backgroundColor: _fieldBg,
                                     onSelected: (_) =>
                                         setState(() => _sholatSrsSlot = slot),
                                   ),
@@ -1314,7 +1369,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                               child: FilledButton.icon(
                                 style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFF10B981),
-                                  foregroundColor: const Color(0xFF022014),
+                                  foregroundColor: Colors.white,
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 9),
                                 ),
@@ -1343,7 +1398,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                               const SizedBox(width: 8),
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFFFDE68A),
+                                  foregroundColor: _dark
+                                      ? const Color(0xFFFDE68A)
+                                      : const Color(0xFFB45309),
                                   side: const BorderSide(
                                       color: Color(0xFFF59E0B)),
                                   padding: const EdgeInsets.symmetric(
@@ -1380,24 +1437,33 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0E1F19),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white12),
+                  color: _cardBg,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: _cardBorder),
+                  boxShadow: _cardShadow,
                 ),
                 child: Column(
                   children: [
-                    const Icon(Icons.auto_stories_rounded,
-                        color: Color(0xFF10B981), size: 36),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: _dark ? 0.18 : 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.auto_stories_rounded,
+                          color: Color(0xFF10B981), size: 32),
+                    ),
                     const SizedBox(height: 10),
                     Text(
                       _isId
                           ? 'Mulai Jadwal Hafalan 3-Track (Sabaq – Sabqi – Manzil)'
                           : 'Start Your 3-Track Memorization Schedule',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: _ink,
                         fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -1406,8 +1472,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                           ? 'Pilih paket cepat di bawah atau tambahkan surat/ayat target Anda. MI-QRO otomatis mengatur jadwal muroja\'ah harian.'
                           : 'Pick a quick pack below or add custom ayahs. MI-QRO schedules your daily reviews automatically.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: Color(0xFF94A3B8), fontSize: 12),
+                      style: TextStyle(color: _inkSub, fontSize: 12),
                     ),
                     const SizedBox(height: 14),
                     Wrap(
@@ -1418,6 +1483,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
                           ),
                           onPressed: () async {
                             final n = await _srs.addPresetPack('juz30_short');
@@ -1432,7 +1498,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         ),
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFF59E0B),
+                            foregroundColor: _dark
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFFB45309),
                             side: const BorderSide(color: Color(0xFFF59E0B)),
                           ),
                           onPressed: () async {
@@ -1442,16 +1510,18 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                                 : '✨ $n selected surah blocks added!');
                           },
                           icon: const Icon(Icons.star_rounded, size: 16),
-                          label: Text(_isId ? 'Surat Pilihan' : 'Selected Surahs'),
+                          label:
+                              Text(_isId ? 'Surat Pilihan' : 'Selected Surahs'),
                         ),
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white24),
+                            foregroundColor: _ink,
+                            side: BorderSide(color: _cardBorder),
                           ),
                           onPressed: _showAddUnitDialog,
                           icon: const Icon(Icons.add_rounded, size: 16),
-                          label: Text(_isId ? 'Pilih Surat Kustom' : 'Custom Surah'),
+                          label: Text(
+                              _isId ? 'Pilih Surat Kustom' : 'Custom Surah'),
                         ),
                       ],
                     ),
@@ -1463,21 +1533,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 title: _isId
                     ? '🟢 SABAQ — Hafalan Baru (${sabaq.length})'
                     : '🟢 SABAQ — New Memorization (${sabaq.length})',
-                accent: const Color(0xFF10B981),
+                accent: const Color(0xFF059669),
                 units: sabaq,
               ),
               _buildTrackSection(
                 title: _isId
                     ? '🟡 SABQI — Ulang 7 Hari Terakhir (${sabqi.length})'
                     : '🟡 SABQI — Recent 7-Day Review (${sabqi.length})',
-                accent: const Color(0xFFF59E0B),
+                accent: const Color(0xFFD97706),
                 units: sabqi,
               ),
               _buildTrackSection(
                 title: _isId
                     ? '🔵 MANZIL — Muroja\'ah Jangka Panjang (${manzil.length})'
                     : '🔵 MANZIL — Long-Term Muroja\'ah (${manzil.length})',
-                accent: const Color(0xFF38BDF8),
+                accent: const Color(0xFF0284C7),
                 units: manzil,
               ),
             ],
@@ -1494,10 +1564,12 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
   }) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+          color: _dark
+              ? color.withValues(alpha: 0.14)
+              : Colors.white.withValues(alpha: 0.90),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: color.withValues(alpha: 0.35)),
         ),
         child: Column(
@@ -1515,8 +1587,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFFCBD5E1),
+              style: TextStyle(
+                color: _inkSub,
                 fontSize: 10,
                 fontWeight: FontWeight.w700,
               ),
@@ -1560,16 +1632,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     final col = _strengthColor(str);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1F19),
-        borderRadius: BorderRadius.circular(14),
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: u.isDueToday
-              ? col.withValues(alpha: 0.55)
-              : Colors.white.withValues(alpha: 0.09),
+          color: u.isDueToday ? col.withValues(alpha: 0.55) : _cardBorder,
         ),
+        boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1582,8 +1653,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   children: [
                     Text(
                       '$sName • Ayat ${u.startAyah}–${u.endAyah}',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: _ink,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1591,8 +1662,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     const SizedBox(height: 2),
                     Text(
                       '$arName • ${u.isDueToday ? (_isId ? "Jadwal Hari Ini" : "Due Today") : (_isId ? "Ulang tiap ${u.intervalDays} hr" : "Every ${u.intervalDays}d")} • FSRS R:${(u.retrievability * 100).round()}% S:${u.stability.toStringAsFixed(1)}h',
-                      style: const TextStyle(
-                          color: Color(0xFF94A3B8), fontSize: 10.5),
+                      style: TextStyle(color: _inkSub, fontSize: 10.5),
                     ),
                   ],
                 ),
@@ -1601,9 +1671,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: col.withValues(alpha: 0.16),
+                  color: col.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: col.withValues(alpha: 0.5)),
+                  border: Border.all(color: col.withValues(alpha: 0.45)),
                 ),
                 child: Text(
                   '$str%',
@@ -1618,8 +1688,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 visualDensity: VisualDensity.compact,
                 tooltip: _isId ? 'Hapus' : 'Remove',
                 onPressed: () => unawaited(_srs.removeUnit(u.id)),
-                icon: const Icon(Icons.delete_outline_rounded,
-                    color: Colors.white38, size: 18),
+                icon: Icon(Icons.delete_outline_rounded,
+                    color: _inkSub.withValues(alpha: 0.7), size: 18),
               ),
             ],
           ),
@@ -1630,7 +1700,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               value: str / 100.0,
               minHeight: 5,
               color: col,
-              backgroundColor: Colors.white12,
+              backgroundColor: _dark ? Colors.white12 : const Color(0xFFE2E8F0),
             ),
           ),
           const SizedBox(height: 10),
@@ -1639,7 +1709,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF34D399),
+                    foregroundColor: const Color(0xFF059669),
                     side: BorderSide(
                       color: const Color(0xFF10B981).withValues(alpha: 0.5),
                     ),
@@ -1663,9 +1733,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF38BDF8),
+                    foregroundColor: const Color(0xFF0284C7),
                     side: BorderSide(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.45),
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 8),
                   ),
@@ -1691,6 +1761,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 8),
                   ),
                   onPressed: () => _showRateUnitSheet(u),
@@ -1721,24 +1792,25 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       children: [
         // Config Card
         Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white12),
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _cardBorder),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DropdownButtonFormField<int>(
                 initialValue: _tikrarSurah,
-                dropdownColor: const Color(0xFF13261F),
-                style: const TextStyle(color: Colors.white, fontSize: 13),
+                dropdownColor: _cardBg,
+                style: TextStyle(color: _ink, fontSize: 13),
                 decoration: InputDecoration(
                   labelText: _isId ? 'Pilih Surat' : 'Select Surah',
-                  labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                  labelStyle: TextStyle(color: _inkSub),
                   filled: true,
-                  fillColor: const Color(0xFF13261F),
+                  fillColor: _fieldBg,
                   isDense: true,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10)),
@@ -1772,13 +1844,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   Expanded(
                     child: DropdownButtonFormField<int>(
                       initialValue: _tikrarStart.clamp(1, maxA),
-                      dropdownColor: const Color(0xFF13261F),
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      dropdownColor: _cardBg,
+                      style: TextStyle(color: _ink, fontSize: 12.5),
                       decoration: InputDecoration(
                         labelText: _isId ? 'Mulai' : 'Start',
-                        labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        labelStyle: TextStyle(color: _inkSub),
                         filled: true,
-                        fillColor: const Color(0xFF13261F),
+                        fillColor: _fieldBg,
                         isDense: true,
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10)),
@@ -1803,13 +1875,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   Expanded(
                     child: DropdownButtonFormField<int>(
                       initialValue: _tikrarEnd.clamp(_tikrarStart, maxA),
-                      dropdownColor: const Color(0xFF13261F),
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      dropdownColor: _cardBg,
+                      style: TextStyle(color: _ink, fontSize: 12.5),
                       decoration: InputDecoration(
                         labelText: _isId ? 'Akhir' : 'End',
-                        labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                        labelStyle: TextStyle(color: _inkSub),
                         filled: true,
-                        fillColor: const Color(0xFF13261F),
+                        fillColor: _fieldBg,
                         isDense: true,
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10)),
@@ -1838,9 +1910,11 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     avatar: const Icon(
                       Icons.today_rounded,
                       size: 15,
-                      color: Color(0xFF34D399),
+                      color: Color(0xFF059669),
                     ),
-                    backgroundColor: const Color(0xFF132D24),
+                    backgroundColor: _dark
+                        ? const Color(0xFF132D24)
+                        : const Color(0xFFECFDF5),
                     side: BorderSide(
                       color: const Color(0xFF10B981).withValues(alpha: 0.40),
                     ),
@@ -1851,8 +1925,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                             ? 'Muat Misi Hari Ini (${_surahLatin(m.surah)} ${m.startAyah}–${m.endAyah})'
                             : 'Load Today\'s Mission (${_surahLatin(m.surah)} ${m.startAyah}–${m.endAyah})';
                       }(),
-                      style: const TextStyle(
-                        color: Color(0xFF34D399),
+                      style: TextStyle(
+                        color: _dark
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF065F46),
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
                       ),
@@ -1877,8 +1953,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   children: [
                     Text(
                       _isId ? 'Ulang/Ayat:' : 'Repeat:',
-                      style: const TextStyle(
-                          color: Color(0xFF94A3B8),
+                      style: TextStyle(
+                          color: _inkSub,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700),
                     ),
@@ -1887,9 +1963,18 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
-                          label: Text('${r}×'),
+                          label: Text(
+                            '${r}×',
+                            style: TextStyle(
+                              color: _tikrarRepeatTarget == r
+                                  ? Colors.white
+                                  : _inkMuted,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                           selected: _tikrarRepeatTarget == r,
                           selectedColor: const Color(0xFF10B981),
+                          backgroundColor: _fieldBg,
                           onSelected: _tikrarRunning
                               ? null
                               : (_) => setState(() => _tikrarRepeatTarget = r),
@@ -1898,11 +1983,16 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     const Spacer(),
                     FilterChip(
                       label: Text(
-                        _isId ? 'Rabt' : 'Rabt',
-                        style: const TextStyle(fontSize: 11),
+                        'Rabt',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: _tikrarAutoRabt ? Colors.white : _inkMuted,
+                        ),
                       ),
                       selected: _tikrarAutoRabt,
                       selectedColor: const Color(0xFFF59E0B),
+                      backgroundColor: _fieldBg,
                       onSelected: _tikrarRunning
                           ? null
                           : (v) => setState(() => _tikrarAutoRabt = v),
@@ -1919,10 +2009,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         _isId
                             ? '🔗 Chaining Madinah 3×3'
                             : '🔗 Madinah 3×3 Chain',
-                        style: const TextStyle(fontSize: 10.8),
+                        style: TextStyle(
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w800,
+                          color: _tikrarMadinahChain ? Colors.white : _inkMuted,
+                        ),
                       ),
                       selected: _tikrarMadinahChain,
-                      selectedColor: const Color(0xFF38BDF8),
+                      selectedColor: const Color(0xFF0EA5E9),
+                      backgroundColor: _fieldBg,
                       onSelected: _tikrarRunning
                           ? null
                           : (v) => setState(() {
@@ -1935,10 +2030,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         _isId
                             ? '⚡ Tangga 0.8→1.25× (Hadr)'
                             : '⚡ Speed Ladder 0.8→1.25×',
-                        style: const TextStyle(fontSize: 10.8),
+                        style: TextStyle(
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w800,
+                          color: _tikrarSpeedLadder ? Colors.white : _inkMuted,
+                        ),
                       ),
                       selected: _tikrarSpeedLadder,
-                      selectedColor: const Color(0xFFA855F7),
+                      selectedColor: const Color(0xFF8B5CF6),
+                      backgroundColor: _fieldBg,
                       onSelected: _tikrarRunning
                           ? null
                           : (v) => setState(() => _tikrarSpeedLadder = v),
@@ -2011,7 +2111,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             startAyah: _tikrarStart,
             endAyah: _tikrarEnd,
             isRabtMode: false,
-            forceDark: true,
+            forceDark: false,
             onDrillCompleted: () => _showSnack(
               _isId
                   ? '✅ Latihan Isi Kata selesai! Langkah 2 tercentang.'
@@ -2025,7 +2125,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             startAyah: _tikrarStart,
             endAyah: _tikrarEnd,
             isRabtMode: true,
-            forceDark: true,
+            forceDark: false,
             onDrillCompleted: () => _showSnack(
               _isId
                   ? '✅ Latihan Sambung Awal–Akhir selesai! Langkah 2 tercentang.'
@@ -2069,13 +2169,15 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: const Color(0xFF0A1713),
+            color: _cardBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: _tikrarInRabtPhase
                   ? const Color(0xFFF59E0B)
                   : const Color(0xFF10B981).withValues(alpha: 0.45),
+              width: 1.5,
             ),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2089,7 +2191,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       color: (_tikrarInRabtPhase
                               ? const Color(0xFFF59E0B)
                               : const Color(0xFF10B981))
-                          .withValues(alpha: 0.18),
+                          .withValues(alpha: _dark ? 0.20 : 0.14),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -2102,8 +2204,12 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                               : '🔁 Ayah $_tikrarActiveAyah • Rep $_tikrarCurrentRep/$_tikrarRepeatTarget'),
                       style: TextStyle(
                         color: _tikrarInRabtPhase
-                            ? const Color(0xFFFDE68A)
-                            : const Color(0xFF34D399),
+                            ? (_dark
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFFB45309))
+                            : (_dark
+                                ? const Color(0xFF34D399)
+                                : const Color(0xFF047857)),
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -2164,6 +2270,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         backgroundColor: _tikrarRunning
                             ? const Color(0xFFEF4444)
                             : const Color(0xFF10B981),
+                        foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: _startTikrarRunner,
@@ -2183,7 +2290,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFFDE68A),
+                          foregroundColor: _dark
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFB45309),
                           side: const BorderSide(color: Color(0xFFF59E0B)),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
@@ -2215,25 +2324,35 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
 
   Widget _practiceModeChip(int index, IconData icon, String label) {
     final sel = _practiceMode == index;
+    const chipColors = [
+      Color(0xFF10B981),
+      Color(0xFF0EA5E9),
+      Color(0xFF8B5CF6),
+      Color(0xFFF59E0B),
+      Color(0xFF06B6D4),
+      Color(0xFFEC4899),
+      Color(0xFFEF4444),
+    ];
+    final accent = chipColors[index % chipColors.length];
     return ChoiceChip(
       avatar: Icon(
         icon,
         size: 16,
-        color: sel ? const Color(0xFF022014) : const Color(0xFF94A3B8),
+        color: sel ? Colors.white : accent,
       ),
       label: Text(
         label,
         style: TextStyle(
-          color: sel ? const Color(0xFF022014) : Colors.white,
+          color: sel ? Colors.white : _ink,
           fontSize: 11.5,
           fontWeight: FontWeight.w800,
         ),
       ),
       selected: sel,
-      selectedColor: const Color(0xFF10B981),
-      backgroundColor: const Color(0xFF0E1F19),
+      selectedColor: accent,
+      backgroundColor: _cardBg,
       side: BorderSide(
-        color: sel ? const Color(0xFF10B981) : Colors.white12,
+        color: sel ? accent : accent.withValues(alpha: 0.35),
       ),
       onSelected: (_) {
         if (_tikrarRunning) _stopTikrarRunner();
@@ -2246,8 +2365,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     if (visible) {
       return Text(
         word,
-        style: const TextStyle(
-          color: Colors.white,
+        style: TextStyle(
+          color: _ink,
           fontSize: 27,
           height: 1.6,
           fontFamily: 'HafsSmart',
@@ -2259,9 +2378,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       height: 30,
       margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
+        color: _dark
+            ? Colors.white.withValues(alpha: 0.10)
+            : const Color(0xFFE2E8F0),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(
+          color: _dark ? Colors.white12 : const Color(0xFFCBD5E1),
+        ),
       ),
     );
   }
@@ -2290,12 +2413,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 label: Center(
                   child: Text(
                     _isId ? '🎯 Sambung Acak' : '🎯 Random Exam',
-                    style: const TextStyle(
-                        fontSize: 11.5, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: _examSubMode == 0 ? Colors.white : _ink,
+                    ),
                   ),
                 ),
                 selected: _examSubMode == 0,
                 selectedColor: const Color(0xFF10B981),
+                backgroundColor: _cardBg,
+                side: BorderSide(
+                  color: _examSubMode == 0
+                      ? const Color(0xFF10B981)
+                      : _cardBorder,
+                ),
                 onSelected: (_) => setState(() => _examSubMode = 0),
               ),
             ),
@@ -2305,12 +2437,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 label: Center(
                   child: Text(
                     _isId ? '🏆 Tasmi\' MHQ (Skor 100)' : '🏆 MHQ Single-Sitting',
-                    style: const TextStyle(
-                        fontSize: 11.5, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: _examSubMode == 1 ? Colors.white : _ink,
+                    ),
                   ),
                 ),
                 selected: _examSubMode == 1,
                 selectedColor: const Color(0xFFF59E0B),
+                backgroundColor: _cardBg,
+                side: BorderSide(
+                  color: _examSubMode == 1
+                      ? const Color(0xFFF59E0B)
+                      : _cardBorder,
+                ),
                 onSelected: (_) => setState(() => _examSubMode = 1),
               ),
             ),
@@ -2327,11 +2468,12 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
+            color: _cardBg,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: const Color(0xFF10B981).withValues(alpha: 0.35),
             ),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2340,8 +2482,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 _isId
                     ? '🎯 Ujian Tasmi\' Berjenjang (4 Tingkat)'
                     : '🎯 4-Tier Tasmi\' Memorization Exam',
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: _ink,
                   fontSize: 15.5,
                   fontWeight: FontWeight.w900,
                 ),
@@ -2351,13 +2493,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 _isId
                     ? 'Pilih jenjang ujian: Misi Hari Ini, Sertifikasi 1 Juz (1–30), Muroja\'ah Hafalan Saya (prioritas ayat lemah), atau 1 Surat Penuh.'
                     : 'Choose exam tier: Today\'s Mission, 1-Juz Certification (1–30), My Memorized SRS (weakest first), or Single Surah.',
-                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                style: TextStyle(color: _inkSub, fontSize: 12),
               ),
               const SizedBox(height: 14),
               Text(
                 _isId ? 'Jenjang Ujian:' : 'Exam Tier:',
-                style: const TextStyle(
-                    color: Color(0xFFCBD5E1),
+                style: TextStyle(
+                    color: _inkMuted,
                     fontSize: 12,
                     fontWeight: FontWeight.w800),
               ),
@@ -2368,33 +2510,69 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 children: [
                   if (HafizProgramService.instance.isEnrolled)
                     ChoiceChip(
-                      label: Text(_isId ? '1. Misi Hari Ini' : '1. Today'),
+                      label: Text(
+                        _isId ? '1. Misi Hari Ini' : '1. Today',
+                        style: TextStyle(
+                          color: _examScope == 'today_mission'
+                              ? Colors.white
+                              : _inkMuted,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       selected: _examScope == 'today_mission',
                       selectedColor: const Color(0xFF10B981),
+                      backgroundColor: _fieldBg,
                       onSelected: (_) =>
                           setState(() => _examScope = 'today_mission'),
                     ),
                   ChoiceChip(
-                    label: Text(_isId
-                        ? '2. Sertifikasi Juz $_examJuz'
-                        : '2. Juz $_examJuz Exam'),
+                    label: Text(
+                      _isId
+                          ? '2. Sertifikasi Juz $_examJuz'
+                          : '2. Juz $_examJuz Exam',
+                      style: TextStyle(
+                        color: _examScope == 'juz_cert'
+                            ? Colors.white
+                            : _inkMuted,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     selected: _examScope == 'juz_cert',
                     selectedColor: const Color(0xFF10B981),
+                    backgroundColor: _fieldBg,
                     onSelected: (_) => setState(() => _examScope = 'juz_cert'),
                   ),
                   ChoiceChip(
-                    label: Text(_isId
-                        ? '3. Hafalan Saya (${_srs.units.length})'
-                        : '3. My SRS (${_srs.units.length})'),
+                    label: Text(
+                      _isId
+                          ? '3. Hafalan Saya (${_srs.units.length})'
+                          : '3. My SRS (${_srs.units.length})',
+                      style: TextStyle(
+                        color: _examScope == 'my_hafalan'
+                            ? Colors.white
+                            : _inkMuted,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     selected: _examScope == 'my_hafalan',
                     selectedColor: const Color(0xFF10B981),
+                    backgroundColor: _fieldBg,
                     onSelected: (_) =>
                         setState(() => _examScope = 'my_hafalan'),
                   ),
                   ChoiceChip(
-                    label: Text(_isId ? '4. 1 Surat Khusus' : '4. Single Surah'),
+                    label: Text(
+                      _isId ? '4. 1 Surat Khusus' : '4. Single Surah',
+                      style: TextStyle(
+                        color: _examScope == 'custom_surah'
+                            ? Colors.white
+                            : _inkMuted,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     selected: _examScope == 'custom_surah',
                     selectedColor: const Color(0xFF10B981),
+                    backgroundColor: _fieldBg,
                     onSelected: (_) =>
                         setState(() => _examScope = 'custom_surah'),
                   ),
@@ -2404,13 +2582,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 const SizedBox(height: 10),
                 DropdownButtonFormField<int>(
                   initialValue: _examJuz,
-                  dropdownColor: const Color(0xFF13261F),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  dropdownColor: _cardBg,
+                  style: TextStyle(color: _ink, fontSize: 13),
                   decoration: InputDecoration(
                     labelText: _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
-                    labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                    labelStyle: TextStyle(color: _inkSub),
                     filled: true,
-                    fillColor: const Color(0xFF13261F),
+                    fillColor: _fieldBg,
                     isDense: true,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10)),
@@ -2436,11 +2614,11 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 const SizedBox(height: 10),
                 DropdownButtonFormField<int>(
                   initialValue: _examCustomSurah,
-                  dropdownColor: const Color(0xFF13261F),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  dropdownColor: _cardBg,
+                  style: TextStyle(color: _ink, fontSize: 13),
                   decoration: InputDecoration(
                     filled: true,
-                    fillColor: const Color(0xFF13261F),
+                    fillColor: _fieldBg,
                     isDense: true,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10)),
@@ -2462,8 +2640,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 children: [
                   Text(
                     _isId ? 'Jumlah Soal:' : 'Questions:',
-                    style: const TextStyle(
-                        color: Color(0xFFCBD5E1),
+                    style: TextStyle(
+                        color: _inkMuted,
                         fontSize: 12,
                         fontWeight: FontWeight.w800),
                   ),
@@ -2472,9 +2650,16 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text('$n'),
+                        label: Text(
+                          '$n',
+                          style: TextStyle(
+                            color: _examCount == n ? Colors.white : _inkMuted,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                         selected: _examCount == n,
                         selectedColor: const Color(0xFFF59E0B),
+                        backgroundColor: _fieldBg,
                         onSelected: (_) => setState(() => _examCount = n),
                       ),
                     ),
@@ -2484,7 +2669,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF10B981),
-                  foregroundColor: const Color(0xFF022014),
+                  foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12)),
@@ -2523,7 +2708,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             Text(
               '${_isId ? "Soal" : "Question"} ${_examIndex + 1} / ${_examQuestions.length}',
               style: const TextStyle(
-                color: Color(0xFF34D399),
+                color: Color(0xFF059669),
                 fontSize: 13,
                 fontWeight: FontWeight.w900,
               ),
@@ -2538,11 +2723,14 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 ));
               },
               icon: const Icon(Icons.volume_up_rounded,
-                  color: Color(0xFFF59E0B), size: 18),
+                  color: Color(0xFFD97706), size: 18),
               label: Text(
                 _isId ? 'Putar Ulang Pancingan' : 'Replay Prompt',
-                style: const TextStyle(
-                    color: Color(0xFFFDE68A), fontWeight: FontWeight.w700),
+                style: TextStyle(
+                    color: _dark
+                        ? const Color(0xFFFDE68A)
+                        : const Color(0xFFB45309),
+                    fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -2552,18 +2740,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E2920),
-            borderRadius: BorderRadius.circular(16),
+            color: _dark ? const Color(0xFF0E2920) : const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
                 color: const Color(0xFF10B981).withValues(alpha: 0.45)),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 '${_isId ? "Ayat Pancingan" : "Prompt Ayah"} • $surahLatin : ${q.promptAyah}',
-                style: const TextStyle(
-                    color: Color(0xFF34D399),
+                style: TextStyle(
+                    color: _dark
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFF047857),
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800),
               ),
@@ -2573,8 +2764,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 child: Text(
                   promptWords.join(' '),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: _ink,
                     fontSize: 25,
                     height: 1.65,
                     fontFamily: 'HafsSmart',
@@ -2589,9 +2780,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF0A1713),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white12),
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _cardBorder),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2600,8 +2792,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 _isId
                     ? 'Sambungkan Ayat ${q.targetAyahs.first}–${q.targetAyahs.last} dengan suara Anda:'
                     : 'Recite continuation Ayahs ${q.targetAyahs.first}–${q.targetAyahs.last}:',
-                style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                style: TextStyle(
+                    color: _inkSub,
                     fontSize: 12,
                     fontWeight: FontWeight.w700),
               ),
@@ -2628,7 +2820,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFFDE68A),
+                          foregroundColor: _dark
+                              ? const Color(0xFFFDE68A)
+                              : const Color(0xFFB45309),
                           side: const BorderSide(color: Color(0xFFF59E0B)),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
@@ -2648,8 +2842,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     Expanded(
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF38BDF8),
-                          foregroundColor: Colors.black,
+                          backgroundColor: const Color(0xFF0EA5E9),
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         onPressed: () =>
@@ -2670,6 +2864,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF10B981),
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         onPressed: () => _gradeCurrentExamQuestion(100),
@@ -2683,7 +2878,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFFF59E0B),
-                          foregroundColor: Colors.black,
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         onPressed: () => _gradeCurrentExamQuestion(70),
@@ -2697,6 +2892,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       child: FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFFEF4444),
+                          foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
                         onPressed: () => _gradeCurrentExamQuestion(30),
@@ -2732,18 +2928,21 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF0E2920), Color(0xFF0A1713)],
+            gradient: LinearGradient(
+              colors: _dark
+                  ? const [Color(0xFF0E2920), Color(0xFF0A1713)]
+                  : const [Color(0xFFECFDF5), Color(0xFFE0F2FE)],
             ),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: gradeColor.withValues(alpha: 0.55)),
+            boxShadow: _cardShadow,
           ),
           child: Column(
             children: [
               Text(
                 _isId ? 'RAPOR MUTQIN TASMI\'' : 'TASMI\' MUTQIN REPORT',
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
+                style: TextStyle(
+                  color: _inkSub,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.2,
@@ -2760,8 +2959,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               ),
               Text(
                 grade,
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: _ink,
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
                 ),
@@ -2780,8 +2979,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                   child: Text(
                     _examPostFeedback!,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: _ink,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
                     ),
@@ -2796,7 +2995,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF10B981),
-              foregroundColor: const Color(0xFF022014),
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
             onPressed: () async {
@@ -2837,8 +3036,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             _isId
                 ? 'Ayat yang Masih Ragu / Perlu Diulang (${weak.length}):'
                 : 'Ayahs to Strengthen (${weak.length}):',
-            style: const TextStyle(
-                color: Color(0xFFFDE68A),
+            style: TextStyle(
+                color: _dark
+                    ? const Color(0xFFFDE68A)
+                    : const Color(0xFFB45309),
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800),
           ),
@@ -2848,18 +3049,19 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               margin: const EdgeInsets.only(bottom: 6),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF0E1F19),
-                borderRadius: BorderRadius.circular(12),
+                color: _cardBg,
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                    color: const Color(0xFFF59E0B).withValues(alpha: 0.35)),
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.40)),
+                boxShadow: _cardShadow,
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       '${_surahLatin(q.surah)} • Ayat ${q.targetAyahs.first}–${q.targetAyahs.last}',
-                      style: const TextStyle(
-                          color: Colors.white,
+                      style: TextStyle(
+                          color: _ink,
                           fontSize: 13,
                           fontWeight: FontWeight.w700),
                     ),
@@ -2882,7 +3084,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                     child: Text(
                       _isId ? 'Latih' : 'Drill',
                       style: const TextStyle(
-                        color: Color(0xFF38BDF8),
+                        color: Color(0xFF0284C7),
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -2902,7 +3104,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFF59E0B),
-              foregroundColor: Colors.black,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
             onPressed: () async {
@@ -2927,8 +3129,8 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
         ],
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.white,
-            side: const BorderSide(color: Colors.white24),
+            foregroundColor: _ink,
+            side: BorderSide(color: _cardBorder),
             padding: const EdgeInsets.symmetric(vertical: 12),
           ),
           onPressed: () => setState(() {

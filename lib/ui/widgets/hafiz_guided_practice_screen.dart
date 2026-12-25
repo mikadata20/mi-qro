@@ -108,6 +108,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   Timer? _autoAdvanceTimer;
   final Set<int> _manualRevealedWords = <int>{};
   final Set<int> _aiMatchedWords = <int>{};
+  final Set<int> _aiWrongWords = <int>{};
 
   // Single-mic Sherpa-ONNX ASR state
   AudioRecorder? _recorder;
@@ -178,6 +179,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _maskLevel = mode == 'murojaah' ? 0 : 1;
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
+      _aiWrongWords.clear();
       _showAyahCelebration = false;
       _celebratedAyahKey = null;
       _autoAdvanceTimer?.cancel();
@@ -274,8 +276,10 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
         return;
       }
 
-      // 3. Bind existing HighlightingController to active Surah & Ayah
+      // 3. Bind existing Mushaf HighlightingController pipeline to active Surah & Ayah
+      AppState.instance.onPracticeStudioAsrReset?.call();
       final ctrl = widget.controller;
+      ctrl.clearAudio();
       await ctrl.setTargetSurah(
         _surah,
         preserveOtherSurahStates: false,
@@ -297,6 +301,10 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _micSub = stream.listen(
         (bytes) {
           if (!mounted || !_listening || bytes.length < 4) return;
+          if (_audio.isPlaying) {
+            _asrChunkFill = 0;
+            return;
+          }
           final aligned = bytes.offsetInBytes % 2 != 0
               ? Uint8List.fromList(bytes)
               : bytes;
@@ -308,9 +316,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
             sumSq += s * s;
             _asrChunkBuf[_asrChunkFill++] = s;
             if (_asrChunkFill >= _asrChunkBuf.length) {
-              AppState.instance.onPracticeStudioAsrFeedChunk?.call(
-                Float32List.fromList(_asrChunkBuf),
-              );
+              widget.controller.feed(Float32List.fromList(_asrChunkBuf));
               _asrChunkFill = 0;
             }
           }
@@ -352,13 +358,29 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     if (!mounted || !_listening) return;
     final words = _wordsFor(_surah, _activeAyah);
     int newlyMatched = 0;
+    int? newlyWrongIdx;
     for (int i = 0; i < words.length; i++) {
-      if (widget.controller.isWordRead(_activeAyah, i, surah: _surah)) {
+      final st = widget.controller.getWordStatus(_activeAyah, i, surah: _surah);
+      if (st == 3) {
+        if (_aiWrongWords.add(i)) {
+          newlyWrongIdx = i;
+        }
+      } else if (st == 1 || st == 2 || st == 4) {
+        _aiWrongWords.remove(i);
         if (_aiMatchedWords.add(i)) {
           newlyMatched++;
           _lastProgressAt = DateTime.now();
         }
       }
+    }
+    if (newlyWrongIdx != null) {
+      HapticFeedback.heavyImpact();
+      unawaited(HafizCelebrationSound.instance.playWrongDongDong());
+      setState(() {
+        _statusMsg = _isId
+            ? '🔴 Dong-dong! Keliru pada kata ke-${newlyWrongIdx! + 1} — coba ulangi.'
+            : '🔴 Mistake on word ${newlyWrongIdx! + 1} — try again.';
+      });
     }
     if (newlyMatched > 0) {
       final isAyahComplete =
@@ -479,6 +501,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _activeAyah = clamped;
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
+      _aiWrongWords.clear();
       _showAyahCelebration = false;
       _celebratedAyahKey = null;
       _statusMsg = null;
@@ -1937,12 +1960,14 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                         runSpacing: 10,
                         children: List.generate(words.length, (i) {
                           final matched = _aiMatchedWords.contains(i);
+                          final wrong = _aiWrongWords.contains(i);
                           final revealed = _maskLevel == 2 ||
                               (_maskLevel == 1 && i == 0) ||
                               matched ||
+                              wrong ||
                               _manualRevealedWords.contains(i);
                           return HafizWordBounceChip(
-                            matched: matched,
+                            matched: matched && !wrong,
                             child: GestureDetector(
                               onTap: () {
                                 HapticFeedback.selectionClick();
@@ -1961,23 +1986,29 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 10, vertical: 5),
                                 decoration: BoxDecoration(
-                                  color: matched
-                                      ? const Color(0xFF10B981)
+                                  color: wrong
+                                      ? const Color(0xFFEF4444)
                                           .withValues(alpha: isDark ? 0.28 : 0.16)
-                                      : revealed
-                                          ? (isDark
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.06)
-                                              : const Color(0xFFF8FAFC))
-                                          : (isDark
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.09)
-                                              : const Color(0xFFE2E8F0)),
+                                      : matched
+                                          ? const Color(0xFF10B981).withValues(
+                                              alpha: isDark ? 0.28 : 0.16)
+                                          : revealed
+                                              ? (isDark
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.06)
+                                                  : const Color(0xFFF8FAFC))
+                                              : (isDark
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.09)
+                                                  : const Color(0xFFE2E8F0)),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: matched
-                                        ? const Color(0xFF10B981)
-                                        : Colors.transparent,
+                                    color: wrong
+                                        ? const Color(0xFFEF4444)
+                                        : matched
+                                            ? const Color(0xFF10B981)
+                                            : Colors.transparent,
+                                    width: wrong ? 1.6 : 1.0,
                                   ),
                                 ),
                                 child: Text(
@@ -1991,11 +2022,15 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                                       'Amiri',
                                     ],
                                     color: revealed
-                                        ? (matched
+                                        ? (wrong
                                             ? (isDark
-                                                ? const Color(0xFF6EE7B7)
-                                                : const Color(0xFF065F46))
-                                            : c.text)
+                                                ? const Color(0xFFFCA5A5)
+                                                : const Color(0xFFB91C1C))
+                                            : matched
+                                                ? (isDark
+                                                    ? const Color(0xFF6EE7B7)
+                                                    : const Color(0xFF065F46))
+                                                : c.text)
                                         : c.muted.withValues(alpha: 0.55),
                                     fontSize: revealed ? 29 : 19,
                                     height: revealed ? 1.8 : 1.4,

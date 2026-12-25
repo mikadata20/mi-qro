@@ -14,6 +14,42 @@ import '../../core/quran_study_service.dart' show QuranJuzCatalog;
 import '../../core/quran_translation_service.dart';
 import '../../mushaf/mushaf_provider.dart';
 
+class _DrillPalette {
+  final bool dark;
+  const _DrillPalette._(this.dark);
+  factory _DrillPalette.of() => _DrillPalette._(AppState.instance.isDarkMode);
+
+  Color get cardBg => dark ? const Color(0xFF0E1F19) : Colors.white;
+  Color get cardBgSoft =>
+      dark ? const Color(0xFF0A1713) : const Color(0xFFF8FAFC);
+  Color get boxBg => dark ? const Color(0xFF13261F) : const Color(0xFFFFFBEB);
+  Color get ink => dark ? Colors.white : const Color(0xFF0F172A);
+  Color get inkSub =>
+      dark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+  Color get inkMuted =>
+      dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  Color get borderSoft => dark ? Colors.white12 : const Color(0xFFE2E8F0);
+  Color get amberText =>
+      dark ? const Color(0xFFFDE68A) : const Color(0xFFB45309);
+  Color get emeraldText =>
+      dark ? const Color(0xFF34D399) : const Color(0xFF047857);
+  Color get skyText =>
+      dark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+  Color get purpleText =>
+      dark ? const Color(0xFFD8B4FE) : const Color(0xFF7E22CE);
+  Color get redText =>
+      dark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626);
+  List<BoxShadow> get shadow => dark
+      ? const []
+      : [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ];
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. RADAR & DRILL AYAT MUTASYABIHAT (SIMILAR VERSES TRAP DETECTOR & QUIZ)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -112,6 +148,7 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
 
   @override
   Widget build(BuildContext context) {
+    final p = _DrillPalette.of();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -119,11 +156,13 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
+            color: p.cardBg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
+              width: 1.3,
             ),
+            boxShadow: p.shadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,8 +177,8 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       _isId
                           ? '⚠️ Radar & Drill Mutasyabihat (Offline)'
                           : '⚠️ Mutasyabihat Similar-Verse Radar',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: p.ink,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
                       ),
@@ -149,13 +188,14 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                      color: const Color(0xFFF59E0B)
+                          .withValues(alpha: p.dark ? 0.18 : 0.14),
                       borderRadius: BorderRadius.circular(99),
                     ),
                     child: Text(
                       '${_traps.length} ${_isId ? "Ayat Mirip" : "Traps"}',
-                      style: const TextStyle(
-                        color: Color(0xFFFDE68A),
+                      style: TextStyle(
+                        color: p.amberText,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                       ),
@@ -168,7 +208,7 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                 _isId
                     ? 'Deteksi otomatis ayat mirip lintas 114 surat (Awal, Akhir/Khawatim & Redaksi). Kata pembeda disorot warna kuning agar tidak terpeleset surat lain.'
                     : 'Offline cross-surah similar verse detector. Differentiating words are highlighted in amber to prevent slipping into another Surah.',
-                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                style: TextStyle(color: p.inkMuted, fontSize: 11.5),
               ),
               const SizedBox(height: 10),
               Row(
@@ -178,11 +218,14 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       label: Center(
                         child: Text(
                           _isId ? '🔍 Radar Perbandingan' : '🔍 Side-by-Side',
-                          style: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                          style: TextStyle(
+                              color: !_quizMode ? Colors.white : p.inkSub,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800),
                         ),
                       ),
                       selected: !_quizMode,
+                      backgroundColor: p.cardBgSoft,
                       selectedColor: const Color(0xFFF59E0B),
                       onSelected: (_) => setState(() => _quizMode = false),
                     ),
@@ -195,11 +238,14 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                           _isId
                               ? '🎯 Kuis Jebakan (${_quizItems.length})'
                               : '🎯 Trap Quiz (${_quizItems.length})',
-                          style: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                          style: TextStyle(
+                              color: _quizMode ? Colors.white : p.inkSub,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800),
                         ),
                       ),
                       selected: _quizMode,
+                      backgroundColor: p.cardBgSoft,
                       selectedColor: const Color(0xFF10B981),
                       onSelected: (_) => setState(() => _quizMode = true),
                     ),
@@ -210,25 +256,26 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
           ),
         ),
         const SizedBox(height: 12),
-        if (_quizMode) _buildQuizBody() else _buildRadarList(),
+        if (_quizMode) _buildQuizBody(p) else _buildRadarList(p),
       ],
     );
   }
 
-  Widget _buildRadarList() {
+  Widget _buildRadarList(_DrillPalette p) {
     if (_traps.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: const Color(0xFF0A1713),
+          color: p.cardBg,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white12),
+          border: Border.all(color: p.borderSoft),
+          boxShadow: p.shadow,
         ),
         child: Text(
           _isId
               ? '✅ Tidak ditemukan ayat mutasyabihat rawan pada rentang ini. Coba surat panjang seperti Al-Baqarah, Al-A\'raf, atau Asy-Syu\'ara\'.'
               : '✅ No high-similarity Mutasyabihat traps found in this block. Try longer surahs like Al-Baqarah or Ash-Shu\'ara.',
-          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12.5),
+          style: TextStyle(color: p.inkSub, fontSize: 12.5),
           textAlign: TextAlign.center,
         ),
       );
@@ -241,11 +288,12 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
-              color: const Color(0xFF0A1713),
+              color: p.cardBg,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
                 color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
               ),
+              boxShadow: p.shadow,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -256,13 +304,14 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                        color: const Color(0xFF10B981)
+                            .withValues(alpha: p.dark ? 0.2 : 0.12),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
                         'QS ${entry.surah}. ${_surahName(entry.surah)}:${entry.ayah}',
-                        style: const TextStyle(
-                          color: Color(0xFF34D399),
+                        style: TextStyle(
+                          color: p.emeraldText,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w900,
                         ),
@@ -274,18 +323,19 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       tooltip: _isId ? 'Dengar Ayat' : 'Play Ayah',
                       onPressed: () => unawaited(QuranAudioService.instance
                           .play(surah: entry.surah, ayah: entry.ayah, continuous: false)),
-                      icon: const Icon(Icons.volume_up_rounded,
-                          size: 18, color: Color(0xFF34D399)),
+                      icon: Icon(Icons.volume_up_rounded,
+                          size: 18, color: p.emeraldText),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 _buildDiffWordWrap(
+                  p,
                   entry.words,
                   sharedIndices: entry.matches.first.sourceSharedWordIndices,
-                  uniqueColor: const Color(0xFF34D399),
+                  uniqueColor: p.emeraldText,
                 ),
-                const Divider(color: Colors.white12, height: 18),
+                Divider(color: p.borderSoft, height: 18),
                 for (final match in entry.matches.take(3)) ...[
                   Row(
                     children: [
@@ -295,8 +345,8 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       Expanded(
                         child: Text(
                           'QS ${match.surah}. ${_surahName(match.surah)}:${match.ayah} • ${match.kindLabel(isId: _isId)} (${(match.similarity * 100).round()}%)',
-                          style: const TextStyle(
-                            color: Color(0xFFFDE68A),
+                          style: TextStyle(
+                            color: p.amberText,
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
@@ -313,9 +363,10 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                   ),
                   const SizedBox(height: 4),
                   _buildDiffWordWrap(
+                    p,
                     match.words,
                     sharedIndices: match.targetSharedWordIndices,
-                    uniqueColor: const Color(0xFFFBBF24),
+                    uniqueColor: p.amberText,
                   ),
                   const SizedBox(height: 8),
                 ],
@@ -327,6 +378,7 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
   }
 
   Widget _buildDiffWordWrap(
+    _DrillPalette p,
     List<String> words, {
     required Set<int> sharedIndices,
     required Color uniqueColor,
@@ -343,10 +395,10 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
               decoration: sharedIndices.contains(i)
                   ? null
                   : BoxDecoration(
-                      color: uniqueColor.withValues(alpha: 0.16),
+                      color: uniqueColor.withValues(alpha: p.dark ? 0.16 : 0.12),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                          color: uniqueColor.withValues(alpha: 0.55)),
+                          color: uniqueColor.withValues(alpha: 0.5)),
                     ),
               child: Text(
                 words[i],
@@ -354,9 +406,7 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                   fontFamily: 'HafsSmart',
                   fontSize: 21,
                   height: 1.5,
-                  color: sharedIndices.contains(i)
-                      ? Colors.white70
-                      : uniqueColor,
+                  color: sharedIndices.contains(i) ? p.inkSub : uniqueColor,
                   fontWeight: sharedIndices.contains(i)
                       ? FontWeight.w400
                       : FontWeight.w700,
@@ -368,19 +418,20 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
     );
   }
 
-  Widget _buildQuizBody() {
+  Widget _buildQuizBody(_DrillPalette p) {
     if (_quizItems.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: const Color(0xFF0A1713),
+          color: p.cardBg,
           borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: p.borderSoft),
         ),
         child: Text(
           _isId
               ? 'Belum cukup pasangan Mutasyabihat pada surat ini untuk kuis. Pilih surat lain seperti Al-Baqarah, Al-A\'raf, atau Ar-Rahman.'
               : 'Not enough Mutasyabihat pairs in this Surah for quiz mode.',
-          style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12),
+          style: TextStyle(color: p.inkSub, fontSize: 12),
           textAlign: TextAlign.center,
         ),
       );
@@ -391,16 +442,17 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
       return Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: const Color(0xFF0E1F19),
+          color: p.cardBg,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF10B981)),
+          border: Border.all(color: const Color(0xFF10B981), width: 1.4),
+          boxShadow: p.shadow,
         ),
         child: Column(
           children: [
             Text(
               '🎯 $pct%',
-              style: const TextStyle(
-                color: Color(0xFF34D399),
+              style: TextStyle(
+                color: p.emeraldText,
                 fontSize: 32,
                 fontWeight: FontWeight.w900,
               ),
@@ -410,15 +462,14 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
               _isId
                   ? 'Benar $_quizCorrect / ${_quizItems.length} jebakan Mutasyabihat!'
                   : 'Passed $_quizCorrect / ${_quizItems.length} Mutasyabihat traps!',
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800),
+              style: TextStyle(
+                  color: p.ink, fontSize: 14, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF10B981)),
+                  backgroundColor: const Color(0xFF10B981),
+                  foregroundColor: Colors.white),
               onPressed: _rebuild,
               icon: const Icon(Icons.replay_rounded, size: 17),
               label: Text(_isId ? 'Ulangi Kuis' : 'Retry Quiz'),
@@ -432,10 +483,11 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A1713),
+        color: p.cardBg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.45)),
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.45), width: 1.3),
+        boxShadow: p.shadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -446,8 +498,8 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                 _isId
                     ? 'Soal ${_quizIdx + 1}/${_quizItems.length} • Target: ${_surahName(item.targetSurah)}:${item.targetAyah}'
                     : 'Q ${_quizIdx + 1}/${_quizItems.length} • Target: ${_surahName(item.targetSurah)}:${item.targetAyah}',
-                style: const TextStyle(
-                  color: Color(0xFF34D399),
+                style: TextStyle(
+                  color: p.emeraldText,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w900,
                 ),
@@ -457,8 +509,8 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                 _isId
                     ? 'Jebakan: ${_surahName(item.trapSurah)}:${item.trapAyah}'
                     : 'Trap: ${_surahName(item.trapSurah)}:${item.trapAyah}',
-                style: const TextStyle(
-                  color: Color(0xFFFBBF24),
+                style: TextStyle(
+                  color: p.amberText,
                   fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -470,24 +522,25 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
             _isId
                 ? 'Pilih sambungan yang TEPAT khusus untuk QS ${_surahName(item.targetSurah)} ayat ${item.targetAyah}:'
                 : 'Choose the EXACT continuation for ${_surahName(item.targetSurah)} ayah ${item.targetAyah}:',
-            style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12),
+            style: TextStyle(color: p.inkSub, fontSize: 12),
           ),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFF13261F),
+              color: p.boxBg,
               borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.borderSoft),
             ),
             child: Directionality(
               textDirection: TextDirection.rtl,
               child: Text(
                 item.sharedCueText,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'HafsSmart',
                   fontSize: 23,
-                  color: Colors.white,
+                  color: p.ink,
                   height: 1.6,
                 ),
               ),
@@ -515,22 +568,23 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
                     color: _selectedChoice == null
-                        ? const Color(0xFF0E1F19)
+                        ? p.cardBgSoft
                         : (choice == item.correctContinuation
-                            ? const Color(0xFF10B981).withValues(alpha: 0.24)
+                            ? const Color(0xFF10B981)
+                                .withValues(alpha: p.dark ? 0.24 : 0.16)
                             : (_selectedChoice == choice
                                 ? const Color(0xFFEF4444)
-                                    .withValues(alpha: 0.24)
-                                : const Color(0xFF0E1F19))),
+                                    .withValues(alpha: p.dark ? 0.24 : 0.16)
+                                : p.cardBgSoft)),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: _selectedChoice == null
-                          ? Colors.white12
+                          ? p.borderSoft
                           : (choice == item.correctContinuation
                               ? const Color(0xFF10B981)
                               : (_selectedChoice == choice
                                   ? const Color(0xFFEF4444)
-                                  : Colors.white12)),
+                                  : p.borderSoft)),
                     ),
                   ),
                   child: Directionality(
@@ -538,10 +592,10 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                     child: Text(
                       choice,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'HafsSmart',
                         fontSize: 20,
-                        color: Colors.white,
+                        color: p.ink,
                         height: 1.5,
                       ),
                     ),
@@ -560,9 +614,7 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
                       ? '⚠️ Hati-hati! Perhatikan bedanya dengan ${_surahName(item.trapSurah)}:${item.trapAyah}.'
                       : '⚠️ Watch out! Compare carefully with ${_surahName(item.trapSurah)}:${item.trapAyah}.'),
               style: TextStyle(
-                color: _wasCorrect == true
-                    ? const Color(0xFF34D399)
-                    : const Color(0xFFFBBF24),
+                color: _wasCorrect == true ? p.emeraldText : p.amberText,
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
@@ -570,7 +622,8 @@ class _MutasyabihatDrillViewState extends State<MutasyabihatDrillView> {
             const SizedBox(height: 8),
             FilledButton(
               style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF10B981)),
+                  backgroundColor: const Color(0xFF10B981),
+                  foregroundColor: Colors.white),
               onPressed: () {
                 if (_quizIdx + 1 >= _quizItems.length) {
                   setState(() => _quizFinished = true);
@@ -694,6 +747,7 @@ class _MushafPhotographyDrillViewState
 
   @override
   Widget build(BuildContext context) {
+    final p = _DrillPalette.of();
     final bool isRightPage = _page.isOdd; // Madinah mushaf: odd = right, even = left
     final int juz = MushafProvider.instance.getJuzForPage(_page);
     final verses = _versesForPage(_page);
@@ -704,26 +758,27 @@ class _MushafPhotographyDrillViewState
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
+            color: p.cardBg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-                color: const Color(0xFF38BDF8).withValues(alpha: 0.4)),
+                color: const Color(0xFF0EA5E9).withValues(alpha: 0.4),
+                width: 1.3),
+            boxShadow: p.shadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.grid_view_rounded,
-                      color: Color(0xFF38BDF8), size: 19),
+                  Icon(Icons.grid_view_rounded, color: p.skyText, size: 19),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _isId
                           ? '📸 Fotografi Mushaf & Awa\'ilush Shafahah'
                           : '📸 Mushaf Photography & Page Openings',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: p.ink,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
                       ),
@@ -744,8 +799,7 @@ class _MushafPhotographyDrillViewState
                               _posGuessSide = null;
                             })
                         : null,
-                    icon: const Icon(Icons.chevron_left_rounded,
-                        color: Colors.white),
+                    icon: Icon(Icons.chevron_left_rounded, color: p.ink),
                   ),
                   Expanded(
                     child: Text(
@@ -753,8 +807,8 @@ class _MushafPhotographyDrillViewState
                           ? 'Halaman $_page • Juz $juz • ${isRightPage ? "Sisi Kanan (Ganjil)" : "Sisi Kiri (Genap)"}'
                           : 'Page $_page • Juz $juz • ${isRightPage ? "Right Page (Odd)" : "Left Page (Even)"}',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Color(0xFF38BDF8),
+                      style: TextStyle(
+                        color: p.skyText,
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
                       ),
@@ -770,8 +824,7 @@ class _MushafPhotographyDrillViewState
                               _posGuessSide = null;
                             })
                         : null,
-                    icon: const Icon(Icons.chevron_right_rounded,
-                        color: Colors.white),
+                    icon: Icon(Icons.chevron_right_rounded, color: p.ink),
                   ),
                 ],
               ),
@@ -782,25 +835,37 @@ class _MushafPhotographyDrillViewState
                   children: [
                     ChoiceChip(
                       label: Text(_isId ? 'Ghost 15 Baris' : 'Ghost 15 Lines',
-                          style: const TextStyle(fontSize: 11)),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: _subMode == 0 ? Colors.white : p.inkSub,
+                              fontWeight: FontWeight.w800)),
                       selected: _subMode == 0,
-                      selectedColor: const Color(0xFF38BDF8),
+                      backgroundColor: p.cardBgSoft,
+                      selectedColor: const Color(0xFF0EA5E9),
                       onSelected: (_) => setState(() => _subMode = 0),
                     ),
                     const SizedBox(width: 6),
                     ChoiceChip(
                       label: Text(
                           _isId ? 'Awa\'ilush Shafahah' : 'Page Openings',
-                          style: const TextStyle(fontSize: 11)),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: _subMode == 1 ? Colors.white : p.inkSub,
+                              fontWeight: FontWeight.w800)),
                       selected: _subMode == 1,
+                      backgroundColor: p.cardBgSoft,
                       selectedColor: const Color(0xFF10B981),
                       onSelected: (_) => setState(() => _subMode = 1),
                     ),
                     const SizedBox(width: 6),
                     ChoiceChip(
                       label: Text(_isId ? 'Kuis Posisi Ayat' : 'Spatial Quiz',
-                          style: const TextStyle(fontSize: 11)),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: _subMode == 2 ? Colors.white : p.inkSub,
+                              fontWeight: FontWeight.w800)),
                       selected: _subMode == 2,
+                      backgroundColor: p.cardBgSoft,
                       selectedColor: const Color(0xFFF59E0B),
                       onSelected: (_) => setState(() {
                         _subMode = 2;
@@ -816,24 +881,26 @@ class _MushafPhotographyDrillViewState
         ),
         const SizedBox(height: 12),
         if (_subMode == 0)
-          _buildGhostPageView(verses)
+          _buildGhostPageView(p, verses)
         else if (_subMode == 1)
-          _buildAwailView()
+          _buildAwailView(p)
         else
-          _buildSpatialQuizView(verses, isRightPage),
+          _buildSpatialQuizView(p, verses, isRightPage),
       ],
     );
   }
 
-  Widget _buildGhostPageView(List<({int surah, int ayah, String text})> verses) {
+  Widget _buildGhostPageView(
+      _DrillPalette p, List<({int surah, int ayah, String text})> verses) {
     final bool allRevealed =
         verses.isNotEmpty && _revealedSlots.length >= verses.length;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A1713),
+        color: p.cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: p.borderSoft),
+        boxShadow: p.shadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -845,8 +912,7 @@ class _MushafPhotographyDrillViewState
                   _isId
                       ? 'Ketuk tiap slot dari atas ke bawah setelah melafalkan dari ingatan visual (K1 Atas → K4 Bawah):'
                       : 'Tap each slot top-to-bottom after recalling visually from memory:',
-                  style:
-                      const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                  style: TextStyle(color: p.inkMuted, fontSize: 11.5),
                 ),
               ),
               TextButton(
@@ -876,7 +942,7 @@ class _MushafPhotographyDrillViewState
               final kBlock = frac < 0.25
                   ? ('K1', const Color(0xFF10B981))
                   : (frac < 0.50
-                      ? ('K2', const Color(0xFF38BDF8))
+                      ? ('K2', const Color(0xFF0EA5E9))
                       : (frac < 0.75
                           ? ('K3', const Color(0xFFF59E0B))
                           : ('K4', const Color(0xFFA855F7))));
@@ -899,8 +965,8 @@ class _MushafPhotographyDrillViewState
                         horizontal: 10, vertical: 9),
                     decoration: BoxDecoration(
                       color: revealed
-                          ? const Color(0xFF13261F)
-                          : kBlock.$2.withValues(alpha: 0.08),
+                          ? p.boxBg
+                          : kBlock.$2.withValues(alpha: p.dark ? 0.08 : 0.07),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: revealed
@@ -914,7 +980,8 @@ class _MushafPhotographyDrillViewState
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
-                            color: kBlock.$2.withValues(alpha: 0.22),
+                            color: kBlock.$2
+                                .withValues(alpha: p.dark ? 0.22 : 0.14),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -933,10 +1000,10 @@ class _MushafPhotographyDrillViewState
                                   textDirection: TextDirection.rtl,
                                   child: Text(
                                     v.text,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontFamily: 'HafsSmart',
                                       fontSize: 20,
-                                      color: Colors.white,
+                                      color: p.ink,
                                       height: 1.5,
                                     ),
                                   ),
@@ -945,8 +1012,8 @@ class _MushafPhotographyDrillViewState
                                   _isId
                                       ? 'Ketuk untuk buka ayat di posisi ${kBlock.$1} (${QuranMetadata.getSurahNameEnglish(v.surah)}:${v.ayah})'
                                       : 'Tap to reveal ${kBlock.$1} slot (${QuranMetadata.getSurahNameEnglish(v.surah)}:${v.ayah})',
-                                  style: const TextStyle(
-                                      color: Color(0xFF64748B),
+                                  style: TextStyle(
+                                      color: p.inkMuted,
                                       fontSize: 11.5,
                                       fontStyle: FontStyle.italic),
                                 ),
@@ -962,9 +1029,9 @@ class _MushafPhotographyDrillViewState
     );
   }
 
-  Widget _buildAwailView() {
+  Widget _buildAwailView(_DrillPalette p) {
     final pages = [
-      for (int p = _page; p <= math.min(604, _page + 4); p++) p,
+      for (int pg = _page; pg <= math.min(604, _page + 4); pg++) pg,
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -973,23 +1040,24 @@ class _MushafPhotographyDrillViewState
           _isId
               ? '🔑 Metode Yanbu\'a / Kudus: hafalkan baris pertama & terakhir tiap halaman 604 Mushaf Madinah sebagai jangkar perpindahan halaman.'
               : '🔑 Memorize the first and last verses of consecutive Madinah Mushaf pages as visual page anchors.',
-          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+          style: TextStyle(color: p.inkMuted, fontSize: 11.5),
         ),
         const SizedBox(height: 8),
-        for (final p in pages)
+        for (final pg in pages)
           Builder(builder: (_) {
-            final verses = _versesForPage(p);
+            final verses = _versesForPage(pg);
             final first = verses.isNotEmpty ? verses.first : null;
             final last = verses.length > 1 ? verses.last : first;
-            final shown = _revealedAwailPages.contains(p);
+            final shown = _revealedAwailPages.contains(pg);
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF0A1713),
+                color: p.cardBg,
                 borderRadius: BorderRadius.circular(13),
                 border: Border.all(
                     color: const Color(0xFF10B981).withValues(alpha: 0.3)),
+                boxShadow: p.shadow,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -997,9 +1065,9 @@ class _MushafPhotographyDrillViewState
                   Row(
                     children: [
                       Text(
-                        'Hal. $p (${p.isOdd ? (_isId ? "Kanan" : "Right") : (_isId ? "Kiri" : "Left")})',
-                        style: const TextStyle(
-                          color: Color(0xFF34D399),
+                        'Hal. $pg (${pg.isOdd ? (_isId ? "Kanan" : "Right") : (_isId ? "Kiri" : "Left")})',
+                        style: TextStyle(
+                          color: p.emeraldText,
                           fontSize: 12,
                           fontWeight: FontWeight.w900,
                         ),
@@ -1009,9 +1077,9 @@ class _MushafPhotographyDrillViewState
                         onPressed: () {
                           setState(() {
                             if (shown) {
-                              _revealedAwailPages.remove(p);
+                              _revealedAwailPages.remove(pg);
                             } else {
-                              _revealedAwailPages.add(p);
+                              _revealedAwailPages.add(pg);
                             }
                           });
                         },
@@ -1026,8 +1094,8 @@ class _MushafPhotographyDrillViewState
                       _isId
                           ? '⬆️ Kepala Halaman (${QuranMetadata.getSurahNameEnglish(first.surah)}:${first.ayah}):'
                           : '⬆️ Page Top (${QuranMetadata.getSurahNameEnglish(first.surah)}:${first.ayah}):',
-                      style: const TextStyle(
-                          color: Color(0xFF38BDF8),
+                      style: TextStyle(
+                          color: p.skyText,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700),
                     ),
@@ -1037,10 +1105,10 @@ class _MushafPhotographyDrillViewState
                         first.text,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'HafsSmart',
                           fontSize: 19,
-                          color: Colors.white,
+                          color: p.ink,
                           height: 1.5,
                         ),
                       ),
@@ -1051,8 +1119,8 @@ class _MushafPhotographyDrillViewState
                         _isId
                             ? '⬇️ Ekor Halaman (${QuranMetadata.getSurahNameEnglish(last.surah)}:${last.ayah}):'
                             : '⬇️ Page Bottom (${QuranMetadata.getSurahNameEnglish(last.surah)}:${last.ayah}):',
-                        style: const TextStyle(
-                            color: Color(0xFFF59E0B),
+                        style: TextStyle(
+                            color: p.amberText,
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700),
                       ),
@@ -1062,10 +1130,10 @@ class _MushafPhotographyDrillViewState
                           last.text,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'HafsSmart',
                             fontSize: 19,
-                            color: Colors.white70,
+                            color: p.inkSub,
                             height: 1.5,
                           ),
                         ),
@@ -1074,10 +1142,10 @@ class _MushafPhotographyDrillViewState
                   ] else
                     Text(
                       _isId
-                          ? 'Sebutkan kepala & ekor halaman $p dari ingatan, lalu ketuk Buka.'
-                          : 'Recite the top & bottom of page $p from memory, then tap Reveal.',
-                      style: const TextStyle(
-                          color: Color(0xFF64748B),
+                          ? 'Sebutkan kepala & ekor halaman $pg dari ingatan, lalu ketuk Buka.'
+                          : 'Recite the top & bottom of page $pg from memory, then tap Reveal.',
+                      style: TextStyle(
+                          color: p.inkMuted,
                           fontSize: 11.5,
                           fontStyle: FontStyle.italic),
                     ),
@@ -1090,6 +1158,7 @@ class _MushafPhotographyDrillViewState
   }
 
   Widget _buildSpatialQuizView(
+    _DrillPalette p,
     List<({int surah, int ayah, String text})> verses,
     bool isRightPage,
   ) {
@@ -1106,10 +1175,11 @@ class _MushafPhotographyDrillViewState
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A1713),
+        color: p.cardBg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.4), width: 1.3),
+        boxShadow: p.shadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1118,8 +1188,8 @@ class _MushafPhotographyDrillViewState
             _isId
                 ? '🧭 Di manakah letak ayat ini pada Mushaf Madinah 15 Baris?'
                 : '🧭 Where is this ayah located on the 15-line Madinah Mushaf?',
-            style: const TextStyle(
-                color: Color(0xFFFDE68A),
+            style: TextStyle(
+                color: p.amberText,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w800),
           ),
@@ -1127,18 +1197,19 @@ class _MushafPhotographyDrillViewState
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFF13261F),
+              color: p.boxBg,
               borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.borderSoft),
             ),
             child: Directionality(
               textDirection: TextDirection.rtl,
               child: Text(
                 target.text,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'HafsSmart',
                   fontSize: 22,
-                  color: Colors.white,
+                  color: p.ink,
                   height: 1.6,
                 ),
               ),
@@ -1146,16 +1217,23 @@ class _MushafPhotographyDrillViewState
           ),
           const SizedBox(height: 12),
           Text(_isId ? '1. Sisi Halaman:' : '1. Page Side:',
-              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5)),
+              style: TextStyle(color: p.inkSub, fontSize: 11.5)),
           const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
                 child: ChoiceChip(
                   label: Center(
-                      child: Text(_isId ? 'Kanan (Ganjil)' : 'Right (Odd)')),
+                      child: Text(
+                    _isId ? 'Kanan (Ganjil)' : 'Right (Odd)',
+                    style: TextStyle(
+                        color:
+                            _posGuessSide == 'right' ? Colors.white : p.inkSub,
+                        fontWeight: FontWeight.w800),
+                  )),
                   selected: _posGuessSide == 'right',
-                  selectedColor: const Color(0xFF38BDF8),
+                  backgroundColor: p.cardBgSoft,
+                  selectedColor: const Color(0xFF0EA5E9),
                   onSelected: (_) => setState(() => _posGuessSide = 'right'),
                 ),
               ),
@@ -1163,9 +1241,16 @@ class _MushafPhotographyDrillViewState
               Expanded(
                 child: ChoiceChip(
                   label: Center(
-                      child: Text(_isId ? 'Kiri (Genap)' : 'Left (Even)')),
+                      child: Text(
+                    _isId ? 'Kiri (Genap)' : 'Left (Even)',
+                    style: TextStyle(
+                        color:
+                            _posGuessSide == 'left' ? Colors.white : p.inkSub,
+                        fontWeight: FontWeight.w800),
+                  )),
                   selected: _posGuessSide == 'left',
-                  selectedColor: const Color(0xFF38BDF8),
+                  backgroundColor: p.cardBgSoft,
+                  selectedColor: const Color(0xFF0EA5E9),
                   onSelected: (_) => setState(() => _posGuessSide = 'left'),
                 ),
               ),
@@ -1173,7 +1258,7 @@ class _MushafPhotographyDrillViewState
           ),
           const SizedBox(height: 10),
           Text(_isId ? '2. Zona Vertikal:' : '2. Vertical Zone:',
-              style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5)),
+              style: TextStyle(color: p.inkSub, fontSize: 11.5)),
           const SizedBox(height: 6),
           Row(
             children: [
@@ -1186,8 +1271,17 @@ class _MushafPhotographyDrillViewState
                   child: Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: Center(child: Text(z.$2)),
+                      label: Center(
+                          child: Text(
+                        z.$2,
+                        style: TextStyle(
+                            color: _posGuessZone == z.$1
+                                ? Colors.white
+                                : p.inkSub,
+                            fontWeight: FontWeight.w800),
+                      )),
                       selected: _posGuessZone == z.$1,
+                      backgroundColor: p.cardBgSoft,
                       selectedColor: const Color(0xFF10B981),
                       onSelected: (_) => setState(() => _posGuessZone = z.$1),
                     ),
@@ -1203,7 +1297,7 @@ class _MushafPhotographyDrillViewState
                 color: (bothRight
                         ? const Color(0xFF10B981)
                         : const Color(0xFFF59E0B))
-                    .withValues(alpha: 0.16),
+                    .withValues(alpha: p.dark ? 0.16 : 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
@@ -1215,9 +1309,7 @@ class _MushafPhotographyDrillViewState
                         ? '📍 Posisi sebenarnya: Halaman $_page • Sisi ${isRightPage ? "Kanan" : "Kiri"} • Zona ${actualZone == "top" ? "Atas" : actualZone == "mid" ? "Tengah" : "Bawah"}.'
                         : '📍 Actual location: Page $_page • ${isRightPage ? "Right" : "Left"} • $actualZone.'),
                 style: TextStyle(
-                  color: bothRight
-                      ? const Color(0xFF34D399)
-                      : const Color(0xFFFDE68A),
+                  color: bothRight ? p.emeraldText : p.amberText,
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
                 ),
@@ -1305,6 +1397,7 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
 
   @override
   Widget build(BuildContext context) {
+    final p = _DrillPalette.of();
     final maxA = QuranMetadata.getAyahCount(widget.surah).clamp(1, 286);
     final sA = widget.startAyah.clamp(1, maxA);
     final eA = widget.endAyah.clamp(sA, math.min(maxA, sA + 9));
@@ -1316,26 +1409,28 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF0E1F19),
+            color: p.cardBg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-                color: const Color(0xFFA855F7).withValues(alpha: 0.45)),
+                color: const Color(0xFFA855F7).withValues(alpha: 0.45),
+                width: 1.3),
+            boxShadow: p.shadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.auto_stories_rounded,
-                      color: Color(0xFFC084FC), size: 19),
+                  Icon(Icons.auto_stories_rounded,
+                      color: p.purpleText, size: 19),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _isId
                           ? '🧠 Metode Yadain / Kauny (Makna → Lafadz)'
                           : '🧠 Yadain / Kauny (Meaning → Arabic Recall)',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: p.ink,
                         fontSize: 13.5,
                         fontWeight: FontWeight.w900,
                       ),
@@ -1348,13 +1443,13 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                 _isId
                     ? 'Baca alur maknanya terlebih dahulu lalu lafalkan ayat Arabnya dari ingatan. Mengikat makna membuat hafalan 2× lebih sulit lupa!'
                     : 'Read the meaning storyline first, then recite the Arabic verse from memory to anchor retention through comprehension.',
-                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                style: TextStyle(color: p.inkMuted, fontSize: 11.5),
               ),
               if (widget.onOpenBlurAtAyah != null) ...[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFC084FC),
+                    foregroundColor: p.purpleText,
                     side: BorderSide(
                         color: const Color(0xFFA855F7).withValues(alpha: 0.55)),
                   ),
@@ -1380,7 +1475,7 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
           const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
-              child: CircularProgressIndicator(color: Color(0xFFC084FC)),
+              child: CircularProgressIndicator(color: Color(0xFFA855F7)),
             ),
           )
         else
@@ -1398,13 +1493,14 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0A1713),
+                  color: p.cardBg,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: revealed
                         ? const Color(0xFF10B981).withValues(alpha: 0.55)
-                        : Colors.white12,
+                        : p.borderSoft,
                   ),
+                  boxShadow: p.shadow,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1415,14 +1511,14 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color:
-                                const Color(0xFFA855F7).withValues(alpha: 0.2),
+                            color: const Color(0xFFA855F7)
+                                .withValues(alpha: p.dark ? 0.2 : 0.12),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             'Ayat $a',
-                            style: const TextStyle(
-                              color: Color(0xFFD8B4FE),
+                            style: TextStyle(
+                              color: p.purpleText,
                               fontSize: 11,
                               fontWeight: FontWeight.w900,
                             ),
@@ -1437,16 +1533,16 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                                   surah: widget.surah,
                                   ayah: a,
                                   continuous: false)),
-                          icon: const Icon(Icons.volume_up_rounded,
-                              size: 18, color: Color(0xFF34D399)),
+                          icon: Icon(Icons.volume_up_rounded,
+                              size: 18, color: p.emeraldText),
                         ),
                       ],
                     ),
                     const SizedBox(height: 6),
                     Text(
                       '“$meaning”',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: p.ink,
                         fontSize: 13,
                         height: 1.45,
                         fontWeight: FontWeight.w600,
@@ -1459,10 +1555,10 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                         child: Text(
                           words.join(' '),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'HafsSmart',
                             fontSize: 23,
-                            color: Color(0xFF34D399),
+                            color: p.emeraldText,
                             height: 1.65,
                           ),
                         ),
@@ -1473,10 +1569,10 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                         child: Text(
                           '${words.take(2).join(' ')} ...',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'HafsSmart',
                             fontSize: 22,
-                            color: Color(0xFFFDE68A),
+                            color: p.amberText,
                             height: 1.5,
                           ),
                         ),
@@ -1488,7 +1584,7 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                           Expanded(
                             child: OutlinedButton(
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFFDE68A),
+                                foregroundColor: p.amberText,
                                 side: const BorderSide(
                                     color: Color(0xFFF59E0B)),
                                 padding:
@@ -1509,8 +1605,11 @@ class _YadainMeaningRecallViewState extends State<YadainMeaningRecallView> {
                           child: FilledButton(
                             style: FilledButton.styleFrom(
                               backgroundColor: revealed
-                                  ? const Color(0xFF1E293B)
+                                  ? (p.dark
+                                      ? const Color(0xFF1E293B)
+                                      : const Color(0xFF64748B))
                                   : const Color(0xFF10B981),
+                              foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 8),
                             ),
                             onPressed: () => setState(() {
@@ -1556,6 +1655,7 @@ class WeakSpotClinicView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = _DrillPalette.of();
     final isId = AppState.instance.isIndonesian;
     final srs = HafizSrsService.instance;
 
@@ -1569,11 +1669,13 @@ class WeakSpotClinicView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: const Color(0xFF0E1F19),
+                color: p.cardBg,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: const Color(0xFFEF4444).withValues(alpha: 0.45),
+                  width: 1.3,
                 ),
+                boxShadow: p.shadow,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1581,15 +1683,15 @@ class WeakSpotClinicView extends StatelessWidget {
                   Row(
                     children: [
                       const Icon(Icons.local_fire_department_rounded,
-                          color: Color(0xFFF87171), size: 20),
+                          color: Color(0xFFEF4444), size: 20),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           isId
                               ? '🔥 Klinik Titik Rawan (Heatmap Kesalahan AI)'
                               : '🔥 Weak-Spot Clinic (AI Error Heatmap)',
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: p.ink,
                             fontSize: 13.5,
                             fontWeight: FontWeight.w900,
                           ),
@@ -1602,8 +1704,7 @@ class WeakSpotClinicView extends StatelessWidget {
                     isId
                         ? 'Setiap kata yang sering salah/ragu saat Setor AI otomatis dicatat di sini. Latih penggalan 3 kata di sekitarnya lalu tandai Lancar untuk mendinginkan heatmap.'
                         : 'Words missed during AI Tasmi\' are automatically logged here. Drill the 3-word phrase around each weak spot and mark Mastered to cool down.',
-                    style:
-                        const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+                    style: TextStyle(color: p.inkMuted, fontSize: 11.5),
                   ),
                 ],
               ),
@@ -1613,21 +1714,22 @@ class WeakSpotClinicView extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0A1713),
+                  color: p.cardBg,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white12),
+                  border: Border.all(color: p.borderSoft),
+                  boxShadow: p.shadow,
                 ),
                 child: Column(
                   children: [
-                    const Icon(Icons.verified_rounded,
-                        color: Color(0xFF34D399), size: 34),
+                    Icon(Icons.verified_rounded,
+                        color: p.emeraldText, size: 34),
                     const SizedBox(height: 8),
                     Text(
                       isId
                           ? 'Bersih! Belum ada titik rawan aktif.'
                           : 'All clear! No active weak spots yet.',
-                      style: const TextStyle(
-                          color: Colors.white,
+                      style: TextStyle(
+                          color: p.ink,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800),
                     ),
@@ -1637,8 +1739,7 @@ class WeakSpotClinicView extends StatelessWidget {
                           ? 'Saat Anda menyetor hafalan via Mic/Blur AI dan terjadi kesalahan kata, otomatis akan muncul di Klinik ini.'
                           : 'Whenever AI detects a missed word during Blur Tasmi\', it will automatically appear here.',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: Color(0xFF94A3B8), fontSize: 11.5),
+                      style: TextStyle(color: p.inkMuted, fontSize: 11.5),
                     ),
                   ],
                 ),
@@ -1663,7 +1764,7 @@ class WeakSpotClinicView extends StatelessWidget {
                     margin: const EdgeInsets.only(bottom: 9),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0A1713),
+                      color: p.cardBg,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: (spot.mistakeCount >= 3
@@ -1671,6 +1772,7 @@ class WeakSpotClinicView extends StatelessWidget {
                                 : const Color(0xFFF59E0B))
                             .withValues(alpha: 0.48),
                       ),
+                      boxShadow: p.shadow,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1682,13 +1784,13 @@ class WeakSpotClinicView extends StatelessWidget {
                                   horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFEF4444)
-                                    .withValues(alpha: 0.2),
+                                    .withValues(alpha: p.dark ? 0.2 : 0.12),
                                 borderRadius: BorderRadius.circular(99),
                               ),
                               child: Text(
                                 '🔥 ${spot.mistakeCount}×',
-                                style: const TextStyle(
-                                  color: Color(0xFFFCA5A5),
+                                style: TextStyle(
+                                  color: p.redText,
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w900,
                                 ),
@@ -1698,8 +1800,8 @@ class WeakSpotClinicView extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 'QS ${spot.surah}. $surahName:${spot.ayah} (Kata #${spot.wordIndex + 1})',
-                                style: const TextStyle(
-                                  color: Colors.white,
+                                style: TextStyle(
+                                  color: p.ink,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -1713,10 +1815,10 @@ class WeakSpotClinicView extends StatelessWidget {
                           child: Text(
                             snippet,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: 'HafsSmart',
                               fontSize: 24,
-                              color: Color(0xFFFDE68A),
+                              color: p.amberText,
                               height: 1.5,
                             ),
                           ),
@@ -1727,10 +1829,9 @@ class WeakSpotClinicView extends StatelessWidget {
                             Expanded(
                               child: OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF38BDF8),
+                                  foregroundColor: p.skyText,
                                   side: BorderSide(
-                                    color: const Color(0xFF38BDF8)
-                                        .withValues(alpha: 0.5),
+                                    color: p.skyText.withValues(alpha: 0.5),
                                   ),
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 8),
@@ -1758,7 +1859,7 @@ class WeakSpotClinicView extends StatelessWidget {
                               Expanded(
                                 child: OutlinedButton.icon(
                                   style: OutlinedButton.styleFrom(
-                                    foregroundColor: const Color(0xFF34D399),
+                                    foregroundColor: p.emeraldText,
                                     side: BorderSide(
                                       color: const Color(0xFF10B981)
                                           .withValues(alpha: 0.5),
@@ -1786,6 +1887,7 @@ class WeakSpotClinicView extends StatelessWidget {
                               child: FilledButton.icon(
                                 style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFF10B981),
+                                  foregroundColor: Colors.white,
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 8),
                                 ),

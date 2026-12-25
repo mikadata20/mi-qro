@@ -58,6 +58,28 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
   Timer? _clockTimer;
 
   bool get _isId => AppState.instance.isIndonesian;
+  bool get _dark => AppState.instance.isDarkMode;
+  Color get _cardBg => _dark ? const Color(0xFF0E1F19) : Colors.white;
+  Color get _cardBgSoft =>
+      _dark ? const Color(0xFF0A1713) : const Color(0xFFFFFBEB);
+  Color get _fieldBg =>
+      _dark ? const Color(0xFF13261F) : const Color(0xFFF8FAFC);
+  Color get _ink => _dark ? Colors.white : const Color(0xFF0F172A);
+  Color get _inkSub =>
+      _dark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+  Color get _inkMuted =>
+      _dark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+  Color get _borderSoft =>
+      _dark ? Colors.white12 : const Color(0xFFE2E8F0);
+  List<BoxShadow> get _cardShadow => _dark
+      ? const []
+      : [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ];
 
   @override
   void initState() {
@@ -203,11 +225,13 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1F19),
+        color: _cardBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+          color: const Color(0xFFF59E0B).withValues(alpha: _dark ? 0.45 : 0.4),
+          width: 1.3,
         ),
+        boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -216,8 +240,8 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
             _isId
                 ? '🏆 Simulasi Tasmi\' Sekali Duduk (Standar Juri MHQ)'
                 : '🏆 Single-Sitting Tasmi\' Simulation (MHQ Judge Scoring)',
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: _ink,
               fontSize: 15,
               fontWeight: FontWeight.w900,
             ),
@@ -227,7 +251,7 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
             _isId
                 ? 'Mulai dari skor 100 dengan stopwatch & potongan ala juri Musabaqah (Tajwid -1, Tawaqquf -2, Bisik Talqin 2 Kata -3). Cocok untuk persiapan wisuda tahfidz atau setor ke guru.'
                 : 'Starts at 100 pts with live stopwatch and authentic Musabaqah deductions (Tajwid -1, Hesitation -2, 2-Word Talqin -3).',
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+            style: TextStyle(color: _inkMuted, fontSize: 12),
           ),
           const SizedBox(height: 12),
           Row(
@@ -235,9 +259,16 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: ChoiceChip(
                   label: Center(
-                    child: Text(_isId ? '1 Juz Penuh' : 'Full Juz'),
+                    child: Text(
+                      _isId ? '1 Juz Penuh' : 'Full Juz',
+                      style: TextStyle(
+                        color: _isJuzScope ? Colors.white : _inkSub,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                   selected: _isJuzScope,
+                  backgroundColor: _fieldBg,
                   selectedColor: const Color(0xFFF59E0B),
                   onSelected: (_) => setState(() => _isJuzScope = true),
                 ),
@@ -246,9 +277,16 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: ChoiceChip(
                   label: Center(
-                    child: Text(_isId ? '1 Surat Penuh' : 'Full Surah'),
+                    child: Text(
+                      _isId ? '1 Surat Penuh' : 'Full Surah',
+                      style: TextStyle(
+                        color: !_isJuzScope ? Colors.white : _inkSub,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                   selected: !_isJuzScope,
+                  backgroundColor: _fieldBg,
                   selectedColor: const Color(0xFF10B981),
                   onSelected: (_) => setState(() => _isJuzScope = false),
                 ),
@@ -259,13 +297,13 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
           if (_isJuzScope)
             DropdownButtonFormField<int>(
               initialValue: _juz,
-              dropdownColor: const Color(0xFF13261F),
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              dropdownColor: _cardBg,
+              style: TextStyle(color: _ink, fontSize: 13),
               decoration: InputDecoration(
                 labelText: _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                labelStyle: TextStyle(color: _inkMuted),
                 filled: true,
-                fillColor: const Color(0xFF13261F),
+                fillColor: _fieldBg,
                 isDense: true,
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -285,13 +323,13 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
           else
             DropdownButtonFormField<int>(
               initialValue: _surah,
-              dropdownColor: const Color(0xFF13261F),
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              dropdownColor: _cardBg,
+              style: TextStyle(color: _ink, fontSize: 13),
               decoration: InputDecoration(
                 labelText: _isId ? 'Pilih Surat' : 'Select Surah',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                labelStyle: TextStyle(color: _inkMuted),
                 filled: true,
-                fillColor: const Color(0xFF13261F),
+                fillColor: _fieldBg,
                 isDense: true,
                 border:
                     OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -311,7 +349,7 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
           FilledButton.icon(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFF59E0B),
-              foregroundColor: const Color(0xFF1C1302),
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 13),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12)),
@@ -337,10 +375,11 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xFF0A1713),
+        color: _cardBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-            color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.5), width: 1.3),
+        boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -351,13 +390,16 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.2),
+                  color: const Color(0xFF10B981)
+                      .withValues(alpha: _dark ? 0.2 : 0.12),
                   borderRadius: BorderRadius.circular(99),
                 ),
                 child: Text(
                   'Skor $_score/100',
-                  style: const TextStyle(
-                    color: Color(0xFF34D399),
+                  style: TextStyle(
+                    color: _dark
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFF047857),
                     fontSize: 12,
                     fontWeight: FontWeight.w900,
                   ),
@@ -366,16 +408,18 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               const SizedBox(width: 8),
               Text(
                 '⏱ ${_formatElapsed()}',
-                style: const TextStyle(
-                    color: Color(0xFFFDE68A),
+                style: TextStyle(
+                    color: _dark
+                        ? const Color(0xFFFDE68A)
+                        : const Color(0xFFB45309),
                     fontSize: 12,
                     fontWeight: FontWeight.w800),
               ),
               const Spacer(),
               Text(
                 'Ayat ${_cursor + 1}/${_queue.length}',
-                style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                style: TextStyle(
+                    color: _inkMuted,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700),
               ),
@@ -385,18 +429,16 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
           Text(
             'QS $s. $sName : Ayat $a',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w900),
+            style: TextStyle(
+                color: _ink, fontSize: 14, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF0E1F19),
+              color: _cardBgSoft,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white12),
+              border: Border.all(color: _borderSoft),
             ),
             child: _revealCurrentAyah
                 ? Directionality(
@@ -404,10 +446,10 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                     child: Text(
                       words.join(' '),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'HafsSmart',
                         fontSize: 24,
-                        color: Colors.white,
+                        color: _ink,
                         height: 1.65,
                       ),
                     ),
@@ -418,10 +460,12 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                         child: Text(
                           '${words.take(_revealedWordCount).join(' ')} ...',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'HafsSmart',
                             fontSize: 23,
-                            color: Color(0xFFFDE68A),
+                            color: _dark
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFFB45309),
                             height: 1.6,
                           ),
                         ),
@@ -431,8 +475,7 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                             ? '🙈 Ayat disembunyikan (Mode Tasmi\'). Lafalkan ayat ini dari hafalan, atau tekan "Bisik 2 Kata" jika macet.'
                             : '🙈 Ayah hidden. Recite from memory, or tap "Whisper 2 Words" if stuck.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: Color(0xFF94A3B8), fontSize: 12),
+                        style: TextStyle(color: _inkMuted, fontSize: 12),
                       )),
           ),
           const SizedBox(height: 12),
@@ -443,7 +486,7 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFFF59E0B),
-                    foregroundColor: const Color(0xFF1C1302),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                   onPressed: () => unawaited(_whisperTwoWords()),
@@ -458,8 +501,13 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               const SizedBox(width: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF38BDF8),
-                  side: const BorderSide(color: Color(0xFF38BDF8)),
+                  foregroundColor: _dark
+                      ? const Color(0xFF38BDF8)
+                      : const Color(0xFF0284C7),
+                  side: BorderSide(
+                      color: _dark
+                          ? const Color(0xFF38BDF8)
+                          : const Color(0xFF0284C7)),
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 ),
@@ -484,7 +532,9 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFFDE68A),
+                    foregroundColor: _dark
+                        ? const Color(0xFFFDE68A)
+                        : const Color(0xFFB45309),
                     side: BorderSide(
                         color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -502,7 +552,9 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFFCA5A5),
+                    foregroundColor: _dark
+                        ? const Color(0xFFFCA5A5)
+                        : const Color(0xFFDC2626),
                     side: BorderSide(
                         color: const Color(0xFFEF4444).withValues(alpha: 0.5)),
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -525,8 +577,8 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white70,
-                    side: const BorderSide(color: Colors.white24),
+                    foregroundColor: _inkSub,
+                    side: BorderSide(color: _borderSoft),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
                   onPressed: _finishSession,
@@ -540,7 +592,7 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF10B981),
-                    foregroundColor: const Color(0xFF022014),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
                   onPressed: () {
@@ -580,14 +632,16 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1F19),
+        color: _cardBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: (_score >= 80
                   ? const Color(0xFF10B981)
                   : const Color(0xFFF59E0B))
               .withValues(alpha: 0.7),
+          width: 1.4,
         ),
+        boxShadow: _cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -597,8 +651,8 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
             textAlign: TextAlign.center,
             style: TextStyle(
               color: _score >= 80
-                  ? const Color(0xFF34D399)
-                  : const Color(0xFFFBBF24),
+                  ? (_dark ? const Color(0xFF34D399) : const Color(0xFF059669))
+                  : (_dark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
               fontSize: 34,
               fontWeight: FontWeight.w900,
             ),
@@ -606,10 +660,8 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
           Text(
             '$grade • $targetLabel',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13.5,
-                fontWeight: FontWeight.w800),
+            style: TextStyle(
+                color: _ink, fontSize: 13.5, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
           Text(
@@ -617,22 +669,23 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
                 ? 'Durasi: ${_formatElapsed()} • Ayat disetor: ${_cursor + 1}/${_queue.length}\nTajwid (-1): $_tajwidFaults× • Tawaqquf (-2): $_tawaqqufFaults× • Talqin (-3): $_talqinFaults×'
                 : 'Duration: ${_formatElapsed()} • Ayahs: ${_cursor + 1}/${_queue.length}\nTajwid: $_tajwidFaults • Hesitations: $_tawaqqufFaults • Talqin: $_talqinFaults',
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
+            style: TextStyle(color: _inkMuted, fontSize: 11.5),
           ),
           if (_faultLogs.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
               _isId ? 'Catatan Koreksi Juri:' : 'Judge Notes:',
-              style: const TextStyle(
-                  color: Color(0xFFFDE68A),
+              style: TextStyle(
+                  color: _dark
+                      ? const Color(0xFFFDE68A)
+                      : const Color(0xFFB45309),
                   fontSize: 11.5,
                   fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
             for (final log in _faultLogs.take(6))
               Text('• $log',
-                  style: const TextStyle(
-                      color: Color(0xFFCBD5E1), fontSize: 11)),
+                  style: TextStyle(color: _inkSub, fontSize: 11)),
           ],
           const SizedBox(height: 14),
           Row(
@@ -640,7 +693,9 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF34D399),
+                    foregroundColor: _dark
+                        ? const Color(0xFF34D399)
+                        : const Color(0xFF059669),
                     side: const BorderSide(color: Color(0xFF10B981)),
                   ),
                   onPressed: () {
@@ -660,7 +715,8 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981)),
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white),
                   onPressed: () => setState(() {
                     _finished = false;
                     _running = false;

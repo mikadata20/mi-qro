@@ -66,7 +66,8 @@ class HafizGuidedExamScreen extends StatefulWidget {
   State<HafizGuidedExamScreen> createState() => _HafizGuidedExamScreenState();
 }
 
-class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
+class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
+    with TickerProviderStateMixin {
   final QuranAudioService _audio = QuranAudioService.instance;
   final MaqamToneSynthesizer _synth = MaqamToneSynthesizer.instance;
   final HafizSrsService _srs = HafizSrsService.instance;
@@ -83,6 +84,9 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
   int? _celebrationAyahScore;
   bool _playedResultsFanfare = false;
 
+  // Auto-Talqin active by default (matches Gambar 2)
+  bool _autoTalqin = true;
+
   // Per-ayah hints used during current ayah
   // 0 = hidden, 1 = opening (2 words), 2 = full ayah
   int _revealedTextMode = 0;
@@ -94,22 +98,37 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
   // Collected results keyed by ayah number
   final Map<int, GuidedAyahTestResult> _resultsByAyah = {};
 
-  // Active single-mic recording + Sherpa ASR state
+  // Live Mushaf AI pipeline state (real-time word reveal + klink points + red dong-dong)
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
   final Float32List _asrChunkBuf = Float32List(7680); // 480ms @ 16kHz
   int _asrChunkFill = 0;
   final List<int> _recordedPcm = <int>[];
   final Set<int> _liveAiMatchedWords = <int>{};
+  final Set<int> _liveAiYellowWords = <int>{};
+  final Set<int> _liveAiWrongWords = <int>{};
+  final Set<int> _talqinHintedWords = <int>{};
   bool _isRecording = false;
   bool _isStartingMic = false;
   bool _aiEngineActive = false;
   bool _ctrlListenerAttached = false;
+  bool _ayahCompletedInLive = false;
   double _liveLevel = 0.0;
   DateTime? _recStartedAt;
   Timer? _recClock;
+  Timer? _talqinWatchdog;
+  Timer? _autoAdvanceTimer;
+  Timer? _mistakeFlashTimer;
+  DateTime _lastWordProgressAt = DateTime.now();
+  DateTime _lastTalqinWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _recElapsedSec = 0;
+  int _sessionPoints = 0;
+  String _floatingPointLabel = '+5 ★';
+  bool _mistakeFlashActive = false;
   String? _bannerNotice;
+
+  late final AnimationController _pointPopCtrl;
+  late final AnimationController _mistakeShakeCtrl;
 
   @override
   void initState() {
@@ -119,6 +138,14 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     _startAyah = widget.startAyah.clamp(1, maxA);
     _endAyah = widget.endAyah.clamp(_startAyah, maxA);
     _activeAyah = _startAyah;
+    _pointPopCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 780),
+    );
+    _mistakeShakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
     unawaited(HafizCelebrationSound.instance.ensureLoaded());
     unawaited(
       _store.recordActivity(
@@ -132,6 +159,11 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
 
   @override
   void dispose() {
+    _autoAdvanceTimer?.cancel();
+    _mistakeFlashTimer?.cancel();
+    _talqinWatchdog?.cancel();
+    _pointPopCtrl.dispose();
+    _mistakeShakeCtrl.dispose();
     unawaited(_stopRecording(saveResult: false));
     unawaited(_audio.stop());
     unawaited(_synth.stop());
@@ -158,11 +190,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     return math.max(3.0, words.length * 0.95);
   }
 
-  void _selectAyah(int ayah) {
-    if (_isRecording) return;
+  Future<void> _selectAyah(int ayah) async {
     final clamped = ayah.clamp(_startAyah, _endAyah);
+    if (clamped == _activeAyah && !_isRecording) return;
     HapticFeedback.selectionClick();
+    _autoAdvanceTimer?.cancel();
+    final bool wasListening = _isRecording;
+    if (wasListening) {
+      await _stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty);
+    }
     unawaited(_audio.stop());
+    if (!mounted) return;
     setState(() {
       _activeAyah = clamped;
       _revealedTextMode = 0;
@@ -171,29 +209,43 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       _playedFull = false;
       _playedOpening = false;
       _liveAiMatchedWords.clear();
+      _liveAiYellowWords.clear();
+      _liveAiWrongWords.clear();
+      _talqinHintedWords.clear();
+      _ayahCompletedInLive = false;
+      _mistakeFlashActive = false;
       _bannerNotice = null;
     });
+    if (wasListening) {
+      await _toggleRecordAyah();
+    }
   }
 
   Future<void> _toggleRecordAyah() async {
     if (_isRecording) {
-      await _stopRecording(saveResult: true);
+      await _stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty);
       return;
     }
     if (_isStartingMic) return;
 
     HapticFeedback.mediumImpact();
+    _autoAdvanceTimer?.cancel();
     await _audio.stop();
     await _synth.stop();
     setState(() {
       _isStartingMic = true;
       _bannerNotice = null;
-      _revealedTextMode = 0; // Hide text while testing memorization!
+      _revealedTextMode = 0; // Hide text until AI detects spoken words!
       _liveAiMatchedWords.clear();
+      _liveAiYellowWords.clear();
+      _liveAiWrongWords.clear();
+      _talqinHintedWords.clear();
+      _ayahCompletedInLive = false;
+      _mistakeFlashActive = false;
     });
 
     try {
-      // 1. Try ensuring existing Sherpa-ONNX Arabic AI model is ready
+      // 1. Ensure existing Mushaf Sherpa-ONNX Arabic AI pipeline is ready
       bool aiReady = false;
       final ensureAi = AppState.instance.onPracticeStudioEnsureAiReady;
       if (ensureAi != null) {
@@ -214,7 +266,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
           setState(() {
             _isStartingMic = false;
             _bannerNotice = _isId
-                ? 'Izin mikrofon ditolak. Aktifkan izin mikrofon untuk merekam hafalan.'
+                ? 'Izin mikrofon ditolak. Aktifkan izin mikrofon untuk membaca ayat.'
                 : 'Microphone permission denied.';
           });
         }
@@ -249,10 +301,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
         return;
       }
 
-      // 3. Bind HighlightingController if AI model is ready
+      // 3. Bind Mushaf HighlightingController pipeline (exact same tracker as Mushaf!)
       _aiEngineActive = aiReady;
       if (_aiEngineActive) {
+        AppState.instance.onPracticeStudioAsrReset?.call();
         final ctrl = widget.controller;
+        ctrl.clearAudio();
         await ctrl.setTargetSurah(
           _surah,
           preserveOtherSurahStates: false,
@@ -272,21 +326,34 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       _isRecording = true;
       _isStartingMic = false;
       _recStartedAt = DateTime.now();
+      _lastWordProgressAt = DateTime.now();
       _recElapsedSec = 0;
 
       _recClock?.cancel();
       _recClock = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || !_isRecording) return;
         setState(() => _recElapsedSec++);
-        if (_recElapsedSec >= 90) {
-          unawaited(_stopRecording(saveResult: true));
+        if (_recElapsedSec >= 120) {
+          unawaited(_stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty));
         }
       });
 
-      // Single-mic listener: simultaneously records PCM WAV AND feeds Sherpa-ONNX ASR!
+      // 4. Auto-Talqin watchdog: whispers next 1-2 words if stalled or after mistake
+      _talqinWatchdog?.cancel();
+      _talqinWatchdog = Timer.periodic(
+        const Duration(milliseconds: 850),
+        (_) => _checkAutoTalqin(),
+      );
+
+      // Single-mic listener feeding the exact Mushaf HighlightingController pipeline!
       _micSub = stream.listen(
         (bytes) {
           if (!mounted || !_isRecording || bytes.length < 4) return;
+          // Software mute while Qari / Auto-Talqin is speaking so AI never hears phone speaker
+          if (_audio.isPlaying || _synth.isPlaying) {
+            _asrChunkFill = 0;
+            return;
+          }
           final aligned = bytes.offsetInBytes % 2 != 0
               ? Uint8List.fromList(bytes)
               : bytes;
@@ -302,9 +369,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
             if (_aiEngineActive) {
               _asrChunkBuf[_asrChunkFill++] = s;
               if (_asrChunkFill >= _asrChunkBuf.length) {
-                AppState.instance.onPracticeStudioAsrFeedChunk?.call(
-                  Float32List.fromList(_asrChunkBuf),
-                );
+                // Feed directly into Mushaf's HighlightingController pipeline!
+                widget.controller.feed(Float32List.fromList(_asrChunkBuf));
                 _asrChunkFill = 0;
               }
             }
@@ -318,7 +384,13 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
         onError: (_) => unawaited(_stopRecording(saveResult: false)),
       );
 
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {
+          _bannerNotice = _isId
+              ? '🎙️ Mendengarkan... bacakan Ayat $_activeAyah! Kata benar otomatis terbuka.'
+              : '🎙️ Listening... recite Ayah $_activeAyah! Correct words reveal automatically.';
+        });
+      }
     } catch (e) {
       await _stopRecording(saveResult: false);
       if (mounted) {
@@ -330,66 +402,148 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     }
   }
 
+  void _checkAutoTalqin() {
+    if (!mounted || !_isRecording || !_autoTalqin || _ayahCompletedInLive) {
+      return;
+    }
+    if (_audio.isPlaying || _synth.isPlaying) return;
+    final words = _wordsFor(_surah, _activeAyah);
+    if (words.isEmpty || _liveAiMatchedWords.length >= words.length) return;
+
+    final now = DateTime.now();
+    // Trigger faster (2.8s) if a mistake just happened, otherwise 4.2s stall
+    final int stallThresholdMs = _liveAiWrongWords.isNotEmpty ? 2800 : 4200;
+    if (now.difference(_lastWordProgressAt).inMilliseconds < stallThresholdMs) {
+      return;
+    }
+    if (now.difference(_lastTalqinWhisperAt).inMilliseconds < 5800) return;
+
+    int nextIdx = -1;
+    for (int i = 0; i < words.length; i++) {
+      if (!_liveAiMatchedWords.contains(i)) {
+        nextIdx = i;
+        break;
+      }
+    }
+    if (nextIdx < 0) return;
+
+    _lastTalqinWhisperAt = now;
+    final int endIdx = math.min(words.length - 1, nextIdx + 1);
+    setState(() {
+      _talqinHintedWords.add(nextIdx);
+      _bannerNotice = _isId
+          ? '💡 Auto-Talqin: "${words.sublist(nextIdx, endIdx + 1).join(' ')}"'
+          : '💡 Auto-Talqin: "${words.sublist(nextIdx, endIdx + 1).join(' ')}"';
+    });
+    unawaited(
+      _audio.playWord(
+        surah: _surah,
+        ayah: _activeAyah,
+        wordIndex: nextIdx,
+        endWordIndex: endIdx,
+      ),
+    );
+  }
+
+  void _triggerMistakeFeedback(int wordIdx) {
+    HapticFeedback.heavyImpact();
+    unawaited(HafizCelebrationSound.instance.playWrongDongDong());
+    _mistakeShakeCtrl.forward(from: 0.0);
+    _mistakeFlashTimer?.cancel();
+    _mistakeFlashTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _mistakeFlashActive = false);
+    });
+    setState(() {
+      _mistakeFlashActive = true;
+      _bannerNotice = _isId
+          ? '🔴 Dong-dong! Bacaan keliru pada kata ke-${wordIdx + 1} — ulangi atau dengarkan Auto-Talqin.'
+          : '🔴 Mistake on word ${wordIdx + 1} — retry or listen to Auto-Talqin.';
+    });
+  }
+
   void _onAsrWordTick() {
     if (!mounted || !_isRecording || !_aiEngineActive) return;
     final words = _wordsFor(_surah, _activeAyah);
-    bool changed = false;
+    if (words.isEmpty) return;
+
+    int newlyMatched = 0;
+    int? newlyWrongIdx;
+
     for (int i = 0; i < words.length; i++) {
-      if (widget.controller.isWordRead(_activeAyah, i, surah: _surah)) {
+      final int? st =
+          widget.controller.getWordStatus(_activeAyah, i, surah: _surah);
+      if (st == 3) {
+        // Red mistake detected by Mushaf AI pipeline!
+        if (_liveAiWrongWords.add(i)) {
+          newlyWrongIdx = i;
+        }
+      } else if (st == 1 || st == 2 || st == 4) {
+        // Correct / passed word detected by Mushaf AI pipeline!
+        _liveAiWrongWords.remove(i);
+        if (st == 2) {
+          _liveAiYellowWords.add(i);
+        }
         if (_liveAiMatchedWords.add(i)) {
-          changed = true;
+          newlyMatched++;
+          _lastWordProgressAt = DateTime.now();
         }
       }
     }
-    if (changed) {
-      // Gentle silent haptic per matched word so the recorded WAV clip stays clean
-      HapticFeedback.selectionClick();
-      setState(() {});
+
+    if (newlyWrongIdx != null) {
+      _triggerMistakeFeedback(newlyWrongIdx);
+    }
+
+    if (newlyMatched > 0) {
+      final int earned = newlyMatched * 5;
+      _sessionPoints += earned;
+      _floatingPointLabel = '+$earned ★';
+      _pointPopCtrl.forward(from: 0.0);
+
+      final bool ayahDone = _liveAiMatchedWords.length >= words.length ||
+          widget.controller
+              .completedAyahsFor(_surah)
+              .contains(_activeAyah);
+
+      if (ayahDone && !_ayahCompletedInLive) {
+        _ayahCompletedInLive = true;
+        _sessionPoints += 20;
+        _floatingPointLabel = '+${earned + 20} ★';
+        _pointPopCtrl.forward(from: 0.0);
+        // Mark all words revealed on full ayah completion
+        for (int i = 0; i < words.length; i++) {
+          _liveAiMatchedWords.add(i);
+        }
+        _saveCurrentAyahResult(celebrateNow: true);
+        // Auto-advance to next ayah smoothly after celebration
+        if (_activeAyah < _endAyah) {
+          final nextAyah = _activeAyah + 1;
+          _autoAdvanceTimer?.cancel();
+          _autoAdvanceTimer = Timer(const Duration(milliseconds: 2400), () {
+            if (!mounted) return;
+            setState(() {
+              _celebrationAyahNum = null;
+              _celebrationAyahScore = null;
+            });
+            unawaited(_selectAyah(nextAyah));
+          });
+        } else {
+          unawaited(_stopRecording(saveResult: false));
+        }
+      } else {
+        HapticFeedback.lightImpact();
+        unawaited(
+          HafizCelebrationSound.instance.playWordPop(
+            comboIndex: _liveAiMatchedWords.length - 1,
+          ),
+        );
+        setState(() {});
+      }
     }
   }
 
-  Future<void> _stopRecording({required bool saveResult}) async {
-    final wasRecording = _isRecording;
-    _isRecording = false;
-    _isStartingMic = false;
-    _liveLevel = 0.0;
-    _recClock?.cancel();
-    _recClock = null;
-
-    if (_ctrlListenerAttached) {
-      widget.controller.globalRevision.removeListener(_onAsrWordTick);
-      _ctrlListenerAttached = false;
-    }
-
-    try {
-      await _micSub?.cancel();
-    } catch (_) {}
-    _micSub = null;
-
-    final rec = _recorder;
-    _recorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-        await rec.dispose();
-      } catch (_) {}
-    }
-
-    if (!saveResult || !wasRecording) {
-      if (mounted) setState(() {});
-      return;
-    }
-
+  void _saveCurrentAyahResult({required bool celebrateNow}) {
     final words = _wordsFor(_surah, _activeAyah);
-    // Final pass reading controller word matches
-    if (_aiEngineActive) {
-      for (int i = 0; i < words.length; i++) {
-        if (widget.controller.isWordRead(_activeAyah, i, surah: _surah)) {
-          _liveAiMatchedWords.add(i);
-        }
-      }
-    }
-
     Uint8List? wavBytes;
     double durSec = _recStartedAt != null
         ? DateTime.now().difference(_recStartedAt!).inMilliseconds / 1000.0
@@ -400,7 +554,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       durSec = pcm.length / 16000.0;
     }
 
-    final hinted = <int>{};
+    final hinted = <int>{..._talqinHintedWords};
     if (_peekedFull) {
       for (int i = 0; i < words.length; i++) {
         hinted.add(i);
@@ -428,9 +582,9 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     );
 
     _resultsByAyah[_activeAyah] = result;
-
     if (!mounted) return;
-    final bool celebrate = result.accuracyPercent >= 80;
+
+    final bool celebrate = celebrateNow && result.accuracyPercent >= 75;
     if (celebrate) {
       HapticFeedback.heavyImpact();
       unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
@@ -444,14 +598,67 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       }
       if (_activeAyah < _endAyah) {
         _bannerNotice = _isId
-            ? '✅ Ayat $_activeAyah direkam (${result.accuracyPercent}%). Tekan "Ayat Berikutnya" atau pilih nomor ayat.'
-            : '✅ Ayah $_activeAyah recorded (${result.accuracyPercent}%). Tap "Next Ayah" to continue.';
+            ? '✨ MasyaAllah! Ayat $_activeAyah lulus AI (${result.accuracyPercent}%). Lanjut ke Ayat ${_activeAyah + 1}...'
+            : '✨ Ayah $_activeAyah passed (${result.accuracyPercent}%). Moving to Ayah ${_activeAyah + 1}...';
       } else {
         _bannerNotice = _isId
-            ? '🎉 Semua ayat selesai direkam! Tekan "Lihat Hasil Uji" di bawah.'
-            : '🎉 Block recorded! Tap "View Results" below.';
+            ? '🎉 Semua ayat lulus deteksi AI! Tekan "Lihat Hasil Uji" di bawah.'
+            : '🎉 Block passed! Tap "View Results" below.';
       }
     });
+  }
+
+  Future<void> _stopRecording({required bool saveResult}) async {
+    final wasRecording = _isRecording;
+    _isRecording = false;
+    _isStartingMic = false;
+    _liveLevel = 0.0;
+    _recClock?.cancel();
+    _recClock = null;
+    _talqinWatchdog?.cancel();
+    _talqinWatchdog = null;
+
+    if (_ctrlListenerAttached) {
+      widget.controller.globalRevision.removeListener(_onAsrWordTick);
+      _ctrlListenerAttached = false;
+    }
+
+    if (_aiEngineActive && wasRecording) {
+      try {
+        widget.controller.finalize();
+      } catch (_) {}
+    }
+
+    try {
+      await _micSub?.cancel();
+    } catch (_) {}
+    _micSub = null;
+
+    final rec = _recorder;
+    _recorder = null;
+    if (rec != null) {
+      try {
+        await rec.stop();
+        await rec.dispose();
+      } catch (_) {}
+    }
+
+    if (!saveResult || !wasRecording || _ayahCompletedInLive) {
+      if (mounted) setState(() {});
+      return;
+    }
+
+    final words = _wordsFor(_surah, _activeAyah);
+    if (_aiEngineActive) {
+      for (int i = 0; i < words.length; i++) {
+        final st =
+            widget.controller.getWordStatus(_activeAyah, i, surah: _surah);
+        if (st == 1 || st == 2 || st == 4) {
+          _liveAiMatchedWords.add(i);
+        }
+      }
+    }
+    _saveCurrentAyahResult(celebrateNow: true);
   }
 
   void _openResultsView() {
@@ -679,17 +886,19 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 isId: _isId,
                 hasNextAyah: _activeAyah < _endAyah,
                 onContinue: () {
+                  _autoAdvanceTimer?.cancel();
                   setState(() {
                     _celebrationAyahNum = null;
                     _celebrationAyahScore = null;
                   });
                   if (_activeAyah < _endAyah) {
-                    _selectAyah(_activeAyah + 1);
+                    unawaited(_selectAyah(_activeAyah + 1));
                   } else {
                     _openResultsView();
                   }
                 },
                 onDismiss: () {
+                  _autoAdvanceTimer?.cancel();
                   setState(() {
                     _celebrationAyahNum = null;
                     _celebrationAyahScore = null;
@@ -812,8 +1021,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                     const SizedBox(height: 1),
                     Text(
                       _isId
-                          ? 'Hafalan · rekam & uji AI per ayat, tanpa teks'
-                          : 'Test · record & AI-score per ayah, no text',
+                          ? 'Hafalan · baca langsung AI, tanpa teks'
+                          : 'Test · live AI word detection, no text',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -860,10 +1069,69 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 const SizedBox(width: 6),
               ],
               _sfxToggleBtn(c, isDark),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              // Active Auto-Talqin Toggle Pill (matching Gambar 2)
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _autoTalqin = !_autoTalqin);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: _autoTalqin
+                        ? (isDark
+                            ? const Color(0xFF7C3AED).withValues(alpha: 0.28)
+                            : const Color(0xFFF3E8FF))
+                        : (isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.white),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _autoTalqin
+                          ? const Color(0xFF7C3AED).withValues(alpha: 0.65)
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : const Color(0xFFCBD5E1)),
+                      width: _autoTalqin ? 1.35 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.record_voice_over_rounded,
+                        size: 15,
+                        color: _autoTalqin
+                            ? (isDark
+                                ? const Color(0xFFC4B5FD)
+                                : const Color(0xFF7C3AED))
+                            : c.muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Talqin',
+                        style: TextStyle(
+                          color: _autoTalqin
+                              ? (isDark
+                                  ? const Color(0xFFE9D5FF)
+                                  : const Color(0xFF6D28D9))
+                              : c.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                   color: isDark
                       ? teal.withValues(alpha: 0.24)
@@ -878,8 +1146,10 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 child: Text(
                   '$_totalAyahs ${_isId ? "ayat" : "ayahs"}',
                   style: TextStyle(
-                    color: isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
-                    fontSize: 12,
+                    color: isDark
+                        ? const Color(0xFF5EEAD4)
+                        : const Color(0xFF0F766E),
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -927,13 +1197,13 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                       Expanded(
                         child: Text(
                           _isId
-                              ? 'Lafalkan dari ingatan. Rekam satu ayat, AI akan menilai per kata, lalu tekan Ayat berikutnya.'
-                              : 'Recite from memory. Record one ayah, AI checks every word, then continue.',
+                              ? 'Bacakan langsung dari ingatan! Kata benar otomatis terbuka (klink + poin), salah berwarna merah & bunyi, Auto-Talqin siap membantu.'
+                              : 'Recite live from memory! Correct words auto-reveal (+points), mistakes flash red with alert, Auto-Talqin assists when stuck.',
                           style: TextStyle(
                             color: isDark
                                 ? const Color(0xFFCCFBF1)
                                 : const Color(0xFF1E293B),
-                            fontSize: 12.4,
+                            fontSize: 12.2,
                             fontWeight: FontWeight.w500,
                             height: 1.38,
                           ),
@@ -960,7 +1230,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                     ),
                     const Spacer(),
                     Text(
-                      '$recordedCount/$_totalAyahs ${_isId ? "direkam" : "recorded"}',
+                      '$recordedCount/$_totalAyahs ${_isId ? "lulus AI" : "AI passed"}',
                       style: TextStyle(
                         color: isDark
                             ? Colors.white
@@ -990,263 +1260,497 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                     const SizedBox(width: 14),
                     _legendDot(
                       recordedBlue,
-                      _isId ? 'Sudah direkam' : 'Recorded',
+                      _isId ? 'Lulus AI' : 'Passed',
                       c,
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
 
-                // 3. Prominent Teal-Bordered White Card (`TEKS AYAT N`)
-                Container(
-                  constraints: const BoxConstraints(minHeight: 192),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF102029) : Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: _isRecording
-                          ? const Color(0xFFEF4444)
-                          : _revealedTextMode > 0
-                              ? amberNow
-                              : tealBright,
-                      width: 2.0,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: (_isRecording
-                                ? const Color(0xFFEF4444)
-                                : tealBright)
-                            .withValues(alpha: isDark ? 0.16 : 0.12),
-                        blurRadius: 16,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
+                // 3. Prominent Teal-Bordered White Card (`TEKS AYAT N`) with Live Reveal,
+                //    Klink Floating Points Animation, & Red Shake on Mistake!
+                AnimatedBuilder(
+                  animation: Listenable.merge([
+                    _mistakeShakeCtrl,
+                    _pointPopCtrl,
+                  ]),
+                  builder: (_, __) {
+                    final double shakeDx = _mistakeShakeCtrl.isAnimating
+                        ? math.sin(_mistakeShakeCtrl.value * math.pi * 5) *
+                            9.0 *
+                            (1.0 - _mistakeShakeCtrl.value)
+                        : 0.0;
+                    final bool showLiveWordGrid = _isRecording ||
+                        _liveAiMatchedWords.isNotEmpty ||
+                        _liveAiWrongWords.isNotEmpty ||
+                        _talqinHintedWords.isNotEmpty;
+
+                    return Transform.translate(
+                      offset: Offset(shakeDx, 0),
+                      child: Stack(
+                        clipBehavior: Clip.none,
                         children: [
-                          Text(
-                            _revealedTextMode == 1
-                                ? '${_isId ? "AWALAN AYAT" : "OPENING AYAH"} $_activeAyah'
-                                : '${_isId ? "TEKS AYAT" : "AYAH"} $_activeAyah',
-                            style: TextStyle(
-                              color: _revealedTextMode > 0
-                                  ? const Color(0xFFD97706)
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            constraints: const BoxConstraints(minHeight: 192),
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: _mistakeFlashActive
+                                  ? (isDark
+                                      ? const Color(0xFF2D1216)
+                                      : const Color(0xFFFEF2F2))
                                   : (isDark
-                                      ? Colors.white70
-                                      : const Color(0xFF1E293B)),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.4,
+                                      ? const Color(0xFF102029)
+                                      : Colors.white),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: _mistakeFlashActive
+                                    ? const Color(0xFFEF4444)
+                                    : _isRecording
+                                        ? const Color(0xFF10B981)
+                                        : _revealedTextMode > 0
+                                            ? amberNow
+                                            : tealBright,
+                                width: _mistakeFlashActive ? 2.6 : 2.0,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: (_mistakeFlashActive
+                                          ? const Color(0xFFEF4444)
+                                          : (_isRecording
+                                              ? const Color(0xFF10B981)
+                                              : tealBright))
+                                      .withValues(alpha: isDark ? 0.20 : 0.14),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 5),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      _revealedTextMode == 1
+                                          ? '${_isId ? "AWALAN AYAT" : "OPENING AYAH"} $_activeAyah'
+                                          : '${_isId ? "TEKS AYAT" : "AYAH"} $_activeAyah',
+                                      style: TextStyle(
+                                        color: _mistakeFlashActive
+                                            ? const Color(0xFFEF4444)
+                                            : (_revealedTextMode > 0
+                                                ? const Color(0xFFD97706)
+                                                : (isDark
+                                                    ? Colors.white70
+                                                    : const Color(0xFF1E293B))),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (_sessionPoints > 0) ...[
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFEF3C7),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: const Color(0xFFF59E0B)
+                                                .withValues(alpha: 0.55),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '★ $_sessionPoints',
+                                          style: const TextStyle(
+                                            color: Color(0xFFB45309),
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    if (_revealedTextMode > 0)
+                                      InkWell(
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                        onTap: () => setState(
+                                            () => _revealedTextMode = 0),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(2),
+                                          child: Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                            color: c.muted,
+                                          ),
+                                        ),
+                                      )
+                                    else if (_mistakeFlashActive)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEF4444)
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          _isId ? '✕ Salah' : '✕ Mistake',
+                                          style: const TextStyle(
+                                            color: Color(0xFFEF4444),
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      )
+                                    else if (_isRecording)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981)
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          '● AI ${_liveAiMatchedWords.length}/${words.length}',
+                                          style: const TextStyle(
+                                            color: Color(0xFF059669),
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      )
+                                    else if (currentRecorded)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: recordedBlue
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          '✓ ${_resultsByAyah[_activeAyah]!.accuracyPercent}%',
+                                          style: const TextStyle(
+                                            color: recordedBlue,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w900,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                if (_revealedTextMode == 2) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 10),
+                                    child: Directionality(
+                                      textDirection: TextDirection.rtl,
+                                      child: Text(
+                                        words.join(' '),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily:
+                                              QuranTypography.quranWordsFont,
+                                          fontFamilyFallback: const [
+                                            'AmiriQuran',
+                                            'Amiri'
+                                          ],
+                                          color: c.text,
+                                          fontSize: 28,
+                                          height: 1.9,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ] else if (_revealedTextMode == 1) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 14),
+                                    child: Directionality(
+                                      textDirection: TextDirection.rtl,
+                                      child: Text(
+                                        '${words.take(2).join(' ')}  ...',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily:
+                                              QuranTypography.quranWordsFont,
+                                          fontFamilyFallback: const [
+                                            'AmiriQuran',
+                                            'Amiri'
+                                          ],
+                                          color: c.text,
+                                          fontSize: 28,
+                                          height: 1.9,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ] else if (showLiveWordGrid &&
+                                    words.isNotEmpty) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 6),
+                                    child: Directionality(
+                                      textDirection: TextDirection.rtl,
+                                      child: Wrap(
+                                        alignment: WrapAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 9,
+                                        children: List.generate(words.length,
+                                            (i) {
+                                          final bool matched =
+                                              _liveAiMatchedWords.contains(i);
+                                          final bool wrong =
+                                              _liveAiWrongWords.contains(i);
+                                          final bool yellow =
+                                              _liveAiYellowWords.contains(i);
+                                          final bool hinted =
+                                              _talqinHintedWords.contains(i);
+                                          final bool visible =
+                                              matched || wrong || hinted;
+
+                                          if (!visible) {
+                                            // Hidden masked pill (`••••`) until AI detects correctly!
+                                            return Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 14,
+                                                      vertical: 10),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.08)
+                                                    : const Color(0xFFE6ECF3),
+                                                borderRadius:
+                                                    BorderRadius.circular(13),
+                                                border: Border.all(
+                                                  color: isDark
+                                                      ? Colors.white12
+                                                      : const Color(0xFFD5DFEA),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                '••••',
+                                                style: TextStyle(
+                                                  color: isDark
+                                                      ? Colors.white38
+                                                      : const Color(0xFF94A3B8),
+                                                  fontSize: 15,
+                                                  letterSpacing: 2.0,
+                                                  fontWeight: FontWeight.w900,
+                                                ),
+                                              ),
+                                            );
+                                          }
+
+                                          final Color chipBg = wrong
+                                              ? const Color(0xFFEF4444)
+                                                  .withValues(
+                                                      alpha:
+                                                          isDark ? 0.28 : 0.14)
+                                              : yellow
+                                                  ? const Color(0xFFF59E0B)
+                                                      .withValues(
+                                                          alpha: isDark
+                                                              ? 0.26
+                                                              : 0.16)
+                                                  : matched
+                                                      ? const Color(0xFF10B981)
+                                                          .withValues(
+                                                              alpha: isDark
+                                                                  ? 0.24
+                                                                  : 0.14)
+                                                      : const Color(0xFF7C3AED)
+                                                          .withValues(
+                                                              alpha: isDark
+                                                                  ? 0.24
+                                                                  : 0.11);
+
+                                          final Color chipBorder = wrong
+                                              ? const Color(0xFFEF4444)
+                                              : yellow
+                                                  ? const Color(0xFFF59E0B)
+                                                  : matched
+                                                      ? const Color(0xFF10B981)
+                                                      : const Color(0xFF7C3AED);
+
+                                          final Color textColor = wrong
+                                              ? (isDark
+                                                  ? const Color(0xFFFCA5A5)
+                                                  : const Color(0xFFB91C1C))
+                                              : (isDark
+                                                  ? Colors.white
+                                                  : const Color(0xFF0F172A));
+
+                                          return HafizWordBounceChip(
+                                            matched: matched && !wrong,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: chipBg,
+                                                borderRadius:
+                                                    BorderRadius.circular(13),
+                                                border: Border.all(
+                                                  color: chipBorder,
+                                                  width: wrong ? 1.8 : 1.3,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                words[i],
+                                                style: TextStyle(
+                                                  fontFamily: QuranTypography
+                                                      .quranWordsFont,
+                                                  fontFamilyFallback: const [
+                                                    'AmiriQuran',
+                                                    'Amiri'
+                                                  ],
+                                                  color: textColor,
+                                                  fontSize: 27,
+                                                  height: 1.65,
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_isRecording) ...[
+                                    const SizedBox(height: 10),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: LinearProgressIndicator(
+                                        value: _liveLevel.clamp(0.06, 1.0),
+                                        minHeight: 5,
+                                        backgroundColor:
+                                            c.border.withValues(alpha: 0.22),
+                                        valueColor: AlwaysStoppedAnimation<Color>(
+                                          _mistakeFlashActive
+                                              ? const Color(0xFFEF4444)
+                                              : const Color(0xFF10B981),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ] else ...[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 28),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Container(
+                                          width: 52,
+                                          height: 52,
+                                          decoration: BoxDecoration(
+                                            color: currentRecorded
+                                                ? recordedBlue
+                                                    .withValues(alpha: 0.12)
+                                                : (isDark
+                                                    ? Colors.white.withValues(
+                                                        alpha: 0.06)
+                                                    : const Color(0xFFF1F5F9)),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            currentRecorded
+                                                ? Icons.check_circle_rounded
+                                                : Icons.lock_outline_rounded,
+                                            size: 30,
+                                            color: currentRecorded
+                                                ? recordedBlue
+                                                : (isDark
+                                                    ? Colors.white60
+                                                    : const Color(0xFF64748B)),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Text(
+                                          currentRecorded
+                                              ? (_isId
+                                                  ? 'Ayat $_activeAyah lulus AI! Ulangi atau putar dial.'
+                                                  : 'Ayah $_activeAyah passed! Retry or spin dial.')
+                                              : (_isId
+                                                  ? 'Teks disembunyikan untuk uji hafalan'
+                                                  : 'Text hidden for memory recall'),
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: isDark
+                                                ? Colors.white70
+                                                : const Color(0xFF1E293B),
+                                            fontSize: 13.2,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
-                          const Spacer(),
-                          if (_revealedTextMode > 0)
-                            InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () =>
-                                  setState(() => _revealedTextMode = 0),
-                              child: Padding(
-                                padding: const EdgeInsets.all(2),
-                                child: Icon(
-                                  Icons.close_rounded,
-                                  size: 18,
-                                  color: c.muted,
-                                ),
-                              ),
-                            )
-                          else if (currentRecorded)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: recordedBlue.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                '✓ ${_resultsByAyah[_activeAyah]!.accuracyPercent}%',
-                                style: const TextStyle(
-                                  color: recordedBlue,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w900,
+                          // Floating "+5 ★" Klink Point Animation
+                          if (_pointPopCtrl.isAnimating)
+                            Positioned(
+                              top: 6 - (_pointPopCtrl.value * 36),
+                              left: 0,
+                              right: 0,
+                              child: IgnorePointer(
+                                child: Center(
+                                  child: Opacity(
+                                    opacity: (1.0 - _pointPopCtrl.value)
+                                        .clamp(0.0, 1.0),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          colors: [
+                                            Color(0xFFFDE047),
+                                            Color(0xFFF59E0B),
+                                          ],
+                                        ),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: const Color(0xFFF59E0B)
+                                                .withValues(alpha: 0.45),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 3),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Text(
+                                        '✨ $_floatingPointLabel',
+                                        style: const TextStyle(
+                                          color: Color(0xFF451A03),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      if (_revealedTextMode == 2) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Directionality(
-                            textDirection: TextDirection.rtl,
-                            child: Text(
-                              words.join(' '),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: QuranTypography.quranWordsFont,
-                                fontFamilyFallback: const [
-                                  'AmiriQuran',
-                                  'Amiri'
-                                ],
-                                color: c.text,
-                                fontSize: 28,
-                                height: 1.9,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ] else if (_revealedTextMode == 1) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Directionality(
-                            textDirection: TextDirection.rtl,
-                            child: Text(
-                              '${words.take(2).join(' ')}  ...',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: QuranTypography.quranWordsFont,
-                                fontFamilyFallback: const [
-                                  'AmiriQuran',
-                                  'Amiri'
-                                ],
-                                color: c.text,
-                                fontSize: 28,
-                                height: 1.9,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ] else if (_isRecording) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Column(
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 10,
-                                    height: 10,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFFEF4444),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '${_isId ? "Merekam & Menilai AI" : "Recording & AI Scoring"} · ${_fmtSec(_recElapsedSec.toDouble())}',
-                                    style: const TextStyle(
-                                      color: Color(0xFFEF4444),
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: LinearProgressIndicator(
-                                  value: _liveLevel.clamp(0.08, 1.0),
-                                  minHeight: 8,
-                                  backgroundColor:
-                                      c.border.withValues(alpha: 0.25),
-                                  valueColor:
-                                      const AlwaysStoppedAnimation<Color>(
-                                    Color(0xFFEF4444),
-                                  ),
-                                ),
-                              ),
-                              if (_aiEngineActive && words.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                Wrap(
-                                  spacing: 5,
-                                  runSpacing: 5,
-                                  alignment: WrapAlignment.center,
-                                  children: List.generate(words.length, (i) {
-                                    final hit = _liveAiMatchedWords.contains(i);
-                                    return Container(
-                                      width: 10,
-                                      height: 10,
-                                      decoration: BoxDecoration(
-                                        color: hit
-                                            ? const Color(0xFF10B981)
-                                            : c.border.withValues(alpha: 0.35),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    );
-                                  }),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  '${_liveAiMatchedWords.length}/${words.length} ${_isId ? "kata terdeteksi AI" : "words matched by AI"}',
-                                  style: TextStyle(
-                                    color: c.muted,
-                                    fontSize: 11.2,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ] else ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 28),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 52,
-                                height: 52,
-                                decoration: BoxDecoration(
-                                  color: currentRecorded
-                                      ? recordedBlue.withValues(alpha: 0.12)
-                                      : (isDark
-                                          ? Colors.white.withValues(alpha: 0.06)
-                                          : const Color(0xFFF1F5F9)),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  currentRecorded
-                                      ? Icons.check_circle_rounded
-                                      : Icons.lock_outline_rounded,
-                                  size: 30,
-                                  color: currentRecorded
-                                      ? recordedBlue
-                                      : (isDark
-                                          ? Colors.white60
-                                          : const Color(0xFF64748B)),
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                currentRecorded
-                                    ? (_isId
-                                        ? 'Ayat $_activeAyah sudah direkam! Rekam ulang atau putar dial.'
-                                        : 'Ayah $_activeAyah recorded! Re-record or spin dial.')
-                                    : (_isId
-                                        ? 'Teks disembunyikan untuk uji hafalan'
-                                        : 'Text hidden for memory recall'),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: isDark
-                                      ? Colors.white70
-                                      : const Color(0xFF1E293B),
-                                  fontSize: 13.2,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                    );
+                  },
                 ),
 
                 if (_bannerNotice != null) ...[
@@ -1255,14 +1759,26 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: teal.withValues(alpha: isDark ? 0.18 : 0.10),
+                      color: _mistakeFlashActive
+                          ? const Color(0xFFEF4444)
+                              .withValues(alpha: isDark ? 0.24 : 0.12)
+                          : teal.withValues(alpha: isDark ? 0.18 : 0.10),
                       borderRadius: BorderRadius.circular(12),
+                      border: _mistakeFlashActive
+                          ? Border.all(
+                              color: const Color(0xFFEF4444)
+                                  .withValues(alpha: 0.5))
+                          : null,
                     ),
                     child: Text(
                       _bannerNotice!,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        color: c.text,
+                        color: _mistakeFlashActive
+                            ? (isDark
+                                ? const Color(0xFFFCA5A5)
+                                : const Color(0xFFB91C1C))
+                            : c.text,
                         fontSize: 11.6,
                         fontWeight: FontWeight.w700,
                       ),
@@ -1280,8 +1796,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                   recordedAyahs: _resultsByAyah.keys.toSet(),
                   isDark: isDark,
                   isIndonesian: _isId,
-                  disabled: _isRecording,
-                  onSelectAyah: _selectAyah,
+                  disabled: false,
+                  onSelectAyah: (a) => unawaited(_selectAyah(a)),
                 ),
 
                 const SizedBox(height: 14),
@@ -1526,18 +2042,18 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                         ),
                         label: Text(
                           _isStartingMic
-                              ? (_isId ? 'Menyiapkan...' : 'Starting...')
+                              ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
                               : _isRecording
                                   ? (_isId
-                                      ? 'Selesai Rekam (${_fmtSec(_recElapsedSec.toDouble())})'
-                                      : 'Stop Recording (${_fmtSec(_recElapsedSec.toDouble())})')
+                                      ? 'Berhenti Baca (AI) · ${_fmtSec(_recElapsedSec.toDouble())}'
+                                      : 'Stop Live AI · ${_fmtSec(_recElapsedSec.toDouble())}')
                                   : (currentRecorded
                                       ? (_isId
-                                          ? 'Rekam Ulang Ayat $_activeAyah'
-                                          : 'Re-record Ayah $_activeAyah')
+                                          ? 'Baca Ulang Ayat $_activeAyah (AI)'
+                                          : 'Recite Ayah $_activeAyah Again (AI)')
                                       : (_isId
-                                          ? 'Rekam Hafalanmu'
-                                          : 'Record Recitation')),
+                                          ? 'Mulai Baca AI'
+                                          : 'Start Live AI Recitation')),
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 15,
@@ -1561,7 +2077,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        onPressed: () => _selectAyah(_activeAyah + 1),
+                        onPressed: () => unawaited(_selectAyah(_activeAyah + 1)),
                         child: Text(
                           _isId ? 'Lanjut →' : 'Next →',
                           style: const TextStyle(fontWeight: FontWeight.w800),

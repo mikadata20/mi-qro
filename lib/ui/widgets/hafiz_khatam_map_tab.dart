@@ -467,6 +467,17 @@ class HafizKhatamMapTab extends StatelessWidget {
     HafizJuzProgressSnapshot snap, {
     required bool isId,
   }) async {
+    final bool isDark = AppState.instance.isDarkMode;
+    final Color sheetBg = isDark ? const Color(0xFF0B1C16) : Colors.white;
+    final Color cardBg =
+        isDark ? const Color(0xFF0E251D) : const Color(0xFFF8FAFC);
+    final Color chipBg =
+        isDark ? const Color(0xFF132922) : const Color(0xFFF1F5F9);
+    final Color ink = isDark ? Colors.white : const Color(0xFF0F172A);
+    final Color inkMuted =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final Color borderCol =
+        isDark ? Colors.white12 : const Color(0xFFE2E8F0);
     final accent = _tileAccent(snap);
     final firstSeg = snap.segments.first;
     final lastSeg = snap.segments.last;
@@ -476,7 +487,7 @@ class HafizKhatamMapTab extends StatelessWidget {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0B1C16),
+      backgroundColor: sheetBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -494,7 +505,7 @@ class HafizKhatamMapTab extends StatelessWidget {
                     width: 40,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: Colors.white24,
+                      color: isDark ? Colors.white24 : const Color(0xFFCBD5E1),
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -506,7 +517,7 @@ class HafizKhatamMapTab extends StatelessWidget {
                       width: 46,
                       height: 46,
                       decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.18),
+                        color: accent.withValues(alpha: isDark ? 0.18 : 0.14),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: accent),
                       ),
@@ -528,16 +539,16 @@ class HafizKhatamMapTab extends StatelessWidget {
                         children: [
                           Text(
                             'Juz ${snap.juz} • ${snap.info.nameLatin}',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: ink,
                               fontSize: 16,
                               fontWeight: FontWeight.w900,
                             ),
                           ),
                           Text(
                             rangeStr,
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
+                            style: TextStyle(
+                              color: inkMuted,
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
                             ),
@@ -547,9 +558,11 @@ class HafizKhatamMapTab extends StatelessWidget {
                     ),
                     Text(
                       snap.info.nameArabic,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'AmiriQuran',
-                        color: Color(0xFF34D399),
+                        color: isDark
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF059669),
                         fontSize: 20,
                       ),
                     ),
@@ -561,9 +574,9 @@ class HafizKhatamMapTab extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0E251D),
+                    color: cardBg,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.white12),
+                    border: Border.all(color: borderCol),
                   ),
                   child: Row(
                     children: [
@@ -571,14 +584,16 @@ class HafizKhatamMapTab extends StatelessWidget {
                         child: _metricCol(
                           isId ? 'Progres Ayat' : 'Ayahs',
                           '${snap.memorizedAyahs}/${snap.totalAyahs} (${snap.percent}%)',
-                          Colors.white,
+                          ink,
                         ),
                       ),
                       Expanded(
                         child: _metricCol(
                           'Mutqin',
                           snap.avgMutqin > 0 ? '${snap.avgMutqin}%' : '—',
-                          const Color(0xFFFBBF24),
+                          isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFD97706),
                         ),
                       ),
                       Expanded(
@@ -588,8 +603,10 @@ class HafizKhatamMapTab extends StatelessWidget {
                               ? '${snap.examRecord!.bestScore}% (${snap.examRecord!.isPassed ? "Lulus" : "Ulang"})'
                               : (isId ? 'Belum' : 'None'),
                           snap.isPassedExam
-                              ? const Color(0xFF34D399)
-                              : const Color(0xFF94A3B8),
+                              ? (isDark
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFF059669))
+                              : inkMuted,
                         ),
                       ),
                     ],
@@ -597,14 +614,13 @@ class HafizKhatamMapTab extends StatelessWidget {
                 ),
 
                 const SizedBox(height: 12),
-
                 // Surahs inside this Juz
                 Text(
                   isId
                       ? 'Surat di Juz ${snap.juz} (${snap.segments.length} bagian):'
                       : 'Surahs in Juz ${snap.juz} (${snap.segments.length} parts):',
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
+                  style: TextStyle(
+                    color: inkMuted,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
                   ),
@@ -618,14 +634,12 @@ class HafizKhatamMapTab extends StatelessWidget {
                       runSpacing: 6,
                       children: snap.segments.map((seg) {
                         return ActionChip(
-                          backgroundColor: const Color(0xFF132922),
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.12),
-                          ),
+                          backgroundColor: chipBg,
+                          side: BorderSide(color: borderCol),
                           label: Text(
                             '${_surahLatin(seg.$1)} (${seg.$2}–${seg.$3})',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: ink,
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                             ),
@@ -646,7 +660,7 @@ class HafizKhatamMapTab extends StatelessWidget {
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF10B981),
-                    foregroundColor: const Color(0xFF022014),
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(13),
@@ -673,10 +687,12 @@ class HafizKhatamMapTab extends StatelessWidget {
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF38BDF8),
+                          foregroundColor: isDark
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF0284C7),
                           side: BorderSide(
                             color:
-                                const Color(0xFF38BDF8).withValues(alpha: 0.45),
+                                const Color(0xFF0EA5E9).withValues(alpha: 0.45),
                           ),
                           padding: const EdgeInsets.symmetric(vertical: 10),
                         ),
@@ -700,7 +716,9 @@ class HafizKhatamMapTab extends StatelessWidget {
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF34D399),
+                          foregroundColor: isDark
+                              ? const Color(0xFF34D399)
+                              : const Color(0xFF059669),
                           side: BorderSide(
                             color:
                                 const Color(0xFF10B981).withValues(alpha: 0.45),
@@ -735,7 +753,9 @@ class HafizKhatamMapTab extends StatelessWidget {
                   const SizedBox(height: 8),
                   TextButton.icon(
                     style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFFBBF24),
+                      foregroundColor: isDark
+                          ? const Color(0xFFFBBF24)
+                          : const Color(0xFFD97706),
                     ),
                     onPressed: () async {
                       final added = await HafizProgramService.instance

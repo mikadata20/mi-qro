@@ -37,6 +37,7 @@ class HafizCelebrationSound {
   final Map<int, Uint8List> _wordPopWavs = {};
   Uint8List? _ayahChimeWav;
   Uint8List? _triumphFanfareWav;
+  Uint8List? _wrongDongDongWav;
 
   // Pentatonic ascending notes (Hz): C5, D5, E5, G5, A5, C6
   static const List<double> _pentatonicHz = [
@@ -127,6 +128,19 @@ class HafizCelebrationSound {
       wavBytes: _triumphFanfareWav!,
       cacheName: 'hafiz_block_triumph_v1.wav',
       volume: 0.78,
+    );
+  }
+
+  /// Clear 2-beat low "dong-dong" warning tone when AI detects a recitation mistake.
+  Future<void> playWrongDongDong() async {
+    await ensureLoaded();
+    if (!sfxEnabledNotifier.value) return;
+    _wrongDongDongWav ??= _synthesizeDongDong();
+    await _playWithPlayer(
+      isWord: false,
+      wavBytes: _wrongDongDongWav!,
+      cacheName: 'hafiz_wrong_dongdong_v1.wav',
+      volume: 0.72,
     );
   }
 
@@ -223,6 +237,40 @@ class HafizCelebrationSound {
     final pcm = Int16List(totalSamples);
     for (int i = 0; i < totalSamples; i++) {
       // Soft tanh saturation to guarantee zero clipping
+      final v = mix[i].clamp(-0.98, 0.98);
+      pcm[i] = (v * 32767.0).round().clamp(-32767, 32767);
+    }
+    return MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: _sampleRate);
+  }
+
+  /// Synthesizes a distinct 2-pulse low descending "dong-dong" buzzer (260Hz -> 185Hz).
+  static Uint8List _synthesizeDongDong() {
+    const double stepSec = 0.135;
+    const double pulseDur = 0.155;
+    const List<double> freqs = [261.63, 185.00];
+    final totalSamples = ((stepSec + pulseDur + 0.04) * _sampleRate).round();
+    final mix = Float64List(totalSamples);
+    final attackSamples = math.max(1, (0.008 * _sampleRate).round());
+
+    for (int p = 0; p < freqs.length; p++) {
+      final startIdx = (p * stepSec * _sampleRate).round();
+      final pulseSamples = (pulseDur * _sampleRate).round();
+      final freq = freqs[p];
+      for (int i = 0; i < pulseSamples; i++) {
+        final outIdx = startIdx + i;
+        if (outIdx >= totalSamples) break;
+        final t = i / _sampleRate;
+        final envA = i < attackSamples ? (i / attackSamples) : 1.0;
+        final envD = math.exp(-t * 11.5);
+        final wave = math.sin(2.0 * math.pi * freq * t) +
+            0.35 * math.sin(2.0 * math.pi * freq * 1.5 * t) +
+            0.18 * math.sin(2.0 * math.pi * freq * 2.0 * t);
+        mix[outIdx] += 0.58 * envA * envD * wave;
+      }
+    }
+
+    final pcm = Int16List(totalSamples);
+    for (int i = 0; i < totalSamples; i++) {
       final v = mix[i].clamp(-0.98, 0.98);
       pcm[i] = (v * 32767.0).round().clamp(-32767, 32767);
     }
