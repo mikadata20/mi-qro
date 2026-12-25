@@ -214,6 +214,10 @@ class QuranAudioService {
       required bool isBuffering,
       bool? isPaused,
     }) {
+      final int? nextWord = isPlaying ? wordIndex : null;
+      if (activeWordIndexNotifier.value != nextWord) {
+        activeWordIndexNotifier.value = nextWord;
+      }
       onAudioProgress?.call(
         surah: surah,
         ayah: ayah,
@@ -225,6 +229,9 @@ class QuranAudioService {
     };
     _player.onPlayingChanged = (playing) {
       isPlayingNotifier.value = playing;
+      if (!playing) {
+        activeWordIndexNotifier.value = null;
+      }
       audioEventRevisionNotifier.value++;
       onPlayingChanged?.call(playing);
     };
@@ -247,6 +254,7 @@ class QuranAudioService {
 
   final ValueNotifier<bool> isPlayingNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> audioEventRevisionNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int?> activeWordIndexNotifier = ValueNotifier<int?>(null);
   final ValueNotifier<QariReciter> selectedQariNotifier =
       ValueNotifier<QariReciter>(QariCatalog.husary);
   final ValueNotifier<QuranAudioPlaybackMode> playbackModeNotifier =
@@ -1447,7 +1455,11 @@ class VerseAudioPlayer {
   /// Real-time position listener for word-by-word tracking & track completion.
   void _handlePosition(Duration pos) {
     if (_isPaused || !isPlaying || !(_player?.playing ?? false)) return;
-    if (_player?.processingState != ProcessingState.ready) return;
+    final procState = _player?.processingState;
+    if (procState != ProcessingState.ready &&
+        !(procState == ProcessingState.buffering && pos.inMilliseconds > 0)) {
+      return;
+    }
 
     // Single-word mode: stop cleanly when target word end timestamp is reached
     if (_isSingleWordMode) {
@@ -1460,10 +1472,9 @@ class VerseAudioPlayer {
 
     if (_playlistTracks.isEmpty) return;
 
-    final int? playerIndex = _player?.currentIndex;
-    if (playerIndex == null ||
-        playerIndex < 0 ||
-        playerIndex >= _playlistTracks.length) {
+    final int playerIndex =
+        _player?.currentIndex ?? (_playlistTracks.length == 1 ? 0 : -1);
+    if (playerIndex < 0 || playerIndex >= _playlistTracks.length) {
       return;
     }
 

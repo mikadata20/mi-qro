@@ -707,30 +707,40 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       valueListenable: HafizCelebrationSound.instance.sfxEnabledNotifier,
       builder: (_, sfxOn, __) {
         return InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           onTap: () {
             HapticFeedback.selectionClick();
             unawaited(HafizCelebrationSound.instance.toggleSfx());
           },
           child: Container(
-            padding: const EdgeInsets.all(7),
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: sfxOn
-                  ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
-                  : (isDark
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : Colors.white),
-              borderRadius: BorderRadius.circular(14),
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: sfxOn
-                    ? const Color(0xFFF59E0B).withValues(alpha: 0.6)
-                    : c.border.withValues(alpha: 0.35),
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : const Color(0xFFE2E8F0),
               ),
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.04),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
             ),
             child: Icon(
               sfxOn ? Icons.volume_up_rounded : Icons.volume_off_rounded,
-              size: 16,
-              color: sfxOn ? const Color(0xFFD97706) : c.muted,
+              size: 19,
+              color: sfxOn
+                  ? (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))
+                  : c.muted.withValues(alpha: 0.55),
             ),
           ),
         );
@@ -739,20 +749,23 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // PHASE 1: PER-AYAH MEMORIZATION TEST (STEPPER + 4 HINTS + RECORD AI)
+  // PHASE 1: PER-AYAH MEMORIZATION TEST (ROTARY DIAL + 4 HINTS + RECORD AI)
   // ═══════════════════════════════════════════════════════════════════════════
 
   Widget _buildExamRecordingView(ThemeColors c, bool isDark) {
     final words = _wordsFor(_surah, _activeAyah);
     final recordedCount = _resultsByAyah.length;
     final currentRecorded = _resultsByAyah.containsKey(_activeAyah);
-    final teal = const Color(0xFF0D9488);
+    const Color teal = Color(0xFF0F9488);
+    const Color tealBright = Color(0xFF14B8A6);
+    const Color recordedBlue = Color(0xFF0284C7);
+    const Color amberNow = Color(0xFFF59E0B);
 
     return Column(
       children: [
-        // Top Header
+        // ── Top Header ──────────────────────────────────────────────────
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
           child: Row(
             children: [
               _roundBackBtn(
@@ -760,21 +773,43 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 c: c,
                 onTap: () => Navigator.of(context).pop(),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '${_surahName(_surah)}  ${QuranMetadata.getSurahNameArabic(_surah)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: c.text,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w900,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _surahName(_surah),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          QuranMetadata.getSurahNameArabic(_surah),
+                          style: TextStyle(
+                            fontFamily: QuranTypography.quranWordsFont,
+                            fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF0F172A),
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 1),
                     Text(
                       _isId
                           ? 'Hafalan · rekam & uji AI per ayat, tanpa teks'
@@ -782,9 +817,11 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: c.muted,
-                        fontSize: 11.2,
-                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? Colors.white60
+                            : const Color(0xFF64748B),
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
@@ -792,7 +829,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
               ),
               if (widget.onOpenMhqExam != null) ...[
                 InkWell(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   onTap: () {
                     HapticFeedback.selectionClick();
                     final cb = widget.onOpenMhqExam!;
@@ -801,57 +838,48 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                   },
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                     decoration: BoxDecoration(
                       color: const Color(0xFF6366F1)
-                          .withValues(alpha: isDark ? 0.24 : 0.12),
-                      borderRadius: BorderRadius.circular(14),
+                          .withValues(alpha: isDark ? 0.24 : 0.11),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: const Color(0xFF6366F1)
-                            .withValues(alpha: isDark ? 0.55 : 0.35),
+                            .withValues(alpha: isDark ? 0.55 : 0.30),
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.emoji_events_rounded,
-                          size: 13.5,
-                          color: isDark
-                              ? const Color(0xFFA5B4FC)
-                              : const Color(0xFF4F46E5),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'MHQ',
-                          style: TextStyle(
-                            color: isDark
-                                ? const Color(0xFFA5B4FC)
-                                : const Color(0xFF4F46E5),
-                            fontSize: 11.2,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
+                    child: Icon(
+                      Icons.emoji_events_rounded,
+                      size: 16,
+                      color: isDark
+                          ? const Color(0xFFA5B4FC)
+                          : const Color(0xFF4F46E5),
                     ),
                   ),
                 ),
                 const SizedBox(width: 6),
               ],
               _sfxToggleBtn(c, isDark),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
-                  color: teal.withValues(alpha: isDark ? 0.22 : 0.12),
-                  borderRadius: BorderRadius.circular(14),
+                  color: isDark
+                      ? teal.withValues(alpha: 0.24)
+                      : const Color(0xFFE5F4F2),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isDark
+                        ? teal.withValues(alpha: 0.45)
+                        : const Color(0xFFC8EAE6),
+                  ),
                 ),
                 child: Text(
                   '$_totalAyahs ${_isId ? "ayat" : "ayahs"}',
                   style: TextStyle(
-                    color: isDark ? const Color(0xFF5EEAD4) : teal,
-                    fontSize: 11.5,
+                    color: isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
+                    fontSize: 12,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -859,27 +887,43 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
             ],
           ),
         ),
+        Divider(
+          height: 1,
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0xFFE5EFF4),
+        ),
 
+        // ── Scrollable Body ─────────────────────────────────────────────
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Instruction Banner
+                // 1. Instruction Banner
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
                   decoration: BoxDecoration(
-                    color: teal.withValues(alpha: isDark ? 0.16 : 0.10),
+                    color: isDark
+                        ? teal.withValues(alpha: 0.16)
+                        : const Color(0xFFEAF7FA),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: teal.withValues(alpha: 0.3)),
+                    border: Border.all(
+                      color: isDark
+                          ? teal.withValues(alpha: 0.35)
+                          : const Color(0xFFB8E2EC),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.visibility_off_outlined,
-                          size: 18, color: teal),
-                      const SizedBox(width: 9),
+                      Icon(
+                        Icons.visibility_off_outlined,
+                        size: 20,
+                        color: isDark ? const Color(0xFF5EEAD4) : teal,
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           _isId
@@ -887,37 +931,41 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                               : 'Recite from memory. Record one ayah, AI checks every word, then continue.',
                           style: TextStyle(
                             color: isDark
-                                ? const Color(0xFF99F6E4)
-                                : const Color(0xFF115E59),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            height: 1.35,
+                                ? const Color(0xFFCCFBF1)
+                                : const Color(0xFF1E293B),
+                            fontSize: 12.4,
+                            fontWeight: FontWeight.w500,
+                            height: 1.38,
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 13),
 
-                // Stepper Header + Legend
+                // 2. Status Header + Circular Legend Dots
                 Row(
                   children: [
                     Text(
                       _isId ? 'NOMOR AYAT' : 'AYAH NUMBER',
                       style: TextStyle(
-                        color: c.muted,
-                        fontSize: 11,
+                        color: isDark
+                            ? Colors.white70
+                            : const Color(0xFF1E293B),
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 0.9,
+                        letterSpacing: 0.4,
                       ),
                     ),
                     const Spacer(),
                     Text(
                       '$recordedCount/$_totalAyahs ${_isId ? "direkam" : "recorded"}',
                       style: TextStyle(
-                        color: c.textSecondary,
-                        fontSize: 11.5,
+                        color: isDark
+                            ? Colors.white
+                            : const Color(0xFF0F172A),
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -927,86 +975,31 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 Row(
                   children: [
                     _legendDot(
-                        c.border.withValues(alpha: 0.45),
-                        _isId ? 'Belum' : 'Pending',
-                        c),
-                    const SizedBox(width: 12),
+                      isDark
+                          ? Colors.white24
+                          : const Color(0xFFCBD5E1),
+                      _isId ? 'Belum' : 'Pending',
+                      c,
+                    ),
+                    const SizedBox(width: 14),
                     _legendDot(
-                        const Color(0xFFF59E0B),
-                        _isId ? 'Sekarang' : 'Current',
-                        c),
-                    const SizedBox(width: 12),
+                      amberNow,
+                      _isId ? 'Sekarang' : 'Current',
+                      c,
+                    ),
+                    const SizedBox(width: 14),
                     _legendDot(
-                        teal, _isId ? 'Sudah direkam' : 'Recorded', c),
+                      recordedBlue,
+                      _isId ? 'Sudah direkam' : 'Recorded',
+                      c,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
 
-                // Numbered Ayah Tiles
-                SizedBox(
-                  height: 52,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _totalAyahs,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      final ayahNum = _startAyah + idx;
-                      final isCur = ayahNum == _activeAyah;
-                      final isDone = _resultsByAyah.containsKey(ayahNum);
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => _selectAyah(ayahNum),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          width: 48,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: isCur
-                                ? (isDark
-                                    ? const Color(0xFFF59E0B)
-                                        .withValues(alpha: 0.24)
-                                    : const Color(0xFFFEF3C7))
-                                : isDone
-                                    ? teal.withValues(
-                                        alpha: isDark ? 0.28 : 0.16)
-                                    : (isDark
-                                        ? Colors.white.withValues(alpha: 0.06)
-                                        : Colors.white),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isCur
-                                  ? const Color(0xFFF59E0B)
-                                  : isDone
-                                      ? teal
-                                      : c.border.withValues(alpha: 0.3),
-                              width: isCur ? 1.8 : 1.0,
-                            ),
-                          ),
-                          child: Text(
-                            '$ayahNum',
-                            style: TextStyle(
-                              color: isCur
-                                  ? (isDark
-                                      ? const Color(0xFFFDE68A)
-                                      : const Color(0xFFB45309))
-                                  : isDone
-                                      ? (isDark
-                                          ? const Color(0xFF5EEAD4)
-                                          : teal)
-                                      : c.text,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Main Hidden / Peeked Ayah Card
+                // 3. Prominent Teal-Bordered White Card (`TEKS AYAT N`)
                 Container(
+                  constraints: const BoxConstraints(minHeight: 192),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: isDark ? const Color(0xFF102029) : Colors.white,
@@ -1015,10 +1008,20 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                       color: _isRecording
                           ? const Color(0xFFEF4444)
                           : _revealedTextMode > 0
-                              ? const Color(0xFFF59E0B)
-                              : c.border.withValues(alpha: 0.3),
-                      width: (_isRecording || _revealedTextMode > 0) ? 1.6 : 1.0,
+                              ? amberNow
+                              : tealBright,
+                      width: 2.0,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: (_isRecording
+                                ? const Color(0xFFEF4444)
+                                : tealBright)
+                            .withValues(alpha: isDark ? 0.16 : 0.12),
+                        blurRadius: 16,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1032,158 +1035,210 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                             style: TextStyle(
                               color: _revealedTextMode > 0
                                   ? const Color(0xFFD97706)
-                                  : c.muted,
-                              fontSize: 11.2,
+                                  : (isDark
+                                      ? Colors.white70
+                                      : const Color(0xFF1E293B)),
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
+                              letterSpacing: 0.4,
                             ),
                           ),
                           const Spacer(),
                           if (_revealedTextMode > 0)
                             InkWell(
+                              borderRadius: BorderRadius.circular(10),
                               onTap: () =>
                                   setState(() => _revealedTextMode = 0),
-                              child: Icon(Icons.close_rounded,
-                                  size: 18, color: c.muted),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: c.muted,
+                                ),
+                              ),
                             )
                           else if (currentRecorded)
-                            Text(
-                              '✓ ${_resultsByAyah[_activeAyah]!.accuracyPercent}%',
-                              style: TextStyle(
-                                color: teal,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w900,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: recordedBlue.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '✓ ${_resultsByAyah[_activeAyah]!.accuracyPercent}%',
+                                style: const TextStyle(
+                                  color: recordedBlue,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
                               ),
                             ),
                         ],
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
                       if (_revealedTextMode == 2) ...[
-                        Directionality(
-                          textDirection: TextDirection.rtl,
-                          child: Text(
-                            words.join(' '),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontFamily: QuranTypography.quranWordsFont,
-                              fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
-                              color: c.text,
-                              fontSize: 27,
-                              height: 1.9,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Text(
+                              words.join(' '),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: QuranTypography.quranWordsFont,
+                                fontFamilyFallback: const [
+                                  'AmiriQuran',
+                                  'Amiri'
+                                ],
+                                color: c.text,
+                                fontSize: 28,
+                                height: 1.9,
+                              ),
                             ),
                           ),
                         ),
                       ] else if (_revealedTextMode == 1) ...[
-                        Directionality(
-                          textDirection: TextDirection.rtl,
-                          child: Text(
-                            '${words.take(2).join(' ')}  ...',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontFamily: QuranTypography.quranWordsFont,
-                              fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
-                              color: c.text,
-                              fontSize: 27,
-                              height: 1.9,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Text(
+                              '${words.take(2).join(' ')}  ...',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: QuranTypography.quranWordsFont,
+                                fontFamilyFallback: const [
+                                  'AmiriQuran',
+                                  'Amiri'
+                                ],
+                                color: c.text,
+                                fontSize: 28,
+                                height: 1.9,
+                              ),
                             ),
                           ),
                         ),
                       ] else if (_isRecording) ...[
-                        Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFEF4444),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '${_isId ? "Merekam & Menilai AI" : "Recording & AI Scoring"} · ${_fmtSec(_recElapsedSec.toDouble())}',
-                                  style: const TextStyle(
-                                    color: Color(0xFFEF4444),
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: LinearProgressIndicator(
-                                value: _liveLevel.clamp(0.08, 1.0),
-                                minHeight: 8,
-                                backgroundColor:
-                                    c.border.withValues(alpha: 0.25),
-                                valueColor: const AlwaysStoppedAnimation<Color>(
-                                    Color(0xFFEF4444)),
-                              ),
-                            ),
-                            if (_aiEngineActive && words.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              // Anonymous progress dots (no text spoilers!)
-                              Wrap(
-                                spacing: 5,
-                                runSpacing: 5,
-                                alignment: WrapAlignment.center,
-                                children: List.generate(words.length, (i) {
-                                  final hit = _liveAiMatchedWords.contains(i);
-                                  return Container(
-                                    width: 10,
-                                    height: 10,
-                                    decoration: BoxDecoration(
-                                      color: hit
-                                          ? const Color(0xFF10B981)
-                                          : c.border.withValues(alpha: 0.35),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  );
-                                }),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '${_liveAiMatchedWords.length}/${words.length} ${_isId ? "kata terdeteksi AI" : "words matched by AI"}',
-                                style: TextStyle(
-                                  color: c.muted,
-                                  fontSize: 11.2,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ] else ...[
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           child: Column(
                             children: [
-                              Icon(
-                                currentRecorded
-                                    ? Icons.check_circle_rounded
-                                    : Icons.lock_outline_rounded,
-                                size: 32,
-                                color: currentRecorded ? teal : c.muted,
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFFEF4444),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${_isId ? "Merekam & Menilai AI" : "Recording & AI Scoring"} · ${_fmtSec(_recElapsedSec.toDouble())}',
+                                    style: const TextStyle(
+                                      color: Color(0xFFEF4444),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 14),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: LinearProgressIndicator(
+                                  value: _liveLevel.clamp(0.08, 1.0),
+                                  minHeight: 8,
+                                  backgroundColor:
+                                      c.border.withValues(alpha: 0.25),
+                                  valueColor:
+                                      const AlwaysStoppedAnimation<Color>(
+                                    Color(0xFFEF4444),
+                                  ),
+                                ),
+                              ),
+                              if (_aiEngineActive && words.isNotEmpty) ...[
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 5,
+                                  runSpacing: 5,
+                                  alignment: WrapAlignment.center,
+                                  children: List.generate(words.length, (i) {
+                                    final hit = _liveAiMatchedWords.contains(i);
+                                    return Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: hit
+                                            ? const Color(0xFF10B981)
+                                            : c.border.withValues(alpha: 0.35),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    );
+                                  }),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${_liveAiMatchedWords.length}/${words.length} ${_isId ? "kata terdeteksi AI" : "words matched by AI"}',
+                                  style: TextStyle(
+                                    color: c.muted,
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 28),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: currentRecorded
+                                      ? recordedBlue.withValues(alpha: 0.12)
+                                      : (isDark
+                                          ? Colors.white.withValues(alpha: 0.06)
+                                          : const Color(0xFFF1F5F9)),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  currentRecorded
+                                      ? Icons.check_circle_rounded
+                                      : Icons.lock_outline_rounded,
+                                  size: 30,
+                                  color: currentRecorded
+                                      ? recordedBlue
+                                      : (isDark
+                                          ? Colors.white60
+                                          : const Color(0xFF64748B)),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
                               Text(
                                 currentRecorded
                                     ? (_isId
-                                        ? 'Ayat $_activeAyah sudah direkam! Kamu bisa rekam ulang atau lanjut.'
-                                        : 'Ayah $_activeAyah recorded! Re-record or continue.')
+                                        ? 'Ayat $_activeAyah sudah direkam! Rekam ulang atau putar dial.'
+                                        : 'Ayah $_activeAyah recorded! Re-record or spin dial.')
                                     : (_isId
                                         ? 'Teks disembunyikan untuk uji hafalan'
                                         : 'Text hidden for memory recall'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  color: c.textSecondary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : const Color(0xFF1E293B),
+                                  fontSize: 13.2,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -1195,85 +1250,120 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 ),
 
                 if (_bannerNotice != null) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: teal.withValues(alpha: isDark ? 0.16 : 0.10),
+                      color: teal.withValues(alpha: isDark ? 0.18 : 0.10),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
                       _bannerNotice!,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                         color: c.text,
-                        fontSize: 11.8,
+                        fontSize: 11.6,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
                 ],
+
                 const SizedBox(height: 14),
 
-                // BANTUAN Header + Qari Picker Pill
+                // 4. SIGNATURE CENTERPIECE: Interactive Metallic Rotary Ayah Dial
+                _AyahRotaryDial(
+                  startAyah: _startAyah,
+                  endAyah: _endAyah,
+                  activeAyah: _activeAyah,
+                  recordedAyahs: _resultsByAyah.keys.toSet(),
+                  isDark: isDark,
+                  isIndonesian: _isId,
+                  disabled: _isRecording,
+                  onSelectAyah: _selectAyah,
+                ),
+
+                const SizedBox(height: 14),
+
+                // 5. BANTUAN Header Row (`BANTUAN: [Ayat 1] • [🎧 Al-Husary ›]`)
                 Row(
                   children: [
                     Text(
-                      _isId ? 'BANTUAN' : 'ASSISTANCE',
+                      _isId ? 'BANTUAN:' : 'HELP:',
                       style: TextStyle(
-                        color: c.muted,
-                        fontSize: 11,
+                        color: isDark
+                            ? Colors.white70
+                            : const Color(0xFF334155),
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 0.9,
+                        letterSpacing: 0.4,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 7),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 2),
+                          horizontal: 9, vertical: 3),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF59E0B)
-                            .withValues(alpha: isDark ? 0.22 : 0.14),
-                        borderRadius: BorderRadius.circular(8),
+                        color: isDark
+                            ? amberNow.withValues(alpha: 0.20)
+                            : const Color(0xFFFEF1DF),
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         '${_isId ? "Ayat" : "Ayah"} $_activeAyah',
-                        style: const TextStyle(
-                          color: Color(0xFFD97706),
-                          fontSize: 10.5,
+                        style: TextStyle(
+                          color: isDark
+                              ? const Color(0xFFFCD34D)
+                              : const Color(0xFFC26B24),
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                     ),
-                    const Spacer(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        '•',
+                        style: TextStyle(
+                          color: c.muted,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
                     ValueListenableBuilder<QariReciter>(
                       valueListenable: _audio.selectedQariNotifier,
                       builder: (_, qari, __) {
                         return InkWell(
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(14),
                           onTap: _showQariPicker,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 9, vertical: 4),
+                                horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
                               color: isDark
                                   ? Colors.white.withValues(alpha: 0.08)
                                   : Colors.white,
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                  color: c.border.withValues(alpha: 0.35)),
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.14)
+                                    : const Color(0xFFCBD5E1),
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(Icons.headphones_rounded,
                                     size: 13.5, color: teal),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 5),
                                 Text(
                                   '${qari.shortName} ›',
                                   style: TextStyle(
-                                    color: c.text,
-                                    fontSize: 11,
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                    fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -1287,7 +1377,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                 ),
                 const SizedBox(height: 9),
 
-                // 2x2 Assistance Grid: Play Ayat | Lihat Ayat / Play Awalan | Lihat Awalan
+                // 6. Single-Row 4 Colorful Tinted Outline Help Buttons
                 Row(
                   children: [
                     Expanded(
@@ -1295,8 +1385,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                         icon: Icons.play_arrow_rounded,
                         label: _isId ? 'Putar ayat' : 'Play ayah',
                         active: _playedFull,
-                        teal: teal,
-                        c: c,
+                        tintColor: const Color(0xFF0F9488),
+                        lightBg: const Color(0xFFECFAF7),
                         isDark: isDark,
                         onTap: _isRecording
                             ? null
@@ -1313,43 +1403,14 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                               },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _assistBtn(
-                        icon: Icons.visibility_rounded,
-                        label: _isId ? 'Lihat ayat' : 'Show ayah',
-                        active: _revealedTextMode == 2,
-                        filledWhenActive: true,
-                        teal: teal,
-                        c: c,
-                        isDark: isDark,
-                        onTap: _isRecording
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  if (_revealedTextMode == 2) {
-                                    _revealedTextMode = 0;
-                                  } else {
-                                    _revealedTextMode = 2;
-                                    _peekedFull = true;
-                                  }
-                                });
-                              },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
+                    const SizedBox(width: 6),
                     Expanded(
                       child: _assistBtn(
                         icon: Icons.fast_forward_rounded,
-                        label: _isId ? 'Putar awalan' : 'Play opening',
+                        label: _isId ? 'Putar awalan' : 'Play start',
                         active: _playedOpening,
-                        teal: teal,
-                        c: c,
+                        tintColor: const Color(0xFF0284C7),
+                        lightBg: const Color(0xFFEFF8FF),
                         isDark: isDark,
                         onTap: _isRecording
                             ? null
@@ -1369,14 +1430,40 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                               },
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: _assistBtn(
+                        icon: Icons.visibility_outlined,
+                        label: _isId ? 'Lihat ayat' : 'Show ayah',
+                        active: _revealedTextMode == 2,
+                        filledWhenActive: true,
+                        tintColor: const Color(0xFFD97706),
+                        lightBg: const Color(0xFFFFF7ED),
+                        isDark: isDark,
+                        onTap: _isRecording
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  if (_revealedTextMode == 2) {
+                                    _revealedTextMode = 0;
+                                  } else {
+                                    _revealedTextMode = 2;
+                                    _peekedFull = true;
+                                  }
+                                });
+                              },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: _assistBtn(
                         icon: Icons.remove_red_eye_outlined,
-                        label: _isId ? 'Lihat awalan' : 'Show opening',
+                        label: _isId ? 'Lihat awalan' : 'Show start',
                         active: _revealedTextMode == 1,
-                        teal: teal,
-                        c: c,
+                        filledWhenActive: true,
+                        tintColor: const Color(0xFF7C3AED),
+                        lightBg: const Color(0xFFF5F3FF),
                         isDark: isDark,
                         onTap: _isRecording
                             ? null
@@ -1400,13 +1487,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
           ),
         ),
 
-        // Bottom Record / Next / Results Action Bar
+        // ── Bottom Full-Width Teal CTA Bar ──────────────────────────────
         Container(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
           decoration: BoxDecoration(
-            color: c.surface,
+            color: isDark ? const Color(0xFF0D1C24) : Colors.white,
             border: Border(
-              top: BorderSide(color: c.border.withValues(alpha: 0.2)),
+              top: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFE5EFF4),
+              ),
             ),
           ),
           child: Column(
@@ -1415,58 +1506,66 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _isRecording
-                            ? const Color(0xFFEF4444)
-                            : teal,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
+                    child: SizedBox(
+                      height: 50,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _isRecording
+                              ? const Color(0xFFEF4444)
+                              : teal,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
-                      ),
-                      onPressed: _isStartingMic ? null : _toggleRecordAyah,
-                      icon: Icon(
-                        _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
-                        size: 21,
-                      ),
-                      label: Text(
-                        _isStartingMic
-                            ? (_isId ? 'Menyiapkan...' : 'Starting...')
-                            : _isRecording
-                                ? (_isId
-                                    ? 'Selesai Rekam (${_fmtSec(_recElapsedSec.toDouble())})'
-                                    : 'Stop Recording (${_fmtSec(_recElapsedSec.toDouble())})')
-                                : (currentRecorded
-                                    ? (_isId
-                                        ? 'Rekam Ulang Ayat $_activeAyah'
-                                        : 'Re-record Ayah $_activeAyah')
-                                    : (_isId
-                                        ? 'Rekam Hafalanmu'
-                                        : 'Record Recitation')),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14,
+                        onPressed: _isStartingMic ? null : _toggleRecordAyah,
+                        icon: Icon(
+                          _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                          size: 21,
+                        ),
+                        label: Text(
+                          _isStartingMic
+                              ? (_isId ? 'Menyiapkan...' : 'Starting...')
+                              : _isRecording
+                                  ? (_isId
+                                      ? 'Selesai Rekam (${_fmtSec(_recElapsedSec.toDouble())})'
+                                      : 'Stop Recording (${_fmtSec(_recElapsedSec.toDouble())})')
+                                  : (currentRecorded
+                                      ? (_isId
+                                          ? 'Rekam Ulang Ayat $_activeAyah'
+                                          : 'Re-record Ayah $_activeAyah')
+                                      : (_isId
+                                          ? 'Rekam Hafalanmu'
+                                          : 'Record Recitation')),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  if (!_isRecording && currentRecorded && _activeAyah < _endAyah) ...[
+                  if (!_isRecording &&
+                      currentRecorded &&
+                      _activeAyah < _endAyah) ...[
                     const SizedBox(width: 8),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0EA5E9),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
-                      ),
-                      onPressed: () => _selectAyah(_activeAyah + 1),
-                      child: Text(
-                        _isId ? 'Lanjut →' : 'Next →',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: recordedBlue,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () => _selectAyah(_activeAyah + 1),
+                        child: Text(
+                          _isId ? 'Lanjut →' : 'Next →',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
                       ),
                     ),
                   ],
@@ -1480,9 +1579,9 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: teal,
                       side: BorderSide(color: teal.withValues(alpha: 0.6)),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(13),
                       ),
                     ),
                     onPressed: _openResultsView,
@@ -2151,52 +2250,47 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
     required String label,
     required bool active,
     bool filledWhenActive = false,
-    required Color teal,
-    required ThemeColors c,
+    required Color tintColor,
+    required Color lightBg,
     required bool isDark,
     required VoidCallback? onTap,
   }) {
-    final filled = active && filledWhenActive;
+    final bool filled = active && filledWhenActive;
+    final Color fg = filled
+        ? Colors.white
+        : (isDark ? tintColor.withValues(alpha: 0.95) : tintColor);
+    final Color bg = filled
+        ? tintColor
+        : (isDark
+            ? tintColor.withValues(alpha: active ? 0.24 : 0.14)
+            : (active ? tintColor.withValues(alpha: 0.16) : lightBg));
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(11),
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 9),
         decoration: BoxDecoration(
-          color: filled
-              ? teal
-              : (isDark ? const Color(0xFF102029) : Colors.white),
-          borderRadius: BorderRadius.circular(14),
+          color: bg,
+          borderRadius: BorderRadius.circular(11),
           border: Border.all(
-            color: active ? teal : c.border.withValues(alpha: 0.35),
+            color: tintColor.withValues(alpha: filled ? 1.0 : 0.72),
+            width: active ? 1.5 : 1.1,
           ),
         ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: filled
-                    ? Colors.white.withValues(alpha: 0.22)
-                    : teal.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                icon,
-                size: 16,
-                color: filled ? Colors.white : teal,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 3),
+            Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: filled ? Colors.white : c.text,
-                  fontSize: 12.2,
+                  color: fg,
+                  fontSize: 10.6,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -2212,20 +2306,20 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 11,
-          height: 11,
+          width: 9,
+          height: 9,
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3.5),
+            shape: BoxShape.circle,
           ),
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 5),
         Text(
           label,
           style: TextStyle(
-            color: c.muted,
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
+            color: c.textSecondary,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
@@ -2246,10 +2340,682 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen> {
         decoration: BoxDecoration(
           color: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: c.border.withValues(alpha: 0.3)),
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : const Color(0xFFE2E8F0),
+          ),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
         ),
         child: Icon(Icons.chevron_left_rounded, color: c.text, size: 22),
       ),
     );
   }
+}
+
+/// Interactive metallic rotary dial for choosing ayahs in Uji Setoran AI.
+/// Supports tapping any numbered segment, dragging clockwise/counter-clockwise
+/// around the dial, or using the flanking `⏪` / `⏩` capsule steppers.
+class _AyahRotaryDial extends StatefulWidget {
+  final int startAyah;
+  final int endAyah;
+  final int activeAyah;
+  final Set<int> recordedAyahs;
+  final bool isDark;
+  final bool isIndonesian;
+  final bool disabled;
+  final ValueChanged<int> onSelectAyah;
+
+  const _AyahRotaryDial({
+    required this.startAyah,
+    required this.endAyah,
+    required this.activeAyah,
+    required this.recordedAyahs,
+    required this.isDark,
+    required this.isIndonesian,
+    required this.disabled,
+    required this.onSelectAyah,
+  });
+
+  @override
+  State<_AyahRotaryDial> createState() => _AyahRotaryDialState();
+}
+
+class _AyahRotaryDialState extends State<_AyahRotaryDial> {
+  static const double _dialSize = 212.0;
+  static const double _startAngle = 3 * math.pi / 4; // 135 deg (7:30 o'clock)
+  static const double _totalSweep = 3 * math.pi / 2; // 270 deg clockwise
+
+  double? _lastDragAngle;
+  double _accumulatedAngle = 0.0;
+
+  List<int> get _visibleAyahs {
+    final total = (widget.endAyah - widget.startAyah + 1).clamp(1, 286);
+    if (total <= 10) {
+      return [for (int a = widget.startAyah; a <= widget.endAyah; a++) a];
+    }
+    const int window = 9;
+    int winStart = widget.activeAyah - (window ~/ 2);
+    winStart = winStart.clamp(widget.startAyah, widget.endAyah - window + 1);
+    return [for (int i = 0; i < window; i++) winStart + i];
+  }
+
+  void _handleTap(TapUpDetails details) {
+    if (widget.disabled) return;
+    final ayahs = _visibleAyahs;
+    if (ayahs.isEmpty) return;
+
+    final Offset center = const Offset(_dialSize / 2, _dialSize / 2);
+    final Offset d = details.localPosition - center;
+    final double r = d.distance;
+    const double outerR = _dialSize * 0.48;
+    const double innerR = _dialSize * 0.22;
+    if (r < innerR || r > outerR + 8) return;
+
+    double angle = math.atan2(d.dy, d.dx);
+    if (angle < 0) angle += 2 * math.pi;
+
+    double rel = angle - _startAngle;
+    while (rel < 0) {
+      rel += 2 * math.pi;
+    }
+    while (rel >= 2 * math.pi) {
+      rel -= 2 * math.pi;
+    }
+    if (rel > _totalSweep) return;
+
+    final double segSweep = _totalSweep / ayahs.length;
+    final int idx = (rel / segSweep).floor().clamp(0, ayahs.length - 1);
+    widget.onSelectAyah(ayahs[idx]);
+  }
+
+  void _handlePanStart(DragStartDetails details) {
+    if (widget.disabled) return;
+    const Offset center = Offset(_dialSize / 2, _dialSize / 2);
+    final Offset d = details.localPosition - center;
+    _lastDragAngle = math.atan2(d.dy, d.dx);
+    _accumulatedAngle = 0.0;
+  }
+
+  void _handlePanUpdate(DragUpdateDetails details) {
+    if (widget.disabled || _lastDragAngle == null) return;
+    const Offset center = Offset(_dialSize / 2, _dialSize / 2);
+    final Offset d = details.localPosition - center;
+    if (d.distance < 16) return;
+
+    final double angle = math.atan2(d.dy, d.dx);
+    double delta = angle - _lastDragAngle!;
+    if (delta > math.pi) delta -= 2 * math.pi;
+    if (delta < -math.pi) delta += 2 * math.pi;
+    _lastDragAngle = angle;
+    _accumulatedAngle += delta;
+
+    final double stepRad = (_totalSweep / math.max(5, _visibleAyahs.length)) * 0.85;
+    if (_accumulatedAngle >= stepRad) {
+      _accumulatedAngle = 0.0;
+      if (widget.activeAyah < widget.endAyah) {
+        widget.onSelectAyah(widget.activeAyah + 1);
+      }
+    } else if (_accumulatedAngle <= -stepRad) {
+      _accumulatedAngle = 0.0;
+      if (widget.activeAyah > widget.startAyah) {
+        widget.onSelectAyah(widget.activeAyah - 1);
+      }
+    }
+  }
+
+  void _handlePanEnd(DragEndDetails _) {
+    _lastDragAngle = null;
+    _accumulatedAngle = 0.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ayahs = _visibleAyahs;
+    final bool canPrev = !widget.disabled && widget.activeAyah > widget.startAyah;
+    final bool canNext = !widget.disabled && widget.activeAyah < widget.endAyah;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Top center dot indicator
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: widget.isDark
+                ? Colors.white54
+                : const Color(0xFF64748B),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(height: 6),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+            // Left Rewind Pill Stepper
+            _capsuleStepper(
+              icon: Icons.fast_rewind_rounded,
+              enabled: canPrev,
+              alignLeft: false,
+              onTap: canPrev
+                  ? () => widget.onSelectAyah(widget.activeAyah - 1)
+                  : null,
+            ),
+            const SizedBox(width: 4),
+            // Center Rotary Wheel + Flanking Curved Guide Arrows
+            SizedBox(
+              width: _dialSize + 36,
+              height: _dialSize + 10,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  IgnorePointer(
+                    child: CustomPaint(
+                      size: const Size(_dialSize + 36, _dialSize + 10),
+                      painter: _DialSideArrowsPainter(isDark: widget.isDark),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTapUp: _handleTap,
+                    onPanStart: _handlePanStart,
+                    onPanUpdate: _handlePanUpdate,
+                    onPanEnd: _handlePanEnd,
+                    child: SizedBox(
+                      width: _dialSize,
+                      height: _dialSize,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          CustomPaint(
+                            size: const Size(_dialSize, _dialSize),
+                            painter: _AyahRotaryDialPainter(
+                              ayahs: ayahs,
+                              activeAyah: widget.activeAyah,
+                              recordedAyahs: widget.recordedAyahs,
+                              isDark: widget.isDark,
+                              startAngle: _startAngle,
+                              totalSweep: _totalSweep,
+                            ),
+                          ),
+                          // Center Hub Text (`AYAT 1` / `1`)
+                          IgnorePointer(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${widget.isIndonesian ? "AYAT" : "AYAH"} ${widget.activeAyah}',
+                                  style: TextStyle(
+                                    color: widget.isDark
+                                        ? Colors.white60
+                                        : const Color(0xFF475569),
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.6,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 170),
+                                  transitionBuilder: (child, anim) =>
+                                      ScaleTransition(
+                                    scale: anim,
+                                    child: FadeTransition(
+                                      opacity: anim,
+                                      child: child,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${widget.activeAyah}',
+                                    key: ValueKey<int>(widget.activeAyah),
+                                    style: TextStyle(
+                                      color: widget.isDark
+                                          ? Colors.white
+                                          : const Color(0xFF0F172A),
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.05,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            // Right Fast-Forward Pill Stepper
+            _capsuleStepper(
+              icon: Icons.fast_forward_rounded,
+              enabled: canNext,
+              alignLeft: true,
+              onTap: canNext
+                  ? () => widget.onSelectAyah(widget.activeAyah + 1)
+                  : null,
+            ),
+          ],
+        ),
+        ),
+      ],
+    );
+  }
+
+  Widget _capsuleStepper({
+    required IconData icon,
+    required bool enabled,
+    required bool alignLeft,
+    required VoidCallback? onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 54,
+        height: 28,
+        padding: const EdgeInsets.all(2.5),
+        decoration: BoxDecoration(
+          color: widget.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : const Color(0xFFE6EDF3),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: widget.isDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : const Color(0xFFD0DCE6),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment:
+              alignLeft ? MainAxisAlignment.start : MainAxisAlignment.end,
+          children: [
+            if (!alignLeft)
+              Expanded(
+                child: Center(
+                  child: Container(
+                    width: 10,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: widget.isDark
+                          ? Colors.white24
+                          : const Color(0xFFBCC8D4),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              ),
+            Container(
+              width: 26,
+              height: 22,
+              decoration: BoxDecoration(
+                color: widget.isDark ? const Color(0xFF1E323D) : Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black
+                        .withValues(alpha: widget.isDark ? 0.25 : 0.10),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1.5),
+                  ),
+                ],
+              ),
+              child: Icon(
+                icon,
+                size: 15,
+                color: enabled
+                    ? (widget.isDark
+                        ? Colors.white
+                        : const Color(0xFF334155))
+                    : (widget.isDark
+                        ? Colors.white24
+                        : const Color(0xFF94A3B8)),
+              ),
+            ),
+            if (alignLeft)
+              Expanded(
+                child: Center(
+                  child: Container(
+                    width: 10,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: widget.isDark
+                          ? Colors.white24
+                          : const Color(0xFFBCC8D4),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AyahRotaryDialPainter extends CustomPainter {
+  final List<int> ayahs;
+  final int activeAyah;
+  final Set<int> recordedAyahs;
+  final bool isDark;
+  final double startAngle;
+  final double totalSweep;
+
+  const _AyahRotaryDialPainter({
+    required this.ayahs,
+    required this.activeAyah,
+    required this.recordedAyahs,
+    required this.isDark,
+    required this.startAngle,
+    required this.totalSweep,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset c = Offset(size.width / 2, size.height / 2);
+    final double outerR = size.width * 0.48;
+    final double innerR = size.width * 0.285;
+    final double hubOuterR = size.width * 0.27;
+    final double hubRingR = size.width * 0.22;
+
+    // 1. Soft Outer Drop Shadow
+    canvas.drawCircle(
+      c.translate(0, 4),
+      outerR,
+      Paint()
+        ..color = Colors.black.withValues(alpha: isDark ? 0.35 : 0.12)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+    );
+
+    // 2. Metallic Base Disc
+    final Rect outerRect = Rect.fromCircle(center: c, radius: outerR);
+    canvas.drawCircle(
+      c,
+      outerR,
+      Paint()
+        ..shader = LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF1D313C), Color(0xFF101D24)]
+              : const [Color(0xFFFFFFFF), Color(0xFFDFE6EE)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ).createShader(outerRect),
+    );
+
+    // 3. Draw Numbered Segments
+    final int n = ayahs.length;
+    if (n > 0) {
+      final double segSweep = totalSweep / n;
+      final Rect innerRect = Rect.fromCircle(center: c, radius: innerR);
+
+      for (int i = 0; i < n; i++) {
+        final int ayahNum = ayahs[i];
+        final bool isCurrent = ayahNum == activeAyah;
+        final bool isRecorded = recordedAyahs.contains(ayahNum);
+        final double a0 = startAngle + i * segSweep;
+        final double a1 = a0 + segSweep;
+
+        final Path segPath = Path()
+          ..arcTo(outerRect, a0, segSweep, true)
+          ..arcTo(innerRect, a1, -segSweep, false)
+          ..close();
+
+        final Paint segPaint = Paint()..style = PaintingStyle.fill;
+        if (isCurrent) {
+          segPaint.shader = const LinearGradient(
+            colors: [Color(0xFFFCD34D), Color(0xFFF59E0B)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ).createShader(outerRect);
+        } else if (isRecorded) {
+          segPaint.shader = const LinearGradient(
+            colors: [Color(0xFF38BDF8), Color(0xFF0284C7)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ).createShader(outerRect);
+        } else {
+          segPaint.shader = LinearGradient(
+            colors: isDark
+                ? const [Color(0xFF1D313C), Color(0xFF15252E)]
+                : const [Color(0xFFFAFCFE), Color(0xFFE7EEF5)],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+          ).createShader(outerRect);
+        }
+        canvas.drawPath(segPath, segPaint);
+
+        // Segment divider spoke
+        final Offset pStart = Offset(
+          c.dx + innerR * math.cos(a0),
+          c.dy + innerR * math.sin(a0),
+        );
+        final Offset pEnd = Offset(
+          c.dx + outerR * math.cos(a0),
+          c.dy + outerR * math.sin(a0),
+        );
+        canvas.drawLine(
+          pStart,
+          pEnd,
+          Paint()
+            ..color = isDark
+                ? Colors.white.withValues(alpha: 0.16)
+                : const Color(0xFFCBD5E1)
+            ..strokeWidth = 1.2,
+        );
+
+        // Closing spoke for final segment
+        if (i == n - 1) {
+          final Offset pLastStart = Offset(
+            c.dx + innerR * math.cos(a1),
+            c.dy + innerR * math.sin(a1),
+          );
+          final Offset pLastEnd = Offset(
+            c.dx + outerR * math.cos(a1),
+            c.dy + outerR * math.sin(a1),
+          );
+          canvas.drawLine(
+            pLastStart,
+            pLastEnd,
+            Paint()
+              ..color = isDark
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : const Color(0xFFCBD5E1)
+              ..strokeWidth = 1.2,
+          );
+        }
+
+        // Segment Number Label (tangentially aligned like a rotary dial)
+        final double midAngle = a0 + segSweep / 2;
+        final double labelR = (innerR + outerR) / 2;
+        final Offset labelPos = Offset(
+          c.dx + labelR * math.cos(midAngle),
+          c.dy + labelR * math.sin(midAngle),
+        );
+
+        final TextPainter tp = TextPainter(
+          text: TextSpan(
+            text: '$ayahNum',
+            style: TextStyle(
+              color: (isCurrent || isRecorded)
+                  ? Colors.white
+                  : (isDark
+                      ? const Color(0xFFE2E8F0)
+                      : const Color(0xFF334155)),
+              fontSize: n <= 7 ? 17 : 14,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+
+        canvas.save();
+        canvas.translate(labelPos.dx, labelPos.dy);
+        canvas.rotate(midAngle + math.pi / 2);
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+        canvas.restore();
+      }
+    }
+
+    // 4. Outer Crisp Bevel Rim
+    canvas.drawCircle(
+      c,
+      outerR,
+      Paint()
+        ..color = isDark
+            ? Colors.white.withValues(alpha: 0.22)
+            : const Color(0xFFB8C7D6)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    // 5. Recessed Inner Ring Groove
+    canvas.drawCircle(
+      c,
+      innerR,
+      Paint()
+        ..color = isDark
+            ? Colors.black.withValues(alpha: 0.55)
+            : const Color(0xFFB0BEC5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6,
+    );
+
+    // 6. Metallic Center Hub Disc
+    final Rect hubRect = Rect.fromCircle(center: c, radius: hubOuterR);
+    canvas.drawCircle(
+      c,
+      hubOuterR,
+      Paint()
+        ..shader = LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF223743), Color(0xFF122129)]
+              : const [Color(0xFFFFFFFF), Color(0xFFE5ECF2)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ).createShader(hubRect),
+    );
+    canvas.drawCircle(
+      c,
+      hubOuterR,
+      Paint()
+        ..color = isDark
+            ? Colors.white.withValues(alpha: 0.16)
+            : const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    // 7. Signature Warm Amber Progress Ring + Top 12-o'clock Notch & Dot
+    canvas.drawCircle(
+      c,
+      hubRingR,
+      Paint()
+        ..color = const Color(0xFFF59E0B)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6,
+    );
+    canvas.drawCircle(
+      Offset(c.dx, c.dy - hubRingR - 5.5),
+      2.0,
+      Paint()..color = const Color(0xFFF59E0B),
+    );
+    canvas.drawLine(
+      Offset(c.dx, c.dy - hubRingR + 2),
+      Offset(c.dx, c.dy - hubRingR + 11),
+      Paint()
+        ..color = const Color(0xFFF59E0B)
+        ..strokeWidth = 3.2
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _AyahRotaryDialPainter oldDelegate) {
+    return oldDelegate.activeAyah != activeAyah ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.ayahs.length != ayahs.length ||
+        oldDelegate.recordedAyahs.length != recordedAyahs.length ||
+        !oldDelegate.recordedAyahs.containsAll(recordedAyahs);
+  }
+}
+
+class _DialSideArrowsPainter extends CustomPainter {
+  final bool isDark;
+  const _DialSideArrowsPainter({required this.isDark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset c = Offset(size.width / 2, size.height / 2);
+    final double arcR = size.height * 0.50 + 8;
+    final Color arrowColor =
+        isDark ? Colors.white38 : const Color(0xFF64748B);
+
+    final Paint arcPaint = Paint()
+      ..color = arrowColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+
+    final Rect rect = Rect.fromCircle(center: c, radius: arcR);
+
+    // Left upward clockwise arc
+    const double leftStart = 2.48;
+    const double leftSweep = 1.18;
+    canvas.drawArc(rect, leftStart, leftSweep, false, arcPaint);
+    _drawArrowHead(canvas, c, arcR, leftStart + leftSweep, arrowColor);
+
+    // Right downward clockwise arc
+    const double rightStart = -0.62;
+    const double rightSweep = 1.18;
+    canvas.drawArc(rect, rightStart, rightSweep, false, arcPaint);
+    _drawArrowHead(canvas, c, arcR, rightStart + rightSweep, arrowColor);
+  }
+
+  void _drawArrowHead(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    double endAngle,
+    Color color,
+  ) {
+    final Offset tip = Offset(
+      center.dx + radius * math.cos(endAngle),
+      center.dy + radius * math.sin(endAngle),
+    );
+    final double tangent = endAngle + math.pi / 2;
+    const double len = 7.0;
+    const double spread = 0.52;
+    final Offset p1 = Offset(
+      tip.dx - len * math.cos(tangent - spread),
+      tip.dy - len * math.sin(tangent - spread),
+    );
+    final Offset p2 = Offset(
+      tip.dx - len * math.cos(tangent + spread),
+      tip.dy - len * math.sin(tangent + spread),
+    );
+    final Path head = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(p1.dx, p1.dy)
+      ..lineTo(p2.dx, p2.dy)
+      ..close();
+    canvas.drawPath(head, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DialSideArrowsPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }
