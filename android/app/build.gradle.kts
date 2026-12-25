@@ -9,7 +9,13 @@ plugins {
 android {
     namespace = "com.ngabar.app"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    val localProps = Properties().apply {
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) load(FileInputStream(localFile))
+    }
+    val sdkDirProp = localProps.getProperty("sdk.dir")
+    val ndk30Dir = if (sdkDirProp != null) file("$sdkDirProp/ndk/30.0.14904198") else null
+    ndkVersion = if (ndk30Dir != null && ndk30Dir.exists()) "30.0.14904198" else flutter.ndkVersion
 
     val keystoreProperties = Properties()
     val keystorePropertiesFile = rootProject.file("key.properties")

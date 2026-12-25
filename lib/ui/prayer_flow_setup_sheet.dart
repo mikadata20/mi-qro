@@ -6,11 +6,14 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_schedule_service.dart';
+import '../core/sholat_posture.dart';
 import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
+import 'widgets/animated_sholat_rig.dart';
 
 /// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
-/// Rakaat Flow and Inter-Ayah Countdown settings.
+/// Rakaat Flow and Inter-Ayah Countdown settings with a visual, icon-first
+/// rakaat timeline and live animated posture preview.
 ///
 /// Returns the saved [PrayerFlowConfig] when the user saves,
 /// or `null` if cancelled.
@@ -44,16 +47,100 @@ class _PrayerFlowSetupDialog extends StatefulWidget {
 
 class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
   late PrayerFlowConfig _draft;
+  int _selectedRakaatIndex = 0;
+  SholatPosture? _pinnedMilestonePosture;
+  int _poseStepIndex = 0;
+  Timer? _poseCycleTimer;
+  bool _showAdvanced = false;
+  bool _showTimerQuickChips = false;
 
   @override
   void initState() {
     super.initState();
     _draft = AppState.instance.prayerFlowConfig.normalized();
+    _showTimerQuickChips =
+        _draft.transitionMode == PrayerTransitionMode.timer;
+    _startPoseCycleTimer();
     unawaited(
       PrayerScheduleService.instance.ensureLoaded().then((_) {
         if (mounted) setState(() {});
       }),
     );
+  }
+
+  @override
+  void dispose() {
+    _poseCycleTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startPoseCycleTimer() {
+    _poseCycleTimer?.cancel();
+    _poseCycleTimer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
+      if (!mounted || _pinnedMilestonePosture != null) return;
+      setState(() {
+        _poseStepIndex++;
+      });
+    });
+  }
+
+  bool get _id => AppState.instance.isIndonesian;
+
+  int get _safeSelectedIndex =>
+      _selectedRakaatIndex.clamp(0, _draft.rakaats.length - 1);
+
+  List<SholatPosture> _rakaatPostureCycle(int index) {
+    final List<SholatPosture> cycle = [
+      SholatPosture.qiyamRead,
+      SholatPosture.ruku,
+    ];
+    if (_draft.prayerSlot == PrayerSlotKind.subuh &&
+        index == 1 &&
+        _draft.includeQunutSubuh) {
+      cycle.add(SholatPosture.qunut);
+    }
+    cycle.add(SholatPosture.sujud1);
+    if (_draft.isTasyahudAwalAfter(index)) {
+      cycle.add(SholatPosture.tasyahudAwal);
+    }
+    if (index == _draft.rakaats.length - 1) {
+      cycle.add(SholatPosture.tasyahudAkhir);
+      cycle.add(SholatPosture.salam);
+    }
+    return cycle;
+  }
+
+  SholatPosture get _activePreviewPosture {
+    if (_pinnedMilestonePosture != null) return _pinnedMilestonePosture!;
+    final cycle = _rakaatPostureCycle(_safeSelectedIndex);
+    return cycle[_poseStepIndex % cycle.length];
+  }
+
+  void _selectRakaat(int index) {
+    setState(() {
+      _selectedRakaatIndex = index.clamp(0, _draft.rakaats.length - 1);
+      _pinnedMilestonePosture = null;
+      _poseStepIndex = 0;
+    });
+    _startPoseCycleTimer();
+  }
+
+  void _selectMilestone(SholatPosture posture) {
+    setState(() {
+      _pinnedMilestonePosture = posture;
+    });
+  }
+
+  void _stepPreviewPosture() {
+    setState(() {
+      if (_pinnedMilestonePosture != null) {
+        _pinnedMilestonePosture = null;
+        _poseStepIndex = 0;
+      } else {
+        _poseStepIndex++;
+      }
+    });
+    _startPoseCycleTimer();
   }
 
   void _applyPresetForSlot(
@@ -62,18 +149,45 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
   ) {
     final targetId = PrayerScheduleService.presetIdForSlot(slot);
     final match = builtInPresets.where((p) => p.id == targetId).firstOrNull;
-    if (match != null) {
-      setState(() {
+    setState(() {
+      if (match != null) {
         _draft = match.config.copyWith(enabled: true).normalized();
-      });
-    } else {
-      setState(() {
-        _draft = _draft.copyWith(enabled: true, prayerSlot: slot);
-      });
-    }
+      } else {
+        _draft = _draft.copyWith(enabled: true, prayerSlot: slot).normalized();
+      }
+      _selectedRakaatIndex = 0;
+      _pinnedMilestonePosture = null;
+      _poseStepIndex = 0;
+    });
+    _startPoseCycleTimer();
   }
 
-  bool get _id => AppState.instance.isIndonesian;
+  void _setRakaatCount(int count) {
+    var nextCfg = _draft.copyWith(
+      rakaatCount: count,
+      enabled: true,
+    );
+    if (nextCfg.autoContinueNextRakaat && nextCfg.rakaats.length >= 2) {
+      final list = List<RakaatConfig>.from(nextCfg.rakaats);
+      for (int i = 1; i < list.length; i++) {
+        if (!list[i].hasSurah) break;
+        list[i] = PrayerFlowHelper.computeNextContinuation(list[i - 1]);
+      }
+      nextCfg = nextCfg.copyWith(rakaats: list);
+    }
+    setState(() {
+      _draft = nextCfg.normalized();
+      if (_selectedRakaatIndex >= _draft.rakaats.length) {
+        _selectedRakaatIndex = _draft.rakaats.length - 1;
+      }
+      if (_pinnedMilestonePosture == SholatPosture.tasyahudAwal &&
+          _draft.rakaatCount < 3) {
+        _pinnedMilestonePosture = null;
+      }
+      _poseStepIndex = 0;
+    });
+    _startPoseCycleTimer();
+  }
 
   String _surahNameEn(int surah) {
     final meta = widget.controller.repository.surahMetadata;
@@ -90,7 +204,6 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     final list = List<RakaatConfig>.from(_draft.rakaats);
     list[index] = updated.normalized();
 
-    // If Auto-Continue is enabled and this rakaat has a surah, cascade forward
     if (_draft.autoContinueNextRakaat &&
         updated.hasSurah &&
         index + 1 < list.length &&
@@ -146,7 +259,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     final r = _draft.rakaats[rakaatIndex];
     final int maxA = QuranMetadata.getAyahCount(r.surahNumber);
     final int minVal = isStart ? 1 : r.startAyah;
-    final int maxVal = isStart ? maxA : maxA;
+    final int maxVal = maxA;
     final int initial = isStart ? r.startAyah : r.endAyah;
 
     final int? picked = await showDialog<int>(
@@ -164,7 +277,8 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     if (picked == null || !mounted) return;
     if (isStart) {
       final int newEnd = r.endAyah < picked ? picked : r.endAyah;
-      _updateRakaat(rakaatIndex, r.copyWith(startAyah: picked, endAyah: newEnd));
+      _updateRakaat(
+          rakaatIndex, r.copyWith(startAyah: picked, endAyah: newEnd));
     } else {
       _updateRakaat(rakaatIndex, r.copyWith(endAyah: picked));
     }
@@ -179,10 +293,12 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
         final fg = widget.isDark ? Colors.white : const Color(0xFF111827);
         return AlertDialog(
           backgroundColor: bg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           title: Text(
             _id ? 'Simpan Preset Sholat' : 'Save Prayer Preset',
-            style: TextStyle(color: fg, fontSize: 16, fontWeight: FontWeight.w700),
+            style: TextStyle(
+                color: fg, fontSize: 16, fontWeight: FontWeight.w700),
           ),
           content: TextField(
             controller: textCtrl,
@@ -229,47 +345,62 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     }
   }
 
+  ({IconData icon, Color color}) _slotVisual(PrayerSlotKind slot) {
+    switch (slot) {
+      case PrayerSlotKind.subuh:
+        return (
+          icon: Icons.wb_twilight_rounded,
+          color: const Color(0xFFF59E0B),
+        );
+      case PrayerSlotKind.dzuhur:
+        return (
+          icon: Icons.wb_sunny_rounded,
+          color: const Color(0xFF0EA5E9),
+        );
+      case PrayerSlotKind.ashar:
+        return (
+          icon: Icons.wb_cloudy_rounded,
+          color: const Color(0xFFF97316),
+        );
+      case PrayerSlotKind.maghrib:
+        return (
+          icon: Icons.nights_stay_rounded,
+          color: const Color(0xFF8B5CF6),
+        );
+      case PrayerSlotKind.isya:
+        return (
+          icon: Icons.dark_mode_rounded,
+          color: const Color(0xFF6366F1),
+        );
+      case PrayerSlotKind.sunnah:
+      case PrayerSlotKind.custom:
+        return (
+          icon: Icons.auto_awesome_rounded,
+          color: const Color(0xFF10B981),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final Size size = MediaQuery.of(context).size;
     final bool isCompact = size.width < 520;
     final Color surface =
-        widget.isDark ? const Color(0xFF11161C) : const Color(0xFFFDFBF7);
+        widget.isDark ? const Color(0xFF0F151B) : const Color(0xFFF6FBF9);
     final Color cardBg =
-        widget.isDark ? const Color(0xFF192028) : Colors.white;
-    final Color border =
-        widget.isDark ? Colors.white12 : Colors.black12;
+        widget.isDark ? const Color(0xFF172029) : Colors.white;
+    final Color border = widget.isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : const Color(0xFF10B981).withValues(alpha: 0.14);
     final Color primaryText =
-        widget.isDark ? const Color(0xFFF3EFE6) : const Color(0xFF1A1F24);
+        widget.isDark ? const Color(0xFFF3EFE6) : const Color(0xFF102A24);
     final Color mutedText =
-        widget.isDark ? Colors.white60 : Colors.black54;
+        widget.isDark ? Colors.white60 : const Color(0xFF52726A);
     const Color accent = Color(0xFF10B981);
     const Color gold = Color(0xFFD4AF37);
 
     final builtInPresets = PrayerFlowHelper.builtInPresets(isIndonesian: _id);
-
-    final Widget modeSwitch = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          _draft.enabled
-              ? (_id ? 'Alur Rakaat Aktif' : 'Rakaat Flow On')
-              : (_id ? 'Mode Bebas' : 'Free Mode'),
-          style: TextStyle(
-            color: _draft.enabled ? accent : mutedText,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Switch.adaptive(
-          value: _draft.enabled,
-          activeTrackColor: accent,
-          onChanged: (v) =>
-              setState(() => _draft = _draft.copyWith(enabled: v)),
-        ),
-      ],
-    );
+    final slotStyle = _slotVisual(_draft.prayerSlot);
 
     return Dialog(
       backgroundColor: surface,
@@ -278,165 +409,114 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
         vertical: 14,
       ),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
         side: BorderSide(color: border),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 780,
+          maxWidth: 740,
           maxHeight: size.height * 0.92,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // ── Header (Portrait & Landscape Adaptive) ────────────────────
+            // ── Compact Colorful Header ───────────────────────────────────
             Padding(
               padding: EdgeInsets.fromLTRB(
                 isCompact ? 14 : 18,
-                14,
+                12,
                 isCompact ? 8 : 12,
                 10,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(
-                          Icons.mosque_rounded,
-                          color: accent,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _id
-                                  ? 'Pengaturan Sholat & Jeda Ayat'
-                                  : 'Prayer & Ayah Pause Settings',
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: isCompact ? 14.5 : 16,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Text(
-                              _id
-                                  ? 'Atur jeda countdown antar ayat, alur rakaat, surah & rentang ayat'
-                                  : 'Configure inter-ayah countdown, rakaat flow, surah & ayah ranges',
-                              style: TextStyle(color: mutedText, fontSize: 11.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (!isCompact) modeSwitch,
-                      Tooltip(
-                        message: _id
-                            ? 'Buka Mode Live Sholat (Sajadah Pintar)'
-                            : 'Open Live Sholat Mode',
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: accent,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: () {
-                            final slot = _draft.prayerSlot;
-                            Navigator.pop(context);
-                            unawaited(
-                              LiveSholatScreen.show(
-                                context,
-                                initialSlot: slot,
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.sensors_rounded, size: 16),
-                          label: const Text(
-                            'Live',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Tooltip(
-                        message: _id
-                            ? 'Buka Panduan Sholat Otonom'
-                            : 'Open Autonomous Sholat Tutor',
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: gold,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          onPressed: () {
-                            final slot = _draft.prayerSlot;
-                            Navigator.pop(context);
-                            unawaited(
-                              SholatTutorScreen.show(
-                                context,
-                                initialSlot: slot,
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.school_rounded, size: 16),
-                          label: Text(
-                            _id ? 'Belajar' : 'Tutor',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: mutedText, size: 20),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                  if (isCompact) ...[
-                    const SizedBox(height: 6),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: border),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _id ? 'Mode Rakaat Flow' : 'Rakaat Flow Mode',
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          modeSwitch,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          slotStyle.color,
+                          accent,
                         ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
+                      borderRadius: BorderRadius.circular(13),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.25),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
-                  ],
+                    child: Icon(
+                      slotStyle.icon,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _id ? 'Atur Rakaat Sholat' : 'Rakaat Setup',
+                          style: TextStyle(
+                            color: primaryText,
+                            fontSize: isCompact ? 15 : 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '${_draft.prayerSlot.label(isId: _id)} • ${_draft.rakaatCount} ${_id ? "Rakaat" : "Rakaats"}',
+                          style: TextStyle(
+                            color: mutedText,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _headerIconPill(
+                    icon: Icons.sensors_rounded,
+                    label: 'Live',
+                    color: accent,
+                    tooltip: _id
+                        ? 'Buka Mode Live Sholat (Sajadah Pintar)'
+                        : 'Open Live Sholat Mode',
+                    onTap: () {
+                      final slot = _draft.prayerSlot;
+                      Navigator.pop(context);
+                      unawaited(
+                        LiveSholatScreen.show(context, initialSlot: slot),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  _headerIconPill(
+                    icon: Icons.school_rounded,
+                    label: _id ? 'Belajar' : 'Tutor',
+                    color: gold,
+                    tooltip: _id
+                        ? 'Buka Panduan Sholat Otonom'
+                        : 'Open Autonomous Sholat Tutor',
+                    onTap: () {
+                      final slot = _draft.prayerSlot;
+                      Navigator.pop(context);
+                      unawaited(
+                        SholatTutorScreen.show(context, initialSlot: slot),
+                      );
+                    },
+                  ),
+                  IconButton(
+                    icon:
+                        Icon(Icons.close_rounded, color: mutedText, size: 20),
+                    onPressed: () => Navigator.pop(context),
+                  ),
                 ],
               ),
             ),
@@ -445,69 +525,53 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
             // ── Scrollable Body ───────────────────────────────────────────
             Flexible(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+                padding: EdgeInsets.fromLTRB(
+                  isCompact ? 13 : 18,
+                  12,
+                  isCompact ? 13 : 18,
+                  14,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Auto Mode (Hands-Free Imam Voice Search Loop)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: _draft.autoSearchMode
-                            ? accent.withValues(alpha: 0.14)
-                            : cardBg,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _draft.autoSearchMode
-                              ? accent.withValues(alpha: 0.65)
-                              : border,
-                        ),
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: SwitchListTile.adaptive(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          secondary: Icon(
-                            Icons.hearing_rounded,
-                            color: _draft.autoSearchMode ? accent : mutedText,
-                          ),
-                          title: Text(
-                            _id
-                                ? 'Auto Mode (Deteksi Bacaan Imam)'
-                                : 'Auto Mode (Follow Imam Recitation)',
-                            style: TextStyle(
-                              color: primaryText,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          subtitle: Text(
-                            _id
-                                ? 'Buka Search Ayat otomatis saat mulai, setelah Amin, dan saat Imam rukuk / selesai membaca.'
-                                : 'Auto-opens Voice Search on start, after Amin, and when Imam finishes or stops to ruku.',
-                            style: TextStyle(
-                              color: mutedText,
-                              fontSize: 11,
-                            ),
-                          ),
-                          value: _draft.autoSearchMode,
-                          activeTrackColor: accent,
-                          onChanged: (v) => setState(() {
-                            _draft = _draft.copyWith(
-                              autoSearchMode: v,
-                              enabled: v ? true : _draft.enabled,
-                            );
-                          }),
-                        ),
-                      ),
+                    // 1. Visual 1-Tap Prayer Slot Icon Strip
+                    _buildSlotIconStrip(
+                      builtInPresets: builtInPresets,
+                      cardBg: cardBg,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
                     ),
+
                     const SizedBox(height: 12),
 
-                    // 0. Live 5-Waktu Schedule Strip + City Selector + Daily Tracker
-                    _buildFiveWaktuScheduleCard(
-                      builtInPresets: builtInPresets,
+                    // 2. Rakaat Count Segmented Pill + Visual Timeline
+                    _buildRakaatCountBar(
+                      cardBg: cardBg,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    // 3. Interactive Visual Timeline (R1 -> R2 -> [Tasyahud] -> R3 -> R4 -> [Salam])
+                    _buildVisualRakaatTimeline(
+                      cardBg: cardBg,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
+                      gold: gold,
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // 4. Focused Rakaat / Milestone Card + Live Mini AnimatedSholatRig
+                    _buildAnimatedFocusCard(
+                      isCompact: isCompact,
                       cardBg: cardBg,
                       surface: surface,
                       border: border,
@@ -517,729 +581,32 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                       gold: gold,
                     ),
 
-                    const SizedBox(height: 14),
-
-                    // 1. Presets Row
-                    Row(
-                      children: [
-                        Icon(Icons.bookmarks_rounded, size: 15, color: gold),
-                        const SizedBox(width: 6),
-                        Text(
-                          _id ? 'Preset Cepat' : 'Quick Presets',
-                          style: TextStyle(
-                            color: primaryText,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton.icon(
-                          onPressed: _promptSavePreset,
-                          style: TextButton.styleFrom(
-                            foregroundColor: accent,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: const Icon(Icons.add_rounded, size: 16),
-                          label: Text(
-                            _id ? 'Simpan Preset' : 'Save Preset',
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ValueListenableBuilder<List<PrayerFlowPreset>>(
-                      valueListenable:
-                          AppState.instance.savedPrayerPresetsNotifier,
-                      builder: (context, savedPresets, _) {
-                        final allPresets = [...savedPresets, ...builtInPresets];
-                        return SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final p in allPresets)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: () {
-                                      setState(() {
-                                        _draft = p.config
-                                            .copyWith(enabled: true)
-                                            .normalized();
-                                      });
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 11, vertical: 7),
-                                      decoration: BoxDecoration(
-                                        color: p.isBuiltIn
-                                            ? cardBg
-                                            : accent.withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: p.isBuiltIn
-                                              ? border
-                                              : accent.withValues(alpha: 0.45),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            p.isBuiltIn
-                                                ? Icons.auto_awesome_rounded
-                                                : Icons.bookmark_rounded,
-                                            size: 13,
-                                            color: p.isBuiltIn ? gold : accent,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            p.name,
-                                            style: TextStyle(
-                                              color: primaryText,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          if (!p.isBuiltIn) ...[
-                                            const SizedBox(width: 6),
-                                            GestureDetector(
-                                              onTap: () => AppState.instance
-                                                  .deletePrayerPreset(p.id),
-                                              child: Icon(
-                                                Icons.close_rounded,
-                                                size: 14,
-                                                color: mutedText,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    // 2. Rakaat Count + Auto-Continue
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              _id ? 'Jumlah Rakaat:' : 'Rakaat Count:',
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            for (final count in [2, 3, 4])
-                              ChoiceChip(
-                                label: Text(
-                                  '$count ${_id ? "Rakaat" : "R"}',
-                                  style: TextStyle(
-                                    color: _draft.rakaatCount == count
-                                        ? Colors.white
-                                        : primaryText,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                selected: _draft.rakaatCount == count,
-                                selectedColor: accent,
-                                backgroundColor: cardBg,
-                                side: BorderSide(
-                                  color: _draft.rakaatCount == count
-                                      ? accent
-                                      : border,
-                                ),
-                                onSelected: (_) {
-                                  var nextCfg = _draft.copyWith(
-                                    rakaatCount: count,
-                                    enabled: true,
-                                  );
-                                  if (nextCfg.autoContinueNextRakaat &&
-                                      nextCfg.rakaats.length >= 2) {
-                                    final list = List<RakaatConfig>.from(
-                                      nextCfg.rakaats,
-                                    );
-                                    for (int i = 1; i < list.length; i++) {
-                                      if (!list[i].hasSurah) break;
-                                      list[i] = PrayerFlowHelper
-                                          .computeNextContinuation(list[i - 1]);
-                                    }
-                                    nextCfg = nextCfg.copyWith(rakaats: list);
-                                  }
-                                  setState(() => _draft = nextCfg);
-                                },
-                              ),
-                          ],
-                        ),
-                        // Auto-Continue Toggle Pill
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            final nextVal = !_draft.autoContinueNextRakaat;
-                            var nextCfg = _draft.copyWith(
-                              autoContinueNextRakaat: nextVal,
-                            );
-                            if (nextVal && nextCfg.rakaats.length >= 2) {
-                              final list =
-                                  List<RakaatConfig>.from(nextCfg.rakaats);
-                              for (int i = 1; i < list.length; i++) {
-                                if (!list[i].hasSurah) break;
-                                list[i] = PrayerFlowHelper
-                                    .computeNextContinuation(list[i - 1]);
-                              }
-                              nextCfg = nextCfg.copyWith(rakaats: list);
-                            }
-                            setState(() => _draft = nextCfg);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _draft.autoContinueNextRakaat
-                                  ? accent.withValues(alpha: 0.16)
-                                  : cardBg,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: _draft.autoContinueNextRakaat
-                                    ? accent
-                                    : border,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.link_rounded,
-                                  size: 15,
-                                  color: _draft.autoContinueNextRakaat
-                                      ? accent
-                                      : mutedText,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  _id
-                                      ? 'Sambung Otomatis Ayat'
-                                      : 'Auto-Continue Ayahs',
-                                  style: TextStyle(
-                                    color: _draft.autoContinueNextRakaat
-                                        ? accent
-                                        : primaryText,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 14),
-
-                    // 3. Per-Rakaat Cards
-                    for (int i = 0; i < _draft.rakaats.length; i++) ...[
-                      _buildRakaatCard(
-                        index: i,
-                        config: _draft.rakaats[i],
-                        cardBg: cardBg,
-                        border: border,
-                        primaryText: primaryText,
-                        mutedText: mutedText,
-                        accent: accent,
-                        gold: gold,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-
-                    const SizedBox(height: 6),
-
-                    // 4. Timing & Transition Card
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.timer_outlined,
-                                  size: 16, color: accent),
-                              const SizedBox(width: 6),
-                              Text(
-                                _id
-                                    ? 'Pengaturan Jeda & Transisi'
-                                    : 'Pause & Transition Settings',
-                                style: TextStyle(
-                                  color: primaryText,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-
-                          // Transition Mode Selector
-                          Text(
-                            _id
-                                ? 'Mode Transisi Antar Rakaat:'
-                                : 'Inter-Rakaat Transition Mode:',
-                            style: TextStyle(
-                              color: mutedText,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _transitionChip(
-                                mode: PrayerTransitionMode.timer,
-                                icon: Icons.hourglass_bottom_rounded,
-                                label: _id ? 'Timer Tetap' : 'Fixed Timer',
-                                cardBg: surface,
-                                border: border,
-                                primaryText: primaryText,
-                                accent: accent,
-                              ),
-                              _transitionChip(
-                                mode: PrayerTransitionMode.autoWake,
-                                icon: Icons.graphic_eq_rounded,
-                                label: _id
-                                    ? 'Auto-Wake (Deteksi Al-Fatihah)'
-                                    : 'Auto-Wake (Voice Al-Fatihah)',
-                                cardBg: surface,
-                                border: border,
-                                primaryText: primaryText,
-                                accent: accent,
-                              ),
-                              _transitionChip(
-                                mode: PrayerTransitionMode.manual,
-                                icon: Icons.touch_app_rounded,
-                                label: _id ? 'Manual (Tap)' : 'Manual Tap',
-                                cardBg: surface,
-                                border: border,
-                                primaryText: primaryText,
-                                accent: accent,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-
-                          // ── 1. Jeda Antar Ayat (khusus pindah ayat dalam surat yang sama) ──
-                          _durationRow(
-                            label: _id
-                                ? 'Jeda Antar Ayat (Countdown)'
-                                : 'Inter-Ayah Pause (Countdown)',
-                            value: _draft.interAyahDelaySeconds,
-                            min: 0,
-                            max: 15,
-                            step: 1,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: gold,
-                            isCompact: isCompact,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(interAyahDelaySeconds: v)),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4, bottom: 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final sec in [0, 2, 3, 5, 8])
-                                      ChoiceChip(
-                                        visualDensity: VisualDensity.compact,
-                                        label: Text(
-                                          sec == 0
-                                              ? (_id ? 'Langsung (Off)' : 'Off')
-                                              : '$sec ${_id ? "dtk" : "s"}',
-                                          style: TextStyle(
-                                            color:
-                                                _draft.interAyahDelaySeconds ==
-                                                        sec
-                                                    ? Colors.black
-                                                    : primaryText,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        selected:
-                                            _draft.interAyahDelaySeconds == sec,
-                                        selectedColor: gold,
-                                        backgroundColor: surface,
-                                        side: BorderSide(
-                                          color: _draft.interAyahDelaySeconds ==
-                                                  sec
-                                              ? gold
-                                              : border,
-                                        ),
-                                        onSelected: (_) => setState(
-                                          () => _draft = _draft.copyWith(
-                                            interAyahDelaySeconds: sec,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _id
-                                      ? 'Khusus jeda pindah antar ayat dalam surat yang sama (terpisah dari jeda antar surat).'
-                                      : 'Only applies between ayahs within the same surah (independent from inter-surah pause).',
-                                  style: TextStyle(
-                                      color: mutedText, fontSize: 11),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Divider(height: 12, color: border),
-
-                          // ── 2. Jeda Antar Surat (khusus selesai surat -> surat berikutnya) ──
-                          _durationRow(
-                            label: _id
-                                ? 'Jeda Antar Surat (Auto-Sambung)'
-                                : 'Inter-Surah Pause (Auto-Continue)',
-                            value: _draft.interSurahDelaySeconds,
-                            min: 0,
-                            max: 30,
-                            step: 1,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            isCompact: isCompact,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(interSurahDelaySeconds: v)),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4, bottom: 8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final sec in [0, 3, 5, 8, 10, 15])
-                                      ChoiceChip(
-                                        visualDensity: VisualDensity.compact,
-                                        label: Text(
-                                          sec == 0
-                                              ? (_id ? 'Langsung (Off)' : 'Off')
-                                              : '$sec ${_id ? "dtk" : "s"}',
-                                          style: TextStyle(
-                                            color:
-                                                _draft.interSurahDelaySeconds ==
-                                                        sec
-                                                    ? Colors.white
-                                                    : primaryText,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        selected:
-                                            _draft.interSurahDelaySeconds ==
-                                                sec,
-                                        selectedColor: accent,
-                                        backgroundColor: surface,
-                                        side: BorderSide(
-                                          color:
-                                              _draft.interSurahDelaySeconds ==
-                                                      sec
-                                                  ? accent
-                                                  : border,
-                                        ),
-                                        onSelected: (_) => setState(
-                                          () => _draft = _draft.copyWith(
-                                            interSurahDelaySeconds: sec,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _id
-                                      ? 'Khusus countdown setelah ayat terakhir selesai sebelum otomatis membuka surat berikutnya (Mode Bebas).'
-                                      : 'Only applies after the final ayah of a surah before automatically opening the next surah (Free Mode).',
-                                  style: TextStyle(
-                                      color: mutedText, fontSize: 11),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Divider(height: 12, color: border),
-
-                          // ── 3. Jeda "Aamiin" (Al-Fatihah -> Surat Pilihan di Alur Rakaat) ──
-                          _durationRow(
-                            label: _id
-                                ? 'Jeda "Aamiin" (Al-Fatihah → Surat Rakaat)'
-                                : '"Ameen" Pause (Al-Fatihah → Rakaat Surah)',
-                            value: _draft.aminDelaySeconds,
-                            min: 0,
-                            max: 15,
-                            step: 1,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            isCompact: isCompact,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(aminDelaySeconds: v)),
-                          ),
-                          if (_draft.transitionMode !=
-                              PrayerTransitionMode.manual) ...[
-                            const SizedBox(height: 8),
-                            _durationRow(
-                              label: _id
-                                  ? 'Jeda Antar Rakaat (Ruku\' & Sujud)'
-                                  : 'Inter-Rakaat Pause (Ruku\' & Sujud)',
-                              value: _draft.rakaatDelaySeconds,
-                              min: 5,
-                              max: 180,
-                              step: 5,
-                              primaryText: primaryText,
-                              mutedText: mutedText,
-                              accent: accent,
-                              isCompact: isCompact,
-                              onChanged: (v) => setState(() => _draft =
-                                  _draft.copyWith(rakaatDelaySeconds: v)),
-                            ),
-                          ],
-                          if (_draft.rakaatCount >= 3 &&
-                              _draft.transitionMode !=
-                                  PrayerTransitionMode.manual) ...[
-                            const SizedBox(height: 8),
-                            _durationRow(
-                              label: _id
-                                  ? 'Jeda Tasyahud Awal (setelah Rakaat 2)'
-                                  : 'First Tashahhud Pause (after Rakaat 2)',
-                              value: _draft.tasyahudDelaySeconds,
-                              min: 10,
-                              max: 240,
-                              step: 5,
-                              primaryText: primaryText,
-                              mutedText: mutedText,
-                              accent: accent,
-                              isCompact: isCompact,
-                              onChanged: (v) => setState(() => _draft =
-                                  _draft.copyWith(tasyahudDelaySeconds: v)),
-                            ),
-                          ],
-                          if (_draft.transitionMode ==
-                              PrayerTransitionMode.autoWake) ...[
-                            const SizedBox(height: 8),
-                            _durationRow(
-                              label: _id
-                                  ? 'Jeda Hening Minimum sebelum Auto-Wake'
-                                  : 'Min Silent Guard before Auto-Wake',
-                              value: _draft.autoWakeGuardSeconds,
-                              min: 5,
-                              max: 60,
-                              step: 1,
-                              primaryText: primaryText,
-                              mutedText: mutedText,
-                              accent: gold,
-                              isCompact: isCompact,
-                              onChanged: (v) => setState(() => _draft =
-                                  _draft.copyWith(autoWakeGuardSeconds: v)),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                _id
-                                    ? 'Mic di-pause selama jeda hening (agar takbir/tasbih tidak salah tangkap), lalu mendengarkan awal Al-Fatihah dan otomatis lanjut saat Anda mulai membaca.'
-                                    : 'Mic stays paused during the silent guard to ignore takbir/tasbih, then listens for Al-Fatihah opening words and advances automatically.',
-                                style:
-                                    TextStyle(color: mutedText, fontSize: 11),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
                     const SizedBox(height: 12),
 
-                    // 5. Display & Imam Preferences
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: border),
-                      ),
-                      child: Column(
-                        children: [
-                          _compactSwitchRow(
-                            icon: Icons.brightness_2_rounded,
-                            iconColor: gold,
-                            title: _id
-                                ? 'Redupkan Layar (OLED Black) Saat Jeda'
-                                : 'Dim Screen (OLED Black) During Pause',
-                            subtitle: _id
-                                ? 'Tidak menyilaukan saat ruku\'/sujud & hemat baterai'
-                                : 'Anti-glare during ruku\'/sujud & saves battery',
-                            value: _draft.dimScreenDuringPause,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(dimScreenDuringPause: v)),
-                          ),
-                          Divider(height: 14, color: border),
-                          _compactSwitchRow(
-                            icon: Icons.notifications_active_outlined,
-                            iconColor: accent,
-                            title: _id
-                                ? 'Pengingat Ayat Sajdah (Tilawah)'
-                                : 'Sajdah Tilawah Ayah Reminder',
-                            subtitle: _id
-                                ? 'Tampilkan tanda khusus pada 15 ayat sajdah'
-                                : 'Show a subtle badge on the 15 Sajdah ayahs',
-                            value: _draft.showSajdahReminder,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(showSajdahReminder: v)),
-                          ),
-                          Divider(height: 14, color: border),
-                          _compactSwitchRow(
-                            icon: Icons.self_improvement_rounded,
-                            iconColor: gold,
-                            title: _id
-                                ? 'Jeda Otomatis Sujud Tilawah (${_draft.sajdahPauseSeconds}d)'
-                                : 'Auto-Pause on Sajdah (${_draft.sajdahPauseSeconds}s)',
-                            subtitle: _id
-                                ? 'Pause tenang otomatis setelah baca ayat sajdah (mis. As-Sajdah 32:15) sebelum lanjut'
-                                : 'Calmly pauses after a Sajdah verse (e.g. As-Sajdah 32:15) before continuing',
-                            value: _draft.autoPauseOnSajdah,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(autoPauseOnSajdah: v)),
-                          ),
-                          Divider(height: 14, color: border),
-                          _compactSwitchRow(
-                            icon: Icons.speed_rounded,
-                            iconColor: const Color(0xFF38BDF8),
-                            title: _id
-                                ? 'Tombol Gulir Manual Sirr (Opsional)'
-                                : 'Manual Sirr Auto-Pace Pill (Optional)',
-                            subtitle: _id
-                                ? 'Default sesuai deteksi suara AI; aktifkan untuk memunculkan tombol timer Sirr manual (${_draft.sirrWordsPerMinute} kata/mnt)'
-                                : 'Follows AI voice detection by default; enable to show an optional manual Sirr timer pill (${_draft.sirrWordsPerMinute} WPM)',
-                            value: _draft.autoPaceSirriyah,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: const Color(0xFF38BDF8),
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(autoPaceSirriyah: v)),
-                          ),
-                          Divider(height: 14, color: border),
-                          _compactSwitchRow(
-                            icon: Icons.pan_tool_alt_outlined,
-                            iconColor: accent,
-                            title: _id
-                                ? 'Doa Qunut Subuh (Rakaat 2)'
-                                : 'Fajr Qunut Prompt (Rakaat 2)',
-                            subtitle: _id
-                                ? 'Tampilkan ilustrasi & teks Doa Qunut + tambah jeda ${(_draft.qunutDelaySeconds)}d setelah I\'tidal Subuh'
-                                : 'Show Qunut posture & Dua text + add ${_draft.qunutDelaySeconds}s pause after Fajr Rakaat 2 I\'tidal',
-                            value: _draft.includeQunutSubuh,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(includeQunutSubuh: v)),
-                          ),
-                          Divider(height: 14, color: border),
-                          _compactSwitchRow(
-                            icon: Icons.lock_outline_rounded,
-                            iconColor: gold,
-                            title: _id
-                                ? 'Kunci Sentuh Sajadah (Imam Touch-Lock)'
-                                : 'Sajadah Touch-Lock (Imam Shield)',
-                            subtitle: _id
-                                ? 'Mencegah keluar/geser tidak sengaja saat HP di depan sajadah (tahan 1,5d untuk buka)'
-                                : 'Prevents accidental taps near the prayer mat (hold 1.5s to unlock)',
-                            value: _draft.imamTouchLock,
-                            primaryText: primaryText,
-                            mutedText: mutedText,
-                            accent: accent,
-                            onChanged: (v) => setState(() => _draft =
-                                _draft.copyWith(imamTouchLock: v)),
-                          ),
-                        ],
-                      ),
+                    // 5. Simple Visual Transition Mode Icons + Quick Toggles
+                    _buildQuickModeSection(
+                      cardBg: cardBg,
+                      surface: surface,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
+                      gold: gold,
                     ),
 
                     const SizedBox(height: 10),
 
-                    // 6. DND & Wakelock Info Banner
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: gold.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: gold.withValues(alpha: 0.35)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.do_not_disturb_on_rounded,
-                              size: 16, color: gold),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _id
-                                  ? 'Tips Imam: Aktifkan Mode Jangan Ganggu (DND) agar notifikasi tidak muncul saat sholat. Layar otomatis tetap menyala (wakelock aktif).'
-                                  : 'Imam Tip: Enable Do Not Disturb (DND) so notifications do not interrupt prayer. Screen stays awake automatically.',
-                              style: TextStyle(
-                                color: primaryText.withValues(alpha: 0.85),
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                    // 6. Collapsible Advanced Settings & Presets (cleanly tucked away)
+                    _buildAdvancedAccordion(
+                      builtInPresets: builtInPresets,
+                      isCompact: isCompact,
+                      cardBg: cardBg,
+                      surface: surface,
+                      border: border,
+                      primaryText: primaryText,
+                      mutedText: mutedText,
+                      accent: accent,
+                      gold: gold,
                     ),
                   ],
                 ),
@@ -1248,7 +615,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
             Divider(height: 1, color: border),
 
-            // ── Footer Actions (Portrait & Landscape Adaptive) ───────────
+            // ── Clean Action Footer ───────────────────────────────────────
             Padding(
               padding: EdgeInsets.fromLTRB(
                 isCompact ? 12 : 16,
@@ -1256,26 +623,15 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 isCompact ? 12 : 16,
                 12,
               ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: Row(
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(
-                      _id ? 'Batal' : 'Cancel',
-                      style: TextStyle(color: mutedText),
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: primaryText,
-                      side: BorderSide(color: border),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: mutedText,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     onPressed: () {
                       Navigator.pop(
@@ -1285,18 +641,34 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                     },
                     icon: const Icon(Icons.menu_book_rounded, size: 16),
                     label: Text(
-                      _id ? 'Simpan Mode Bebas' : 'Save Free Mode',
-                      style: const TextStyle(fontSize: 12.5),
+                      _id ? 'Mode Bebas' : 'Free Mode',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
+                  const Spacer(),
+                  if (!isCompact) ...[
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(
+                        _id ? 'Batal' : 'Cancel',
+                        style: TextStyle(color: mutedText),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isCompact ? 16 : 20,
+                        vertical: 11,
+                      ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(14),
                       ),
                     ),
                     onPressed: () {
@@ -1305,12 +677,12 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                         _draft.copyWith(enabled: true).normalized(),
                       );
                     },
-                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     label: Text(
                       _id ? 'Mulai Rakaat 1' : 'Start Rakaat 1',
                       style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -1323,9 +695,257 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     );
   }
 
-  Widget _buildRakaatCard({
-    required int index,
-    required RakaatConfig config,
+  Widget _headerIconPill({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.13),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: color.withValues(alpha: 0.28)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlotIconStrip({
+    required List<PrayerFlowPreset> builtInPresets,
+    required Color cardBg,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+  }) {
+    final scheduleSvc = PrayerScheduleService.instance;
+    const slots = [
+      PrayerSlotKind.subuh,
+      PrayerSlotKind.dzuhur,
+      PrayerSlotKind.ashar,
+      PrayerSlotKind.maghrib,
+      PrayerSlotKind.isya,
+      PrayerSlotKind.sunnah,
+    ];
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        scheduleSvc.cityNotifier,
+        scheduleSvc.completedTodayNotifier,
+      ]),
+      builder: (context, _) {
+        final city = scheduleSvc.cityNotifier.value;
+        final completed = scheduleSvc.completedTodayNotifier.value;
+        final snap = scheduleSvc.computeSchedule(city: city);
+
+        return SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: slots.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final slot = slots[i];
+              final visual = _slotVisual(slot);
+              final bool selected = _draft.prayerSlot == slot ||
+                  (slot == PrayerSlotKind.sunnah &&
+                      _draft.prayerSlot == PrayerSlotKind.custom);
+              final bool isDone = completed.contains(slot);
+              final String subLabel = slot.isFiveDailyFardhu
+                  ? PrayerScheduleSnapshot.formatHm(snap.timeForSlot(slot))
+                  : (_id ? 'Bebas' : 'Custom');
+
+              return GestureDetector(
+                onTap: () => _applyPresetForSlot(slot, builtInPresets),
+                onLongPress: slot.isFiveDailyFardhu
+                    ? () => scheduleSvc.toggleSlotCompleted(slot)
+                    : null,
+                child: AnimatedScale(
+                  scale: selected ? 1.03 : 1.0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutBack,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: 78,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? visual.color.withValues(
+                              alpha: widget.isDark ? 0.22 : 0.13)
+                          : cardBg,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: selected ? visual.color : border,
+                        width: selected ? 1.7 : 1.0,
+                      ),
+                      boxShadow: selected
+                          ? [
+                              BoxShadow(
+                                color: visual.color.withValues(alpha: 0.18),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? visual.color
+                                      : visual.color.withValues(alpha: 0.14),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  visual.icon,
+                                  size: 16,
+                                  color:
+                                      selected ? Colors.white : visual.color,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                slot == PrayerSlotKind.sunnah
+                                    ? 'Sunnah'
+                                    : slot.label(isId: _id),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: selected ? visual.color : primaryText,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                subLabel,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: mutedText,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (isDone)
+                          Positioned(
+                            top: -2,
+                            right: -2,
+                            child: Icon(
+                              Icons.check_circle_rounded,
+                              size: 14,
+                              color: accent,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRakaatCountBar({
+    required Color cardBg,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+  }) {
+    return Row(
+      children: [
+        Icon(Icons.timeline_rounded, size: 16, color: accent),
+        const SizedBox(width: 6),
+        Text(
+          _id ? 'Alur Rakaat' : 'Rakaat Flow',
+          style: TextStyle(
+            color: primaryText,
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const Spacer(),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(color: border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final count in [2, 3, 4])
+                GestureDetector(
+                  onTap: () => _setRakaatCount(count),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 11, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _draft.rakaatCount == count
+                          ? accent
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$count ${_id ? "Rakaat" : "R"}',
+                      style: TextStyle(
+                        color: _draft.rakaatCount == count
+                            ? Colors.white
+                            : mutedText,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVisualRakaatTimeline({
     required Color cardBg,
     required Color border,
     required Color primaryText,
@@ -1333,301 +953,1645 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     required Color accent,
     required Color gold,
   }) {
-    final int maxAyah = QuranMetadata.getAyahCount(config.surahNumber);
-    final bool canShowBasmalahToggle =
-        config.hasSurah && config.startAyah == 1 && config.surahNumber != 1 && config.surahNumber != 9;
-    final bool hasNextRakaat = index + 1 < _draft.rakaats.length;
-    final bool isSirrRakaat = _draft.isSirriyahRakaat(index);
-    final bool isFardhuSlot = _draft.prayerSlot.isFiveDailyFardhu;
+    final List<Widget> nodes = [];
+    for (int i = 0; i < _draft.rakaats.length; i++) {
+      final cfg = _draft.rakaats[i];
+      final bool isSelected =
+          _pinnedMilestonePosture == null && _safeSelectedIndex == i;
+      final bool isSirr = _draft.isSirriyahRakaat(i);
+      final bool hasQunutBadge = _draft.prayerSlot == PrayerSlotKind.subuh &&
+          i == 1 &&
+          _draft.includeQunutSubuh;
+      final String shortSubtitle = cfg.hasSurah
+          ? _surahNameEn(cfg.surahNumber)
+          : 'Al-Fatihah';
+
+      nodes.add(
+        GestureDetector(
+          onTap: () => _selectRakaat(i),
+          child: AnimatedScale(
+            scale: isSelected ? 1.04 : 1.0,
+            duration: const Duration(milliseconds: 200),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              width: 96,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? accent.withValues(alpha: widget.isDark ? 0.22 : 0.13)
+                    : cardBg,
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(
+                  color: isSelected ? accent : border,
+                  width: isSelected ? 1.8 : 1.0,
+                ),
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.16),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? accent
+                              : accent.withValues(alpha: 0.15),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          'R${i + 1}',
+                          style: TextStyle(
+                            color: isSelected ? Colors.white : accent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        cfg.hasSurah
+                            ? Icons.menu_book_rounded
+                            : Icons.auto_stories_outlined,
+                        size: 14,
+                        color: cfg.hasSurah ? gold : mutedText,
+                      ),
+                      if (hasQunutBadge) ...[
+                        const SizedBox(width: 3),
+                        Icon(
+                          Icons.pan_tool_alt_rounded,
+                          size: 12,
+                          color: gold,
+                        ),
+                      ] else if (_draft.prayerSlot.isFiveDailyFardhu) ...[
+                        const SizedBox(width: 3),
+                        Icon(
+                          isSirr
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          size: 12,
+                          color: isSirr ? const Color(0xFF38BDF8) : gold,
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    shortSubtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: isSelected ? accent : primaryText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    cfg.hasSurah
+                        ? '${_id ? "Ayat" : "A"} ${cfg.startAyah}–${cfg.endAyah}'
+                        : (_id ? 'Fatihah saja' : 'Fatihah only'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: mutedText,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Connector + Tasyahud Awal milestone between R2 and R3
+      if (i < _draft.rakaats.length - 1) {
+        nodes.add(_timelineArrow(accent));
+        if (_draft.isTasyahudAwalAfter(i)) {
+          final bool tasyahudSelected =
+              _pinnedMilestonePosture == SholatPosture.tasyahudAwal;
+          nodes.add(
+            _milestoneNode(
+              icon: Icons.event_seat_rounded,
+              label: 'Tasyahud',
+              subLabel: '${_draft.tasyahudDelaySeconds}d',
+              color: gold,
+              selected: tasyahudSelected,
+              cardBg: cardBg,
+              border: border,
+              onTap: () => _selectMilestone(SholatPosture.tasyahudAwal),
+            ),
+          );
+          nodes.add(_timelineArrow(accent));
+        }
+      }
+    }
+
+    // Final Salam milestone
+    nodes.add(_timelineArrow(accent));
+    nodes.add(
+      _milestoneNode(
+        icon: Icons.check_circle_rounded,
+        label: 'Salam',
+        subLabel: _id ? 'Selesai' : 'Done',
+        color: accent,
+        selected: _pinnedMilestonePosture == SholatPosture.salam,
+        cardBg: cardBg,
+        border: border,
+        onTap: () => _selectMilestone(SholatPosture.salam),
+      ),
+    );
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: nodes,
+      ),
+    );
+  }
+
+  Widget _timelineArrow(Color accent) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Icon(
+        Icons.arrow_forward_rounded,
+        size: 15,
+        color: accent.withValues(alpha: 0.55),
+      ),
+    );
+  }
+
+  Widget _milestoneNode({
+    required IconData icon,
+    required String label,
+    required String subLabel,
+    required Color color,
+    required bool selected,
+    required Color cardBg,
+    required Color border,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedScale(
+        scale: selected ? 1.05 : 1.0,
+        duration: const Duration(milliseconds: 200),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? color.withValues(alpha: widget.isDark ? 0.24 : 0.16)
+                : cardBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? color : color.withValues(alpha: 0.35),
+              width: selected ? 1.7 : 1.0,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                subLabel,
+                style: TextStyle(
+                  color: color.withValues(alpha: 0.78),
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnimatedFocusCard({
+    required bool isCompact,
+    required Color cardBg,
+    required Color surface,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    final SholatPosture previewPosture = _activePreviewPosture;
+    final Color figureColor =
+        widget.isDark ? const Color(0xFFF3EFE6) : const Color(0xFF0F2F28);
+    final Color rigAccent =
+        previewPosture == SholatPosture.qunut ||
+                previewPosture == SholatPosture.tasyahudAwal
+            ? gold
+            : accent;
+
+    final Widget rigStage = GestureDetector(
+      onTap: _stepPreviewPosture,
+      child: Tooltip(
+        message: _id ? 'Ketuk untuk lihat gerakan berikutnya' : 'Tap to preview next movement',
+        child: Container(
+          width: isCompact ? 96 : 112,
+          padding: const EdgeInsets.fromLTRB(6, 8, 6, 7),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                rigAccent.withValues(alpha: widget.isDark ? 0.18 : 0.12),
+                gold.withValues(alpha: widget.isDark ? 0.10 : 0.06),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: rigAccent.withValues(alpha: 0.30)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedSholatRig(
+                posture: previewPosture,
+                size: isCompact ? 76 : 88,
+                accentColor: rigAccent,
+                figureColor: figureColor,
+                isPlaying: true,
+              ),
+              const SizedBox(height: 4),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: Container(
+                  key: ValueKey<SholatPosture>(previewPosture),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: rigAccent.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    previewPosture.shortLabel(isId: _id),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: rigAccent,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final Widget detailPane = _pinnedMilestonePosture ==
+            SholatPosture.tasyahudAwal
+        ? _buildTasyahudFocusPane(
+            primaryText: primaryText,
+            mutedText: mutedText,
+            surface: surface,
+            border: border,
+            accent: accent,
+            gold: gold,
+          )
+        : (_pinnedMilestonePosture == SholatPosture.salam
+            ? _buildSalamFocusPane(
+                primaryText: primaryText,
+                mutedText: mutedText,
+                accent: accent,
+                gold: gold,
+              )
+            : _buildSelectedRakaatPane(
+                index: _safeSelectedIndex,
+                config: _draft.rakaats[_safeSelectedIndex],
+                surface: surface,
+                border: border,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                accent: accent,
+                gold: gold,
+              ));
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: cardBg,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: border),
+        boxShadow: widget.isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top row: Rakaat badge + Al-Fatihah toggle + Surah toggle
+          rigStage,
+          const SizedBox(width: 12),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: KeyedSubtree(
+                key: ValueKey<String>(
+                  _pinnedMilestonePosture?.name ?? 'r_$_safeSelectedIndex',
+                ),
+                child: detailPane,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTasyahudFocusPane({
+    required Color primaryText,
+    required Color mutedText,
+    required Color surface,
+    required Color border,
+    required Color accent,
+    required Color gold,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.event_seat_rounded, size: 16, color: gold),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _id ? 'Tasyahud Awal' : 'First Tashahhud',
+                style: TextStyle(
+                  color: primaryText,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _id
+              ? 'Jeda duduk setelah Rakaat 2 sebelum berdiri ke Rakaat 3.'
+              : 'Sitting pause after Rakaat 2 before standing for Rakaat 3.',
+          style: TextStyle(color: mutedText, fontSize: 11.5),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final sec in [30, 45, 50, 60, 90])
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  '$sec${_id ? "d" : "s"}',
+                  style: TextStyle(
+                    color: _draft.tasyahudDelaySeconds == sec
+                        ? Colors.black
+                        : primaryText,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                selected: _draft.tasyahudDelaySeconds == sec,
+                selectedColor: gold,
+                backgroundColor: surface,
+                side: BorderSide(
+                  color: _draft.tasyahudDelaySeconds == sec ? gold : border,
+                ),
+                onSelected: (_) => setState(
+                  () => _draft = _draft.copyWith(tasyahudDelaySeconds: sec),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: accent,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: () => _selectRakaat(2.clamp(0, _draft.rakaats.length - 1)),
+          icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+          label: Text(
+            _id ? 'Lanjut atur Rakaat 3' : 'Edit Rakaat 3',
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSalamFocusPane({
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    final String transLabel = switch (_draft.transitionMode) {
+      PrayerTransitionMode.timer =>
+        '${_id ? "Timer" : "Timer"} ${_draft.rakaatDelaySeconds}d',
+      PrayerTransitionMode.autoWake => 'Auto-Wake',
+      PrayerTransitionMode.manual => 'Manual',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.check_circle_rounded, size: 16, color: accent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _id ? 'Tasyahud Akhir & Salam' : 'Final Tashahhud & Salam',
+                style: TextStyle(
+                  color: primaryText,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _id
+              ? '${_draft.prayerSlot.label(isId: true)} • ${_draft.rakaatCount} Rakaat • Transisi $transLabel.'
+              : '${_draft.prayerSlot.label(isId: false)} • ${_draft.rakaatCount} Rakaats • $transLabel.',
+          style: TextStyle(color: mutedText, fontSize: 11.5),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            _miniIconToggle(
+              icon: Icons.lock_outline_rounded,
+              label: _id ? 'Kunci Sajadah' : 'Touch-Lock',
+              active: _draft.imamTouchLock,
+              activeColor: gold,
+              mutedText: mutedText,
+              onTap: () => setState(
+                () => _draft =
+                    _draft.copyWith(imamTouchLock: !_draft.imamTouchLock),
+              ),
+            ),
+            _miniIconToggle(
+              icon: Icons.brightness_2_rounded,
+              label: 'OLED Black',
+              active: _draft.dimScreenDuringPause,
+              activeColor: accent,
+              mutedText: mutedText,
+              onTap: () => setState(
+                () => _draft = _draft.copyWith(
+                    dimScreenDuringPause: !_draft.dimScreenDuringPause),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSelectedRakaatPane({
+    required int index,
+    required RakaatConfig config,
+    required Color surface,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    final int maxAyah = QuranMetadata.getAyahCount(config.surahNumber);
+    final bool canShowBasmalahToggle = config.hasSurah &&
+        config.startAyah == 1 &&
+        config.surahNumber != 1 &&
+        config.surahNumber != 9;
+    final bool hasNextRakaat = index + 1 < _draft.rakaats.length;
+    final bool isSirr = _draft.isSirriyahRakaat(index);
+    final bool isFardhu = _draft.prayerSlot.isFiveDailyFardhu;
+    final bool isSubuhR2 =
+        _draft.prayerSlot == PrayerSlotKind.subuh && index == 1;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Top header row: Rakaat N + Jahr/Sirr + Fatihah/Surah toggles
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'Rakaat ${index + 1}',
+              style: TextStyle(
+                color: primaryText,
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            if (isFardhu)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (isSirr ? const Color(0xFF38BDF8) : gold)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isSirr
+                          ? Icons.volume_off_rounded
+                          : Icons.volume_up_rounded,
+                      size: 11,
+                      color: isSirr ? const Color(0xFF38BDF8) : gold,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      isSirr ? 'Sirr' : 'Jahr',
+                      style: TextStyle(
+                        color: isSirr ? const Color(0xFF38BDF8) : gold,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            _miniIconToggle(
+              icon: Icons.check_circle_outline_rounded,
+              label: 'Fatihah',
+              active: config.includeFatihah,
+              activeColor: accent,
+              mutedText: mutedText,
+              onTap: () {
+                if (config.includeFatihah && !config.hasSurah) return;
+                _updateRakaat(
+                  index,
+                  config.copyWith(includeFatihah: !config.includeFatihah),
+                );
+              },
+            ),
+            _miniIconToggle(
+              icon: Icons.menu_book_rounded,
+              label: _id ? '+ Surat' : '+ Surah',
+              active: config.hasSurah,
+              activeColor: gold,
+              mutedText: mutedText,
+              onTap: () {
+                if (config.hasSurah && !config.includeFatihah) return;
+                _updateRakaat(
+                  index,
+                  config.copyWith(hasSurah: !config.hasSurah),
+                );
+              },
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 9),
+
+        if (config.hasSurah) ...[
+          // Prominent Tappable Surah Selector
+          InkWell(
+            borderRadius: BorderRadius.circular(13),
+            onTap: () => _pickSurahForRakaat(index),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: accent.withValues(alpha: 0.30)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${config.surahNumber}. ${_surahNameEn(config.surahNumber)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _surahNameAr(config.surahNumber),
+                    style: TextStyle(
+                      fontFamily: QuranTypography.quranWordsFont,
+                      color: gold,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: mutedText,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          // Ayah Range Steppers
           Wrap(
             spacing: 8,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${_id ? "Rakaat" : "Rakaat"} ${index + 1}',
-                  style: TextStyle(
-                    color: accent,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
+              _ayahStepper(
+                label: _id ? 'Dari' : 'From',
+                value: config.startAyah,
+                min: 1,
+                max: maxAyah,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                border: border,
+                onTapValue: () =>
+                    _pickAyahNumber(rakaatIndex: index, isStart: true),
+                onChanged: (v) {
+                  final newEnd = config.endAyah < v ? v : config.endAyah;
+                  _updateRakaat(
+                      index, config.copyWith(startAyah: v, endAyah: newEnd));
+                },
               ),
-              if (isFardhuSlot)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: (isSirrRakaat ? const Color(0xFF38BDF8) : gold)
-                        .withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: (isSirrRakaat ? const Color(0xFF38BDF8) : gold)
-                          .withValues(alpha: 0.35),
-                    ),
+              _ayahStepper(
+                label: _id ? 'Sampai' : 'To',
+                value: config.endAyah,
+                min: config.startAyah,
+                max: maxAyah,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                border: border,
+                onTapValue: () =>
+                    _pickAyahNumber(rakaatIndex: index, isStart: false),
+                onChanged: (v) {
+                  _updateRakaat(index, config.copyWith(endAyah: v));
+                },
+              ),
+              if (config.startAyah != 1 || config.endAyah != maxAyah)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: accent,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => _updateRakaat(
+                    index,
+                    config.copyWith(startAyah: 1, endAyah: maxAyah),
                   ),
                   child: Text(
-                    isSirrRakaat
-                        ? (_id ? 'Sirr (Pelan)' : 'Sirr (Silent)')
-                        : (_id ? 'Jahr (Keras)' : 'Jahr (Aloud)'),
-                    style: TextStyle(
-                      color: isSirrRakaat ? const Color(0xFF38BDF8) : gold,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    'Full (1–$maxAyah)',
+                    style: const TextStyle(
+                        fontSize: 11, fontWeight: FontWeight.w800),
                   ),
                 ),
-              // Al-Fatihah chip
-              FilterChip(
-                label: Text(
-                  'Al-Fatihah (1–7)',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: config.includeFatihah ? accent : mutedText,
-                  ),
-                ),
-                selected: config.includeFatihah,
-                selectedColor: accent.withValues(alpha: 0.15),
-                checkmarkColor: accent,
-                backgroundColor: Colors.transparent,
-                side: BorderSide(
-                  color: config.includeFatihah
-                      ? accent.withValues(alpha: 0.5)
-                      : border,
-                ),
-                visualDensity: VisualDensity.compact,
-                onSelected: (v) {
-                  // Prevent turning off both Al-Fatihah and Surah
-                  if (!v && !config.hasSurah) return;
-                  _updateRakaat(index, config.copyWith(includeFatihah: v));
-                },
-              ),
-              // Surah Pilihan toggle chip
-              FilterChip(
-                label: Text(
-                  _id ? '+ Surah Pilihan' : '+ Chosen Surah',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: config.hasSurah ? gold : mutedText,
-                  ),
-                ),
-                selected: config.hasSurah,
-                selectedColor: gold.withValues(alpha: 0.16),
-                checkmarkColor: gold,
-                backgroundColor: Colors.transparent,
-                side: BorderSide(
-                  color: config.hasSurah
-                      ? gold.withValues(alpha: 0.5)
-                      : border,
-                ),
-                visualDensity: VisualDensity.compact,
-                onSelected: (v) {
-                  if (!v && !config.includeFatihah) return;
-                  _updateRakaat(index, config.copyWith(hasSurah: v));
-                },
-              ),
             ],
           ),
 
-          if (config.hasSurah) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // Surah Selector Button
+          const SizedBox(height: 7),
+
+          // Secondary Quick Actions: Basmalah, Sambung ke R+1, Qunut Subuh R2
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (hasNextRakaat)
                 InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => _pickSurahForRakaat(index),
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () => _applyContinuationToNext(index),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: widget.isDark
-                          ? const Color(0xFF0E1318)
-                          : const Color(0xFFF5F3EE),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: border),
+                      color: gold.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(9),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        Icon(Icons.fast_forward_rounded, size: 13, color: gold),
+                        const SizedBox(width: 4),
                         Text(
-                          '${config.surahNumber}. ${_surahNameEn(config.surahNumber)}',
+                          _id ? 'Sambung → R${index + 2}' : 'Next → R${index + 2}',
                           style: TextStyle(
-                            color: primaryText,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _surahNameAr(config.surahNumber),
-                          style: TextStyle(
-                            fontFamily: QuranTypography.quranWordsFont,
                             color: gold,
-                            fontSize: 15,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 18, color: mutedText),
                       ],
                     ),
                   ),
                 ),
-
-                // Start Ayah Stepper
-                _ayahStepper(
-                  label: _id ? 'Dari' : 'From',
-                  value: config.startAyah,
-                  min: 1,
-                  max: maxAyah,
-                  primaryText: primaryText,
+              if (isSubuhR2)
+                _miniIconToggle(
+                  icon: Icons.pan_tool_alt_rounded,
+                  label: 'Qunut',
+                  active: _draft.includeQunutSubuh,
+                  activeColor: gold,
                   mutedText: mutedText,
-                  border: border,
-                  onTapValue: () =>
-                      _pickAyahNumber(rakaatIndex: index, isStart: true),
-                  onChanged: (v) {
-                    final newEnd = config.endAyah < v ? v : config.endAyah;
-                    _updateRakaat(
-                        index, config.copyWith(startAyah: v, endAyah: newEnd));
-                  },
+                  onTap: () => setState(() {
+                    _draft = _draft.copyWith(
+                      includeQunutSubuh: !_draft.includeQunutSubuh,
+                    );
+                  }),
                 ),
-
-                // End Ayah Stepper
-                _ayahStepper(
-                  label: _id ? 'Sampai' : 'To',
-                  value: config.endAyah,
-                  min: config.startAyah,
-                  max: maxAyah,
-                  primaryText: primaryText,
+              if (canShowBasmalahToggle)
+                _miniIconToggle(
+                  icon: Icons.format_quote_rounded,
+                  label: 'Basmalah',
+                  active: config.showBasmalah,
+                  activeColor: accent,
                   mutedText: mutedText,
-                  border: border,
-                  onTapValue: () =>
-                      _pickAyahNumber(rakaatIndex: index, isStart: false),
-                  onChanged: (v) {
-                    _updateRakaat(index, config.copyWith(endAyah: v));
-                  },
-                ),
-
-                // Full Surah quick pill
-                if (config.startAyah != 1 || config.endAyah != maxAyah)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: accent,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () => _updateRakaat(
-                      index,
-                      config.copyWith(startAyah: 1, endAyah: maxAyah),
-                    ),
-                    child: Text(
-                      'Full (1–$maxAyah)',
-                      style: const TextStyle(
-                          fontSize: 11.5, fontWeight: FontWeight.w700),
-                    ),
+                  onTap: () => _updateRakaat(
+                    index,
+                    config.copyWith(showBasmalah: !config.showBasmalah),
                   ),
-              ],
+                ),
+            ],
+          ),
+        ] else ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: border),
             ),
-
-            const SizedBox(height: 8),
-
-            // Secondary row: Basmalah toggle + Continue to next rakaat button
-            Wrap(
-              spacing: 12,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            child: Row(
               children: [
-                if (canShowBasmalahToggle)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _updateRakaat(
-                      index,
-                      config.copyWith(showBasmalah: !config.showBasmalah),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          config.showBasmalah
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          size: 16,
-                          color: config.showBasmalah ? accent : mutedText,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _id ? 'Tampilkan Basmalah' : 'Show Basmalah',
-                          style: TextStyle(
-                            color: mutedText,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                Icon(Icons.auto_stories_outlined, size: 18, color: accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _id
+                        ? 'Hanya Al-Fatihah (1–7)'
+                        : 'Al-Fatihah (1–7) only',
+                    style: TextStyle(
+                      color: mutedText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                if (hasNextRakaat)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _applyContinuationToNext(index),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.fast_forward_rounded,
-                            size: 15, color: gold),
-                        const SizedBox(width: 4),
-                        Text(
-                          _id
-                              ? 'Sambung ke Rakaat ${index + 2}'
-                              : 'Continue into Rakaat ${index + 2}',
-                          style: TextStyle(
-                            color: gold,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: gold,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
+                  onPressed: () =>
+                      _updateRakaat(index, config.copyWith(hasSurah: true)),
+                  icon: const Icon(Icons.add_rounded, size: 15),
+                  label: Text(
+                    _id ? 'Tambah Surat' : 'Add Surah',
+                    style: const TextStyle(
+                        fontSize: 11.5, fontWeight: FontWeight.w800),
+                  ),
+                ),
               ],
             ),
-          ] else ...[
-            const SizedBox(height: 6),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _miniIconToggle({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Color activeColor,
+    required Color mutedText,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: active
+              ? activeColor.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: active
+                ? activeColor.withValues(alpha: 0.55)
+                : mutedText.withValues(alpha: 0.28),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12.5, color: active ? activeColor : mutedText),
+            const SizedBox(width: 4),
             Text(
-              _id
-                  ? 'Hanya membaca Al-Fatihah (1–7), tanpa surah tambahan.'
-                  : 'Reads Al-Fatihah (1–7) only, no additional surah.',
-              style: TextStyle(color: mutedText, fontSize: 11.5),
+              label,
+              style: TextStyle(
+                color: active ? activeColor : mutedText,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickModeSection({
+    required Color cardBg,
+    required Color surface,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 3 Visual Transition Mode Cards
+        Row(
+          children: [
+            Expanded(
+              child: _visualModeTile(
+                icon: Icons.timer_rounded,
+                title: 'Timer',
+                subtitle: '${_draft.rakaatDelaySeconds}${_id ? "d" : "s"}',
+                selected: _draft.transitionMode == PrayerTransitionMode.timer,
+                color: accent,
+                cardBg: cardBg,
+                border: border,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                onTap: () => setState(() {
+                  if (_draft.transitionMode == PrayerTransitionMode.timer) {
+                    _showTimerQuickChips = !_showTimerQuickChips;
+                  } else {
+                    _draft = _draft.copyWith(
+                        transitionMode: PrayerTransitionMode.timer);
+                    _showTimerQuickChips = true;
+                  }
+                }),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _visualModeTile(
+                icon: Icons.graphic_eq_rounded,
+                title: 'Auto-Wake',
+                subtitle: _id ? 'Suara Fatihah' : 'Voice Wake',
+                selected:
+                    _draft.transitionMode == PrayerTransitionMode.autoWake,
+                color: const Color(0xFF0EA5E9),
+                cardBg: cardBg,
+                border: border,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                onTap: () => setState(() {
+                  _draft = _draft.copyWith(
+                      transitionMode: PrayerTransitionMode.autoWake);
+                  _showTimerQuickChips = false;
+                }),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _visualModeTile(
+                icon: Icons.touch_app_rounded,
+                title: 'Manual',
+                subtitle: _id ? 'Tap Layar' : 'Tap Screen',
+                selected: _draft.transitionMode == PrayerTransitionMode.manual,
+                color: const Color(0xFF8B5CF6),
+                cardBg: cardBg,
+                border: border,
+                primaryText: primaryText,
+                mutedText: mutedText,
+                onTap: () => setState(() {
+                  _draft = _draft.copyWith(
+                      transitionMode: PrayerTransitionMode.manual);
+                  _showTimerQuickChips = false;
+                }),
+              ),
+            ),
+          ],
+        ),
+
+        // Smooth animated quick timer chips when Timer mode is active
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: (_draft.transitionMode == PrayerTransitionMode.timer &&
+                  _showTimerQuickChips)
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.hourglass_bottom_rounded,
+                          size: 14, color: mutedText),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final sec in [20, 30, 35, 45, 60])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text(
+                                      '$sec${_id ? " dtk" : "s"}',
+                                      style: TextStyle(
+                                        color: _draft.rakaatDelaySeconds == sec
+                                            ? Colors.white
+                                            : primaryText,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    selected: _draft.rakaatDelaySeconds == sec,
+                                    selectedColor: accent,
+                                    backgroundColor: cardBg,
+                                    side: BorderSide(
+                                      color: _draft.rakaatDelaySeconds == sec
+                                          ? accent
+                                          : border,
+                                    ),
+                                    onSelected: (_) => setState(() {
+                                      _draft = _draft.copyWith(
+                                          rakaatDelaySeconds: sec);
+                                    }),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+
+        const SizedBox(height: 10),
+
+        // 4 One-Tap Feature Icon Chips
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            _featurePillChip(
+              icon: Icons.hearing_rounded,
+              label: _id ? 'Auto Imam' : 'Auto Imam',
+              active: _draft.autoSearchMode,
+              color: accent,
+              cardBg: cardBg,
+              border: border,
+              primaryText: primaryText,
+              onTap: () => setState(() {
+                final next = !_draft.autoSearchMode;
+                _draft = _draft.copyWith(
+                  autoSearchMode: next,
+                  enabled: next ? true : _draft.enabled,
+                );
+              }),
+            ),
+            _featurePillChip(
+              icon: Icons.link_rounded,
+              label: _id ? 'Sambung Ayat' : 'Auto-Continue',
+              active: _draft.autoContinueNextRakaat,
+              color: const Color(0xFF0EA5E9),
+              cardBg: cardBg,
+              border: border,
+              primaryText: primaryText,
+              onTap: () {
+                final nextVal = !_draft.autoContinueNextRakaat;
+                var nextCfg = _draft.copyWith(autoContinueNextRakaat: nextVal);
+                if (nextVal && nextCfg.rakaats.length >= 2) {
+                  final list = List<RakaatConfig>.from(nextCfg.rakaats);
+                  for (int i = 1; i < list.length; i++) {
+                    if (!list[i].hasSurah) break;
+                    list[i] =
+                        PrayerFlowHelper.computeNextContinuation(list[i - 1]);
+                  }
+                  nextCfg = nextCfg.copyWith(rakaats: list);
+                }
+                setState(() => _draft = nextCfg);
+              },
+            ),
+            _featurePillChip(
+              icon: Icons.pan_tool_alt_outlined,
+              label: 'Qunut',
+              active: _draft.includeQunutSubuh,
+              color: gold,
+              cardBg: cardBg,
+              border: border,
+              primaryText: primaryText,
+              onTap: () => setState(() {
+                _draft = _draft.copyWith(
+                  includeQunutSubuh: !_draft.includeQunutSubuh,
+                );
+              }),
+            ),
+            _featurePillChip(
+              icon: Icons.lock_outline_rounded,
+              label: _id ? 'Kunci Sajadah' : 'Touch-Lock',
+              active: _draft.imamTouchLock,
+              color: const Color(0xFFF97316),
+              cardBg: cardBg,
+              border: border,
+              primaryText: primaryText,
+              onTap: () => setState(() {
+                _draft =
+                    _draft.copyWith(imamTouchLock: !_draft.imamTouchLock);
+              }),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _visualModeTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool selected,
+    required Color color,
+    required Color cardBg,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected
+              ? color.withValues(alpha: widget.isDark ? 0.22 : 0.12)
+              : cardBg,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: selected ? color : border,
+            width: selected ? 1.6 : 1.0,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: selected ? color : mutedText),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? color : primaryText,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: mutedText,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _featurePillChip({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required Color color,
+    required Color cardBg,
+    required Color border,
+    required Color primaryText,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(13),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active
+              ? color.withValues(alpha: widget.isDark ? 0.22 : 0.13)
+              : cardBg,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(
+            color: active ? color : border,
+            width: active ? 1.4 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: active ? color : primaryText),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? color : primaryText,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdvancedAccordion({
+    required List<PrayerFlowPreset> builtInPresets,
+    required bool isCompact,
+    required Color cardBg,
+    required Color surface,
+    required Color border,
+    required Color primaryText,
+    required Color mutedText,
+    required Color accent,
+    required Color gold,
+  }) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+              child: Row(
+                children: [
+                  Icon(Icons.tune_rounded, size: 17, color: accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _id
+                          ? 'Pengaturan Lanjutan, Jeda & Preset'
+                          : 'Advanced Timings, Schedule & Presets',
+                      style: TextStyle(
+                        color: primaryText,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _showAdvanced ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: mutedText,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            child: _showAdvanced
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(13, 0, 13, 13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Divider(height: 1, color: border),
+                        const SizedBox(height: 12),
+
+                        // Presets Row
+                        Row(
+                          children: [
+                            Icon(Icons.bookmarks_rounded,
+                                size: 15, color: gold),
+                            const SizedBox(width: 6),
+                            Text(
+                              _id ? 'Preset Tersimpan & Bawaan' : 'Presets',
+                              style: TextStyle(
+                                color: primaryText,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const Spacer(),
+                            TextButton.icon(
+                              onPressed: _promptSavePreset,
+                              style: TextButton.styleFrom(
+                                foregroundColor: accent,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(Icons.add_rounded, size: 15),
+                              label: Text(
+                                _id ? 'Simpan' : 'Save',
+                                style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ValueListenableBuilder<List<PrayerFlowPreset>>(
+                          valueListenable:
+                              AppState.instance.savedPrayerPresetsNotifier,
+                          builder: (context, savedPresets, _) {
+                            final allPresets = [
+                              ...savedPresets,
+                              ...builtInPresets
+                            ];
+                            return SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final p in allPresets)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: InkWell(
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                        onTap: () {
+                                          setState(() {
+                                            _draft = p.config
+                                                .copyWith(enabled: true)
+                                                .normalized();
+                                            _selectedRakaatIndex = 0;
+                                            _pinnedMilestonePosture = null;
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: p.isBuiltIn
+                                                ? surface
+                                                : accent.withValues(
+                                                    alpha: 0.14),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: p.isBuiltIn
+                                                  ? border
+                                                  : accent.withValues(
+                                                      alpha: 0.45),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                p.isBuiltIn
+                                                    ? Icons.auto_awesome_rounded
+                                                    : Icons.bookmark_rounded,
+                                                size: 13,
+                                                color:
+                                                    p.isBuiltIn ? gold : accent,
+                                              ),
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                p.name,
+                                                style: TextStyle(
+                                                  color: primaryText,
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              if (!p.isBuiltIn) ...[
+                                                const SizedBox(width: 5),
+                                                GestureDetector(
+                                                  onTap: () => AppState.instance
+                                                      .deletePrayerPreset(p.id),
+                                                  child: Icon(
+                                                    Icons.close_rounded,
+                                                    size: 14,
+                                                    color: mutedText,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        // 5-Waktu Schedule & City Picker
+                        _buildFiveWaktuScheduleCard(
+                          builtInPresets: builtInPresets,
+                          cardBg: surface,
+                          surface: cardBg,
+                          border: border,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          gold: gold,
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        // Detailed Timing Sliders
+                        _durationRow(
+                          label: _id
+                              ? 'Jeda Antar Ayat (Countdown)'
+                              : 'Inter-Ayah Pause (Countdown)',
+                          value: _draft.interAyahDelaySeconds,
+                          min: 0,
+                          max: 15,
+                          step: 1,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: gold,
+                          isCompact: isCompact,
+                          onChanged: (v) => setState(() => _draft =
+                              _draft.copyWith(interAyahDelaySeconds: v)),
+                        ),
+                        const SizedBox(height: 6),
+                        _durationRow(
+                          label: _id
+                              ? 'Jeda Antar Surat (Mode Bebas)'
+                              : 'Inter-Surah Pause (Free Mode)',
+                          value: _draft.interSurahDelaySeconds,
+                          min: 0,
+                          max: 30,
+                          step: 1,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          isCompact: isCompact,
+                          onChanged: (v) => setState(() => _draft =
+                              _draft.copyWith(interSurahDelaySeconds: v)),
+                        ),
+                        const SizedBox(height: 6),
+                        _durationRow(
+                          label: _id
+                              ? 'Jeda "Aamiin" (Al-Fatihah → Surat)'
+                              : '"Ameen" Pause (Al-Fatihah → Surah)',
+                          value: _draft.aminDelaySeconds,
+                          min: 0,
+                          max: 15,
+                          step: 1,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          isCompact: isCompact,
+                          onChanged: (v) => setState(() =>
+                              _draft = _draft.copyWith(aminDelaySeconds: v)),
+                        ),
+                        if (_draft.transitionMode !=
+                            PrayerTransitionMode.manual) ...[
+                          const SizedBox(height: 6),
+                          _durationRow(
+                            label: _id
+                                ? 'Jeda Antar Rakaat (Ruku\' & Sujud)'
+                                : 'Inter-Rakaat Pause (Ruku\' & Sujud)',
+                            value: _draft.rakaatDelaySeconds,
+                            min: 5,
+                            max: 180,
+                            step: 5,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: accent,
+                            isCompact: isCompact,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(rakaatDelaySeconds: v)),
+                          ),
+                        ],
+                        if (_draft.rakaatCount >= 3 &&
+                            _draft.transitionMode !=
+                                PrayerTransitionMode.manual) ...[
+                          const SizedBox(height: 6),
+                          _durationRow(
+                            label: _id
+                                ? 'Jeda Tasyahud Awal (setelah R2)'
+                                : 'First Tashahhud Pause (after R2)',
+                            value: _draft.tasyahudDelaySeconds,
+                            min: 10,
+                            max: 240,
+                            step: 5,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: gold,
+                            isCompact: isCompact,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(tasyahudDelaySeconds: v)),
+                          ),
+                        ],
+                        if (_draft.transitionMode ==
+                            PrayerTransitionMode.autoWake) ...[
+                          const SizedBox(height: 6),
+                          _durationRow(
+                            label: _id
+                                ? 'Jeda Hening Minimum Auto-Wake'
+                                : 'Min Silent Guard (Auto-Wake)',
+                            value: _draft.autoWakeGuardSeconds,
+                            min: 5,
+                            max: 60,
+                            step: 1,
+                            primaryText: primaryText,
+                            mutedText: mutedText,
+                            accent: gold,
+                            isCompact: isCompact,
+                            onChanged: (v) => setState(() => _draft =
+                                _draft.copyWith(autoWakeGuardSeconds: v)),
+                          ),
+                        ],
+
+                        Divider(height: 18, color: border),
+
+                        // Display & Imam Switches
+                        _compactSwitchRow(
+                          icon: Icons.brightness_2_rounded,
+                          iconColor: gold,
+                          title: _id
+                              ? 'Redupkan Layar (OLED Black) Saat Jeda'
+                              : 'Dim Screen (OLED Black) During Pause',
+                          subtitle: _id
+                              ? 'Anti-silau saat ruku\'/sujud & hemat baterai'
+                              : 'Anti-glare during ruku\'/sujud & saves battery',
+                          value: _draft.dimScreenDuringPause,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          onChanged: (v) => setState(() => _draft =
+                              _draft.copyWith(dimScreenDuringPause: v)),
+                        ),
+                        Divider(height: 12, color: border),
+                        _compactSwitchRow(
+                          icon: Icons.notifications_active_outlined,
+                          iconColor: accent,
+                          title: _id
+                              ? 'Pengingat Ayat Sajdah (Tilawah)'
+                              : 'Sajdah Tilawah Reminder',
+                          subtitle: _id
+                              ? 'Tampilkan tanda khusus pada 15 ayat sajdah'
+                              : 'Show a subtle badge on the 15 Sajdah ayahs',
+                          value: _draft.showSajdahReminder,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          onChanged: (v) => setState(() =>
+                              _draft = _draft.copyWith(showSajdahReminder: v)),
+                        ),
+                        Divider(height: 12, color: border),
+                        _compactSwitchRow(
+                          icon: Icons.self_improvement_rounded,
+                          iconColor: gold,
+                          title: _id
+                              ? 'Jeda Otomatis Sujud Tilawah (${_draft.sajdahPauseSeconds}d)'
+                              : 'Auto-Pause on Sajdah (${_draft.sajdahPauseSeconds}s)',
+                          subtitle: _id
+                              ? 'Pause tenang setelah baca ayat sajdah sebelum lanjut'
+                              : 'Calmly pauses after a Sajdah verse before continuing',
+                          value: _draft.autoPauseOnSajdah,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: accent,
+                          onChanged: (v) => setState(() =>
+                              _draft = _draft.copyWith(autoPauseOnSajdah: v)),
+                        ),
+                        Divider(height: 12, color: border),
+                        _compactSwitchRow(
+                          icon: Icons.speed_rounded,
+                          iconColor: const Color(0xFF38BDF8),
+                          title: _id
+                              ? 'Tombol Gulir Manual Sirr (Opsional)'
+                              : 'Manual Sirr Auto-Pace Pill (Optional)',
+                          subtitle: _id
+                              ? 'Munculkan tombol timer Sirr (${_draft.sirrWordsPerMinute} kata/mnt)'
+                              : 'Show optional manual Sirr timer pill (${_draft.sirrWordsPerMinute} WPM)',
+                          value: _draft.autoPaceSirriyah,
+                          primaryText: primaryText,
+                          mutedText: mutedText,
+                          accent: const Color(0xFF38BDF8),
+                          onChanged: (v) => setState(() =>
+                              _draft = _draft.copyWith(autoPaceSirriyah: v)),
+                        ),
+
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: gold.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(11),
+                            border:
+                                Border.all(color: gold.withValues(alpha: 0.30)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.do_not_disturb_on_rounded,
+                                  size: 15, color: gold),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _id
+                                      ? 'Aktifkan Mode Jangan Ganggu (DND) agar notifikasi tidak muncul saat sholat. Layar otomatis tetap menyala.'
+                                      : 'Enable Do Not Disturb (DND) so notifications do not interrupt prayer. Screen stays awake automatically.',
+                                  style: TextStyle(
+                                    color: primaryText.withValues(alpha: 0.85),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );
@@ -1665,11 +2629,11 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(11),
           decoration: BoxDecoration(
             color: cardBg,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: gold.withValues(alpha: 0.35)),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: gold.withValues(alpha: 0.30)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1677,16 +2641,16 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
               Row(
                 children: [
                   const Icon(Icons.access_time_filled_rounded,
-                      size: 16, color: Color(0xFFD4AF37)),
+                      size: 15, color: Color(0xFFD4AF37)),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       _id
-                          ? 'Jadwal Sholat 5 Waktu (${completed.length}/5)'
-                          : '5 Daily Prayers Schedule (${completed.length}/5)',
+                          ? 'Jadwal 5 Waktu (${completed.length}/5)'
+                          : '5 Daily Prayers (${completed.length}/5)',
                       style: TextStyle(
                         color: primaryText,
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -1741,12 +2705,12 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                             city.name,
                             style: TextStyle(
                               color: primaryText,
-                              fontSize: 11.5,
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                           Icon(Icons.arrow_drop_down_rounded,
-                              size: 16, color: mutedText),
+                              size: 15, color: mutedText),
                         ],
                       ),
                     ),
@@ -1754,23 +2718,17 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 ],
               ),
               const SizedBox(height: 5),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _id
-                          ? 'Berikutnya: ${snap.nextSlot.label(isId: true)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • ${snap.formatCountdown(isId: true)}) • Tap waktu sholat di bawah untuk pakai presetnya'
-                          : 'Next: ${snap.nextSlot.label(isId: false)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • in ${snap.formatCountdown(isId: false)}) • Tap a prayer pill below to load preset',
-                      style: TextStyle(
-                        color: mutedText,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
+              Text(
+                _id
+                    ? 'Berikutnya: ${snap.nextSlot.label(isId: true)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • ${snap.formatCountdown(isId: true)})'
+                    : 'Next: ${snap.nextSlot.label(isId: false)} (${PrayerScheduleSnapshot.formatHm(snap.nextSlotTime)} • in ${snap.formatCountdown(isId: false)})',
+                style: TextStyle(
+                  color: mutedText,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-              const SizedBox(height: 9),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
@@ -1785,21 +2743,21 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                           snap.timeForSlot(slot),
                         );
                         return InkWell(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(11),
                           onTap: () =>
                               _applyPresetForSlot(slot, builtInPresets),
                           onLongPress: () =>
                               scheduleSvc.toggleSlotCompleted(slot),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 9, vertical: 6),
+                                horizontal: 8, vertical: 5),
                             decoration: BoxDecoration(
                               color: isSelected
                                   ? accent.withValues(alpha: 0.16)
                                   : (isSuggested
                                       ? gold.withValues(alpha: 0.12)
                                       : surface),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(11),
                               border: Border.all(
                                 color: isSelected
                                     ? accent
@@ -1818,20 +2776,20 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                                     isDone
                                         ? Icons.check_circle_rounded
                                         : Icons.radio_button_unchecked_rounded,
-                                    size: 14,
+                                    size: 13.5,
                                     color: isDone
                                         ? accent
                                         : (isSuggested ? gold : mutedText),
                                   ),
                                 ),
-                                const SizedBox(width: 5),
+                                const SizedBox(width: 4),
                                 Text(
                                   '${slot.label(isId: _id)} $hm',
                                   style: TextStyle(
-                                    color: isSelected
+                                    color: isSelected || isDone
                                         ? accent
-                                        : (isDone ? accent : primaryText),
-                                    fontSize: 11.5,
+                                        : primaryText,
+                                    fontSize: 11,
                                     fontWeight: isSelected || isSuggested
                                         ? FontWeight.w800
                                         : FontWeight.w600,
@@ -1864,33 +2822,35 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     required ValueChanged<int> onChanged,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
       decoration: BoxDecoration(
         color: widget.isDark
             ? const Color(0xFF0E1318)
-            : const Color(0xFFF5F3EE),
-        borderRadius: BorderRadius.circular(12),
+            : const Color(0xFFF3F8F6),
+        borderRadius: BorderRadius.circular(11),
         border: Border.all(color: border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.only(left: 4, right: 4),
+            padding: const EdgeInsets.only(left: 4, right: 3),
             child: Text(
               label,
-              style: TextStyle(color: mutedText, fontSize: 11.5),
+              style: TextStyle(color: mutedText, fontSize: 11),
             ),
           ),
           InkWell(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(7),
             onTap: value > min ? () => onChanged(value - 1) : null,
             child: Padding(
-              padding: const EdgeInsets.all(4),
+              padding: const EdgeInsets.all(3),
               child: Icon(
                 Icons.remove_rounded,
-                size: 16,
-                color: value > min ? primaryText : mutedText.withValues(alpha: 0.3),
+                size: 15,
+                color: value > min
+                    ? primaryText
+                    : mutedText.withValues(alpha: 0.3),
               ),
             ),
           ),
@@ -1898,71 +2858,34 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
             borderRadius: BorderRadius.circular(6),
             onTap: onTapValue,
             child: Container(
-              constraints: const BoxConstraints(minWidth: 30),
+              constraints: const BoxConstraints(minWidth: 26),
               alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
               child: Text(
                 '$value',
                 style: TextStyle(
                   color: primaryText,
-                  fontSize: 13,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w800,
                 ),
               ),
             ),
           ),
           InkWell(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(7),
             onTap: value < max ? () => onChanged(value + 1) : null,
             child: Padding(
-              padding: const EdgeInsets.all(4),
+              padding: const EdgeInsets.all(3),
               child: Icon(
                 Icons.add_rounded,
-                size: 16,
-                color: value < max ? primaryText : mutedText.withValues(alpha: 0.3),
+                size: 15,
+                color: value < max
+                    ? primaryText
+                    : mutedText.withValues(alpha: 0.3),
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _transitionChip({
-    required PrayerTransitionMode mode,
-    required IconData icon,
-    required String label,
-    required Color cardBg,
-    required Color border,
-    required Color primaryText,
-    required Color accent,
-  }) {
-    final bool selected = _draft.transitionMode == mode;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => setState(() => _draft = _draft.copyWith(transitionMode: mode)),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.16) : cardBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? accent : border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: selected ? accent : primaryText),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? accent : primaryText,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1997,13 +2920,13 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
     );
 
     final Widget valueText = SizedBox(
-      width: 56,
+      width: 52,
       child: Text(
         value == 0 ? 'Off' : '$value ${_id ? "dtk" : "s"}',
         textAlign: TextAlign.end,
         style: TextStyle(
           color: accent,
-          fontSize: 12.5,
+          fontSize: 12,
           fontWeight: FontWeight.w800,
         ),
       ),
@@ -2020,7 +2943,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                   label,
                   style: TextStyle(
                     color: primaryText,
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -2041,7 +2964,7 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
             label,
             style: TextStyle(
               color: primaryText,
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -2068,8 +2991,8 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
   }) {
     return Row(
       children: [
-        Icon(icon, size: 18, color: iconColor),
-        const SizedBox(width: 10),
+        Icon(icon, size: 17, color: iconColor),
+        const SizedBox(width: 9),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2078,13 +3001,13 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 title,
                 style: TextStyle(
                   color: primaryText,
-                  fontSize: 12.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               Text(
                 subtitle,
-                style: TextStyle(color: mutedText, fontSize: 11),
+                style: TextStyle(color: mutedText, fontSize: 10.5),
               ),
             ],
           ),
