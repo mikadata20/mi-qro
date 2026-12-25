@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:record/record.dart';
 
 import '../../audio/hafiz_celebration_sound.dart';
 import '../../audio/quran_audio_service.dart';
+import '../../core/app_audio_processor.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
@@ -111,19 +111,18 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   bool _autoPancingQari = false;
   final Set<int> _voiceMatchedWords = <int>{};
   final Set<int> _voiceHintedWords = <int>{};
+  final Set<int> _voiceWrongWords = <int>{};
   bool _voiceStepUsedHint = false;
   bool _voiceStepCompleted = false;
 
-  // Single-mic Sherpa-ONNX ASR pipeline
-  AudioRecorder? _recorder;
-  StreamSubscription<Uint8List>? _micSub;
-  final Float32List _asrChunkBuf = Float32List(7680); // 480ms @ 16kHz
-  int _asrChunkFill = 0;
+  // Real-time Mushaf Sherpa-ONNX ASR pipeline (AppAudioProcessor 480ms Float32)
+  final AppAudioProcessor _audioProc = AppAudioProcessor();
   bool _listening = false;
   bool _startingMic = false;
   bool _ctrlListenerAttached = false;
   double _liveMicLevel = 0.0;
   String? _voiceStatusMsg;
+  String? _talqinHintArabic;
   Timer? _stallTimer;
   Timer? _autoNextTimer;
   DateTime _lastProgressAt = DateTime.now();
@@ -137,6 +136,13 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     super.initState();
     unawaited(HafizCelebrationSound.instance.ensureLoaded());
     _rebuildDrills();
+    if (widget.isRabtMode && _rabtVoiceMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.isRabtMode && _rabtVoiceMode && _rabtSteps.isNotEmpty) {
+          unawaited(_startVoiceRabt(autoStart: true));
+        }
+      });
+    }
   }
 
   @override
@@ -148,6 +154,13 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         oldWidget.isRabtMode != widget.isRabtMode) {
       unawaited(_stopVoiceRabt());
       _rebuildDrills();
+      if (widget.isRabtMode && _rabtVoiceMode) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.isRabtMode && _rabtVoiceMode && _rabtSteps.isNotEmpty) {
+            unawaited(_startVoiceRabt(autoStart: true));
+          }
+        });
+      }
     }
   }
 
@@ -155,7 +168,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   void dispose() {
     _autoNextTimer?.cancel();
     _stallTimer?.cancel();
-    unawaited(_stopVoiceRabt());
+    unawaited(_stopVoiceRabt(disposeAudio: true));
     unawaited(_audio.stop());
     super.dispose();
   }
@@ -329,53 +342,82 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     if (_listening || _startingMic) {
       await _stopVoiceRabt();
     } else {
-      await _startVoiceRabt();
+      await _startVoiceRabt(autoStart: false);
     }
   }
 
-  Future<void> _bindControllerToCurrentRabtAyah() async {
+  Future<void> _bindControllerToCurrentRabtAyah({bool fullSurahInit = false}) async {
     if (_rabtIndex >= _rabtSteps.length) return;
     final step = _rabtSteps[_rabtIndex];
     final ctrl = widget.controller;
-    await ctrl.setTargetSurah(
-      widget.surah,
-      preserveOtherSurahStates: false,
-      clearTargetSurah: true,
-    );
+    ctrl.clearAudio();
+    ctrl.setRemoteReciting(false);
+    if (fullSurahInit ||
+        ctrl.targetSurah != widget.surah ||
+        !ctrl.isEngineSyncedToSurah(widget.surah)) {
+      await ctrl.setTargetSurah(
+        widget.surah,
+        preserveOtherSurahStates: false,
+        clearTargetSurah: true,
+      );
+    }
+    if (!mounted) return;
     ctrl.setManualAyah(widget.surah, step.nextAyah);
+    ctrl.clearHighlightsForwardFrom(widget.surah, step.nextAyah);
     ctrl.startRecordingSession();
+    _audioProc.clearBuffer();
     _lastProgressAt = DateTime.now();
   }
 
-  Future<void> _startVoiceRabt() async {
+  Future<void> _startVoiceRabt({bool autoStart = false}) async {
     if (_startingMic || _listening || _rabtIndex >= _rabtSteps.length) return;
-    HapticFeedback.mediumImpact();
+    if (!autoStart) HapticFeedback.mediumImpact();
     await _audio.stop();
+    if (!mounted) return;
     setState(() {
       _startingMic = true;
+      _talqinHintArabic = null;
       _voiceStatusMsg = _isId
-          ? 'Menyiapkan AI Deteksi Suara...'
-          : 'Preparing On-Device AI Voice...';
+          ? 'Menyiapkan AI Deteksi Suara Real-Time...'
+          : 'Starting real-time AI voice detection...';
     });
 
     try {
       // 1. Ensure existing Sherpa-ONNX model is ready
       final ensureAi = AppState.instance.onPracticeStudioEnsureAiReady;
       if (ensureAi != null) {
-        final ok = await ensureAi(context);
+        final ok = await ensureAi(autoStart ? null : context);
         if (!mounted) return;
         if (!ok) {
           setState(() {
             _startingMic = false;
             _voiceStatusMsg = _isId
-                ? 'Model AI belum aktif. Kamu bisa pindah ke mode Pilihan Ganda di atas.'
-                : 'AI model not active yet. You can switch to Multiple Choice above.';
+                ? 'Model AI belum aktif. Ketuk tombol di bawah atau pindah ke Pilihan Ganda.'
+                : 'AI model not active yet. Tap below or switch to Multiple Choice.';
           });
           return;
         }
       }
 
-      // 2. Optional Qari prompt cue before listening
+      // 2. Check mic permission via Mushaf's AppAudioProcessor
+      final allowed = await _audioProc.hasPermission();
+      if (!allowed) {
+        if (mounted) {
+          setState(() {
+            _startingMic = false;
+            _voiceStatusMsg = autoStart
+                ? (_isId
+                    ? 'Ketuk "Aktifkan AI Sambung Ayat" di bawah untuk mulai baca langsung.'
+                    : 'Tap "Enable Voice AI" below to start reciting.')
+                : (_isId
+                    ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Sambung Ayat AI.'
+                    : 'Microphone permission denied.');
+          });
+        }
+        return;
+      }
+
+      // 3. Optional Qari prompt cue before listening
       final step = _rabtSteps[_rabtIndex];
       if (_autoPancingQari) {
         unawaited(
@@ -387,91 +429,44 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         );
       }
 
-      // 3. Open single 16kHz PCM mic stream
-      final rec = AudioRecorder();
-      final allowed = await rec.hasPermission();
-      if (!allowed) {
-        await rec.dispose();
-        if (mounted) {
-          setState(() {
-            _startingMic = false;
-            _voiceStatusMsg = _isId
-                ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Sambung Ayat AI.'
-                : 'Microphone permission denied.';
-          });
-        }
-        return;
-      }
-
-      Stream<Uint8List> stream;
-      try {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-            echoCancel: true,
-            noiseSuppress: true,
-            autoGain: true,
-          ),
-        );
-      } catch (_) {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-          ),
-        );
-      }
-
-      if (!mounted) {
-        await rec.stop();
-        await rec.dispose();
-        return;
-      }
-
       // 4. Bind HighlightingController to nextAyah (the continuation target!)
-      await _bindControllerToCurrentRabtAyah();
+      await _bindControllerToCurrentRabtAyah(fullSurahInit: true);
+      if (!mounted) return;
       if (!_ctrlListenerAttached) {
-        widget.controller.globalRevision.addListener(_onRabtAsrTick);
+        widget.controller.addListener(_onRabtAsrTick);
         _ctrlListenerAttached = true;
       }
 
-      _recorder = rec;
-      _asrChunkFill = 0;
       _listening = true;
       _startingMic = false;
       _lastProgressAt = DateTime.now();
 
-      _micSub = stream.listen(
-        (bytes) {
-          if (!mounted || !_listening || bytes.length < 4) return;
-          final aligned = bytes.offsetInBytes % 2 != 0
-              ? Uint8List.fromList(bytes)
-              : bytes;
-          final bd = ByteData.sublistView(aligned);
-          final samples = aligned.lengthInBytes ~/ 2;
-          double sumSq = 0.0;
-          for (int i = 0; i < samples; i++) {
-            final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
-            sumSq += s * s;
-            _asrChunkBuf[_asrChunkFill++] = s;
-            if (_asrChunkFill >= _asrChunkBuf.length) {
-              AppState.instance.onPracticeStudioAsrFeedChunk?.call(
-                Float32List.fromList(_asrChunkBuf),
-              );
-              _asrChunkFill = 0;
-            }
+      await _audioProc.start(
+        onChunk: (Float32List chunk, bool isFinal) {
+          if (!mounted || !_listening || chunk.isEmpty) return;
+          if (_audio.isPlaying) return;
+          if (widget.controller.isAudioActive) {
+            widget.controller.clearAudio();
           }
-          final rms = math.sqrt(sumSq / math.max(1, samples));
+          widget.controller.feed(chunk, isFinal: isFinal);
+
+          double sumSq = 0.0;
+          for (int i = 0; i < chunk.length; i++) {
+            final double s = chunk[i];
+            sumSq += s * s;
+          }
+          final rms = math.sqrt(sumSq / math.max(1, chunk.length));
           final lvl = (rms * 5.0).clamp(0.0, 1.0);
           if ((lvl - _liveMicLevel).abs() > 0.06) {
             setState(() => _liveMicLevel = lvl);
           }
         },
-        onError: (_) => unawaited(_stopVoiceRabt()),
       );
+
+      if (!mounted) {
+        await _audioProc.stop();
+        return;
+      }
 
       // 5. Auto-Talqin whisper watchdog when stalled > 4.5s
       _stallTimer?.cancel();
@@ -483,8 +478,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       if (mounted) {
         setState(() {
           _voiceStatusMsg = _isId
-              ? 'Mendengarkan... sambung langsung Ayat ${step.nextAyah}!'
-              : 'Listening... recite the continuation of Ayah ${step.nextAyah}!';
+              ? '🎙️ AI Aktif • Sambung langsung Ayat ${step.nextAyah}!'
+              : '🎙️ Live AI active • Recite Ayah ${step.nextAyah} now!';
         });
       }
     } catch (e) {
@@ -492,7 +487,11 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       if (mounted) {
         setState(() {
           _startingMic = false;
-          _voiceStatusMsg = 'Mic error: $e';
+          _voiceStatusMsg = autoStart
+              ? (_isId
+                  ? 'Ketuk "Aktifkan AI Sambung Ayat" di bawah untuk mulai baca langsung.'
+                  : 'Tap "Enable Voice AI" below to start.')
+              : 'Mic error: $e';
         });
       }
     }
@@ -510,8 +509,19 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     if (targetCount <= 0) return;
 
     int newlyMatched = 0;
+    int? newlyWrongIdx;
     for (int i = 0; i < targetCount; i++) {
-      if (widget.controller.isWordRead(step.nextAyah, i, surah: widget.surah)) {
+      final st = widget.controller.getWordStatus(
+        step.nextAyah,
+        i,
+        surah: widget.surah,
+      );
+      if (st == 3) {
+        if (_voiceWrongWords.add(i)) {
+          newlyWrongIdx = i;
+        }
+      } else if (st == 1 || st == 2 || st == 4) {
+        _voiceWrongWords.remove(i);
         if (_voiceMatchedWords.add(i)) {
           newlyMatched++;
           _lastProgressAt = DateTime.now();
@@ -519,7 +529,19 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       }
     }
 
+    if (newlyWrongIdx != null) {
+      HapticFeedback.heavyImpact();
+      unawaited(HafizCelebrationSound.instance.playWrongDongDong());
+      setState(() {
+        _talqinHintArabic = null;
+        _voiceStatusMsg = _isId
+            ? '🔴 Dong-dong! Keliru pada kata ke-${newlyWrongIdx! + 1} — coba ulangi.'
+            : '🔴 Mistake on word ${newlyWrongIdx! + 1} — try again.';
+      });
+    }
+
     if (newlyMatched > 0) {
+      _talqinHintArabic = null;
       final isDone = _voiceMatchedWords.length >= targetCount;
       if (isDone) {
         _completeCurrentVoiceRabtStep(step);
@@ -556,6 +578,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
 
     setState(() {
+      _talqinHintArabic = null;
       _voiceStatusMsg = _isId
           ? '✅ MasyaAllah! Sambungan Ayat ${step.nextAyah} tepat!'
           : '✅ MashaAllah! Ayah ${step.nextAyah} connected!';
@@ -577,6 +600,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         _rabtIndex >= _rabtSteps.length) {
       return;
     }
+    if (_audio.isPlaying) return;
     final step = _rabtSteps[_rabtIndex];
     final targetCount = _targetWordCountFor(step);
     if (targetCount == 0 || _voiceMatchedWords.length >= targetCount) return;
@@ -585,21 +609,21 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     if (now.difference(_lastProgressAt).inMilliseconds < 4500) return;
     if (now.difference(_lastWhisperAt).inMilliseconds < 6500) return;
 
-    int nextIdx = 0;
+    int nextIdx = -1;
     for (int i = 0; i < targetCount; i++) {
       if (!_voiceMatchedWords.contains(i) && !_voiceHintedWords.contains(i)) {
         nextIdx = i;
         break;
       }
     }
+    if (nextIdx < 0) return;
     _lastWhisperAt = now;
     _voiceStepUsedHint = true;
     final endIdx = math.min(targetCount - 1, nextIdx + 1);
     setState(() {
       _voiceHintedWords.add(nextIdx);
-      _voiceStatusMsg = _isId
-          ? '💡 Bisikan Talqin: "${step.nextWords.sublist(nextIdx, endIdx + 1).join(' ')}"'
-          : '💡 Whisper hint: "${step.nextWords.sublist(nextIdx, endIdx + 1).join(' ')}"';
+      _talqinHintArabic = step.nextWords.sublist(nextIdx, endIdx + 1).join(' ');
+      _voiceStatusMsg = _isId ? '💡 Bisikan Talqin:' : '💡 Whisper hint:';
     });
     unawaited(
       _audio.playWord(
@@ -642,28 +666,26 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     await _advanceRabtStep();
   }
 
-  Future<void> _stopVoiceRabt() async {
+  Future<void> _stopVoiceRabt({bool disposeAudio = false}) async {
     _listening = false;
     _startingMic = false;
     _liveMicLevel = 0.0;
     _stallTimer?.cancel();
     _stallTimer = null;
     if (_ctrlListenerAttached) {
-      widget.controller.globalRevision.removeListener(_onRabtAsrTick);
+      widget.controller.removeListener(_onRabtAsrTick);
       _ctrlListenerAttached = false;
     }
     try {
-      await _micSub?.cancel();
+      widget.controller.finalize();
     } catch (_) {}
-    _micSub = null;
-    final rec = _recorder;
-    _recorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-        await rec.dispose();
-      } catch (_) {}
-    }
+    try {
+      if (disposeAudio) {
+        await _audioProc.dispose();
+      } else {
+        await _audioProc.stop();
+      }
+    } catch (_) {}
     if (mounted) setState(() {});
   }
 
@@ -740,6 +762,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         _rabtWasCorrect = null;
         _voiceMatchedWords.clear();
         _voiceHintedWords.clear();
+        _voiceWrongWords.clear();
+        _talqinHintArabic = null;
         _voiceStepUsedHint = false;
         _voiceStepCompleted = false;
       });
@@ -1164,6 +1188,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                           if (_rabtVoiceMode) return;
                           HapticFeedback.selectionClick();
                           setState(() => _rabtVoiceMode = true);
+                          unawaited(_startVoiceRabt(autoStart: true));
                         },
                       ),
                     ),
@@ -1423,10 +1448,12 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                     runSpacing: 10,
                     children: List.generate(targetCount, (i) {
                       final matched = _voiceMatchedWords.contains(i);
+                      final wrong = _voiceWrongWords.contains(i);
                       final hinted = _voiceHintedWords.contains(i);
-                      final revealed = matched || hinted || _voiceStepCompleted;
+                      final revealed =
+                          matched || wrong || hinted || _voiceStepCompleted;
                       return HafizWordBounceChip(
-                        matched: matched,
+                        matched: matched && !wrong,
                         child: GestureDetector(
                           onTap: () {
                             HapticFeedback.selectionClick();
@@ -1448,35 +1475,49 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 11, vertical: 6),
                             decoration: BoxDecoration(
-                              color: matched
-                                  ? emerald.withValues(
+                              color: wrong
+                                  ? const Color(0xFFEF4444).withValues(
                                       alpha: _dark ? 0.28 : 0.16)
-                                  : hinted
-                                      ? const Color(0xFFF59E0B).withValues(
-                                          alpha: _dark ? 0.22 : 0.15)
-                                      : (_dark
-                                          ? Colors.white.withValues(alpha: 0.08)
-                                          : const Color(0xFFF1F5F9)),
+                                  : matched
+                                      ? emerald.withValues(
+                                          alpha: _dark ? 0.28 : 0.16)
+                                      : hinted
+                                          ? const Color(0xFFF59E0B).withValues(
+                                              alpha: _dark ? 0.22 : 0.15)
+                                          : (_dark
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.08)
+                                              : const Color(0xFFF1F5F9)),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: matched
-                                    ? emerald
-                                    : hinted
-                                        ? const Color(0xFFF59E0B)
-                                        : _subtleBorder,
-                                width: matched ? 1.5 : 1.0,
+                                color: wrong
+                                    ? const Color(0xFFEF4444)
+                                    : matched
+                                        ? emerald
+                                        : hinted
+                                            ? const Color(0xFFF59E0B)
+                                            : _subtleBorder,
+                                width: (wrong || matched) ? 1.5 : 1.0,
                               ),
                             ),
                             child: Text(
                               revealed ? step.nextWords[i] : '••••',
                               style: TextStyle(
                                 fontFamily: revealed ? 'HafsSmart' : null,
+                                fontFamilyFallback: const [
+                                  'AmiriQuran',
+                                  'Amiri',
+                                ],
                                 color: revealed
-                                    ? (matched
+                                    ? (wrong
                                         ? (_dark
-                                            ? const Color(0xFF6EE7B7)
-                                            : const Color(0xFF065F46))
-                                        : _inkPrimary)
+                                            ? const Color(0xFFFCA5A5)
+                                            : const Color(0xFFB91C1C))
+                                        : matched
+                                            ? (_dark
+                                                ? const Color(0xFF6EE7B7)
+                                                : const Color(0xFF065F46))
+                                            : _inkPrimary)
                                     : _inkMuted.withValues(alpha: 0.6),
                                 fontSize: revealed ? 27 : 18,
                                 height: revealed ? 1.7 : 1.35,
@@ -1502,7 +1543,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                     ),
                   ),
                 ],
-                if (_voiceStatusMsg != null) ...[
+                if (_voiceStatusMsg != null || _talqinHintArabic != null) ...[
                   const SizedBox(height: 12),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1512,13 +1553,62 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                           .withValues(alpha: _dark ? 0.20 : 0.10),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(
-                      _voiceStatusMsg!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: _inkPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    child: _talqinHintArabic != null
+                        ? Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                _voiceStatusMsg ?? '💡 Bisikan Talqin:',
+                                style: TextStyle(
+                                  color: _inkPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: Text(
+                                  _talqinHintArabic!,
+                                  style: TextStyle(
+                                    fontFamily: 'HafsSmart',
+                                    fontFamilyFallback: const [
+                                      'AmiriQuran',
+                                      'Amiri',
+                                    ],
+                                    color: _dark
+                                        ? const Color(0xFFFDBA74)
+                                        : orange,
+                                    fontSize: 21,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            _voiceStatusMsg!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: _inkPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                  ),
+                ],
+                if (_listening) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: _liveMicLevel.clamp(0.06, 1.0),
+                      minHeight: 5,
+                      backgroundColor: _subtleBorder.withValues(alpha: 0.35),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        _voiceStepCompleted ? emerald : orange,
                       ),
                     ),
                   ),
@@ -1592,15 +1682,13 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
           ),
           const SizedBox(height: 10),
 
-          // Primary Big AI Mic Action Button (or Next if completed)
+          // Primary Real-Time AI Status Action Button (or Next if completed)
           Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: _listening
-                        ? const Color(0xFFEF4444)
-                        : orange,
+                    backgroundColor: _listening ? emerald : orange,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 15),
                     shape: RoundedRectangleBorder(
@@ -1609,7 +1697,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                   ),
                   onPressed: _startingMic ? null : _toggleVoiceRabt,
                   icon: Icon(
-                    _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                    _listening ? Icons.graphic_eq_rounded : Icons.mic_rounded,
                     size: 22,
                   ),
                   label: Text(
@@ -1617,14 +1705,16 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                         ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
                         : _listening
                             ? (_isId
-                                ? 'Berhenti (${(_liveMicLevel * 100).round()}%)'
-                                : 'Stop Listening')
+                                ? 'AI Aktif • Sambung Langsung (Jeda)'
+                                : 'Live AI • Recite Now (Pause)')
                             : (_isId
-                                ? 'Mulai Sambung (Suara AI)'
-                                : 'Start Voice Sambung (AI)'),
+                                ? 'Aktifkan AI Sambung Ayat'
+                                : 'Enable Voice Sambung (AI)'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontWeight: FontWeight.w900,
-                      fontSize: 14.5,
+                      fontSize: 14,
                     ),
                   ),
                 ),

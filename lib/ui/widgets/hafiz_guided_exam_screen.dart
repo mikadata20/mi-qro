@@ -4,11 +4,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:record/record.dart';
 
 import '../../audio/hafiz_celebration_sound.dart';
 import '../../audio/maqam_tone_synthesizer.dart';
 import '../../audio/quran_audio_service.dart';
+import '../../core/app_audio_processor.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_guided_session_store.dart';
 import '../../core/hafiz_program_service.dart';
@@ -99,10 +99,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
   final Map<int, GuidedAyahTestResult> _resultsByAyah = {};
 
   // Live Mushaf AI pipeline state (real-time word reveal + klink points + red dong-dong)
-  AudioRecorder? _recorder;
-  StreamSubscription<Uint8List>? _micSub;
-  final Float32List _asrChunkBuf = Float32List(7680); // 480ms @ 16kHz
-  int _asrChunkFill = 0;
+  final AppAudioProcessor _audioProc = AppAudioProcessor();
   final List<int> _recordedPcm = <int>[];
   final Set<int> _liveAiMatchedWords = <int>{};
   final Set<int> _liveAiYellowWords = <int>{};
@@ -115,17 +112,16 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
   bool _ayahCompletedInLive = false;
   double _liveLevel = 0.0;
   DateTime? _recStartedAt;
-  Timer? _recClock;
   Timer? _talqinWatchdog;
   Timer? _autoAdvanceTimer;
   Timer? _mistakeFlashTimer;
   DateTime _lastWordProgressAt = DateTime.now();
   DateTime _lastTalqinWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
-  int _recElapsedSec = 0;
   int _sessionPoints = 0;
   String _floatingPointLabel = '+5 ★';
   bool _mistakeFlashActive = false;
   String? _bannerNotice;
+  String? _talqinHintArabic;
 
   late final AnimationController _pointPopCtrl;
   late final AnimationController _mistakeShakeCtrl;
@@ -155,6 +151,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
         stepMode: 'uji',
       ),
     );
+    // Real-time instant AI listening on entry — no "Rekam" button required!
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_startLiveAi(autoStart: true));
+      }
+    });
   }
 
   @override
@@ -164,7 +166,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     _talqinWatchdog?.cancel();
     _pointPopCtrl.dispose();
     _mistakeShakeCtrl.dispose();
-    unawaited(_stopRecording(saveResult: false));
+    unawaited(_stopRecording(saveResult: false, disposeAudio: true));
     unawaited(_audio.stop());
     unawaited(_synth.stop());
     super.dispose();
@@ -190,14 +192,40 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     return math.max(3.0, words.length * 0.95);
   }
 
+  Future<void> _bindControllerToActiveAyah({bool fullSurahInit = false}) async {
+    final ctrl = widget.controller;
+    ctrl.clearAudio();
+    ctrl.setRemoteReciting(false);
+    if (fullSurahInit ||
+        ctrl.targetSurah != _surah ||
+        !ctrl.isEngineSyncedToSurah(_surah)) {
+      await ctrl.setTargetSurah(
+        _surah,
+        preserveOtherSurahStates: false,
+        clearTargetSurah: true,
+      );
+    }
+    if (!mounted) return;
+    ctrl.setManualAyah(_surah, _activeAyah);
+    ctrl.clearHighlightsForwardFrom(_surah, _activeAyah);
+    ctrl.startRecordingSession();
+    if (!_ctrlListenerAttached) {
+      ctrl.addListener(_onAsrWordTick);
+      _ctrlListenerAttached = true;
+    }
+    _audioProc.clearBuffer();
+  }
+
   Future<void> _selectAyah(int ayah) async {
     final clamped = ayah.clamp(_startAyah, _endAyah);
     if (clamped == _activeAyah && !_isRecording) return;
     HapticFeedback.selectionClick();
     _autoAdvanceTimer?.cancel();
     final bool wasListening = _isRecording;
-    if (wasListening) {
-      await _stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty);
+    if (wasListening &&
+        _liveAiMatchedWords.isNotEmpty &&
+        !_ayahCompletedInLive) {
+      _saveCurrentAyahResult(celebrateNow: false);
     }
     unawaited(_audio.stop());
     if (!mounted) return;
@@ -208,16 +236,27 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       _peekedOpening = false;
       _playedFull = false;
       _playedOpening = false;
+      _recordedPcm.clear();
       _liveAiMatchedWords.clear();
       _liveAiYellowWords.clear();
       _liveAiWrongWords.clear();
       _talqinHintedWords.clear();
       _ayahCompletedInLive = false;
       _mistakeFlashActive = false;
-      _bannerNotice = null;
+      _talqinHintArabic = null;
+      _recStartedAt = DateTime.now();
+      _lastWordProgressAt = DateTime.now();
+      _bannerNotice = wasListening
+          ? (_isId
+              ? '🎙️ AI Aktif • Bacakan Ayat $clamped langsung! Kata benar otomatis terbuka.'
+              : '🎙️ Live AI active • Recite Ayah $clamped now!')
+          : null;
     });
-    if (wasListening) {
-      await _toggleRecordAyah();
+    if (wasListening && _aiEngineActive) {
+      // Seamless real-time ayah switch without tearing down hardware mic!
+      await _bindControllerToActiveAyah(fullSurahInit: false);
+    } else if (!wasListening) {
+      unawaited(_startLiveAi(autoStart: true));
     }
   }
 
@@ -226,15 +265,23 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       await _stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty);
       return;
     }
-    if (_isStartingMic) return;
+    await _startLiveAi(autoStart: false);
+  }
 
-    HapticFeedback.mediumImpact();
+  Future<void> _startLiveAi({required bool autoStart}) async {
+    if (_isRecording || _isStartingMic) return;
+
+    if (!autoStart) HapticFeedback.mediumImpact();
     _autoAdvanceTimer?.cancel();
     await _audio.stop();
     await _synth.stop();
+    if (!mounted) return;
     setState(() {
       _isStartingMic = true;
-      _bannerNotice = null;
+      _bannerNotice = _isId
+          ? 'Menyiapkan Deteksi Suara AI Real-Time...'
+          : 'Starting real-time AI voice detection...';
+      _talqinHintArabic = null;
       _revealedTextMode = 0; // Hide text until AI detects spoken words!
       _liveAiMatchedWords.clear();
       _liveAiYellowWords.clear();
@@ -250,145 +297,100 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       final ensureAi = AppState.instance.onPracticeStudioEnsureAiReady;
       if (ensureAi != null) {
         try {
-          aiReady = await ensureAi(context);
+          aiReady = await ensureAi(autoStart ? null : context);
         } catch (_) {
           aiReady = false;
         }
       }
       if (!mounted) return;
+      if (!aiReady) {
+        setState(() {
+          _isStartingMic = false;
+          _bannerNotice = _isId
+              ? 'Ketuk tombol di bawah untuk mengaktifkan Model AI Suara.'
+              : 'Tap below to activate the AI voice model.';
+        });
+        return;
+      }
 
-      // 2. Open single 16kHz PCM microphone stream
-      final rec = AudioRecorder();
-      final allowed = await rec.hasPermission();
+      // 2. Check mic permission via Mushaf's AppAudioProcessor (exact 16kHz 480ms pipeline)
+      final allowed = await _audioProc.hasPermission();
       if (!allowed) {
-        await rec.dispose();
         if (mounted) {
           setState(() {
             _isStartingMic = false;
-            _bannerNotice = _isId
-                ? 'Izin mikrofon ditolak. Aktifkan izin mikrofon untuk membaca ayat.'
-                : 'Microphone permission denied.';
+            _bannerNotice = autoStart
+                ? (_isId
+                    ? 'Ketuk tombol "Aktifkan Deteksi AI" di bawah untuk mulai baca langsung.'
+                    : 'Tap "Enable Live AI" below to start live recitation.')
+                : (_isId
+                    ? 'Izin mikrofon ditolak. Aktifkan izin mikrofon untuk membaca ayat.'
+                    : 'Microphone permission denied.');
           });
         }
         return;
       }
 
-      Stream<Uint8List> stream;
-      try {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-            echoCancel: true,
-            noiseSuppress: true,
-            autoGain: true,
-          ),
-        );
-      } catch (_) {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-          ),
-        );
-      }
-
-      if (!mounted) {
-        await rec.stop();
-        await rec.dispose();
-        return;
-      }
-
       // 3. Bind Mushaf HighlightingController pipeline (exact same tracker as Mushaf!)
-      _aiEngineActive = aiReady;
-      if (_aiEngineActive) {
-        AppState.instance.onPracticeStudioAsrReset?.call();
-        final ctrl = widget.controller;
-        ctrl.clearAudio();
-        await ctrl.setTargetSurah(
-          _surah,
-          preserveOtherSurahStates: false,
-          clearTargetSurah: true,
-        );
-        ctrl.setManualAyah(_surah, _activeAyah);
-        ctrl.startRecordingSession();
-        if (!_ctrlListenerAttached) {
-          ctrl.globalRevision.addListener(_onAsrWordTick);
-          _ctrlListenerAttached = true;
-        }
-      }
+      _aiEngineActive = true;
+      await _bindControllerToActiveAyah(fullSurahInit: true);
+      if (!mounted) return;
 
-      _recorder = rec;
       _recordedPcm.clear();
-      _asrChunkFill = 0;
       _isRecording = true;
       _isStartingMic = false;
       _recStartedAt = DateTime.now();
       _lastWordProgressAt = DateTime.now();
-      _recElapsedSec = 0;
 
-      _recClock?.cancel();
-      _recClock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted || !_isRecording) return;
-        setState(() => _recElapsedSec++);
-        if (_recElapsedSec >= 120) {
-          unawaited(_stopRecording(saveResult: _liveAiMatchedWords.isNotEmpty));
-        }
-      });
+      // 4. Start Mushaf's AppAudioProcessor stream (exact 480ms Float32 16kHz chunks)
+      await _audioProc.start(
+        onChunk: (Float32List chunk, bool isFinal) {
+          if (!mounted || !_isRecording || chunk.isEmpty) return;
+          // Software mute while Qari / Auto-Talqin is speaking so AI never hears phone speaker
+          if (_audio.isPlaying || _synth.isPlaying) {
+            return;
+          }
+          if (widget.controller.isAudioActive) {
+            widget.controller.clearAudio();
+          }
+          if (_aiEngineActive) {
+            widget.controller.feed(chunk, isFinal: isFinal);
+          }
 
-      // 4. Auto-Talqin watchdog: whispers next 1-2 words if stalled or after mistake
+          double sumSq = 0.0;
+          final bool keepRecording = _recordedPcm.length < 16000 * 90;
+          for (int i = 0; i < chunk.length; i++) {
+            final double s = chunk[i];
+            sumSq += s * s;
+            if (keepRecording) {
+              _recordedPcm.add((s * 32767.0).round().clamp(-32768, 32767));
+            }
+          }
+          final rms = math.sqrt(sumSq / math.max(1, chunk.length));
+          final lvl = (rms * 5.0).clamp(0.0, 1.0);
+          if ((lvl - _liveLevel).abs() > 0.06) {
+            setState(() => _liveLevel = lvl);
+          }
+        },
+      );
+
+      if (!mounted) {
+        await _audioProc.stop();
+        return;
+      }
+
+      // 5. Auto-Talqin watchdog: whispers next 1-2 words if stalled or after mistake
       _talqinWatchdog?.cancel();
       _talqinWatchdog = Timer.periodic(
         const Duration(milliseconds: 850),
         (_) => _checkAutoTalqin(),
       );
 
-      // Single-mic listener feeding the exact Mushaf HighlightingController pipeline!
-      _micSub = stream.listen(
-        (bytes) {
-          if (!mounted || !_isRecording || bytes.length < 4) return;
-          // Software mute while Qari / Auto-Talqin is speaking so AI never hears phone speaker
-          if (_audio.isPlaying || _synth.isPlaying) {
-            _asrChunkFill = 0;
-            return;
-          }
-          final aligned = bytes.offsetInBytes % 2 != 0
-              ? Uint8List.fromList(bytes)
-              : bytes;
-          final bd = ByteData.sublistView(aligned);
-          final samples = aligned.lengthInBytes ~/ 2;
-          double sumSq = 0.0;
-          final bool keepRecording = _recordedPcm.length < 16000 * 90;
-          for (int i = 0; i < samples; i++) {
-            final int16Val = bd.getInt16(i * 2, Endian.little);
-            if (keepRecording) _recordedPcm.add(int16Val);
-            final s = int16Val / 32768.0;
-            sumSq += s * s;
-            if (_aiEngineActive) {
-              _asrChunkBuf[_asrChunkFill++] = s;
-              if (_asrChunkFill >= _asrChunkBuf.length) {
-                // Feed directly into Mushaf's HighlightingController pipeline!
-                widget.controller.feed(Float32List.fromList(_asrChunkBuf));
-                _asrChunkFill = 0;
-              }
-            }
-          }
-          final rms = math.sqrt(sumSq / math.max(1, samples));
-          final lvl = (rms * 5.0).clamp(0.0, 1.0);
-          if ((lvl - _liveLevel).abs() > 0.06) {
-            setState(() => _liveLevel = lvl);
-          }
-        },
-        onError: (_) => unawaited(_stopRecording(saveResult: false)),
-      );
-
       if (mounted) {
         setState(() {
           _bannerNotice = _isId
-              ? '🎙️ Mendengarkan... bacakan Ayat $_activeAyah! Kata benar otomatis terbuka.'
-              : '🎙️ Listening... recite Ayah $_activeAyah! Correct words reveal automatically.';
+              ? '🎙️ AI Aktif • Bacakan Ayat $_activeAyah langsung! Kata benar otomatis terbuka.'
+              : '🎙️ Live AI active • Recite Ayah $_activeAyah! Correct words reveal automatically.';
         });
       }
     } catch (e) {
@@ -396,7 +398,11 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       if (mounted) {
         setState(() {
           _isStartingMic = false;
-          _bannerNotice = 'Mic error: $e';
+          _bannerNotice = autoStart
+              ? (_isId
+                  ? 'Ketuk "Aktifkan Deteksi AI" di bawah untuk mulai baca langsung.'
+                  : 'Tap "Enable Live AI" below to start live detection.')
+              : 'Mic error: $e';
         });
       }
     }
@@ -431,9 +437,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     final int endIdx = math.min(words.length - 1, nextIdx + 1);
     setState(() {
       _talqinHintedWords.add(nextIdx);
-      _bannerNotice = _isId
-          ? '💡 Auto-Talqin: "${words.sublist(nextIdx, endIdx + 1).join(' ')}"'
-          : '💡 Auto-Talqin: "${words.sublist(nextIdx, endIdx + 1).join(' ')}"';
+      _talqinHintArabic = words.sublist(nextIdx, endIdx + 1).join(' ');
+      _bannerNotice = _isId ? '💡 Auto-Talqin:' : '💡 Auto-Talqin:';
     });
     unawaited(
       _audio.playWord(
@@ -455,6 +460,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     });
     setState(() {
       _mistakeFlashActive = true;
+      _talqinHintArabic = null;
       _bannerNotice = _isId
           ? '🔴 Dong-dong! Bacaan keliru pada kata ke-${wordIdx + 1} — ulangi atau dengarkan Auto-Talqin.'
           : '🔴 Mistake on word ${wordIdx + 1} — retry or listen to Auto-Talqin.';
@@ -547,7 +553,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     Uint8List? wavBytes;
     double durSec = _recStartedAt != null
         ? DateTime.now().difference(_recStartedAt!).inMilliseconds / 1000.0
-        : _recElapsedSec.toDouble();
+        : 0.0;
     if (_recordedPcm.length >= 1600) {
       final pcm = Int16List.fromList(_recordedPcm);
       wavBytes = MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: 16000);
@@ -592,6 +598,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       HapticFeedback.mediumImpact();
     }
     setState(() {
+      _talqinHintArabic = null;
       if (celebrate) {
         _celebrationAyahNum = _activeAyah;
         _celebrationAyahScore = result.accuracyPercent;
@@ -608,18 +615,19 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     });
   }
 
-  Future<void> _stopRecording({required bool saveResult}) async {
+  Future<void> _stopRecording({
+    required bool saveResult,
+    bool disposeAudio = false,
+  }) async {
     final wasRecording = _isRecording;
     _isRecording = false;
     _isStartingMic = false;
     _liveLevel = 0.0;
-    _recClock?.cancel();
-    _recClock = null;
     _talqinWatchdog?.cancel();
     _talqinWatchdog = null;
 
     if (_ctrlListenerAttached) {
-      widget.controller.globalRevision.removeListener(_onAsrWordTick);
+      widget.controller.removeListener(_onAsrWordTick);
       _ctrlListenerAttached = false;
     }
 
@@ -630,18 +638,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     }
 
     try {
-      await _micSub?.cancel();
+      if (disposeAudio) {
+        await _audioProc.dispose();
+      } else {
+        await _audioProc.stop();
+      }
     } catch (_) {}
-    _micSub = null;
-
-    final rec = _recorder;
-    _recorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-        await rec.dispose();
-      } catch (_) {}
-    }
 
     if (!saveResult || !wasRecording || _ayahCompletedInLive) {
       if (mounted) setState(() {});
@@ -663,6 +665,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
 
   void _openResultsView() {
     HapticFeedback.selectionClick();
+    unawaited(_stopRecording(saveResult: false));
     unawaited(_audio.stop());
     final results = _orderedResults;
     final avgScore = results.isEmpty
@@ -1753,7 +1756,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                   },
                 ),
 
-                if (_bannerNotice != null) ...[
+                if (_bannerNotice != null || _talqinHintArabic != null) ...[
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -1770,19 +1773,54 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                                   .withValues(alpha: 0.5))
                           : null,
                     ),
-                    child: Text(
-                      _bannerNotice!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: _mistakeFlashActive
-                            ? (isDark
-                                ? const Color(0xFFFCA5A5)
-                                : const Color(0xFFB91C1C))
-                            : c.text,
-                        fontSize: 11.6,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+                    child: _talqinHintArabic != null
+                        ? Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                _bannerNotice ?? '💡 Auto-Talqin:',
+                                style: TextStyle(
+                                  color: c.text,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: Text(
+                                  _talqinHintArabic!,
+                                  style: TextStyle(
+                                    fontFamily: QuranTypography.quranWordsFont,
+                                    fontFamilyFallback: const [
+                                      'AmiriQuran',
+                                      'Amiri',
+                                    ],
+                                    color: isDark
+                                        ? const Color(0xFF5EEAD4)
+                                        : const Color(0xFF0F766E),
+                                    fontSize: 21,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            _bannerNotice!,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: _mistakeFlashActive
+                                  ? (isDark
+                                      ? const Color(0xFFFCA5A5)
+                                      : const Color(0xFFB91C1C))
+                                  : c.text,
+                              fontSize: 11.6,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                   ),
                 ],
 
@@ -1893,7 +1931,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                 ),
                 const SizedBox(height: 9),
 
-                // 6. Single-Row 4 Colorful Tinted Outline Help Buttons
+                // 6. Single-Row 4 Colorful Tinted Outline Help Buttons (always enabled — software mute protects mic!)
                 Row(
                   children: [
                     Expanded(
@@ -1904,19 +1942,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         tintColor: const Color(0xFF0F9488),
                         lightBg: const Color(0xFFECFAF7),
                         isDark: isDark,
-                        onTap: _isRecording
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _playedFull = true);
-                                unawaited(
-                                  _audio.play(
-                                    surah: _surah,
-                                    ayah: _activeAyah,
-                                    continuous: false,
-                                  ),
-                                );
-                              },
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _playedFull = true);
+                          unawaited(
+                            _audio.play(
+                              surah: _surah,
+                              ayah: _activeAyah,
+                              continuous: false,
+                            ),
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1928,22 +1964,20 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         tintColor: const Color(0xFF0284C7),
                         lightBg: const Color(0xFFEFF8FF),
                         isDark: isDark,
-                        onTap: _isRecording
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _playedOpening = true);
-                                final endW =
-                                    math.min(1, math.max(0, words.length - 1));
-                                unawaited(
-                                  _audio.playWord(
-                                    surah: _surah,
-                                    ayah: _activeAyah,
-                                    wordIndex: 0,
-                                    endWordIndex: endW,
-                                  ),
-                                );
-                              },
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _playedOpening = true);
+                          final endW =
+                              math.min(1, math.max(0, words.length - 1));
+                          unawaited(
+                            _audio.playWord(
+                              surah: _surah,
+                              ayah: _activeAyah,
+                              wordIndex: 0,
+                              endWordIndex: endW,
+                            ),
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1956,19 +1990,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         tintColor: const Color(0xFFD97706),
                         lightBg: const Color(0xFFFFF7ED),
                         isDark: isDark,
-                        onTap: _isRecording
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  if (_revealedTextMode == 2) {
-                                    _revealedTextMode = 0;
-                                  } else {
-                                    _revealedTextMode = 2;
-                                    _peekedFull = true;
-                                  }
-                                });
-                              },
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            if (_revealedTextMode == 2) {
+                              _revealedTextMode = 0;
+                            } else {
+                              _revealedTextMode = 2;
+                              _peekedFull = true;
+                            }
+                          });
+                        },
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1981,19 +2013,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         tintColor: const Color(0xFF7C3AED),
                         lightBg: const Color(0xFFF5F3FF),
                         isDark: isDark,
-                        onTap: _isRecording
-                            ? null
-                            : () {
-                                HapticFeedback.selectionClick();
-                                setState(() {
-                                  if (_revealedTextMode == 1) {
-                                    _revealedTextMode = 0;
-                                  } else {
-                                    _revealedTextMode = 1;
-                                    _peekedOpening = true;
-                                  }
-                                });
-                              },
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            if (_revealedTextMode == 1) {
+                              _revealedTextMode = 0;
+                            } else {
+                              _revealedTextMode = 1;
+                              _peekedOpening = true;
+                            }
+                          });
+                        },
                       ),
                     ),
                   ],
@@ -2003,7 +2033,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
           ),
         ),
 
-        // ── Bottom Full-Width Teal CTA Bar ──────────────────────────────
+        // ── Bottom Real-Time Live AI Status & Control Bar ───────────────
         Container(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
           decoration: BoxDecoration(
@@ -2027,7 +2057,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: _isRecording
-                              ? const Color(0xFFEF4444)
+                              ? const Color(0xFF059669)
                               : teal,
                           foregroundColor: Colors.white,
                           elevation: 0,
@@ -2037,7 +2067,9 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         ),
                         onPressed: _isStartingMic ? null : _toggleRecordAyah,
                         icon: Icon(
-                          _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                          _isRecording
+                              ? Icons.graphic_eq_rounded
+                              : Icons.mic_rounded,
                           size: 21,
                         ),
                         label: Text(
@@ -2045,26 +2077,22 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                               ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
                               : _isRecording
                                   ? (_isId
-                                      ? 'Berhenti Baca (AI) · ${_fmtSec(_recElapsedSec.toDouble())}'
-                                      : 'Stop Live AI · ${_fmtSec(_recElapsedSec.toDouble())}')
-                                  : (currentRecorded
-                                      ? (_isId
-                                          ? 'Baca Ulang Ayat $_activeAyah (AI)'
-                                          : 'Recite Ayah $_activeAyah Again (AI)')
-                                      : (_isId
-                                          ? 'Mulai Baca AI'
-                                          : 'Start Live AI Recitation')),
+                                      ? 'AI Aktif • Baca Ayat $_activeAyah (Jeda)'
+                                      : 'Live AI • Recite Ayah $_activeAyah (Pause)')
+                                  : (_isId
+                                      ? 'Aktifkan Deteksi AI'
+                                      : 'Enable Live AI Detection'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
-                            fontSize: 15,
+                            fontSize: 14.2,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  if (!_isRecording &&
-                      currentRecorded &&
-                      _activeAyah < _endAyah) ...[
+                  if (currentRecorded && _activeAyah < _endAyah) ...[
                     const SizedBox(width: 8),
                     SizedBox(
                       height: 50,
@@ -2087,7 +2115,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                   ],
                 ],
               ),
-              if (!_isRecording && recordedCount > 0) ...[
+              if (recordedCount > 0) ...[
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,

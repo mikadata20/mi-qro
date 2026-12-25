@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../audio/hafiz_celebration_sound.dart';
 import '../audio/quran_audio_service.dart';
 import '../core/app_flavor.dart';
 import '../core/app_state.dart';
@@ -20,6 +21,7 @@ import 'widgets/hafiz_guided_hub_view.dart';
 import 'widgets/hafiz_khatam_map_tab.dart';
 import 'widgets/hafiz_mhq_exam_view.dart';
 import 'widgets/hafiz_practice_drills_view.dart';
+import 'widgets/hafiz_stage_flow_hub.dart';
 
 enum _TikrarMaskLevel {
   visible, // 100% visible
@@ -91,13 +93,13 @@ class HafizStudioScreen extends StatefulWidget {
   State<HafizStudioScreen> createState() => _HafizStudioScreenState();
 }
 
-class _HafizStudioScreenState extends State<HafizStudioScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+class _HafizStudioScreenState extends State<HafizStudioScreen> {
+  // Stage Flow state: null = Animated Vertical Stage Flow Hub; 0..4 = active stage view.
+  int? _activeStageIndex;
   final HafizSrsService _srs = HafizSrsService.instance;
   final QuranAudioService _audio = QuranAudioService.instance;
 
-  // Opsi A: Guided 3-Step Home by default; switchable anytime to 5-Tab Pro Mode.
+  // Opsi A: Guided 3-Step Home by default; switchable anytime to Stage Flow Pro Mode.
   bool _isProMode = false;
 
   // ── Tab 3: Guided Practice Tools state
@@ -144,11 +146,11 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     _isProMode = AppFlavorConfig.current.flavor == AppFlavor.mihafiz ||
         widget.initialTabIndex > 0 ||
         widget.initialTikrarBlock != null;
-    _tabController = TabController(
-      length: 5,
-      vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 4),
-    );
+    if (widget.initialTabIndex > 0 || widget.initialTikrarBlock != null) {
+      _activeStageIndex = widget.initialTabIndex.clamp(0, 4);
+    } else {
+      _activeStageIndex = null;
+    }
     final initBlock = widget.initialTikrarBlock;
     if (initBlock != null && QuranMetadata.isValidSurah(initBlock.$1)) {
       _tikrarSurah = initBlock.$1;
@@ -171,13 +173,18 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
     unawaited(_srs.ensureLoaded());
   }
 
+  void _openStage(int idx) {
+    final target = idx.clamp(0, 4);
+    if (!mounted) return;
+    setState(() => _activeStageIndex = target);
+  }
+
   @override
   void dispose() {
     _tikrarSessionId++;
     if (_tikrarRunning) {
       unawaited(_audio.stop());
     }
-    _tabController.dispose();
     super.dispose();
   }
 
@@ -361,7 +368,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
       _examFinished = false;
       _examPostFeedback = null;
     });
-    _tabController.animateTo(HafizStudioScreen.tabExam);
+    _openStage(HafizStudioScreen.tabExam);
     _startTasmiExam();
   }
 
@@ -952,11 +959,9 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
             child: HafizGuidedHubView(
               controller: widget.controller,
               onOpenProTab: (tabIdx) {
-                setState(() => _isProMode = true);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) {
-                    _tabController.animateTo(tabIdx.clamp(0, 4));
-                  }
+                setState(() {
+                  _isProMode = true;
+                  _activeStageIndex = tabIdx.clamp(0, 4);
                 });
               },
               onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools == null
@@ -974,153 +979,351 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
 
     final scaffoldBg =
         isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC);
+    final activeStage =
+        _activeStageIndex != null ? kHafizStages[_activeStageIndex!] : null;
 
-    return Scaffold(
-      backgroundColor: scaffoldBg,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: isDark
-                  ? const [Color(0xFF0F2942), Color(0xFF102029)]
-                  : const [Color(0xFF0EA5E9), Color(0xFF4F46E5)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              AppFlavorConfig.current.flavor == AppFlavor.mihafiz
-                  ? 'Mi-Hafiz Studio'
-                  : 'Hafiz Studio Pro',
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
-            ),
-            Text(
-              _isId
-                  ? 'Program • 30 Juz • SRS • 8 Teknik • MHQ'
-                  : 'Program • 30 Juz • SRS • 8 Drills • MHQ',
-              style: TextStyle(
-                fontSize: 10.5,
-                color: Colors.white.withValues(alpha: 0.85),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
-            Center(child: _buildModeSwitcherPill(isDark: true)),
-          IconButton(
-            tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
+    return PopScope(
+      canPop: _activeStageIndex == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _activeStageIndex != null) {
+          HapticFeedback.selectionClick();
+          setState(() => _activeStageIndex = null);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: scaffoldBg,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          leading: IconButton(
+            tooltip: _activeStageIndex != null
+                ? (_isId ? 'Kembali ke Peta Alur' : 'Back to Stage Flow')
+                : MaterialLocalizations.of(context).backButtonTooltip,
             onPressed: () {
-              unawaited(KitabahCanvasScreen.show(
-                context,
-                controller: widget.controller,
-                initialSurah: _tikrarSurah,
-                initialAyah: _tikrarStart,
-              ));
+              HapticFeedback.selectionClick();
+              if (_activeStageIndex != null) {
+                setState(() => _activeStageIndex = null);
+              } else {
+                Navigator.of(context).maybePop();
+              }
             },
-            icon: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(10),
+            icon: Icon(
+              _activeStageIndex != null
+                  ? Icons.arrow_back_ios_new_rounded
+                  : Icons.arrow_back_rounded,
+              size: 20,
+            ),
+          ),
+          flexibleSpace: AnimatedContainer(
+            duration: const Duration(milliseconds: 360),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: activeStage != null
+                    ? (isDark
+                        ? [
+                            activeStage.colorEnd.withValues(alpha: 0.72),
+                            const Color(0xFF102029),
+                          ]
+                        : [activeStage.colorStart, activeStage.colorEnd])
+                    : (isDark
+                        ? const [Color(0xFF0F2942), Color(0xFF102029)]
+                        : const [Color(0xFF0EA5E9), Color(0xFF4F46E5)]),
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              child: const Icon(Icons.draw_rounded,
-                  color: Color(0xFFFEF08A), size: 18),
             ),
           ),
-          IconButton(
-            tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
-            onPressed: _showAddUnitDialog,
-            icon: Container(
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(10),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                activeStage != null
+                    ? 'Stage ${activeStage.index + 1} • ${activeStage.emoji} ${activeStage.title(_isId)}'
+                    : (AppFlavorConfig.current.flavor == AppFlavor.mihafiz
+                        ? 'Mi-Hafiz Studio'
+                        : 'Hafiz Studio Pro'),
+                style:
+                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              child: const Icon(Icons.add_rounded,
-                  color: Colors.white, size: 20),
-            ),
+              Text(
+                activeStage != null
+                    ? activeStage.subtitle(_isId)
+                    : (_isId
+                        ? 'Alur Petualangan Hafiz • 5 Stage Seru ✨'
+                        : 'Hafiz Adventure Flow • 5 Fun Stages ✨'),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Colors.white.withValues(alpha: 0.88),
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.center,
-          dividerColor: Colors.transparent,
-          indicatorPadding:
-              const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          indicatorSize: TabBarIndicatorSize.tab,
-          indicator: BoxDecoration(
-            color: Colors.white.withValues(alpha: isDark ? 0.16 : 0.24),
-            borderRadius: BorderRadius.circular(99),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: isDark ? 0.20 : 0.40),
+          actions: [
+            if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
+              Center(child: _buildModeSwitcherPill(isDark: true)),
+            IconButton(
+              tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
+              onPressed: () {
+                unawaited(KitabahCanvasScreen.show(
+                  context,
+                  controller: widget.controller,
+                  initialSurah: _tikrarSurah,
+                  initialAyah: _tikrarStart,
+                ));
+              },
+              icon: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.draw_rounded,
+                    color: Color(0xFFFEF08A), size: 18),
+              ),
             ),
-          ),
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white.withValues(alpha: 0.74),
-          labelStyle:
-              const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
-          unselectedLabelStyle:
-              const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          tabs: [
-            Tab(text: _isId ? '🧭 Program' : '🧭 Program'),
-            Tab(text: _isId ? '🗺️ Peta 30 Juz' : '🗺️ 30-Juz Map'),
-            Tab(text: _isId ? '📅 3-Track SRS' : '📅 3-Track SRS'),
-            Tab(text: _isId ? '🔁 Latihan' : '🔁 Practice'),
-            Tab(text: _isId ? '🎯 Ujian' : '🎯 Exam'),
+            IconButton(
+              tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
+              onPressed: _showAddUnitDialog,
+              icon: Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.add_rounded,
+                    color: Colors.white, size: 20),
+              ),
+            ),
+            const SizedBox(width: 4),
           ],
         ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                final slide = Tween<Offset>(
+                  begin: const Offset(0.05, 0),
+                  end: Offset.zero,
+                ).animate(animation);
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(position: slide, child: child),
+                );
+              },
+              child: _activeStageIndex == null
+                  ? KeyedSubtree(
+                      key: const ValueKey('stage_hub'),
+                      child: HafizStageFlowHub(
+                        onSelectStage: _openStage,
+                        onOpenKitabah: () {
+                          unawaited(KitabahCanvasScreen.show(
+                            context,
+                            controller: widget.controller,
+                            initialSurah: _tikrarSurah,
+                            initialAyah: _tikrarStart,
+                          ));
+                        },
+                        onAddTarget: _showAddUnitDialog,
+                      ),
+                    )
+                  : KeyedSubtree(
+                      key: ValueKey('stage_$_activeStageIndex'),
+                      child: _buildStageBody(_activeStageIndex!),
+                    ),
+            ),
+          ),
+        ),
+        bottomNavigationBar: activeStage == null
+            ? null
+            : _buildStageBottomNav(activeStage, isDark: isDark),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              HafizAdaptiveProgramTab(
-                controller: widget.controller,
-                onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
-                onJumpToSrsTab: () =>
-                    _tabController.animateTo(HafizStudioScreen.tabSrs),
-                onStartTikrarBlock: (surah, startAyah, endAyah) {
-                  setState(() {
-                    _tikrarSurah = surah;
-                    _tikrarStart = startAyah;
-                    _tikrarEnd = endAyah;
-                    _tikrarActiveAyah = startAyah;
-                  });
-                  _tabController.animateTo(HafizStudioScreen.tabPractice);
-                },
-              ),
-              HafizKhatamMapTab(
-                controller: widget.controller,
-                onStartJuzExam: _launchJuzExam,
-                onStartTikrarBlock: (surah, startAyah, endAyah) {
-                  setState(() {
-                    _tikrarSurah = surah;
-                    _tikrarStart = startAyah;
-                    _tikrarEnd = endAyah;
-                    _tikrarActiveAyah = startAyah;
-                  });
-                  _tabController.animateTo(HafizStudioScreen.tabPractice);
-                },
-                onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
-              ),
-              _buildSrsTab(),
-              _buildTikrarTab(),
-              _buildTasmiExamTab(),
-            ],
+    );
+  }
+
+  Widget _buildStageBody(int stageIndex) {
+    switch (stageIndex) {
+      case HafizStudioScreen.tabProgram:
+        return HafizAdaptiveProgramTab(
+          controller: widget.controller,
+          onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
+          onJumpToSrsTab: () => _openStage(HafizStudioScreen.tabSrs),
+          onStartTikrarBlock: (surah, startAyah, endAyah) {
+            setState(() {
+              _tikrarSurah = surah;
+              _tikrarStart = startAyah;
+              _tikrarEnd = endAyah;
+              _tikrarActiveAyah = startAyah;
+            });
+            _openStage(HafizStudioScreen.tabPractice);
+          },
+        );
+      case HafizStudioScreen.tabKhatamMap:
+        return HafizKhatamMapTab(
+          controller: widget.controller,
+          onStartJuzExam: _launchJuzExam,
+          onStartTikrarBlock: (surah, startAyah, endAyah) {
+            setState(() {
+              _tikrarSurah = surah;
+              _tikrarStart = startAyah;
+              _tikrarEnd = endAyah;
+              _tikrarActiveAyah = startAyah;
+            });
+            _openStage(HafizStudioScreen.tabPractice);
+          },
+          onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
+        );
+      case HafizStudioScreen.tabSrs:
+        return _buildSrsTab();
+      case HafizStudioScreen.tabPractice:
+        return _buildTikrarTab();
+      case HafizStudioScreen.tabExam:
+      default:
+        return _buildTasmiExamTab();
+    }
+  }
+
+  Widget _buildStageBottomNav(HafizStageMeta stage, {required bool isDark}) {
+    final bool hasNext = stage.index < kHafizStages.length - 1;
+    final HafizStageMeta? nextStage =
+        hasNext ? kHafizStages[stage.index + 1] : null;
+    final barBg = isDark ? const Color(0xFF0E1D26) : Colors.white;
+    final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: barBg,
+        border: Border(top: BorderSide(color: border)),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, -3),
+                ),
+              ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Row(
+              children: [
+                // Back to Vertical Stage Flow Hub
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _ink,
+                    side: BorderSide(color: border),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _activeStageIndex = null);
+                  },
+                  icon: const Icon(Icons.route_rounded, size: 17),
+                  label: Text(
+                    _isId ? 'Peta Alur' : 'All Stages',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // Advance to Next Stage (or finish & celebrate back on Hub)
+                Expanded(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: nextStage != null
+                            ? [nextStage.colorStart, nextStage.colorEnd]
+                            : const [Color(0xFF10B981), Color(0xFF059669)],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (nextStage?.colorStart ??
+                                  const Color(0xFF10B981))
+                              .withValues(alpha: 0.32),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          if (nextStage != null) {
+                            unawaited(HafizCelebrationSound.instance
+                                .playWordPop(comboIndex: nextStage.index));
+                            _openStage(nextStage.index);
+                          } else {
+                            unawaited(HafizCelebrationSound.instance
+                                .playAyahCompleteChime());
+                            setState(() => _activeStageIndex = null);
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 11),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  nextStage != null
+                                      ? (_isId
+                                          ? 'Lanjut: ${nextStage.emoji} ${nextStage.titleId}'
+                                          : 'Next: ${nextStage.emoji} ${nextStage.titleEn}')
+                                      : (_isId
+                                          ? '🏆 Selesai • Kembali ke Alur'
+                                          : '🏆 Finish • Back to Path'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                nextStage != null
+                                    ? Icons.arrow_forward_rounded
+                                    : Icons.celebration_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1249,7 +1452,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                 borderRadius: BorderRadius.circular(14),
                 onTap: () {
                   setState(() => _practiceMode = 6);
-                  _tabController.animateTo(HafizStudioScreen.tabPractice);
+                  _openStage(HafizStudioScreen.tabPractice);
                 },
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -1746,7 +1949,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                       _tikrarEnd = u.endAyah;
                       _tikrarActiveAyah = u.startAyah;
                     });
-                    _tabController.animateTo(HafizStudioScreen.tabPractice);
+                    _openStage(HafizStudioScreen.tabPractice);
                   },
                   icon: const Icon(Icons.repeat_rounded, size: 15),
                   label: const Text(
@@ -3079,7 +3282,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
                         _tikrarActiveAyah = q.targetAyahs.first;
                         _practiceMode = 0;
                       });
-                      _tabController.animateTo(HafizStudioScreen.tabPractice);
+                      _openStage(HafizStudioScreen.tabPractice);
                     },
                     child: Text(
                       _isId ? 'Latih' : 'Drill',
@@ -3115,7 +3318,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen>
               _showSnack(_isId
                   ? '✅ ${weak.length} ayat ragu dimasukkan ke Jadwal Muroja\'ah!'
                   : '✅ Queued ${weak.length} ayahs into Muroja\'ah schedule!');
-              _tabController.animateTo(HafizStudioScreen.tabSrs);
+              _openStage(HafizStudioScreen.tabSrs);
             },
             icon: const Icon(Icons.event_repeat_rounded, size: 18),
             label: Text(

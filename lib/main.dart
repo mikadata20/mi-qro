@@ -805,10 +805,11 @@ class _OrchestratorState extends State<_Orchestrator>
       required bool isBuffering,
       bool? isPaused,
     }) {
-      // During active recording (e.g. Auto-Talqin single-word prompt), do NOT
-      // hijack the ASR controller with audio playback state. The controller
-      // must remain exclusively in ASR tracking mode so detection never freezes.
-      if (!_isRecording) {
+      // During active recording (e.g. Auto-Talqin single-word prompt in Mushaf or
+      // any Hafiz/Voice Guide/Sajadah AI screen), do NOT hijack the ASR controller
+      // with audio playback state. The controller must remain exclusively in ASR
+      // tracking mode so live word detection never freezes.
+      if (!_isRecording && _ctrl?.state != TrackerState.tracking) {
         _ctrl?.applyAudioProgress(
           surah: surah,
           ayah: ayah,

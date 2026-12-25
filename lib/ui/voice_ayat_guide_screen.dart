@@ -5,11 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
 import '../audio/quran_audio_service.dart';
+import '../core/app_audio_processor.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 
@@ -175,11 +175,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   bool _promptInFlight = false;
   int _sessionEpoch = 0;
 
-  // Mic streaming (isolated AudioRecorder feeding 16kHz Float32 -> Sherpa)
-  AudioRecorder? _recorder;
-  StreamSubscription<Uint8List>? _micSub;
-  final Float32List _asrChunkBuf = Float32List(1600);
-  int _asrChunkFill = 0;
+  // Mic streaming via Mushaf's AppAudioProcessor (exact 480ms Float32 16kHz pipeline)
+  final AppAudioProcessor _audioProc = AppAudioProcessor();
 
   Timer? _stallPromptTimer;
   bool _ctrlListenerAttached = false;
@@ -313,11 +310,9 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         }
       }
 
-      // 2. Open isolated headset mic stream (16kHz PCM16)
-      final rec = AudioRecorder();
-      final allowed = await rec.hasPermission();
+      // 2. Check mic permission via Mushaf's AppAudioProcessor (16kHz 480ms Float32 pipeline)
+      final allowed = await _audioProc.hasPermission();
       if (!allowed) {
-        await rec.dispose();
         if (mounted) {
           setState(() {
             _startingSession = false;
@@ -329,72 +324,43 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
         return;
       }
 
-      Stream<Uint8List>? stream;
-      try {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-            echoCancel: true,
-            noiseSuppress: true,
-            autoGain: true,
-          ),
-        );
-      } catch (_) {
-        stream = await rec.startStream(
-          const RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-          ),
-        );
-      }
+      if (!mounted || epoch != _sessionEpoch) return;
 
-      if (!mounted || epoch != _sessionEpoch) {
-        try {
-          await rec.stop();
-          await rec.dispose();
-        } catch (_) {}
-        return;
-      }
-
-      _recorder = rec;
-      _asrChunkFill = 0;
       _micMutedForAiPrompt = true;
-
-      _micSub = stream.listen(
-        (bytes) {
-          if (!mounted || !_sessionActive || bytes.length < 4) return;
-          final int samples = bytes.length ~/ 2;
-          final bd = ByteData.sublistView(bytes);
-          double sumSq = 0.0;
-          for (int i = 0; i < samples; i++) {
-            final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
-            sumSq += s * s;
-            if (!_micMutedForAiPrompt) {
-              _asrChunkBuf[_asrChunkFill++] = s;
-              if (_asrChunkFill >= _asrChunkBuf.length) {
-                AppState.instance.onPracticeStudioAsrFeedChunk?.call(
-                  Float32List.fromList(_asrChunkBuf),
-                );
-                _asrChunkFill = 0;
-              }
-            }
-          }
-          final double rms = math.sqrt(sumSq / samples);
-          final double level =
-              _micMutedForAiPrompt ? 0.0 : (rms * 5.2).clamp(0.0, 1.0);
-          if ((level - _liveMicLevel).abs() > 0.06) {
-            setState(() => _liveMicLevel = level);
-          }
-        },
-        onError: (_) => unawaited(_stopSession()),
-      );
 
       // 3. Bind Mode Prayer HighlightingController to current Surah & Ayah
       await _bindPrayerController(_surah, _ayah);
       if (!mounted || epoch != _sessionEpoch) return;
+
+      await _audioProc.start(
+        onChunk: (Float32List chunk, bool isFinal) {
+          if (!mounted || !_sessionActive || chunk.isEmpty) return;
+          final bool muted =
+              _micMutedForAiPrompt || QuranAudioService.instance.isPlaying;
+          if (!muted) {
+            final ctrl = _ctrl;
+            if (ctrl != null) {
+              if (ctrl.isAudioActive) ctrl.clearAudio();
+              ctrl.feed(chunk, isFinal: isFinal);
+            }
+          }
+          double sumSq = 0.0;
+          for (int i = 0; i < chunk.length; i++) {
+            final double s = chunk[i];
+            sumSq += s * s;
+          }
+          final double rms = math.sqrt(sumSq / math.max(1, chunk.length));
+          final double level = muted ? 0.0 : (rms * 5.2).clamp(0.0, 1.0);
+          if ((level - _liveMicLevel).abs() > 0.06) {
+            setState(() => _liveMicLevel = level);
+          }
+        },
+      );
+
+      if (!mounted || epoch != _sessionEpoch) {
+        await _audioProc.stop();
+        return;
+      }
 
       setState(() {
         _sessionActive = true;
@@ -429,6 +395,8 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   Future<void> _bindPrayerController(int surah, int ayah) async {
     final ctrl = _ctrl;
     if (ctrl == null) return;
+    ctrl.clearAudio();
+    ctrl.setRemoteReciting(false);
     await ctrl.setTargetSurah(
       surah,
       preserveOtherSurahStates: false,
@@ -438,9 +406,11 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     // IMPORTANT: Never call raw onPracticeStudioAsrReset() behind HighlightingController's
     // back — that increments Sherpa's streamEpoch and desyncs HighlightingController!
     ctrl.setManualAyah(surah, ayah);
+    ctrl.clearHighlightsForwardFrom(surah, ayah);
     ctrl.startRecordingSession();
+    _audioProc.clearBuffer();
     if (!_ctrlListenerAttached) {
-      ctrl.globalRevision.addListener(_onPrayerControllerTick);
+      ctrl.addListener(_onPrayerControllerTick);
       ctrl.activeAyah.addListener(_onPrayerControllerTick);
       ctrl.debugRecognizedText.addListener(_onPrayerAsrTextChanged);
       _ctrlListenerAttached = true;
@@ -450,7 +420,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
   void _unbindPrayerController() {
     final ctrl = _ctrl;
     if (ctrl != null && _ctrlListenerAttached) {
-      ctrl.globalRevision.removeListener(_onPrayerControllerTick);
+      ctrl.removeListener(_onPrayerControllerTick);
       ctrl.activeAyah.removeListener(_onPrayerControllerTick);
       ctrl.debugRecognizedText.removeListener(_onPrayerAsrTextChanged);
       _ctrlListenerAttached = false;
@@ -470,29 +440,19 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
     _promptInFlight = false;
     _phase = _VoiceGuidePhase.idle;
     _liveMicLevel = 0.0;
-    _asrChunkFill = 0;
     _stallPromptTimer?.cancel();
     _stallPromptTimer = null;
 
     _unbindPrayerController();
     unawaited(QuranAudioService.instance.stop());
 
-    final sub = _micSub;
-    _micSub = null;
     try {
-      await sub?.cancel();
+      if (fromDispose) {
+        await _audioProc.dispose();
+      } else {
+        await _audioProc.stop();
+      }
     } catch (_) {}
-
-    final rec = _recorder;
-    _recorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-      } catch (_) {}
-      try {
-        await rec.dispose();
-      } catch (_) {}
-    }
 
     if (!fromDispose && mounted) {
       setState(() => _statusMessage = null);
@@ -559,7 +519,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
 
     setState(() {
       _micMutedForAiPrompt = true; // Half-duplex anti-echo gate!
-      _asrChunkFill = 0;
+      _audioProc.clearBuffer();
       _phase = _VoiceGuidePhase.aiGuiding;
       _statusMessage = isWhisper
           ? (isId
@@ -629,7 +589,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
 
       // Clear mic buffer only — NEVER reset HighlightingController mid-ayah,
       // otherwise word progress resets to 0 and repeats from the beginning!
-      _asrChunkFill = 0;
+      _audioProc.clearBuffer();
       if (!isWhisper) {
         await _playYourTurnChime();
         await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -1787,6 +1747,7 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                     // Live Word-by-Word Ayah Backlight (from Mode Prayer HighlightingController)
                     ListenableBuilder(
                       listenable: Listenable.merge([
+                        if (ctrl != null) ctrl,
                         if (ctrl != null) ctrl.globalRevision,
                         if (ctrl != null) ctrl.activeAyah,
                       ]),

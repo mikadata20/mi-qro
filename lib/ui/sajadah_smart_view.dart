@@ -6,10 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
-import 'package:record/record.dart';
 
 import '../audio/maqam_tone_synthesizer.dart';
 import '../core/almatsurat_catalog.dart';
+import '../core/app_audio_processor.dart';
 import '../core/app_state.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
@@ -170,8 +170,6 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   bool _alMatsuratShowTranslation = true;
   int _alMatsuratPrayerBoundSurah = 0;
   bool _alMatsuratPassageCompletedGuard = false;
-  int _alMatsuratAsrFill = 0;
-  final Float32List _alMatsuratAsrBuf = Float32List(1600);
   bool _alMatsuratCtrlListenerAttached = false;
 
   List<AlMatsuratItem> get _alMatsuratItems =>
@@ -188,18 +186,21 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     final int surah = item.quranSurah!;
     final int startAyah = item.quranStartAyah!;
     _alMatsuratPassageCompletedGuard = false;
+    ctrl.clearAudio();
+    ctrl.setRemoteReciting(false);
     await ctrl.setTargetSurah(
       surah,
       preserveOtherSurahStates: false,
       clearTargetSurah: true,
     );
     if (!mounted) return;
-    AppState.instance.onPracticeStudioAsrReset?.call();
     ctrl.setManualAyah(surah, startAyah);
+    ctrl.clearHighlightsForwardFrom(surah, startAyah);
     ctrl.startRecordingSession();
+    _dzikirAudioProc.clearBuffer();
     _alMatsuratPrayerBoundSurah = surah;
     if (!_alMatsuratCtrlListenerAttached) {
-      ctrl.globalRevision.addListener(_onAlMatsuratPrayerTick);
+      ctrl.addListener(_onAlMatsuratPrayerTick);
       ctrl.activeAyah.addListener(_onAlMatsuratPrayerTick);
       _alMatsuratCtrlListenerAttached = true;
     }
@@ -209,7 +210,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   void _unbindAlMatsuratQuranEngine() {
     final ctrl = AppState.instance.highlightingController;
     if (ctrl != null && _alMatsuratCtrlListenerAttached) {
-      ctrl.globalRevision.removeListener(_onAlMatsuratPrayerTick);
+      ctrl.removeListener(_onAlMatsuratPrayerTick);
       ctrl.activeAyah.removeListener(_onAlMatsuratPrayerTick);
       _alMatsuratCtrlListenerAttached = false;
     }
@@ -219,7 +220,6 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       } catch (_) {}
       _alMatsuratPrayerBoundSurah = 0;
     }
-    _alMatsuratAsrFill = 0;
     _alMatsuratPassageCompletedGuard = false;
   }
 
@@ -299,14 +299,13 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     }
   }
 
-  // Hands-free Voice Dzikir (Smart Phrase VAD + adaptive noise floor)
+  // Hands-free Voice Dzikir (Mushaf AppAudioProcessor + Smart Phrase VAD)
   bool _voiceDzikirActive = false;
   bool _voiceDzikirStarting = false;
   bool _voiceSpeakingNow = false;
   double _voiceLiveLevel = 0.0;
   String? _voiceDzikirError;
-  AudioRecorder? _dzikirRecorder;
-  StreamSubscription<Uint8List>? _dzikirMicSub;
+  final AppAudioProcessor _dzikirAudioProc = AppAudioProcessor();
   double _voiceNoiseFloor = 0.008;
   bool _voiceInPhrase = false;
   int _voiceSpeechMs = 0;
@@ -420,10 +419,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     });
     final isId = AppState.instance.isIndonesian;
     try {
-      final rec = AudioRecorder();
-      final bool allowed = await rec.hasPermission();
+      final bool allowed = await _dzikirAudioProc.hasPermission();
       if (!allowed) {
-        await rec.dispose();
         if (mounted) {
           setState(() {
             _voiceDzikirStarting = false;
@@ -435,59 +432,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         return;
       }
 
-      Stream<Uint8List>? stream;
-      int activeSampleRate = 16000;
-      const configs = [
-        (
-          rate: 16000,
-          cfg: RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 16000,
-            numChannels: 1,
-            echoCancel: true,
-            noiseSuppress: true,
-            autoGain: true,
-          ),
-        ),
-        (
-          rate: 44100,
-          cfg: RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: 44100,
-            numChannels: 1,
-          ),
-        ),
-      ];
-      for (int i = 0; i < configs.length; i++) {
-        try {
-          stream = await rec.startStream(configs[i].cfg);
-          activeSampleRate = configs[i].rate;
-          break;
-        } catch (_) {
-          if (i == configs.length - 1) rethrow;
-        }
-      }
-
-      if (stream == null) {
-        await rec.dispose();
-        if (mounted) {
-          setState(() {
-            _voiceDzikirStarting = false;
-            _voiceDzikirError = isId
-                ? 'Stream mikrofon tidak tersedia.'
-                : 'Microphone stream unavailable.';
-          });
-        }
-        return;
-      }
-
-      _dzikirRecorder = rec;
       _voiceNoiseFloor = 0.008;
       _voiceInPhrase = false;
       _voiceSpeechMs = 0;
       _voiceSilenceMs = 0;
       _lastVoiceCountAt = null;
-      _alMatsuratAsrFill = 0;
 
       // If starting voice while on an Al-Ma'tsurat Quran passage, activate
       // Mode Prayer's HighlightingController + ensure AI model is ready!
@@ -507,32 +456,25 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         }));
       }
 
-      _dzikirMicSub = stream.listen(
-        (bytes) {
-          if (!mounted || !_voiceDzikirActive || bytes.length < 4) return;
-          final int samples = bytes.length ~/ 2;
-          final bd = ByteData.sublistView(bytes);
-          double sumSq = 0.0;
-          final bool feedingQuranAsr = _dzikirSubMode == 1 &&
-              _currentAlMatsuratItem.isQuranPassage &&
-              activeSampleRate == 16000;
-          for (int i = 0; i < samples; i++) {
-            final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
-            sumSq += s * s;
-            if (feedingQuranAsr) {
-              _alMatsuratAsrBuf[_alMatsuratAsrFill++] = s;
-              if (_alMatsuratAsrFill >= _alMatsuratAsrBuf.length) {
-                AppState.instance.onPracticeStudioAsrFeedChunk?.call(
-                  Float32List.fromList(_alMatsuratAsrBuf),
-                );
-                _alMatsuratAsrFill = 0;
-              }
-            }
-          }
-          final double rms = math.sqrt(sumSq / samples);
-          final double normLevel = (rms * 5.0).clamp(0.0, 1.0);
+      await _dzikirAudioProc.start(
+        onChunk: (Float32List chunk, bool isFinal) {
+          if (!mounted || !_voiceDzikirActive || chunk.isEmpty) return;
+          final bool feedingQuranAsr =
+              _dzikirSubMode == 1 && _currentAlMatsuratItem.isQuranPassage;
 
           if (feedingQuranAsr) {
+            final ctrl = AppState.instance.highlightingController;
+            if (ctrl != null) {
+              if (ctrl.isAudioActive) ctrl.clearAudio();
+              ctrl.feed(chunk, isFinal: isFinal);
+            }
+            double sumSq = 0.0;
+            for (int i = 0; i < chunk.length; i++) {
+              final double s = chunk[i];
+              sumSq += s * s;
+            }
+            final double rms = math.sqrt(sumSq / math.max(1, chunk.length));
+            final double normLevel = (rms * 5.0).clamp(0.0, 1.0);
             final bool speaking = rms >= 0.022;
             if ((_voiceSpeakingNow != speaking) ||
                 (normLevel - _voiceLiveLevel).abs() > 0.08) {
@@ -544,64 +486,79 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             return;
           }
 
-          final int chunkMs =
-              ((samples * 1000) / activeSampleRate).round().clamp(10, 250);
+          // For non-Quran Tasbih / Duas: analyze 60ms sub-windows (960 samples @ 16kHz)
+          // so fast dhikr phrase cadence stays razor-sharp!
+          const int subWin = 960; // 60ms @ 16kHz
+          const int chunkMs = 60;
           final bool longDua =
               _dzikirSubMode == 1 && _currentAlMatsuratItem.isLongDua;
           final int minSpeechMs = longDua ? 1600 : 90;
           final int endSilenceMs = longDua ? 650 : 180;
           final int maxPhraseMs = longDua ? 14000 : 1350;
 
-          final double startThresh = math.max(0.028, _voiceNoiseFloor * 2.8);
-          final double endThresh = math.max(0.018, _voiceNoiseFloor * 1.9);
+          double latestLevel = _voiceLiveLevel;
+          bool countedAny = false;
+          for (int offset = 0; offset < chunk.length; offset += subWin) {
+            final int end = math.min(chunk.length, offset + subWin);
+            final int count = end - offset;
+            if (count <= 0) break;
+            double sumSq = 0.0;
+            for (int i = offset; i < end; i++) {
+              final double s = chunk[i];
+              sumSq += s * s;
+            }
+            final double rms = math.sqrt(sumSq / count);
+            latestLevel = (rms * 5.0).clamp(0.0, 1.0);
 
-          if (rms >= startThresh) {
-            _voiceInPhrase = true;
-            _voiceSpeechMs += chunkMs;
-            _voiceSilenceMs = 0;
-          } else if (_voiceInPhrase) {
-            if (rms < endThresh) {
-              _voiceSilenceMs += chunkMs;
-            } else {
+            final double startThresh = math.max(0.028, _voiceNoiseFloor * 2.8);
+            final double endThresh = math.max(0.018, _voiceNoiseFloor * 1.9);
+
+            if (rms >= startThresh) {
+              _voiceInPhrase = true;
               _voiceSpeechMs += chunkMs;
-            }
-          } else {
-            // Adapt background noise floor slowly while silent
-            _voiceNoiseFloor =
-                (_voiceNoiseFloor * 0.94 + rms * 0.06).clamp(0.003, 0.045);
-          }
-
-          bool shouldCount = false;
-          if (_voiceInPhrase &&
-              _voiceSpeechMs >= minSpeechMs &&
-              (_voiceSilenceMs >= endSilenceMs || _voiceSpeechMs >= maxPhraseMs)) {
-            final now = DateTime.now();
-            final bool coolOk = _lastVoiceCountAt == null ||
-                now.difference(_lastVoiceCountAt!).inMilliseconds >= 420;
-            if (coolOk) {
-              _lastVoiceCountAt = now;
-              shouldCount = true;
-            }
-            _voiceInPhrase = false;
-            _voiceSpeechMs = 0;
-            _voiceSilenceMs = 0;
-          }
-
-          if (shouldCount) {
-            if (_dzikirSubMode == 1) {
-              _incrementAlMatsurat(fromVoice: true);
+              _voiceSilenceMs = 0;
+            } else if (_voiceInPhrase) {
+              if (rms < endThresh) {
+                _voiceSilenceMs += chunkMs;
+              } else {
+                _voiceSpeechMs += chunkMs;
+              }
             } else {
-              _incrementTasbih(fromVoice: true);
+              _voiceNoiseFloor =
+                  (_voiceNoiseFloor * 0.94 + rms * 0.06).clamp(0.003, 0.045);
             }
-          } else if ((_voiceSpeakingNow != _voiceInPhrase) ||
-              (normLevel - _voiceLiveLevel).abs() > 0.08) {
+
+            if (_voiceInPhrase &&
+                _voiceSpeechMs >= minSpeechMs &&
+                (_voiceSilenceMs >= endSilenceMs ||
+                    _voiceSpeechMs >= maxPhraseMs)) {
+              final now = DateTime.now();
+              final bool coolOk = _lastVoiceCountAt == null ||
+                  now.difference(_lastVoiceCountAt!).inMilliseconds >= 420;
+              if (coolOk) {
+                _lastVoiceCountAt = now;
+                countedAny = true;
+                if (_dzikirSubMode == 1) {
+                  _incrementAlMatsurat(fromVoice: true);
+                } else {
+                  _incrementTasbih(fromVoice: true);
+                }
+              }
+              _voiceInPhrase = false;
+              _voiceSpeechMs = 0;
+              _voiceSilenceMs = 0;
+            }
+          }
+
+          if (!countedAny &&
+              ((_voiceSpeakingNow != _voiceInPhrase) ||
+                  (latestLevel - _voiceLiveLevel).abs() > 0.08)) {
             setState(() {
               _voiceSpeakingNow = _voiceInPhrase;
-              _voiceLiveLevel = normLevel;
+              _voiceLiveLevel = latestLevel;
             });
           }
         },
-        onError: (_) => unawaited(_stopVoiceDzikir()),
       );
 
       if (mounted) {
@@ -634,21 +591,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _voiceInPhrase = false;
     _voiceSpeechMs = 0;
     _voiceSilenceMs = 0;
-    final sub = _dzikirMicSub;
-    _dzikirMicSub = null;
     try {
-      await sub?.cancel();
+      await _dzikirAudioProc.stop();
     } catch (_) {}
-    final rec = _dzikirRecorder;
-    _dzikirRecorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-      } catch (_) {}
-      try {
-        await rec.dispose();
-      } catch (_) {}
-    }
     if (mounted) setState(() {});
   }
 
@@ -2730,6 +2675,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                 ListenableBuilder(
                   listenable: Listenable.merge([
                     AppState.instance.isPracticeStudioAiReadyNotifier,
+                    if (prayerCtrl != null) prayerCtrl,
                     if (prayerCtrl != null) prayerCtrl.globalRevision,
                     if (prayerCtrl != null) prayerCtrl.activeAyah,
                   ]),
