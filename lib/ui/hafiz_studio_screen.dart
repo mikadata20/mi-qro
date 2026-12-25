@@ -978,7 +978,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
     }
 
     final scaffoldBg =
-        isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC);
+        isDark ? const Color(0xFF0A1419) : const Color(0xFFF1FBF8);
     final activeStage =
         _activeStageIndex != null ? kHafizStages[_activeStageIndex!] : null;
 
@@ -1038,23 +1038,51 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                activeStage != null
-                    ? 'Stage ${activeStage.index + 1} • ${activeStage.emoji} ${activeStage.title(_isId)}'
-                    : (AppFlavorConfig.current.flavor == AppFlavor.mihafiz
-                        ? 'Mi-Hafiz Studio'
-                        : 'Hafiz Studio Pro'),
-                style:
-                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Row(
+                children: [
+                  if (activeStage != null) ...[
+                    Text(
+                      'Stage ${activeStage.index + 1} • ',
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Icon(activeStage.icon, size: 16.5, color: Colors.white),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        activeStage.title(_isId),
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ] else
+                    Expanded(
+                      child: Text(
+                        AppFlavorConfig.current.flavor == AppFlavor.mihafiz
+                            ? 'Mi-Hafiz Studio'
+                            : 'Hafiz Studio Pro',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
               ),
               Text(
                 activeStage != null
                     ? activeStage.subtitle(_isId)
                     : (_isId
-                        ? 'Alur Petualangan Hafiz • 5 Stage Seru ✨'
-                        : 'Hafiz Adventure Flow • 5 Fun Stages ✨'),
+                        ? 'Alur Petualangan Hafiz • 5 Stage Seru'
+                        : 'Hafiz Adventure Flow • 5 Fun Stages'),
                 style: TextStyle(
                   fontSize: 10.5,
                   color: Colors.white.withValues(alpha: 0.88),
@@ -1079,24 +1107,34 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                 ));
               },
               icon: Container(
-                padding: const EdgeInsets.all(6),
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(10),
+                  color: Colors.white.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.28),
+                  ),
                 ),
-                child: const Icon(Icons.draw_rounded,
-                    color: Color(0xFFFEF08A), size: 18),
+                alignment: Alignment.center,
+                child: const Icon(Icons.edit_outlined,
+                    color: Colors.white, size: 17),
               ),
             ),
             IconButton(
               tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
               onPressed: _showAddUnitDialog,
               icon: Container(
-                padding: const EdgeInsets.all(5),
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(10),
+                  color: Colors.white.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.28),
+                  ),
                 ),
+                alignment: Alignment.center,
                 child: const Icon(Icons.add_rounded,
                     color: Colors.white, size: 20),
               ),
@@ -1228,20 +1266,20 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                     foregroundColor: _ink,
                     side: BorderSide(color: border),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 11),
+                        horizontal: 14, vertical: 12),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
                   onPressed: () {
                     HapticFeedback.selectionClick();
                     setState(() => _activeStageIndex = null);
                   },
-                  icon: const Icon(Icons.route_rounded, size: 17),
+                  icon: const Icon(Icons.map_outlined, size: 17),
                   label: Text(
                     _isId ? 'Peta Alur' : 'All Stages',
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -1256,13 +1294,13 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                             ? [nextStage.colorStart, nextStage.colorEnd]
                             : const [Color(0xFF10B981), Color(0xFF059669)],
                       ),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(999),
                       boxShadow: [
                         BoxShadow(
                           color: (nextStage?.colorStart ??
                                   const Color(0xFF10B981))
                               .withValues(alpha: 0.32),
-                          blurRadius: 10,
+                          blurRadius: 12,
                           offset: const Offset(0, 4),
                         ),
                       ],
@@ -1270,7 +1308,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                     child: Material(
                       color: Colors.transparent,
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(999),
                         onTap: () {
                           HapticFeedback.lightImpact();
                           if (nextStage != null) {
@@ -1285,7 +1323,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                         },
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 11),
+                              horizontal: 16, vertical: 12),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -1984,46 +2022,94 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════
-  // TAB 2: TIKRAR & RABT (REPEAT + AUTO-BIND + 1-WORD SMART HINT)
+  // TAB 2: ARENA LATIHAN — TIKRAR 3×3 & 7 METODE HAFIZ PRO
   // ═══════════════════════════════════════════════════════════════
   Widget _buildTikrarTab() {
     final maxA = QuranMetadata.getAyahCount(_tikrarSurah).clamp(1, 286);
     final words = _getVerseWords(_tikrarSurah, _tikrarActiveAyah);
+    final dropdownBorderColor =
+        _dark ? Colors.white.withValues(alpha: 0.16) : const Color(0xFFCBD5E1);
+    final dropdownBg = _dark ? const Color(0xFF162B36) : Colors.white;
+
+    InputDecoration cleanDropdownDecoration() => InputDecoration(
+          filled: true,
+          fillColor: dropdownBg,
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: dropdownBorderColor),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: dropdownBorderColor),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFF10B981), width: 1.5),
+          ),
+        );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
       children: [
-        // Config Card
+        // ── 1. Clean Elevated Config Card ──
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: _cardBg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _cardBorder),
-            boxShadow: _cardShadow,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: _dark ? Colors.white12 : const Color(0xFFE2E8F0),
+            ),
+            boxShadow: _dark
+                ? null
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.06),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Surah Selector Header + Dropdown
+              Row(
+                children: [
+                  Icon(Icons.menu_book_outlined, size: 15, color: _inkSub),
+                  const SizedBox(width: 6),
+                  Text(
+                    _isId ? 'Pilih Surah' : 'Select Surah',
+                    style: TextStyle(
+                      color: _inkSub,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
               DropdownButtonFormField<int>(
                 initialValue: _tikrarSurah,
+                isExpanded: true,
+                icon: Icon(Icons.keyboard_arrow_down_rounded, color: _inkSub),
                 dropdownColor: _cardBg,
-                style: TextStyle(color: _ink, fontSize: 13),
-                decoration: InputDecoration(
-                  labelText: _isId ? 'Pilih Surat' : 'Select Surah',
-                  labelStyle: TextStyle(color: _inkSub),
-                  filled: true,
-                  fillColor: _fieldBg,
-                  isDense: true,
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10)),
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
                 ),
+                decoration: cleanDropdownDecoration(),
                 items: List.generate(114, (i) {
                   final s = i + 1;
                   return DropdownMenuItem<int>(
                     value: s,
                     child: Text(
                       '$s. ${_surahLatin(s)} (${QuranMetadata.getSurahNameArabic(s)})',
+                      overflow: TextOverflow.ellipsis,
                     ),
                   );
                 }),
@@ -2041,72 +2127,115 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                         });
                       },
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
+
+              // Mulai & Akhir 2-Column Dropdowns
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: _tikrarStart.clamp(1, maxA),
-                      dropdownColor: _cardBg,
-                      style: TextStyle(color: _ink, fontSize: 12.5),
-                      decoration: InputDecoration(
-                        labelText: _isId ? 'Mulai' : 'Start',
-                        labelStyle: TextStyle(color: _inkSub),
-                        filled: true,
-                        fillColor: _fieldBg,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10)),
-                      ),
-                      items: List.generate(maxA, (i) => i + 1)
-                          .map((a) =>
-                              DropdownMenuItem(value: a, child: Text('Ayat $a')))
-                          .toList(),
-                      onChanged: _tikrarRunning
-                          ? null
-                          : (v) {
-                              if (v == null) return;
-                              setState(() {
-                                _tikrarStart = v;
-                                if (_tikrarEnd < v) _tikrarEnd = v;
-                                _tikrarActiveAyah = v;
-                              });
-                            },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.timer_outlined,
+                                size: 15, color: _inkSub),
+                            const SizedBox(width: 5),
+                            Text(
+                              _isId ? 'Mulai' : 'Start',
+                              style: TextStyle(
+                                color: _inkSub,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        DropdownButtonFormField<int>(
+                          initialValue: _tikrarStart.clamp(1, maxA),
+                          isExpanded: true,
+                          icon: Icon(Icons.keyboard_arrow_down_rounded,
+                              color: _inkSub),
+                          dropdownColor: _cardBg,
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          decoration: cleanDropdownDecoration(),
+                          items: List.generate(maxA, (i) => i + 1)
+                              .map((a) => DropdownMenuItem(
+                                  value: a, child: Text('Ayat $a')))
+                              .toList(),
+                          onChanged: _tikrarRunning
+                              ? null
+                              : (v) {
+                                  if (v == null) return;
+                                  setState(() {
+                                    _tikrarStart = v;
+                                    if (_tikrarEnd < v) _tikrarEnd = v;
+                                    _tikrarActiveAyah = v;
+                                  });
+                                },
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: _tikrarEnd.clamp(_tikrarStart, maxA),
-                      dropdownColor: _cardBg,
-                      style: TextStyle(color: _ink, fontSize: 12.5),
-                      decoration: InputDecoration(
-                        labelText: _isId ? 'Akhir' : 'End',
-                        labelStyle: TextStyle(color: _inkSub),
-                        filled: true,
-                        fillColor: _fieldBg,
-                        isDense: true,
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10)),
-                      ),
-                      items: List.generate(
-                              maxA - _tikrarStart + 1, (i) => _tikrarStart + i)
-                          .map((a) =>
-                              DropdownMenuItem(value: a, child: Text('Ayat $a')))
-                          .toList(),
-                      onChanged: _tikrarRunning
-                          ? null
-                          : (v) {
-                              if (v == null) return;
-                              setState(() => _tikrarEnd = v);
-                            },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.hourglass_empty_rounded,
+                                size: 15, color: _inkSub),
+                            const SizedBox(width: 5),
+                            Text(
+                              _isId ? 'Akhir' : 'End',
+                              style: TextStyle(
+                                color: _inkSub,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        DropdownButtonFormField<int>(
+                          initialValue: _tikrarEnd.clamp(_tikrarStart, maxA),
+                          isExpanded: true,
+                          icon: Icon(Icons.keyboard_arrow_down_rounded,
+                              color: _inkSub),
+                          dropdownColor: _cardBg,
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          decoration: cleanDropdownDecoration(),
+                          items: List.generate(maxA - _tikrarStart + 1,
+                                  (i) => _tikrarStart + i)
+                              .map((a) => DropdownMenuItem(
+                                  value: a, child: Text('Ayat $a')))
+                              .toList(),
+                          onChanged: _tikrarRunning
+                              ? null
+                              : (v) {
+                                  if (v == null) return;
+                                  setState(() => _tikrarEnd = v);
+                                },
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              // Quick Load Today's Mission + Practice Mode Switcher (3 Guided Tools)
+
+              // Quick Load Today's Mission Chip (when enrolled)
               if (HafizProgramService.instance.isEnrolled) ...[
+                const SizedBox(height: 10),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: ActionChip(
@@ -2149,102 +2278,70 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                           },
                   ),
                 ),
-                const SizedBox(height: 8),
               ],
+
+              // Tikrar 3×/5×/7× + Rabt + Chaining Madinah + Speed Ladder
               if (_practiceMode == 0) ...[
-                Row(
-                  children: [
-                    Text(
-                      _isId ? 'Ulang/Ayat:' : 'Repeat:',
-                      style: TextStyle(
+                const SizedBox(height: 14),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      Text(
+                        _isId ? 'Ulang per Ayat:' : 'Repeat/Ayah:',
+                        style: TextStyle(
                           color: _inkSub,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(width: 8),
-                    for (final r in const [3, 5, 7])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            '${r}×',
-                            style: TextStyle(
-                              color: _tikrarRepeatTarget == r
-                                  ? Colors.white
-                                  : _inkMuted,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          selected: _tikrarRepeatTarget == r,
-                          selectedColor: const Color(0xFF10B981),
-                          backgroundColor: _fieldBg,
-                          onSelected: _tikrarRunning
-                              ? null
-                              : (_) => setState(() => _tikrarRepeatTarget = r),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    const Spacer(),
-                    FilterChip(
-                      label: Text(
-                        'Rabt',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: _tikrarAutoRabt ? Colors.white : _inkMuted,
-                        ),
-                      ),
-                      selected: _tikrarAutoRabt,
-                      selectedColor: const Color(0xFFF59E0B),
-                      backgroundColor: _fieldBg,
-                      onSelected: _tikrarRunning
-                          ? null
-                          : (v) => setState(() => _tikrarAutoRabt = v),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      for (final r in const [3, 5, 7]) ...[
+                        _buildRepeatPill(r),
+                        const SizedBox(width: 6),
+                      ],
+                      const SizedBox(width: 4),
+                      _buildRabtPill(),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 10),
                 Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    FilterChip(
-                      label: Text(
-                        _isId
-                            ? '🔗 Chaining Madinah 3×3'
-                            : '🔗 Madinah 3×3 Chain',
-                        style: TextStyle(
-                          fontSize: 10.8,
-                          fontWeight: FontWeight.w800,
-                          color: _tikrarMadinahChain ? Colors.white : _inkMuted,
-                        ),
-                      ),
+                    _buildTechniqueTogglePill(
+                      icon: Icons.link_rounded,
+                      iconColor: _tikrarMadinahChain
+                          ? Colors.white
+                          : const Color(0xFF64748B),
+                      label: _isId
+                          ? 'Chaining Madinah 3×3'
+                          : 'Madinah 3×3 Chain',
                       selected: _tikrarMadinahChain,
-                      selectedColor: const Color(0xFF0EA5E9),
-                      backgroundColor: _fieldBg,
-                      onSelected: _tikrarRunning
+                      activeColor: const Color(0xFF0EA5E9),
+                      onTap: _tikrarRunning
                           ? null
-                          : (v) => setState(() {
-                                _tikrarMadinahChain = v;
-                                if (v) _tikrarAutoRabt = true;
+                          : () => setState(() {
+                                _tikrarMadinahChain = !_tikrarMadinahChain;
+                                if (_tikrarMadinahChain) _tikrarAutoRabt = true;
                               }),
                     ),
-                    FilterChip(
-                      label: Text(
-                        _isId
-                            ? '⚡ Tangga 0.8→1.25× (Hadr)'
-                            : '⚡ Speed Ladder 0.8→1.25×',
-                        style: TextStyle(
-                          fontSize: 10.8,
-                          fontWeight: FontWeight.w800,
-                          color: _tikrarSpeedLadder ? Colors.white : _inkMuted,
-                        ),
-                      ),
+                    _buildTechniqueTogglePill(
+                      icon: Icons.bolt_rounded,
+                      iconColor: _tikrarSpeedLadder
+                          ? const Color(0xFFFEF08A)
+                          : const Color(0xFFF59E0B),
+                      label: _isId
+                          ? 'Tangga 0.8 → 1.25× (Hadr)'
+                          : 'Speed Ladder 0.8 → 1.25×',
                       selected: _tikrarSpeedLadder,
-                      selectedColor: const Color(0xFF8B5CF6),
-                      backgroundColor: _fieldBg,
-                      onSelected: _tikrarRunning
+                      activeColor: const Color(0xFF8B5CF6),
+                      onTap: _tikrarRunning
                           ? null
-                          : (v) => setState(() => _tikrarSpeedLadder = v),
+                          : () => setState(
+                                () => _tikrarSpeedLadder = !_tikrarSpeedLadder,
+                              ),
                     ),
                   ],
                 ),
@@ -2252,61 +2349,77 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
 
-        // Guided Practice Tool Selector (7 World-Class Hifz Methods)
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
+        // ── 2. Colorful Pro-Icon Practice Mode Selector (7 Hifz Methods) ──
+        SizedBox(
+          height: 92,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
             children: [
-              _practiceModeChip(
-                0,
-                Icons.repeat_rounded,
-                _isId ? 'Tikrar & 3×3' : 'Tikrar & 3×3',
+              _practiceModeIconTile(
+                index: 0,
+                icon: Icons.repeat_rounded,
+                label: _isId ? 'Tikrar &\n3×3' : 'Tikrar &\n3×3',
+                gradStart: const Color(0xFF10B981),
+                gradEnd: const Color(0xFF059669),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                1,
-                Icons.extension_rounded,
-                _isId ? 'Isi Kata' : 'Cloze',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 1,
+                icon: Icons.extension_rounded,
+                label: _isId ? 'Isi Kata' : 'Cloze',
+                gradStart: const Color(0xFF3B82F6),
+                gradEnd: const Color(0xFF2563EB),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                2,
-                Icons.link_rounded,
-                _isId ? 'Sambung Ayat' : 'Verse Link',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 2,
+                icon: Icons.link_rounded,
+                label: _isId ? 'Sambung\nAyat' : 'Verse\nLink',
+                gradStart: const Color(0xFFA855F7),
+                gradEnd: const Color(0xFF7C3AED),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                3,
-                Icons.compare_arrows_rounded,
-                _isId ? 'Mutasyabihat' : 'Similar Verses',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 3,
+                icon: Icons.plagiarism_rounded,
+                label: _isId ? 'Mutasyabihat' : 'Similar',
+                gradStart: const Color(0xFFFBBF24),
+                gradEnd: const Color(0xFFD97706),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                4,
-                Icons.grid_view_rounded,
-                _isId ? 'Fotografi Mushaf' : 'Mushaf Grid',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 4,
+                icon: Icons.photo_camera_rounded,
+                label: _isId ? 'Fotografi\nMushaf' : 'Mushaf\nPhoto',
+                gradStart: const Color(0xFF38BDF8),
+                gradEnd: const Color(0xFF0284C7),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                5,
-                Icons.auto_stories_rounded,
-                _isId ? 'Yadain (Makna)' : 'Yadain Meaning',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 5,
+                icon: Icons.menu_book_rounded,
+                label: _isId ? 'Yadain' : 'Yadain',
+                gradStart: const Color(0xFFF472B6),
+                gradEnd: const Color(0xFFDB2777),
               ),
-              const SizedBox(width: 7),
-              _practiceModeChip(
-                6,
-                Icons.local_fire_department_rounded,
-                _isId
-                    ? 'Titik Rawan${_srs.weakSpotCount > 0 ? " (${_srs.weakSpotCount})" : ""}'
-                    : 'Weak Spots${_srs.weakSpotCount > 0 ? " (${_srs.weakSpotCount})" : ""}',
+              const SizedBox(width: 8),
+              _practiceModeIconTile(
+                index: 6,
+                icon: Icons.local_fire_department_rounded,
+                label: _isId ? 'Titik\nRawan' : 'Weak\nSpots',
+                gradStart: const Color(0xFFFB923C),
+                gradEnd: const Color(0xFFEA580C),
+                badgeCount: _srs.weakSpotCount,
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
 
+        // ── 3. Active Drill Body or Clean Tikrar Verse Stage Card ──
         if (_practiceMode == 1)
           HafizPracticeDrillsView(
             controller: widget.controller,
@@ -2368,199 +2481,551 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
             onOpenBlurAtAyah: widget.onOpenBlurAtAyah,
           )
         else
-        // Active Ayah Stage with Progressive Mask + Smart 1-Word Hint
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: _cardBg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: _tikrarInRabtPhase
-                  ? const Color(0xFFF59E0B)
-                  : const Color(0xFF10B981).withValues(alpha: 0.45),
-              width: 1.5,
-            ),
-            boxShadow: _cardShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (_tikrarInRabtPhase
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF10B981))
-                          .withValues(alpha: _dark ? 0.20 : 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      _tikrarInRabtPhase
-                          ? (_isId
-                              ? '🔗 Fase RABT (Gabung) • Ayat $_tikrarActiveAyah'
-                              : '🔗 RABT Phase • Ayah $_tikrarActiveAyah')
-                          : (_isId
-                              ? '🔁 Ayat $_tikrarActiveAyah • Ulang $_tikrarCurrentRep/$_tikrarRepeatTarget'
-                              : '🔁 Ayah $_tikrarActiveAyah • Rep $_tikrarCurrentRep/$_tikrarRepeatTarget'),
-                      style: TextStyle(
-                        color: _tikrarInRabtPhase
-                            ? (_dark
-                                ? const Color(0xFFFDE68A)
-                                : const Color(0xFFB45309))
-                            : (_dark
-                                ? const Color(0xFF34D399)
-                                : const Color(0xFF047857)),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  SegmentedButton<_TikrarMaskLevel>(
-                    showSelectedIcon: false,
-                    style: ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    segments: const [
-                      ButtonSegment(
-                          value: _TikrarMaskLevel.visible,
-                          icon: Icon(Icons.visibility_rounded, size: 15)),
-                      ButtonSegment(
-                          value: _TikrarMaskLevel.firstWordOnly,
-                          icon: Icon(Icons.short_text_rounded, size: 15)),
-                      ButtonSegment(
-                          value: _TikrarMaskLevel.hidden,
-                          icon: Icon(Icons.visibility_off_rounded, size: 15)),
-                    ],
-                    selected: {_tikrarMask},
-                    onSelectionChanged: (s) => setState(() {
-                      _tikrarMask = s.first;
-                      _tikrarHintWords = 0;
-                    }),
-                  ),
-                ],
+          // Active Ayah Stage with Clean Mint Badge, Pill Visibility Switcher & Emerald CTA
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+            decoration: BoxDecoration(
+              color: _cardBg,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: _tikrarInRabtPhase
+                    ? const Color(0xFFF59E0B)
+                    : (_dark
+                        ? const Color(0xFF10B981).withValues(alpha: 0.40)
+                        : const Color(0xFFA7F3D0)),
+                width: 1.5,
               ),
-              const SizedBox(height: 18),
-              Directionality(
-                textDirection: TextDirection.rtl,
-                child: Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 10,
-                  children: [
-                    for (int i = 0; i < words.length; i++)
-                      _buildMaskedWordChip(
-                        words[i],
-                        visible: _tikrarMask == _TikrarMaskLevel.visible ||
-                            (_tikrarMask == _TikrarMaskLevel.firstWordOnly &&
-                                i == 0) ||
-                            i < _tikrarHintWords,
+              boxShadow: _dark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.08),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
                       ),
+                    ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Top Row: Repetition Pill + 3-Segment Visibility Pill Switcher
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: (_tikrarInRabtPhase
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF10B981))
+                              .withValues(alpha: _dark ? 0.20 : 0.11),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: (_tikrarInRabtPhase
+                                    ? const Color(0xFFF59E0B)
+                                    : const Color(0xFF10B981))
+                                .withValues(alpha: _dark ? 0.40 : 0.28),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _tikrarInRabtPhase
+                                  ? Icons.link_rounded
+                                  : Icons.repeat_rounded,
+                              size: 14.5,
+                              color: _tikrarInRabtPhase
+                                  ? (_dark
+                                      ? const Color(0xFFFDE68A)
+                                      : const Color(0xFFB45309))
+                                  : (_dark
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF059669)),
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                _tikrarInRabtPhase
+                                    ? (_isId
+                                        ? 'RABT • Ayat $_tikrarActiveAyah'
+                                        : 'RABT • Ayah $_tikrarActiveAyah')
+                                    : (_isId
+                                        ? 'Ayat $_tikrarActiveAyah • Ulang $_tikrarCurrentRep/$_tikrarRepeatTarget'
+                                        : 'Ayah $_tikrarActiveAyah • Rep $_tikrarCurrentRep/$_tikrarRepeatTarget'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _tikrarInRabtPhase
+                                      ? (_dark
+                                          ? const Color(0xFFFDE68A)
+                                          : const Color(0xFFB45309))
+                                      : (_dark
+                                          ? const Color(0xFF34D399)
+                                          : const Color(0xFF047857)),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _buildVisibilityPillSwitcher(),
                   ],
                 ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _tikrarRunning
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onPressed: _startTikrarRunner,
-                      icon: Icon(_tikrarRunning
-                          ? Icons.stop_rounded
-                          : Icons.play_arrow_rounded),
-                      label: Text(
-                        _tikrarRunning
-                            ? (_isId ? 'Hentikan' : 'Stop')
-                            : (_isId ? 'Mulai Tikrar & Rabt' : 'Start Tikrar'),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+
+                // Spacious Centered Arabic Verse Display
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 168),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 22),
+                      child: Directionality(
+                        textDirection: TextDirection.rtl,
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 12,
+                          children: [
+                            for (int i = 0; i < words.length; i++)
+                              _buildMaskedWordChip(
+                                words[i],
+                                visible: _tikrarMask ==
+                                        _TikrarMaskLevel.visible ||
+                                    (_tikrarMask ==
+                                            _TikrarMaskLevel.firstWordOnly &&
+                                        i == 0) ||
+                                    i < _tikrarHintWords,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                  if (_tikrarMask != _TikrarMaskLevel.visible) ...[
-                    const SizedBox(width: 8),
+                ),
+
+                // Full-Width Vibrant Emerald Pill CTA + Optional Hint Pill
+                Row(
+                  children: [
                     Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: _dark
-                              ? const Color(0xFFFDE68A)
-                              : const Color(0xFFB45309),
-                          side: const BorderSide(color: Color(0xFFF59E0B)),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                      flex: 2,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: [
+                            BoxShadow(
+                              color: (_tikrarRunning
+                                      ? const Color(0xFFEF4444)
+                                      : const Color(0xFF10B981))
+                                  .withValues(alpha: 0.30),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
                         ),
-                        onPressed: () {
-                          setState(() {
-                            if (_tikrarHintWords < words.length) {
-                              _tikrarHintWords++;
-                            }
-                          });
-                        },
-                        icon: const Icon(Icons.lightbulb_outline_rounded,
-                            size: 16),
-                        label: Text(
-                          _isId ? 'Intip +1' : 'Hint +1',
-                          style: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800),
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _tikrarRunning
+                                ? const Color(0xFFEF4444)
+                                : const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          onPressed: _startTikrarRunner,
+                          icon: Icon(
+                            _tikrarRunning
+                                ? Icons.stop_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 20,
+                          ),
+                          label: Text(
+                            _tikrarRunning
+                                ? (_isId ? 'Hentikan' : 'Stop')
+                                : (_isId
+                                    ? 'Mulai Tikrar & Rabt'
+                                    : 'Start Tikrar & Rabt'),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
                         ),
                       ),
                     ),
+                    if (_tikrarMask != _TikrarMaskLevel.visible) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _dark
+                                ? const Color(0xFFFDE68A)
+                                : const Color(0xFFB45309),
+                            side: const BorderSide(color: Color(0xFFF59E0B)),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              if (_tikrarHintWords < words.length) {
+                                _tikrarHintWords++;
+                              }
+                            });
+                          },
+                          icon: const Icon(Icons.lightbulb_outline_rounded,
+                              size: 16),
+                          label: Text(
+                            _isId ? 'Intip +1' : 'Hint +1',
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }
 
-  Widget _practiceModeChip(int index, IconData icon, String label) {
-    final sel = _practiceMode == index;
-    const chipColors = [
-      Color(0xFF10B981),
-      Color(0xFF0EA5E9),
-      Color(0xFF8B5CF6),
-      Color(0xFFF59E0B),
-      Color(0xFF06B6D4),
-      Color(0xFFEC4899),
-      Color(0xFFEF4444),
-    ];
-    final accent = chipColors[index % chipColors.length];
-    return ChoiceChip(
-      avatar: Icon(
-        icon,
-        size: 16,
-        color: sel ? Colors.white : accent,
-      ),
-      label: Text(
-        label,
-        style: TextStyle(
-          color: sel ? Colors.white : _ink,
-          fontSize: 11.5,
-          fontWeight: FontWeight.w800,
+  Widget _buildRepeatPill(int repeatCount) {
+    final sel = _tikrarRepeatTarget == repeatCount;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: _tikrarRunning
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              setState(() => _tikrarRepeatTarget = repeatCount);
+            },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: EdgeInsets.symmetric(
+          horizontal: sel ? 13 : 13,
+          vertical: 7,
+        ),
+        decoration: BoxDecoration(
+          color: sel
+              ? const Color(0xFF10B981)
+              : (_dark ? _fieldBg : Colors.white),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: sel
+                ? const Color(0xFF10B981)
+                : (_dark ? Colors.white24 : const Color(0xFFCBD5E1)),
+          ),
+          boxShadow: sel
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.28),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (sel) ...[
+              const Icon(Icons.check_rounded, size: 15, color: Colors.white),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              '${repeatCount}×',
+              style: TextStyle(
+                color: sel ? Colors.white : _ink,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
       ),
-      selected: sel,
-      selectedColor: accent,
-      backgroundColor: _cardBg,
-      side: BorderSide(
-        color: sel ? accent : accent.withValues(alpha: 0.35),
+    );
+  }
+
+  Widget _buildRabtPill() {
+    final sel = _tikrarAutoRabt;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: _tikrarRunning
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              setState(() => _tikrarAutoRabt = !_tikrarAutoRabt);
+            },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+        decoration: BoxDecoration(
+          color: sel
+              ? const Color(0xFFF59E0B)
+              : (_dark ? _fieldBg : Colors.white),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: sel
+                ? const Color(0xFFF59E0B)
+                : const Color(0xFFF59E0B).withValues(alpha: 0.55),
+          ),
+          boxShadow: sel
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.30),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.repeat_rounded,
+              size: 14.5,
+              color: sel ? Colors.white : const Color(0xFFD97706),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              'Rabt',
+              style: TextStyle(
+                color: sel ? Colors.white : const Color(0xFFD97706),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
       ),
-      onSelected: (_) {
+    );
+  }
+
+  Widget _buildTechniqueTogglePill({
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback? onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap == null
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              onTap();
+            },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7.5),
+        decoration: BoxDecoration(
+          color: selected
+              ? activeColor
+              : (_dark ? _fieldBg : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? activeColor
+                : (_dark ? Colors.white12 : const Color(0xFFE2E8F0)),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: iconColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? Colors.white : _ink,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVisibilityPillSwitcher() {
+    final trackBg = _dark
+        ? Colors.white.withValues(alpha: 0.08)
+        : const Color(0xFFF1F5F9);
+    final activeThumbBg = _dark ? const Color(0xFF1E293B) : Colors.white;
+    const options = [
+      (_TikrarMaskLevel.visible, Icons.visibility_outlined),
+      (_TikrarMaskLevel.firstWordOnly, Icons.short_text_rounded),
+      (_TikrarMaskLevel.hidden, Icons.visibility_off_outlined),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: trackBg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: _dark ? Colors.white12 : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final opt in options)
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _tikrarMask = opt.$1;
+                  _tikrarHintWords = 0;
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: _tikrarMask == opt.$1
+                      ? activeThumbBg
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: _tikrarMask == opt.$1 && !_dark
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Icon(
+                  opt.$2,
+                  size: 16.5,
+                  color: _tikrarMask == opt.$1
+                      ? _ink
+                      : (_dark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B)),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _practiceModeIconTile({
+    required int index,
+    required IconData icon,
+    required String label,
+    required Color gradStart,
+    required Color gradEnd,
+    int badgeCount = 0,
+  }) {
+    final sel = _practiceMode == index;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
         if (_tikrarRunning) _stopTikrarRunner();
         setState(() => _practiceMode = index);
       },
+      child: SizedBox(
+        width: 68,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [gradStart, gradEnd],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(15),
+                    border: sel
+                        ? Border.all(
+                            color: _dark ? Colors.white : gradEnd,
+                            width: 2.5,
+                          )
+                        : null,
+                    boxShadow: [
+                      BoxShadow(
+                        color: gradStart.withValues(alpha: sel ? 0.42 : 0.22),
+                        blurRadius: sel ? 12 : 6,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, color: Colors.white, size: 24),
+                ),
+                if (badgeCount > 0)
+                  Positioned(
+                    top: -4,
+                    right: -4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: sel
+                    ? (_dark ? gradStart : gradEnd)
+                    : (_dark ? Colors.white70 : const Color(0xFF1E293B)),
+                fontSize: 10.2,
+                height: 1.15,
+                fontWeight: sel ? FontWeight.w900 : FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
