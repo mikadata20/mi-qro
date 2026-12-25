@@ -404,6 +404,7 @@ class QuranAudioService {
   int? get activeAyah => _player.activeAyah;
   int? get activeWordIndex => _player.activeWordIndex;
   int get currentPositionMs => _player.currentPositionMs;
+  int get currentDurationMs => _player.currentDurationMs;
   String? get currentAudioUrl => _player.currentAudioUrl;
   double get volume => _player.volume;
 
@@ -706,6 +707,7 @@ class VerseAudioPlayer {
   int? get activeAyah => _activeAyah;
   double get volume => _volume;
   int get currentPositionMs => _player?.position.inMilliseconds ?? 0;
+  int get currentDurationMs => _player?.duration?.inMilliseconds ?? 0;
 
   String? get currentAudioUrl {
     final s = currentSurah;

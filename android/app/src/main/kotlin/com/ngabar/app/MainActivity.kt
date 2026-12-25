@@ -16,7 +16,10 @@ import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.graphics.drawable.Icon
+import android.graphics.pdf.PrintedPdfDocument
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -33,10 +36,17 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -78,6 +88,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val COMPASS_CHANNEL = "com.ngabar.app/compass"
     private val COMPASS_EVENTS_CHANNEL = "com.ngabar.app/compass_events"
     private val AUDIO_IMPORT_CHANNEL = "com.ngabar.app/audio_import"
+    private val KITABAH_PRINT_CHANNEL = "com.ngabar.app/kitabah_print"
     private val HAFIZ_REMINDER_CHANNEL = "com.ngabar.app/hafiz_reminder"
     private val QURAN_WIDGET_CHANNEL = "com.ngabar.app/quran_widget"
     private val SPEECH_COMMAND_CHANNEL = "com.ngabar.app/speech_command"
@@ -229,19 +240,126 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AUDIO_IMPORT_CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method == "pickAndDecodeAudio16kHz") {
-                if (pendingAudioImportResult != null) {
-                    result.error("BUSY", "Audio picker already open", null)
+            when (call.method) {
+                "pickAndDecodeAudio16kHz" -> {
+                    if (pendingAudioImportResult != null) {
+                        result.error("BUSY", "Audio picker already open", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingAudioImportResult = result
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_AUDIO_IMPORT)
+                }
+                "decodeLocalAudio16kHz" -> {
+                    val filePath = call.argument<String>("filePath")
+                    if (filePath.isNullOrBlank()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    Thread {
+                        val decoded = AudioImportHelper.decodeFilePathTo16kPcmFile(
+                            filePath = filePath,
+                            cacheDir = cacheDir
+                        )
+                        runOnUiThread {
+                            result.success(decoded)
+                        }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, KITABAH_PRINT_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "printPngImage") {
+                val filePath = call.argument<String>("filePath")
+                val jobTitle = call.argument<String>("jobTitle") ?: "Kitabah A4"
+                if (filePath.isNullOrBlank() || !File(filePath).exists()) {
+                    result.success(false)
                     return@setMethodCallHandler
                 }
-                pendingAudioImportResult = result
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+                try {
+                    val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                    if (printManager == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val adapter = object : PrintDocumentAdapter() {
+                        private var pdfDoc: PrintedPdfDocument? = null
+
+                        override fun onLayout(
+                            oldAttributes: PrintAttributes?,
+                            newAttributes: PrintAttributes,
+                            cancellationSignal: CancellationSignal?,
+                            callback: LayoutResultCallback,
+                            extras: Bundle?
+                        ) {
+                            pdfDoc = PrintedPdfDocument(this@MainActivity, newAttributes)
+                            if (cancellationSignal?.isCanceled == true) {
+                                callback.onLayoutCancelled()
+                                return
+                            }
+                            val info = PrintDocumentInfo.Builder("$jobTitle.pdf")
+                                .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                                .setPageCount(1)
+                                .build()
+                            callback.onLayoutFinished(info, true)
+                        }
+
+                        override fun onWrite(
+                            pages: Array<out PageRange>,
+                            destination: ParcelFileDescriptor,
+                            cancellationSignal: CancellationSignal?,
+                            callback: WriteResultCallback
+                        ) {
+                            val doc = pdfDoc ?: run {
+                                callback.onWriteFailed("PDF document not initialized")
+                                return
+                            }
+                            try {
+                                val bitmap = BitmapFactory.decodeFile(filePath)
+                                if (bitmap == null) {
+                                    callback.onWriteFailed("Failed to decode image")
+                                    return
+                                }
+                                val page = doc.startPage(0)
+                                val canvas = page.canvas
+                                val pageW = page.info.pageWidth.toFloat()
+                                val pageH = page.info.pageHeight.toFloat()
+                                val scale = min(pageW / bitmap.width.toFloat(), pageH / bitmap.height.toFloat())
+                                val drawW = bitmap.width * scale
+                                val drawH = bitmap.height * scale
+                                val left = (pageW - drawW) / 2f
+                                val top = (pageH - drawH) / 2f
+                                canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), null)
+                                doc.finishPage(page)
+                                bitmap.recycle()
+                                java.io.FileOutputStream(destination.fileDescriptor).use { out ->
+                                    doc.writeTo(out)
+                                }
+                                callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                            } catch (e: Exception) {
+                                callback.onWriteFailed(e.message ?: "Print error")
+                            } finally {
+                                doc.close()
+                                pdfDoc = null
+                            }
+                        }
+                    }
+                    val attrs = PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                        .build()
+                    printManager.print(jobTitle, adapter, attrs)
+                    result.success(true)
+                } catch (_: Exception) {
+                    result.success(false)
                 }
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, REQ_AUDIO_IMPORT)
             } else {
                 result.notImplemented()
             }

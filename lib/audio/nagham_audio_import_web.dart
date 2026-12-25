@@ -141,3 +141,6 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHzImpl({
     return null;
   }
 }
+
+Future<ImportedAudioPcm?> decodeLocalAudioFile16kHzImpl(String filePath) async =>
+    null;

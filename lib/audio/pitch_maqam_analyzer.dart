@@ -60,6 +60,13 @@ class MaqamPhrasePreset {
   final double? remoteTonicHz;
   final String? customWavKey;
   final List<double> waveformBars;
+  /// Time-aligned nullable pitch contour sampled uniformly over [0..durationSeconds].
+  /// `null` entries represent silence/pauses/unvoiced consonants so the canvas
+  /// renders exact phrase breaks synchronized to real Qari recitation.
+  final List<double?> timedSemitones;
+  /// Time-aligned RMS loudness envelope in dB `[-60..0]` over [0..durationSeconds]
+  /// for real-time VU meter animation during Qari / reference playback.
+  final List<double> rmsEnvelopeDb;
 
   const MaqamPhrasePreset({
     required this.id,
@@ -79,6 +86,8 @@ class MaqamPhrasePreset {
     this.remoteTonicHz,
     this.customWavKey,
     this.waveformBars = const [],
+    this.timedSemitones = const [],
+    this.rmsEnvelopeDb = const [],
   });
 
   String title(bool isIndonesian) => isIndonesian ? titleId : titleEn;
@@ -92,6 +101,34 @@ class MaqamPhrasePreset {
     final int idx = pos.floor().clamp(0, curveSemitones.length - 2);
     final double frac = pos - idx;
     return curveSemitones[idx] * (1.0 - frac) + curveSemitones[idx + 1] * frac;
+  }
+
+  /// Evaluates the exact time-aligned voiced pitch at normalized [t] in [0..1],
+  /// returning `null` if the audio is currently silent/unvoiced.
+  double? timedTargetAtProgress(double t) {
+    if (timedSemitones.isEmpty) return null;
+    if (timedSemitones.length == 1) return timedSemitones.first;
+    final clamped = t.clamp(0.0, 1.0);
+    final pos = clamped * (timedSemitones.length - 1);
+    final int idx = pos.floor().clamp(0, timedSemitones.length - 2);
+    final double frac = pos - idx;
+    final double? a = timedSemitones[idx];
+    final double? b = timedSemitones[idx + 1];
+    if (a != null && b != null) return a * (1.0 - frac) + b * frac;
+    if (a != null && frac < 0.5) return a;
+    if (b != null && frac >= 0.5) return b;
+    return null;
+  }
+
+  /// Evaluates the time-aligned RMS level in dB `[-60..0]` at normalized [t].
+  double rmsDbAtProgress(double t) {
+    if (rmsEnvelopeDb.isEmpty) return -54.0;
+    if (rmsEnvelopeDb.length == 1) return rmsEnvelopeDb.first;
+    final clamped = t.clamp(0.0, 1.0);
+    final pos = clamped * (rmsEnvelopeDb.length - 1);
+    final int idx = pos.floor().clamp(0, rmsEnvelopeDb.length - 2);
+    final double frac = pos - idx;
+    return rmsEnvelopeDb[idx] * (1.0 - frac) + rmsEnvelopeDb[idx + 1] * frac;
   }
 
   /// Compact wire encoding (< 140 bytes) for sharing inside Maglis sessions.
@@ -2301,41 +2338,165 @@ class PitchMaqamAnalyzer {
     return resampled;
   }
 
-  /// Extracts a pitch trajectory from any 16 kHz Float32 mono audio buffer
-  /// to create an instant custom reference guide (Practice Studio "Use Your Own Audio").
-  MaqamPhrasePreset? extractCustomPresetFrom16kHz({
+  /// Extracts a true time-aligned pitch contour, waveform, and live RMS dB envelope
+  /// from any 16 kHz Float32 mono audio buffer (Qari recitation or uploaded audio).
+  /// Unlike silence-collapsed contours, every sample index in [timedSemitones]
+  /// maps linearly to real audio timestamps `[0..durationSeconds]`, with `null`
+  /// preserving exact breath pauses and unvoiced consonants.
+  MaqamPhrasePreset? extractTimeAlignedPresetFrom16kHz({
     required Float32List samples16kHz,
     required TilawahMaqam maqam,
     required MaqamLevel level,
     required String title,
+    String? idOverride,
+    int? linkedSurah,
+    int? linkedAyah,
+    String arabicText = 'تِلَاوَةُ الْقَارِئ',
     Uint8List? backingWavBytes,
   }) {
     if (samples16kHz.length < _windowSamples) return null;
-    final int hop = samples16kHz.length > sampleRate * 60 ? 1024 : _hopSamples;
+    final double dur = (samples16kHz.length / sampleRate).clamp(0.5, 600.0);
+    final int hop = samples16kHz.length > sampleRate * 45 ? 1024 : _hopSamples;
+    final int frameCount =
+        ((samples16kHz.length - _windowSamples) ~/ hop) + 1;
+    if (frameCount < 4) return null;
+
+    final rawHz = List<double?>.filled(frameCount, null);
+    final rawRmsDb = List<double>.filled(frameCount, -60.0);
     final voicedHz = <double>[];
-    for (int off = 0; off + _windowSamples <= samples16kHz.length; off += hop) {
+
+    for (int f = 0; f < frameCount; f++) {
+      final int off = f * hop;
       final est = estimatePitchDetailed(
         samples16kHz,
         sampleRate,
         offset: off,
         length: _windowSamples,
-        rmsGate: 0.011,
+        rmsGate: 0.008,
       );
-      if (est.hz > 0.0 && est.confidence >= 0.55) {
+      final double db = est.rms > 1e-6
+          ? (20.0 * math.log(est.rms) / math.ln10).clamp(-60.0, 0.0)
+          : -60.0;
+      rawRmsDb[f] = db;
+      if (est.hz > 0.0 && est.confidence >= 0.48) {
+        rawHz[f] = est.hz;
         voicedHz.add(est.hz);
       }
     }
-    if (voicedHz.length < 8) return null;
+
+    if (voicedHz.length < 4) return null;
 
     final sorted = List<double>.from(voicedHz)..sort();
-    final double tonic = sorted[(sorted.length * 0.25).floor()].clamp(75.0, 420.0);
-    final rawSemis = voicedHz
-        .map((hz) => _hzToSemitones(hz, tonic).clamp(-12.0, 14.0))
-        .toList(growable: false);
-    final double dur = (samples16kHz.length / sampleRate).clamp(1.2, 600.0);
-    final int targetPts = (dur * 3).round().clamp(96, 256);
-    final smoothed = _resampleCurve(rawSemis, targetLen: targetPts);
-    const int barCount = 72;
+    final double tonic =
+        sorted[(sorted.length * 0.25).floor()].clamp(75.0, 420.0);
+
+    // Convert to semitones relative to Qari's real tonic
+    final rawSemi = List<double?>.filled(frameCount, null);
+    for (int f = 0; f < frameCount; f++) {
+      final hz = rawHz[f];
+      if (hz != null) {
+        rawSemi[f] = _hzToSemitones(hz, tonic).clamp(-12.0, 14.0);
+      }
+    }
+
+    // Remove isolated 1-frame voiced glitches & bridge 1-frame tiny dropouts
+    final cleaned = List<double?>.from(rawSemi);
+    for (int f = 1; f < frameCount - 1; f++) {
+      final prev = rawSemi[f - 1];
+      final cur = rawSemi[f];
+      final next = rawSemi[f + 1];
+      if (cur != null && prev == null && next == null) {
+        cleaned[f] = null;
+      } else if (cur == null &&
+          prev != null &&
+          next != null &&
+          (prev - next).abs() < 3.0) {
+        cleaned[f] = (prev + next) * 0.5;
+      }
+    }
+
+    // 3-point median filter within voiced neighborhoods to eliminate octave jumps
+    final median = List<double?>.filled(frameCount, null);
+    for (int f = 0; f < frameCount; f++) {
+      final cur = cleaned[f];
+      if (cur == null) continue;
+      final win = <double>[cur];
+      if (f > 0 && cleaned[f - 1] != null) win.add(cleaned[f - 1]!);
+      if (f + 1 < frameCount && cleaned[f + 1] != null) {
+        win.add(cleaned[f + 1]!);
+      }
+      win.sort();
+      median[f] = win[win.length ~/ 2];
+    }
+
+    // Light 3-point smoothing inside contiguous voiced segments (preserves cengkok)
+    final smoothedTimed = List<double?>.filled(frameCount, null);
+    for (int f = 0; f < frameCount; f++) {
+      final cur = median[f];
+      if (cur == null) continue;
+      final prev = f > 0 ? median[f - 1] : null;
+      final next = f + 1 < frameCount ? median[f + 1] : null;
+      if (prev != null && next != null) {
+        smoothedTimed[f] = prev * 0.25 + cur * 0.50 + next * 0.25;
+      } else if (prev != null) {
+        smoothedTimed[f] = prev * 0.30 + cur * 0.70;
+      } else if (next != null) {
+        smoothedTimed[f] = cur * 0.70 + next * 0.30;
+      } else {
+        smoothedTimed[f] = cur;
+      }
+    }
+
+    // Resample timedSemitones to a clean ~20 Hz display grid (120..560 points)
+    final int timedLen = (dur * 20.0).round().clamp(120, 560);
+    final timedOut = List<double?>.filled(timedLen, null);
+    for (int i = 0; i < timedLen; i++) {
+      final double pos =
+          (i / math.max(1, timedLen - 1)) * (frameCount - 1);
+      final int idx = pos.floor().clamp(0, frameCount - 2);
+      final double frac = pos - idx;
+      final double? a = smoothedTimed[idx];
+      final double? b = smoothedTimed[idx + 1];
+      if (a != null && b != null) {
+        timedOut[i] = a * (1.0 - frac) + b * frac;
+      } else if (a != null && frac < 0.5) {
+        timedOut[i] = a;
+      } else if (b != null && frac >= 0.5) {
+        timedOut[i] = b;
+      }
+    }
+
+    // Build continuous curveSemitones (interpolated across silences for scoring)
+    final continuous = List<double>.filled(timedLen, 0.0);
+    int? lastVoicedIdx;
+    for (int i = 0; i < timedLen; i++) {
+      final v = timedOut[i];
+      if (v != null) {
+        continuous[i] = v;
+        if (lastVoicedIdx == null) {
+          for (int k = 0; k < i; k++) {
+            continuous[k] = v;
+          }
+        } else if (i - lastVoicedIdx > 1) {
+          final double v0 = continuous[lastVoicedIdx];
+          final int span = i - lastVoicedIdx;
+          for (int k = lastVoicedIdx + 1; k < i; k++) {
+            final double f = (k - lastVoicedIdx) / span;
+            continuous[k] = v0 * (1.0 - f) + v * f;
+          }
+        }
+        lastVoicedIdx = i;
+      }
+    }
+    if (lastVoicedIdx != null && lastVoicedIdx < timedLen - 1) {
+      final double tail = continuous[lastVoicedIdx];
+      for (int k = lastVoicedIdx + 1; k < timedLen; k++) {
+        continuous[k] = tail;
+      }
+    }
+
+    // Real 96-bar normalized RMS waveform directly from Qari PCM
+    const int barCount = 96;
     final int step = math.max(1, samples16kHz.length ~/ barCount);
     final rawBars = <double>[];
     double maxRms = 1e-4;
@@ -2358,7 +2519,11 @@ class PitchMaqamAnalyzer {
         .map((r) => (r / maxRms).clamp(0.06, 1.0))
         .toList(growable: false);
 
-    final id = 'audio_${DateTime.now().millisecondsSinceEpoch}';
+    // Resample RMS dB envelope for live VU meter during Qari LISTEN playback
+    final int envLen = (dur * 15.0).round().clamp(96, 360);
+    final rmsEnv = _resampleCurve(rawRmsDb, targetLen: envLen);
+
+    final id = idOverride ?? 'audio_${DateTime.now().millisecondsSinceEpoch}';
     if (backingWavBytes != null) {
       cacheReferenceWav(id, backingWavBytes);
     }
@@ -2368,14 +2533,37 @@ class PitchMaqamAnalyzer {
       level: level,
       titleId: title,
       titleEn: title,
-      arabicText: 'مَقْطَع صَوْتِي مُخَصَّص',
+      arabicText: arabicText,
       referenceDesc:
-          'Audio referensi kustom (${dur.toStringAsFixed(1)}d • Qarar ${tonic.round()} Hz)',
+          'Kontur pitch real-time (${dur.toStringAsFixed(1)}d • Qarar ${tonic.round()} Hz)',
+      linkedSurah: linkedSurah,
+      linkedAyah: linkedAyah,
       durationSeconds: dur,
-      curveSemitones: smoothed,
+      curveSemitones: continuous,
       remoteTonicHz: tonic,
       customWavKey: backingWavBytes != null ? id : null,
       waveformBars: waveformBars,
+      timedSemitones: timedOut,
+      rmsEnvelopeDb: rmsEnv,
+    );
+  }
+
+  /// Extracts a pitch trajectory from any 16 kHz Float32 mono audio buffer
+  /// to create an instant custom reference guide (Practice Studio "Use Your Own Audio").
+  MaqamPhrasePreset? extractCustomPresetFrom16kHz({
+    required Float32List samples16kHz,
+    required TilawahMaqam maqam,
+    required MaqamLevel level,
+    required String title,
+    Uint8List? backingWavBytes,
+  }) {
+    return extractTimeAlignedPresetFrom16kHz(
+      samples16kHz: samples16kHz,
+      maqam: maqam,
+      level: level,
+      title: title,
+      arabicText: 'مَقْطَع صَوْتِي مُخَصَّص',
+      backingWavBytes: backingWavBytes,
     );
   }
 

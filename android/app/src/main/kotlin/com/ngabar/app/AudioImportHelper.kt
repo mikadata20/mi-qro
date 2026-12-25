@@ -47,19 +47,62 @@ object AudioImportHelper {
         return name
     }
 
+    fun decodeFilePathTo16kPcmFile(
+        filePath: String,
+        cacheDir: File
+    ): Map<String, Any>? {
+        val file = File(filePath)
+        if (!file.exists() || !file.isFile) return null
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            decodeExtractorTo16kPcmFile(
+                extractor = extractor,
+                displayName = file.name,
+                cacheDir = cacheDir,
+                outFileName = "qari_pitch_${System.nanoTime()}.pcm"
+            )
+        } catch (_: Exception) {
+            try {
+                extractor.release()
+            } catch (_: Exception) {}
+            null
+        }
+    }
+
     fun decodeUriTo16kPcmFile(
         context: Context,
         uri: Uri,
         cacheDir: File
     ): Map<String, Any>? {
         val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
+        return try {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
             pfd.use {
                 extractor.setDataSource(it.fileDescriptor)
             }
+            decodeExtractorTo16kPcmFile(
+                extractor = extractor,
+                displayName = queryDisplayName(context, uri),
+                cacheDir = cacheDir,
+                outFileName = "imported_audio_16k.pcm"
+            )
+        } catch (_: Exception) {
+            try {
+                extractor.release()
+            } catch (_: Exception) {}
+            null
+        }
+    }
 
+    private fun decodeExtractorTo16kPcmFile(
+        extractor: MediaExtractor,
+        displayName: String,
+        cacheDir: File,
+        outFileName: String
+    ): Map<String, Any>? {
+        var codec: MediaCodec? = null
+        try {
             var audioTrack = -1
             var trackFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -91,7 +134,7 @@ object AudioImportHelper {
             codec.configure(trackFormat, null, null, 0)
             codec.start()
 
-            val outFile = File(cacheDir, "imported_audio_16k.pcm")
+            val outFile = File(cacheDir, outFileName)
             if (outFile.exists()) outFile.delete()
 
             val maxOutSamples = (TARGET_SAMPLE_RATE * MAX_DURATION_SEC).toLong()
@@ -188,7 +231,7 @@ object AudioImportHelper {
             if (totalOutSamples < 1600) return null
             val durationSec = totalOutSamples.toDouble() / TARGET_SAMPLE_RATE.toDouble()
             return mapOf(
-                "fileName" to queryDisplayName(context, uri),
+                "fileName" to displayName,
                 "pcmPath" to outFile.absolutePath,
                 "durationSec" to durationSec
             )

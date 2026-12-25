@@ -410,9 +410,26 @@ Future<ImportedAudioPcm?> fetchAndDecodeDirectAudioUrl16kHzImpl(
       'Mengunduh audio dari URL...',
       'Downloading audio from URL...',
     );
-    final proxyUrl = '/api/fetch-audio?url=${Uri.encodeComponent(trimmed)}';
-    final resp = await _jsFetch(proxyUrl.toJS).toDart;
-    final ok = resp.getProperty<JSBoolean?>('ok'.toJS)?.toDart ?? false;
+    final encoded = Uri.encodeComponent(trimmed);
+    final proxyUrl = '/api/fetch-audio?url=$encoded';
+    var resp = await _jsFetch(proxyUrl.toJS).toDart;
+    var ok = resp.getProperty<JSBoolean?>('ok'.toJS)?.toDart ?? false;
+    if (!ok) {
+      // Fallback for local dev servers (localhost) without Vercel /api routes
+      try {
+        resp = await _jsFetch(
+          'https://mi-qro.vercel.app/api/fetch-audio?url=$encoded'.toJS,
+        ).toDart;
+        ok = resp.getProperty<JSBoolean?>('ok'.toJS)?.toDart ?? false;
+      } catch (_) {}
+    }
+    if (!ok) {
+      // Final fallback: direct fetch if origin supports CORS
+      try {
+        resp = await _jsFetch(trimmed.toJS).toDart;
+        ok = resp.getProperty<JSBoolean?>('ok'.toJS)?.toDart ?? false;
+      } catch (_) {}
+    }
     if (!ok) return null;
     final jsBuf = await resp
         .callMethod<JSPromise<JSArrayBuffer>>('arrayBuffer'.toJS)

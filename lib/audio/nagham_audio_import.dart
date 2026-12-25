@@ -26,4 +26,9 @@ Future<ImportedAudioPcm?> pickAndDecodeAudioFile16kHz({
 }) =>
     impl.pickAndDecodeAudioFile16kHzImpl(onProgress: onProgress);
 
+/// Decodes an already-cached local audio file (e.g. EveryAyah MP3 on Android)
+/// into 16 kHz mono PCM for real-time Qari pitch extraction.
+Future<ImportedAudioPcm?> decodeLocalAudioFile16kHz(String filePath) =>
+    impl.decodeLocalAudioFile16kHzImpl(filePath);
+
 bool get supportsBrowserAudioImport => impl.supportsBrowserAudioImportImpl;

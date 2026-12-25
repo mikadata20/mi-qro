@@ -136,12 +136,21 @@ class DawPitchCanvasPainter extends CustomPainter {
     );
 
     final double zV = verticalZoom.clamp(0.7, 1.8);
+    final bool hasTimedRef = preset.timedSemitones.length >= 2;
     double? dMin;
     double? dMax;
     if (hasActiveReference) {
-      for (final v in preset.curveSemitones) {
-        dMin = dMin == null ? v : math.min(dMin, v);
-        dMax = dMax == null ? v : math.max(dMax, v);
+      if (hasTimedRef) {
+        for (final v in preset.timedSemitones) {
+          if (v == null) continue;
+          dMin = dMin == null ? v : math.min(dMin, v);
+          dMax = dMax == null ? v : math.max(dMax, v);
+        }
+      } else {
+        for (final v in preset.curveSemitones) {
+          dMin = dMin == null ? v : math.min(dMin, v);
+          dMax = dMax == null ? v : math.max(dMax, v);
+        }
       }
     }
     for (final v in timelineSemitones) {
@@ -306,9 +315,125 @@ class DawPitchCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Rect.fromLTWH(leftGutter, 0, plotW, size.height));
 
-    // 6. Golden reference melody corridor + stroke
+    // 6. Golden reference melody corridor + stroke (time-aligned segmented when real Qari PCM exists)
     final curve = preset.curveSemitones;
-    if (hasActiveReference && curve.length >= 2) {
+    final timed = preset.timedSemitones;
+    if (hasActiveReference && hasTimedRef) {
+      final int n = timed.length;
+      final double refDur = totalDurationSec > 0 ? totalDurationSec : clipSec;
+      int segStart = -1;
+
+      void flushSegment(int startIdx, int endIdx) {
+        if (endIdx < startIdx) return;
+        if (startIdx == endIdx) {
+          final double t = startIdx / math.max(1, n - 1);
+          final double sec = t * refDur;
+          final double x = secToX(sec);
+          final double y = stToY(timed[startIdx]!);
+          final bool played = playbackProgress != null && sec <= curSec;
+          canvas.drawCircle(
+            Offset(x, y),
+            2.6,
+            Paint()
+              ..color = played
+                  ? const Color(0xFF34D399)
+                  : StudioPalette.goldGlow,
+          );
+          return;
+        }
+        final fullPath = Path();
+        final playedPath = Path();
+        bool startedPlayed = false;
+        final bandTop = Path();
+        final bandBot = <Offset>[];
+
+        for (int i = startIdx; i <= endIdx; i++) {
+          final double v = timed[i]!;
+          final double t = i / math.max(1, n - 1);
+          final double sec = t * refDur;
+          final double x = secToX(sec);
+          final double y = stToY(v);
+          final double yUpper = stToY(v + 0.50);
+          final double yLower = stToY(v - 0.50);
+          if (i == startIdx) {
+            fullPath.moveTo(x, y);
+            bandTop.moveTo(x, yUpper);
+          } else {
+            fullPath.lineTo(x, y);
+            bandTop.lineTo(x, yUpper);
+          }
+          bandBot.add(Offset(x, yLower));
+
+          if (playbackProgress != null && sec <= curSec) {
+            if (!startedPlayed) {
+              playedPath.moveTo(x, y);
+              startedPlayed = true;
+            } else {
+              playedPath.lineTo(x, y);
+            }
+          }
+        }
+        for (int i = bandBot.length - 1; i >= 0; i--) {
+          bandTop.lineTo(bandBot[i].dx, bandBot[i].dy);
+        }
+        bandTop.close();
+
+        canvas.drawPath(
+          bandTop,
+          Paint()..color = StudioPalette.goldGlow.withValues(alpha: 0.12),
+        );
+        canvas.drawPath(
+          fullPath,
+          Paint()
+            ..color = StudioPalette.goldGlow.withValues(alpha: 0.24)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 6.5
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        canvas.drawPath(
+          fullPath,
+          Paint()
+            ..color = StudioPalette.goldGlow
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.3
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        if (startedPlayed) {
+          canvas.drawPath(
+            playedPath,
+            Paint()
+              ..color = const Color(0xFF34D399).withValues(alpha: 0.36)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 7.5
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round,
+          );
+          canvas.drawPath(
+            playedPath,
+            Paint()
+              ..color = const Color(0xFF34D399)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.8
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round,
+          );
+        }
+      }
+
+      for (int i = 0; i < n; i++) {
+        if (timed[i] != null) {
+          if (segStart < 0) segStart = i;
+        } else if (segStart >= 0) {
+          flushSegment(segStart, i - 1);
+          segStart = -1;
+        }
+      }
+      if (segStart >= 0) {
+        flushSegment(segStart, n - 1);
+      }
+    } else if (hasActiveReference && curve.length >= 2) {
       final refPath = Path();
       final bandTop = Path();
       final bandBot = <Offset>[];
@@ -464,7 +589,7 @@ class DawPitchCanvasPainter extends CustomPainter {
       );
     }
 
-    // 10. Light-blue vertical playhead beam + red glowing dot on reference curve
+    // 10. Light-blue vertical playhead beam + live glowing pitch dot on reference curve
     final double playX = secToX(curSec);
     final bool hasPlayPos = playbackProgress != null;
     canvas.drawLine(
@@ -481,20 +606,66 @@ class DawPitchCanvasPainter extends CustomPainter {
         ..color = StudioPalette.sky.withValues(alpha: hasPlayPos ? 0.95 : 0.50)
         ..strokeWidth = 1.6,
     );
-    final double dotY = (hasActiveReference && curve.length >= 2)
-        ? stToY(preset.targetAtProgress(
-            (curSec / math.max(1.0, totalDurationSec)).clamp(0.0, 1.0)))
-        : 8.0;
-    canvas.drawCircle(
-      Offset(playX, dotY),
-      8.0,
-      Paint()..color = StudioPalette.recordRed.withValues(alpha: hasPlayPos ? 0.38 : 0.20),
-    );
-    canvas.drawCircle(
-      Offset(playX, dotY),
-      4.2,
-      Paint()..color = StudioPalette.recordRed,
-    );
+    final double normPos =
+        (curSec / math.max(1.0, totalDurationSec)).clamp(0.0, 1.0);
+    final double? timedDotSt =
+        (hasActiveReference && hasTimedRef) ? preset.timedTargetAtProgress(normPos) : null;
+    if (hasActiveReference && hasTimedRef) {
+      if (timedDotSt != null) {
+        final double dotY = stToY(timedDotSt);
+        // Subtle horizontal pitch guide back to the left note axis
+        canvas.drawLine(
+          Offset(leftGutter, dotY),
+          Offset(playX, dotY),
+          Paint()
+            ..color = const Color(0xFF34D399).withValues(alpha: 0.42)
+            ..strokeWidth = 1.2,
+        );
+        canvas.drawCircle(
+          Offset(playX, dotY),
+          10.0,
+          Paint()
+            ..color = const Color(0xFF34D399).withValues(alpha: hasPlayPos ? 0.34 : 0.18),
+        );
+        canvas.drawCircle(
+          Offset(playX, dotY),
+          5.0,
+          Paint()..color = const Color(0xFF34D399),
+        );
+        canvas.drawCircle(
+          Offset(playX, dotY),
+          2.2,
+          Paint()..color = Colors.white,
+        );
+      } else if (hasPlayPos) {
+        // Soft dim ring on playhead during Qari silence/breath pause
+        final double fallbackY = stToY(preset.targetAtProgress(normPos));
+        canvas.drawCircle(
+          Offset(playX, fallbackY),
+          4.5,
+          Paint()
+            ..color = StudioPalette.sky.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
+    } else {
+      final double dotY = (hasActiveReference && curve.length >= 2)
+          ? stToY(preset.targetAtProgress(normPos))
+          : 8.0;
+      canvas.drawCircle(
+        Offset(playX, dotY),
+        8.0,
+        Paint()
+          ..color =
+              StudioPalette.recordRed.withValues(alpha: hasPlayPos ? 0.38 : 0.20),
+      );
+      canvas.drawCircle(
+        Offset(playX, dotY),
+        4.2,
+        Paint()..color = StudioPalette.recordRed,
+      );
+    }
 
     canvas.restore();
   }
@@ -528,6 +699,8 @@ class DawPitchCanvasPainter extends CustomPainter {
     return oldDelegate.timelineSemitones != timelineSemitones ||
         oldDelegate.playbackProgress != playbackProgress ||
         oldDelegate.preset.id != preset.id ||
+        oldDelegate.preset.timedSemitones.length != preset.timedSemitones.length ||
+        oldDelegate.preset.waveformBars.length != preset.waveformBars.length ||
         oldDelegate.maqam != maqam ||
         oldDelegate.tonicHz != tonicHz ||
         oldDelegate.showSemitoneGrid != showSemitoneGrid ||

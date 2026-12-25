@@ -217,6 +217,16 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
   double _lastAudioPosSec = 0.0;
   DateTime _lastAudioPosAt = DateTime.now();
 
+  // Real-time Qari vocal pitch extraction cache (keyed by qariId_surah_ayah)
+  final Map<String, MaqamPhrasePreset> _qariPresetCache = {};
+  final Set<String> _qariExtractingKeys = {};
+  bool _isExtractingQariPitch = false;
+  double _lastQariPosSec = 0.0;
+  DateTime _lastQariPosAt = DateTime.now();
+  int _lastRawQariPosMs = -1;
+  int _lastQariTrackSurah = -1;
+  int _lastQariTrackAyah = -1;
+
   @override
   void initState() {
     super.initState();
@@ -244,6 +254,11 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       _selectedExtraClip = null;
       _autoAyahDetectEnabled = false;
       _aiDetectedLock = true;
+      unawaited(_ensureQariPitchExtracted(
+        qari: _studioQari,
+        surah: safeSurah,
+        ayah: safeAyah,
+      ));
     } else if (analyzer.incomingRemoteGuideNotifier.value != null &&
         widget.initialTab == null) {
       _activeRemotePreset = analyzer.incomingRemoteGuideNotifier.value;
@@ -444,6 +459,18 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final int? s = audio.activeSurah;
       final int? a = audio.activeAyah;
       if (s != null && a != null) {
+        if (s != _lastQariTrackSurah || a != _lastQariTrackAyah) {
+          _lastQariTrackSurah = s;
+          _lastQariTrackAyah = a;
+          _lastRawQariPosMs = -1;
+          _lastQariPosSec = audio.currentPositionMs / 1000.0;
+          _lastQariPosAt = DateTime.now();
+          unawaited(_ensureQariPitchExtracted(
+            qari: audio.selectedQari,
+            surah: s,
+            ayah: a,
+          ));
+        }
         if (s != _ayahStripSurah || a < _ayahStripStartAyah) {
           unawaited(
             _loadAyahStripVerses(surahOverride: s, startAyahOverride: a),
@@ -455,6 +482,107 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     }
     _playheadFrameNotifier.value++;
     setState(() {});
+  }
+
+  String _qariCacheKey(QariReciter qari, int surah, int ayah) =>
+      '${qari.id}_${surah}_$ayah';
+
+  Future<void> _ensureQariPitchExtracted({
+    required QariReciter qari,
+    required int surah,
+    required int ayah,
+    bool prefetchNext = true,
+  }) async {
+    final int safeSurah = QuranMetadata.clampSurah(surah);
+    final int maxAyah = QuranMetadata.getAyahCount(safeSurah);
+    final int safeAyah = ayah.clamp(1, maxAyah > 0 ? maxAyah : 1);
+    final String key = _qariCacheKey(qari, safeSurah, safeAyah);
+
+    void maybePrefetchNext() {
+      if (prefetchNext && safeAyah < maxAyah) {
+        unawaited(_ensureQariPitchExtracted(
+          qari: qari,
+          surah: safeSurah,
+          ayah: safeAyah + 1,
+          prefetchNext: false,
+        ));
+      }
+    }
+
+    if (_qariPresetCache.containsKey(key)) {
+      if (mounted && _isExtractingQariPitch) {
+        setState(() => _isExtractingQariPitch = false);
+      }
+      maybePrefetchNext();
+      return;
+    }
+    if (_qariExtractingKeys.contains(key)) return;
+    _qariExtractingKeys.add(key);
+
+    final bool isCurrentTarget =
+        (QuranAudioService.instance.activeSurah ?? _ayahStripSurah) == safeSurah &&
+            (QuranAudioService.instance.activeAyah ?? _ayahStripStartAyah) ==
+                safeAyah;
+    if (mounted && isCurrentTarget) {
+      setState(() => _isExtractingQariPitch = true);
+    }
+
+    try {
+      ImportedAudioPcm? decoded;
+      final String url =
+          VerseAudioPlayer.getAyahAudioUrl(safeSurah, safeAyah, qari: qari);
+      if (kIsWeb) {
+        decoded = await fetchAndDecodeDirectAudioUrl16kHz(url);
+      } else if (supportsBrowserAudioImport) {
+        final String localPath = await VerseAudioPlayer.ensureAyahDownloaded(
+          safeSurah,
+          safeAyah,
+          qari: qari,
+        );
+        if (localPath.isNotEmpty) {
+          decoded = await decodeLocalAudioFile16kHz(localPath);
+        }
+      }
+      if (!mounted) return;
+      if (decoded != null && decoded.samples16kHz.length >= 1600) {
+        final surahName = QuranMetadata.getSurahNameEnglish(safeSurah);
+        final preset =
+            PitchMaqamAnalyzer.instance.extractTimeAlignedPresetFrom16kHz(
+          samples16kHz: decoded.samples16kHz,
+          maqam: _selectedMaqam,
+          level: _selectedLevel,
+          title: '${qari.shortName} • QS $safeSurah. $surahName:$safeAyah',
+          idOverride: 'qari_$key',
+          linkedSurah: safeSurah,
+          linkedAyah: safeAyah,
+        );
+        if (preset != null) {
+          _qariPresetCache[key] = preset;
+          if (_qariPresetCache.length > 24) {
+            _qariPresetCache.remove(_qariPresetCache.keys.first);
+          }
+        }
+      }
+    } catch (_) {
+      // Fall back gracefully to synthetic preset if network/decoder is unavailable
+    } finally {
+      _qariExtractingKeys.remove(key);
+      if (mounted) {
+        final activeS =
+            QuranAudioService.instance.activeSurah ?? _ayahStripSurah;
+        final activeA =
+            QuranAudioService.instance.activeAyah ?? _ayahStripStartAyah;
+        final activeQ = _isQariAudioActive
+            ? QuranAudioService.instance.selectedQari
+            : _studioQari;
+        final activeKey = _qariCacheKey(activeQ, activeS, activeA);
+        setState(() {
+          _isExtractingQariPitch = _qariExtractingKeys.contains(activeKey);
+        });
+        _playheadFrameNotifier.value++;
+      }
+      maybePrefetchNext();
+    }
   }
 
   Future<void> _selectSurahAyahReference({
@@ -512,6 +640,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       startAyahOverride: safeAyah,
     );
     if (!mounted) return;
+    if (!keepCustomWav) {
+      unawaited(_ensureQariPitchExtracted(
+        qari: _studioQari,
+        surah: safeSurah,
+        ayah: safeAyah,
+      ));
+    }
 
     if (!keepCustomWav && (autoPlay || wasPlayingBeforeSwitch)) {
       await _playSelectedSurahAudio();
@@ -536,6 +671,17 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final int startAyah =
         _ayahStripStartAyah.clamp(1, maxAyah > 0 ? maxAyah : 1);
     final int? endAyah = _studioLoopEndAyah;
+
+    _lastQariTrackSurah = targetSurah;
+    _lastQariTrackAyah = startAyah;
+    _lastRawQariPosMs = -1;
+    _lastQariPosSec = 0.0;
+    _lastQariPosAt = DateTime.now();
+    unawaited(_ensureQariPitchExtracted(
+      qari: _studioQari,
+      surah: targetSurah,
+      ayah: startAyah,
+    ));
 
     if (endAyah != null && endAyah >= startAyah) {
       await audio.playLoopRange(
@@ -569,6 +715,14 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
         _selectedOfflineClip!,
         isIndonesian: _isId,
       );
+    }
+    if (_useSelectedSurahAudio && _selectedExtraClip == null) {
+      final audio = QuranAudioService.instance;
+      final int s = audio.activeSurah ?? _ayahStripSurah;
+      final int a = audio.activeAyah ?? _ayahStripStartAyah;
+      final QariReciter q = _isQariAudioActive ? audio.selectedQari : _studioQari;
+      final cached = _qariPresetCache[_qariCacheKey(q, s, a)];
+      if (cached != null) return cached;
     }
     return PitchMaqamAnalyzer.defaultPresetFor(
       _selectedMaqam,
@@ -624,6 +778,24 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
       final interpSec =
           _lastAudioPosSec + elapsedSinceTick.clamp(0.0, 0.35) * _playbackSpeed;
       return (interpSec / dur).clamp(0.0, 1.0);
+    }
+    if (_isQariAudioActive) {
+      final audio = QuranAudioService.instance;
+      final int qDurMs = audio.currentDurationMs;
+      final double qDur = qDurMs > 0 ? qDurMs / 1000.0 : dur;
+      final int rawMs = audio.currentPositionMs;
+      if (rawMs != _lastRawQariPosMs) {
+        _lastRawQariPosMs = rawMs;
+        _lastQariPosSec = rawMs / 1000.0;
+        _lastQariPosAt = DateTime.now();
+      }
+      final double elapsedSinceTick = audio.isPlaying
+          ? (DateTime.now().difference(_lastQariPosAt).inMilliseconds / 1000.0)
+              .clamp(0.0, 0.25)
+          : 0.0;
+      final double interpSec =
+          _lastQariPosSec + elapsedSinceTick * _playbackSpeed;
+      return (interpSec / math.max(1.0, qDur)).clamp(0.0, 1.0);
     }
     if (_micActive) {
       final recSec = _recStopwatch.elapsedMilliseconds / 1000.0;
@@ -4362,7 +4534,9 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
           final double durSec = synth.isPlaying &&
                   synth.playbackDurationNotifier.value.inMilliseconds > 0
               ? synth.playbackDurationNotifier.value.inMilliseconds / 1000.0
-              : preset.durationSeconds;
+              : (qariPlaying && audio.currentDurationMs > 0
+                  ? audio.currentDurationMs / 1000.0
+                  : preset.durationSeconds);
           final double? liveProgress = _smoothActiveProgress(durSec) ??
               (synth.isPlaying
                   ? synth.playbackProgressNotifier.value
@@ -4937,8 +5111,10 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
     final preset = _currentPreset;
 
     final bool qariPlaying = _isQariAudioActive;
-    final Duration qariDur =
-        audio.audioPlayer.duration ?? const Duration(seconds: 10);
+    final int qariDurMs = audio.currentDurationMs;
+    final Duration qariDur = qariDurMs > 0
+        ? Duration(milliseconds: qariDurMs)
+        : Duration(milliseconds: (preset.durationSeconds * 1000).round());
     final Duration qariPos = Duration(milliseconds: audio.currentPositionMs);
     final double qariFrac = qariDur.inMilliseconds > 0
         ? (qariPos.inMilliseconds / qariDur.inMilliseconds).clamp(0.0, 1.0)
@@ -5109,7 +5285,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
             _buildRunningAyahStrip(
               preset: preset,
               activeProgress: activeProgress,
-              isPlaying: synth.isPlaying,
+              isPlaying: synth.isPlaying || qariPlaying,
             ),
 
           // Main Piano-Roll Pitch Canvas
@@ -5133,18 +5309,23 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       child: ValueListenableBuilder<int>(
                         valueListenable: _playheadFrameNotifier,
                         builder: (_, __, ___) {
-                          final double durSec = totalDur.inMilliseconds > 0
-                              ? totalDur.inMilliseconds / 1000.0
-                              : preset.durationSeconds;
-                          final bool scrolling = synth.isPlaying || _micActive;
+                          final int liveQariDurMs = audio.currentDurationMs;
+                          final double durSec = qariPlaying && liveQariDurMs > 0
+                              ? liveQariDurMs / 1000.0
+                              : (totalDur.inMilliseconds > 0
+                                  ? totalDur.inMilliseconds / 1000.0
+                                  : preset.durationSeconds);
+                          final bool scrolling =
+                              synth.isPlaying || qariPlaying || _micActive;
                           final double? smoothProgress =
                               _smoothActiveProgress(durSec) ?? activeProgress;
+                          final double effectiveTonicHz = preset.remoteTonicHz ??
+                              analyzer.effectiveGuideTonicHz(_selectedMaqam);
                           return CustomPaint(
                             painter: DawPitchCanvasPainter(
                               preset: preset,
                               maqam: _selectedMaqam,
-                              tonicHz: analyzer
-                                  .effectiveGuideTonicHz(_selectedMaqam),
+                              tonicHz: effectiveTonicHz,
                               timelineSemitones: result.timelineSemitones,
                               playbackProgress: smoothProgress,
                               showSemitoneGrid: _showSemitoneGrid,
@@ -5156,15 +5337,13 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                               comfortMinSemitone: analyzer.vocalMinHz != null
                                   ? 12.0 *
                                       (math.log(analyzer.vocalMinHz! /
-                                              analyzer.effectiveGuideTonicHz(
-                                                  _selectedMaqam)) /
+                                              effectiveTonicHz) /
                                           math.ln2)
                                   : null,
                               comfortMaxSemitone: analyzer.vocalMaxHz != null
                                   ? 12.0 *
                                       (math.log(analyzer.vocalMaxHz! /
-                                              analyzer.effectiveGuideTonicHz(
-                                                  _selectedMaqam)) /
+                                              effectiveTonicHz) /
                                           math.ln2)
                                   : null,
                               clipNotes: analyzer.notesForPreset(preset.id),
@@ -5235,6 +5414,114 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
                       ),
                     ),
 
+                    // Live Qari pitch readout or extracting indicator during Qari playback
+                    if (!_isAnyMicCapturing &&
+                        qariPlaying &&
+                        (_isExtractingQariPitch ||
+                            preset.timedSemitones.isNotEmpty))
+                      Positioned(
+                        bottom: 10,
+                        right: isDesktop ? 64 : 50,
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _playheadFrameNotifier,
+                          builder: (_, __, ___) {
+                            if (_isExtractingQariPitch) {
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F172A)
+                                      .withValues(alpha: 0.88),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: StudioPalette.sky
+                                        .withValues(alpha: 0.7),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.8,
+                                        color: Color(0xFF38BDF8),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _isId
+                                          ? 'Menganalisis suara Qari...'
+                                          : 'Analyzing Qari voice...',
+                                      style: const TextStyle(
+                                        fontFamily: 'cairo',
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFE0F2FE),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+                            final int liveQDurMs = audio.currentDurationMs;
+                            final double dSec = liveQDurMs > 0
+                                ? liveQDurMs / 1000.0
+                                : preset.durationSeconds;
+                            final double p =
+                                (_smoothActiveProgress(dSec) ?? 0.0)
+                                    .clamp(0.0, 1.0);
+                            final double? st = preset.timedTargetAtProgress(p);
+                            final double tonic = preset.remoteTonicHz ??
+                                analyzer.effectiveGuideTonicHz(_selectedMaqam);
+                            final String label = st != null
+                                ? '${audio.selectedQari.shortName} • ${(tonic * math.pow(2.0, st / 12.0)).round()} Hz (${StudioPalette.hzToNoteLabel(tonic * math.pow(2.0, st / 12.0))})'
+                                : '${audio.selectedQari.shortName} • ${_isId ? "Jeda napas" : "Pause"}';
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A)
+                                    .withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: st != null
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF475569),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    st != null
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.pause_circle_outline_rounded,
+                                    size: 12,
+                                    color: st != null
+                                        ? const Color(0xFF34D399)
+                                        : const Color(0xFF94A3B8),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontFamily: 'cairo',
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: st != null
+                                          ? const Color(0xFF6EE7B7)
+                                          : const Color(0xFFCBD5E1),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+
                     // Live pitch readout chip (top-right inside plot when singing)
                     if (latestSample != null && _isAnyMicCapturing)
                       Positioned(
@@ -5301,7 +5588,7 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
 
           const SizedBox(height: 8),
 
-          // Waveform bar + scrub transport slider
+          // Waveform bar + scrub transport slider + VU meter (60fps synchronized)
           Container(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
             decoration: BoxDecoration(
@@ -5309,119 +5596,158 @@ class _PracticeStudioScreenState extends State<PracticeStudioScreen>
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: StudioPalette.border),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: isDesktop ? 46 : 38,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: DawWaveformStripPainter(
-                      bars: waveformBars,
-                      progress: activeProgress ?? 0.0,
-                      referenceCurve: preset.curveSemitones,
-                      hasActiveReference: _hasActiveReference,
-                      seedKey:
-                          _selectedOfflineClip?.id ?? '${preset.id}_${_selectedMaqam.name}',
-                      abLoopStart: synth.loopStartFracNotifier.value,
-                      abLoopEnd: synth.loopEndFracNotifier.value,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _playheadFrameNotifier,
+              builder: (_, __, ___) {
+                final int liveQDurMs = audio.currentDurationMs;
+                final Duration liveTotalDur = synth.isPlaying &&
+                        synth.playbackDurationNotifier.value.inMilliseconds > 0
+                    ? synth.playbackDurationNotifier.value
+                    : (qariPlaying && liveQDurMs > 0
+                        ? Duration(milliseconds: liveQDurMs)
+                        : totalDur);
+                final double liveDurSec = liveTotalDur.inMilliseconds > 0
+                    ? liveTotalDur.inMilliseconds / 1000.0
+                    : preset.durationSeconds;
+                final double liveFrac =
+                    (_smoothActiveProgress(liveDurSec) ?? activeProgress ?? 0.0)
+                        .clamp(0.0, 1.0);
+                final Duration liveCurPos = synth.isPlaying
+                    ? synth.playbackPositionNotifier.value
+                    : (qariPlaying
+                        ? Duration(
+                            milliseconds:
+                                (liveFrac * liveTotalDur.inMilliseconds)
+                                    .round())
+                        : curPos);
+                final double vuDb = _isAnyMicCapturing
+                    ? _liveLevelCacheDb
+                    : ((qariPlaying || synth.isPlaying) &&
+                            preset.rmsEnvelopeDb.isNotEmpty
+                        ? preset.rmsDbAtProgress(liveFrac)
+                        : _liveLevelCacheDb);
+                final double vuPeakDb = _isAnyMicCapturing
+                    ? _peakHoldDb
+                    : math.max(vuDb, -60.0);
+
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    InkWell(
-                      onTap: () => unawaited(_toggleListenReference()),
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          _isAnyReferencePlaying
-                              ? Icons.pause_rounded
-                              : Icons.play_arrow_rounded,
-                          size: 18,
-                          color: StudioPalette.textPrimary,
+                    SizedBox(
+                      height: isDesktop ? 46 : 38,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: DawWaveformStripPainter(
+                          bars: waveformBars,
+                          progress: liveFrac,
+                          referenceCurve: preset.curveSemitones,
+                          hasActiveReference: _hasActiveReference,
+                          seedKey: _selectedOfflineClip?.id ??
+                              '${preset.id}_${_selectedMaqam.name}',
+                          abLoopStart: synth.loopStartFracNotifier.value,
+                          abLoopEnd: synth.loopEndFracNotifier.value,
                         ),
                       ),
                     ),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 2.5,
-                          thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 5.5),
-                          overlayShape:
-                              const RoundSliderOverlayShape(overlayRadius: 11),
-                        ),
-                        child: Slider(
-                          value: (activeProgress ?? 0.0).clamp(0.0, 1.0),
-                          activeColor: StudioPalette.goldGlow,
-                          inactiveColor: StudioPalette.border,
-                          onChanged: (v) {
-                            setState(() => _scrubPreviewFrac = v);
-                            if (synth.isPlaying) {
-                              unawaited(synth.seekFraction(v));
-                            } else if (_isQariAudioActive &&
-                                totalDur.inMilliseconds > 0) {
-                              final targetMs =
-                                  (v * totalDur.inMilliseconds).round();
-                              unawaited(
-                                QuranAudioService.instance
-                                    .seek(Duration(milliseconds: targetMs)),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${_formatMmSs(curPos)} / ${_formatMmSs(totalDur)}',
-                      style: const TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 10.2,
-                        fontWeight: FontWeight.w700,
-                        color: StudioPalette.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    _abLoopChip(),
-                    if (!isDesktop) ...[
-                      const SizedBox(width: 4),
-                      _speedMenuChip(),
-                    ],
-                  ],
-                ),
-                if (!isDesktop) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Text(
-                        'VU',
-                        style: TextStyle(
-                          fontFamily: 'cairo',
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          color: StudioPalette.textMuted,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: SizedBox(
-                          height: 14,
-                          child: CustomPaint(
-                            painter: DawVuMeterPainter(
-                              levelDb: _liveLevelCacheDb,
-                              peakHoldDb: _peakHoldDb,
-                              showScale: false,
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        InkWell(
+                          onTap: () => unawaited(_toggleListenReference()),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              _isAnyReferencePlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              size: 18,
+                              color: StudioPalette.textPrimary,
                             ),
                           ),
                         ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 2.5,
+                              thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 5.5),
+                              overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 11),
+                            ),
+                            child: Slider(
+                              value: liveFrac,
+                              activeColor: StudioPalette.goldGlow,
+                              inactiveColor: StudioPalette.border,
+                              onChanged: (v) {
+                                setState(() => _scrubPreviewFrac = v);
+                                if (synth.isPlaying) {
+                                  unawaited(synth.seekFraction(v));
+                                } else if (_isQariAudioActive &&
+                                    liveTotalDur.inMilliseconds > 0) {
+                                  final targetMs =
+                                      (v * liveTotalDur.inMilliseconds).round();
+                                  _lastRawQariPosMs = targetMs;
+                                  _lastQariPosSec = targetMs / 1000.0;
+                                  _lastQariPosAt = DateTime.now();
+                                  unawaited(
+                                    QuranAudioService.instance
+                                        .seek(Duration(milliseconds: targetMs)),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${_formatMmSs(liveCurPos)} / ${_formatMmSs(liveTotalDur)}',
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 10.2,
+                            fontWeight: FontWeight.w700,
+                            color: StudioPalette.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        _abLoopChip(),
+                        if (!isDesktop) ...[
+                          const SizedBox(width: 4),
+                          _speedMenuChip(),
+                        ],
+                      ],
+                    ),
+                    if (!isDesktop) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Text(
+                            'VU',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: StudioPalette.textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: SizedBox(
+                              height: 14,
+                              child: CustomPaint(
+                                painter: DawVuMeterPainter(
+                                  levelDb: vuDb,
+                                  peakHoldDb: vuPeakDb,
+                                  showScale: false,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],
