@@ -12,11 +12,13 @@ import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_ring_remote_service.dart';
 import '../core/prayer_schedule_service.dart';
 import 'live_sholat_view.dart';
 import 'prayer_flow_setup_sheet.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/dialogs/dialog_base.dart';
+import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
 import 'widgets/prayer_posture_widget.dart';
 
 enum _PrayerPhase {
@@ -347,6 +349,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
   bool _showDndTip = true;
   Timer? _dndTipTimer;
   Timer? _autoRukuSilenceTimer;
+  Timer? _ringToastTimer;
+  String? _ringToastText;
 
   PrayerFlowConfig get _flow => AppState.instance.prayerFlowConfig;
   bool get _isRakaatContext => AppState.instance.isPrayerRakaatContext;
@@ -420,6 +424,20 @@ class _PrayerModeViewState extends State<PrayerModeView>
     widget.controller.activeAyah.addListener(_onControllerChanged);
     unawaited(_loadFontScalePref());
     unawaited(PrayerScheduleService.instance.ensureLoaded());
+    PrayerRingRemoteService.instance.onPrayerAction = _handleRingAction;
+    PrayerRingRemoteService.instance.inputModeNotifier
+        .addListener(_onRingModeChanged);
+    unawaited(
+      PrayerRingRemoteService.instance.ensureLoaded().then((_) async {
+        await PrayerRingRemoteService.instance.setPrayerScreenActive(true);
+        if (mounted &&
+            PrayerRingRemoteService.instance.inputMode ==
+                PrayerRingInputMode.ringOnlySirr &&
+            widget.isRecording) {
+          widget.onToggleRecord();
+        }
+      }),
+    );
 
     _dndTipTimer = Timer(const Duration(seconds: 6), () {
       if (mounted && _showDndTip) {
@@ -1394,7 +1412,15 @@ class _PrayerModeViewState extends State<PrayerModeView>
     _pauseTimer?.cancel();
     _sirrAutoPaceTimer?.cancel();
     _dndTipTimer?.cancel();
+    _ringToastTimer?.cancel();
     _recTimer?.cancel();
+    PrayerRingRemoteService.instance.inputModeNotifier
+        .removeListener(_onRingModeChanged);
+    if (identical(
+        PrayerRingRemoteService.instance.onPrayerAction, _handleRingAction)) {
+      PrayerRingRemoteService.instance.onPrayerAction = null;
+    }
+    unawaited(PrayerRingRemoteService.instance.setPrayerScreenActive(false));
     _waveController.dispose();
     _scrollController.dispose();
     if (!PlatformCapabilities.isWeb && !PlatformCapabilities.isDesktop) {
@@ -1415,6 +1441,62 @@ class _PrayerModeViewState extends State<PrayerModeView>
 
     final int maxA = QuranMetadata.getAyahCount(_lockedSurah);
     return (_lockedSurah, _lockedAyah.clamp(1, maxA));
+  }
+
+  void _onRingModeChanged() {
+    if (!mounted) return;
+    if (PrayerRingRemoteService.instance.inputMode ==
+            PrayerRingInputMode.ringOnlySirr &&
+        widget.isRecording) {
+      widget.onToggleRecord();
+    }
+    setState(() {});
+  }
+
+  void _showBriefRingToast(String label) {
+    _ringToastTimer?.cancel();
+    setState(() => _ringToastText = label);
+    _ringToastTimer = Timer(const Duration(milliseconds: 1150), () {
+      if (mounted) setState(() => _ringToastText = null);
+    });
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    final bool isId = AppState.instance.isIndonesian;
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        _stepAyah(1);
+        _showBriefRingToast(isId ? 'Ring • Ayat Berikutnya' : 'Ring • Next Ayah');
+        break;
+      case PrayerRingAction.prevAyah:
+        _stepAyah(-1);
+        _showBriefRingToast(
+            isId ? 'Ring • Ayat Sebelumnya' : 'Ring • Prev Ayah');
+        break;
+      case PrayerRingAction.nextRakaat:
+        if (_flowActive) {
+          if (_phase != _PrayerPhase.finished) {
+            _advanceToNextRakaat();
+          }
+          _showBriefRingToast(
+              isId ? 'Ring • Rakaat Berikutnya' : 'Ring • Next Rakaat');
+        } else {
+          final (s, _) = _currentTarget();
+          final nextS = s < 114 ? s + 1 : 1;
+          unawaited(_switchToVerse(nextS, 1, clearSurah: true));
+          _showBriefRingToast(
+              isId ? 'Ring • Surah Berikutnya' : 'Ring • Next Surah');
+        }
+        break;
+      case PrayerRingAction.toggleMic:
+        widget.onToggleRecord();
+        _showBriefRingToast(
+            isId ? 'Ring • Toggle Mic AI' : 'Ring • Toggle Mic');
+        break;
+      case PrayerRingAction.none:
+        break;
+    }
   }
 
   void _stepAyah(int delta) {
@@ -2083,6 +2165,54 @@ class _PrayerModeViewState extends State<PrayerModeView>
               ),
             );
 
+            final Widget ringRemotePill = ValueListenableBuilder<PrayerRingInputMode>(
+              valueListenable: PrayerRingRemoteService.instance.inputModeNotifier,
+              builder: (context, ringMode, _) {
+                final bool active = ringMode.ringActive;
+                final Color accent = ringMode == PrayerRingInputMode.ringOnlySirr
+                    ? const Color(0xFFA855F7)
+                    : const Color(0xFF10B981);
+                return _TopPill(
+                  compact: isPortrait,
+                  onTap: () => showPrayerRingRemoteSheet(
+                    context,
+                    forceDark: _localDark,
+                  ),
+                  bg: active ? accent.withValues(alpha: 0.18) : pillBg,
+                  border: active ? accent.withValues(alpha: 0.55) : pillBorder,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        active
+                            ? Icons.bluetooth_connected_rounded
+                            : Icons.bluetooth_rounded,
+                        size: 13.5,
+                        color: active ? accent : mutedText,
+                      ),
+                      if (!isPortrait || active) ...[
+                        const SizedBox(width: 3),
+                        Text(
+                          active
+                              ? ringMode.shortBadge(isId)
+                              : 'Ring',
+                          style: TextStyle(
+                            color: active
+                                ? (effectiveDark
+                                    ? Colors.white
+                                    : accent)
+                                : primaryText,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            );
+
             final Widget darkTogglePill = _TopPill(
               compact: isPortrait,
               onTap: () {
@@ -2317,6 +2447,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           lockHeaderPill,
                                           const SizedBox(width: 5),
                                         ],
+                                        ringRemotePill,
+                                        const SizedBox(width: 5),
                                         darkTogglePill,
                                         const SizedBox(width: 5),
                                         autoNextPill,
@@ -2385,6 +2517,8 @@ class _PrayerModeViewState extends State<PrayerModeView>
                                           lockHeaderPill,
                                           const SizedBox(width: 6),
                                         ],
+                                        ringRemotePill,
+                                        const SizedBox(width: 6),
                                         darkTogglePill,
                                         const SizedBox(width: 6),
                                         autoNextPill,
@@ -2397,6 +2531,42 @@ class _PrayerModeViewState extends State<PrayerModeView>
                           ),
                   ),
                 ),
+
+                // Subtle live Ring Remote feedback pill when a click fires
+                if (_ringToastText != null)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.bluetooth_connected_rounded,
+                          size: 13.5,
+                          color: Color(0xFF10B981),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _ringToastText!,
+                          style: TextStyle(
+                            color: effectiveDark
+                                ? const Color(0xFF6EE7B7)
+                                : const Color(0xFF065F46),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
 
                 // Subtle dismissible DND / TV Remote reminder chip
                 if (_showDndTip && !isPauseOrFinished)
@@ -4853,6 +5023,33 @@ class _PrayerModeViewState extends State<PrayerModeView>
                     _openFlowSetup();
                   },
                 ),
+              ListTile(
+                leading: const Icon(Icons.bluetooth_connected_rounded,
+                    color: Color(0xFF10B981)),
+                title: Text(
+                  isId
+                      ? 'Ring Remote Bluetooth & Tes Koneksi'
+                      : 'Bluetooth Ring Remote & Connection Test',
+                  style: TextStyle(
+                      color: _localDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  '${PrayerRingRemoteService.instance.inputMode.label(isId)} • ${PrayerRingRemoteService.instance.preset.label(isId)}',
+                  style: TextStyle(
+                    color: _localDark ? Colors.white60 : Colors.black54,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded,
+                    color: Color(0xFF10B981)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(
+                    showPrayerRingRemoteSheet(context, forceDark: _localDark),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.timer_outlined,
                     color: Color(0xFFD4AF37)),

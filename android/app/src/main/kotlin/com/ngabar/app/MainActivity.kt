@@ -54,7 +54,9 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.DisplayMetrics
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
@@ -94,6 +96,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val SPEECH_COMMAND_CHANNEL = "com.ngabar.app/speech_command"
     private val VOICE_ASSISTANT_CHANNEL = "com.ngabar.app/voice_assistant"
     private val WEARABLE_MEDIA_CHANNEL = "com.ngabar.app/wearable_media"
+    private val PRAYER_RING_CHANNEL = "com.ngabar.app/prayer_ring"
 
     private var proximitySensorManager: SensorManager? = null
     private var proximitySensorListener: SensorEventListener? = null
@@ -118,6 +121,11 @@ class MainActivity : FlutterFragmentActivity() {
     private var wearableMediaSession: MediaSession? = null
     private var wearableSessionEnabled: Boolean = true
     private var wearableLastPlaying: Boolean = false
+    private var prayerRingChannel: MethodChannel? = null
+    private var prayerRingCaptureEnabled: Boolean = false
+    private var prayerRingBlockVolume: Boolean = true
+    private var prayerRingBlockBack: Boolean = true
+    private var lastRingJoystickDir: String? = null
     private var pendingVoiceCommandUri: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechRecognizerActive: Boolean = false
@@ -1060,6 +1068,28 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // Mi-Pray Bluetooth Ring Remote (R1 VR Ring, TikTok Ring, HID Shutter, Gamepad)
+        // Uses standard Android InputDevice + KeyEvent + MotionEvent (zero extra BT permissions).
+        val prChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PRAYER_RING_CHANNEL)
+        prayerRingChannel = prChannel
+        prChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setCaptureEnabled" -> {
+                    prayerRingCaptureEnabled = call.argument<Boolean>("enabled") ?: false
+                    prayerRingBlockVolume = call.argument<Boolean>("blockVolume") ?: true
+                    prayerRingBlockBack = call.argument<Boolean>("blockBack") ?: true
+                    if (!prayerRingCaptureEnabled) {
+                        lastRingJoystickDir = null
+                    }
+                    result.success(true)
+                }
+                "listConnectedInputDevices" -> {
+                    result.success(collectConnectedRingInputDevices())
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun extractVoiceAssistantCommandUri(intent: Intent?): String? {
@@ -1550,6 +1580,14 @@ class MainActivity : FlutterFragmentActivity() {
             return true
         }
 
+        if (prayerRingCaptureEnabled &&
+            (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP)
+        ) {
+            if (handlePrayerRingKeyEvent(event)) {
+                return true
+            }
+        }
+
         if (wearableSessionEnabled && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val mediaCommand = when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
@@ -1567,6 +1605,221 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (prayerRingCaptureEnabled && handlePrayerRingJoystickMotion(event)) {
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    private fun isExternalHidDevice(device: InputDevice?): Boolean {
+        if (device == null) return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                device.isExternal
+            } else {
+                !device.isVirtual && device.id > 0
+            }
+        } catch (_: Throwable) {
+            !device.isVirtual
+        }
+    }
+
+    private fun handlePrayerRingKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isVolumeKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+        val isBackKey = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE
+        val device = event.device
+        val external = isExternalHidDevice(device)
+
+        val isSupportedRingKey = when (code) {
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_HEADSETHOOK,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_PAGE_UP,
+            KeyEvent.KEYCODE_PAGE_DOWN,
+            KeyEvent.KEYCODE_CAMERA,
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_C,
+            KeyEvent.KEYCODE_BUTTON_X,
+            KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_BUTTON_Z,
+            KeyEvent.KEYCODE_BUTTON_L1,
+            KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_BUTTON_START,
+            KeyEvent.KEYCODE_BUTTON_SELECT -> true
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_ESCAPE -> external && prayerRingBlockBack
+            else -> external
+        }
+
+        if (!isSupportedRingKey) return false
+        if (isVolumeKey && !prayerRingBlockVolume && !external) return false
+        if (isBackKey && (!external || !prayerRingBlockBack)) return false
+
+        // Consume key repeats cleanly without spamming Flutter
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+            return true
+        }
+
+        val keyLabel = KeyEvent.keyCodeToString(code)
+        dispatchPrayerRingSignal(
+            keyId = keyLabel,
+            keyCode = code,
+            action = if (event.action == KeyEvent.ACTION_DOWN) "down" else "up",
+            deviceName = device?.name ?: (if (isVolumeKey) "Volume / Shutter" else "Bluetooth Ring"),
+            isExternal = external,
+            source = "key_event"
+        )
+        return true
+    }
+
+    private fun handlePrayerRingJoystickMotion(event: MotionEvent): Boolean {
+        val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+            (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (event.source and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+        if (!isJoystick || event.action != MotionEvent.ACTION_MOVE) return false
+
+        val ax = event.getAxisValue(MotionEvent.AXIS_X)
+        val ay = event.getAxisValue(MotionEvent.AXIS_Y)
+        val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+
+        val x = if (abs(hx) > abs(ax)) hx else ax
+        val y = if (abs(hy) > abs(ay)) hy else ay
+        val mag = max(abs(x), abs(y))
+
+        val threshold = 0.65f
+        val releaseThreshold = 0.30f
+
+        if (mag < releaseThreshold) {
+            if (lastRingJoystickDir != null) {
+                val released = lastRingJoystickDir!!
+                lastRingJoystickDir = null
+                dispatchPrayerRingSignal(
+                    keyId = released,
+                    keyCode = 0,
+                    action = "up",
+                    deviceName = event.device?.name ?: "R1 Ring Joystick",
+                    isExternal = true,
+                    source = "joystick"
+                )
+            }
+            return true
+        }
+
+        if (mag >= threshold) {
+            val dir = if (abs(x) >= abs(y)) {
+                if (x > 0f) "JOY_RIGHT" else "JOY_LEFT"
+            } else {
+                if (y > 0f) "JOY_DOWN" else "JOY_UP"
+            }
+            if (dir != lastRingJoystickDir) {
+                lastRingJoystickDir = dir
+                dispatchPrayerRingSignal(
+                    keyId = dir,
+                    keyCode = 0,
+                    action = "down",
+                    deviceName = event.device?.name ?: "R1 Ring Joystick",
+                    isExternal = true,
+                    source = "joystick"
+                )
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun dispatchPrayerRingSignal(
+        keyId: String,
+        keyCode: Int,
+        action: String,
+        deviceName: String,
+        isExternal: Boolean,
+        source: String
+    ) {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                prayerRingChannel?.invokeMethod(
+                    "onRingKey",
+                    mapOf(
+                        "keyId" to keyId,
+                        "keyCode" to keyCode,
+                        "action" to action,
+                        "deviceName" to deviceName,
+                        "isExternal" to isExternal,
+                        "source" to source
+                    )
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun collectConnectedRingInputDevices(): List<Map<String, Any>> {
+        val result = mutableListOf<Map<String, Any>>()
+        try {
+            for (id in InputDevice.getDeviceIds()) {
+                val dev = InputDevice.getDevice(id) ?: continue
+                if (dev.isVirtual) continue
+                val external = isExternalHidDevice(dev)
+                val sources = dev.sources
+                val hasGamepad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                val hasJoystick = (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                val hasDpad = (sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+                val hasKeyboard = (sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD &&
+                    dev.keyboardType != InputDevice.KEYBOARD_TYPE_NONE
+                val hasMouse = (sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+
+                if (!external && !hasGamepad && !hasJoystick) continue
+                val name = dev.name ?: "Bluetooth HID"
+                // Filter out common built-in phone buttons/fingerprint sensors if marked external on some OEMs
+                val lower = name.lowercase(Locale.ROOT)
+                if (!hasGamepad && !hasJoystick &&
+                    (lower.contains("fingerprint") || lower.contains("uinput") || lower.contains("gpio-keys"))
+                ) {
+                    continue
+                }
+
+                val tags = mutableListOf<String>()
+                if (hasJoystick) tags.add("Joystick")
+                if (hasGamepad) tags.add("Gamepad")
+                if (hasDpad) tags.add("D-Pad")
+                if (hasKeyboard) tags.add("HID Key")
+                if (hasMouse) tags.add("Pointer")
+                if (tags.isEmpty()) tags.add("HID Remote")
+
+                result.add(
+                    mapOf(
+                        "id" to id,
+                        "name" to name,
+                        "isExternal" to external,
+                        "sourcesLabel" to tags.joinToString(" • "),
+                        "hasJoystick" to hasJoystick,
+                        "hasGamepad" to hasGamepad,
+                        "hasDpad" to hasDpad,
+                        "hasKeyboard" to hasKeyboard
+                    )
+                )
+            }
+        } catch (_: Throwable) {}
+        return result
     }
 
     override fun onSearchRequested(): Boolean {
@@ -2028,6 +2281,25 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun dispatchWearableMediaCommand(command: String, source: String) {
+        if (prayerRingCaptureEnabled) {
+            val mappedKey = when (command) {
+                "next" -> "KEYCODE_MEDIA_NEXT"
+                "previous" -> "KEYCODE_MEDIA_PREVIOUS"
+                "play", "pause", "playPause" -> "KEYCODE_MEDIA_PLAY_PAUSE"
+                else -> null
+            }
+            if (mappedKey != null) {
+                dispatchPrayerRingSignal(
+                    keyId = mappedKey,
+                    keyCode = 0,
+                    action = "down",
+                    deviceName = "Bluetooth Media Ring",
+                    isExternal = true,
+                    source = source
+                )
+                return
+            }
+        }
         Handler(Looper.getMainLooper()).post {
             try {
                 wearableMediaChannel?.invokeMethod(
