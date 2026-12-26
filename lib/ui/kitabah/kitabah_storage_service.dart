@@ -273,6 +273,136 @@ class KitabahMushafSummary {
   });
 }
 
+/// Gamified Kids Mode profile (XP, Coins, Streak, Hearts, Stars & Mode preference).
+class KitabahKidsProfile {
+  final bool enabled;
+  final int xp;
+  final int coins;
+  final int streak;
+  final int hearts;
+  final int totalStars;
+
+  const KitabahKidsProfile({
+    this.enabled = false,
+    this.xp = 0,
+    this.coins = 50,
+    this.streak = 0,
+    this.hearts = 3,
+    this.totalStars = 0,
+  });
+
+  int get level => (xp ~/ 250) + 1;
+
+  String levelTitle({required bool isId}) {
+    if (level >= 10) return isId ? 'Master Khat Cilik' : 'Junior Khat Master';
+    if (level >= 6) return isId ? 'Kaligrafer Hebat' : 'Super Calligrapher';
+    if (level >= 3) return isId ? 'Penulis Ceria' : 'Joyful Writer';
+    return isId ? 'Pemula Hebat' : 'Rising Star';
+  }
+
+  KitabahKidsProfile copyWith({
+    bool? enabled,
+    int? xp,
+    int? coins,
+    int? streak,
+    int? hearts,
+    int? totalStars,
+  }) {
+    return KitabahKidsProfile(
+      enabled: enabled ?? this.enabled,
+      xp: xp ?? this.xp,
+      coins: coins ?? this.coins,
+      streak: streak ?? this.streak,
+      hearts: (hearts ?? this.hearts).clamp(0, 3),
+      totalStars: totalStars ?? this.totalStars,
+    );
+  }
+
+  /// Applies an accuracy evaluation (0..100) and returns updated profile + rewards.
+  ({KitabahKidsProfile profile, int earnedXp, int earnedCoins, int stars})
+      applyScore(int score) {
+    if (score >= 82) {
+      final int nextStreak = streak + 1;
+      final int streakBonus = math.min(50, nextStreak * 10);
+      final int gainedXp = 100 + streakBonus;
+      final int gainedCoins = 25 + math.min(15, nextStreak * 3);
+      return (
+        profile: copyWith(
+          xp: xp + gainedXp,
+          coins: coins + gainedCoins,
+          streak: nextStreak,
+          hearts: math.min(3, hearts + 1),
+          totalStars: totalStars + 3,
+        ),
+        earnedXp: gainedXp,
+        earnedCoins: gainedCoins,
+        stars: 3,
+      );
+    }
+    if (score >= 62) {
+      final int nextStreak = streak + 1;
+      const int gainedXp = 60;
+      const int gainedCoins = 15;
+      return (
+        profile: copyWith(
+          xp: xp + gainedXp,
+          coins: coins + gainedCoins,
+          streak: nextStreak,
+          hearts: math.min(3, hearts + (hearts < 3 ? 1 : 0)),
+          totalStars: totalStars + 2,
+        ),
+        earnedXp: gainedXp,
+        earnedCoins: gainedCoins,
+        stars: 2,
+      );
+    }
+    if (score >= 40) {
+      const int gainedXp = 25;
+      const int gainedCoins = 5;
+      return (
+        profile: copyWith(
+          xp: xp + gainedXp,
+          coins: coins + gainedCoins,
+          totalStars: totalStars + 1,
+        ),
+        earnedXp: gainedXp,
+        earnedCoins: gainedCoins,
+        stars: 1,
+      );
+    }
+    return (
+      profile: copyWith(
+        xp: xp + 10,
+        streak: 0,
+        hearts: math.max(1, hearts - 1),
+      ),
+      earnedXp: 10,
+      earnedCoins: 0,
+      stars: 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'en': enabled,
+        'xp': xp,
+        'c': coins,
+        's': streak,
+        'h': hearts,
+        'st': totalStars,
+      };
+
+  static KitabahKidsProfile fromJson(Map<String, dynamic> m) {
+    return KitabahKidsProfile(
+      enabled: (m['en'] as bool?) ?? false,
+      xp: (m['xp'] as num?)?.toInt() ?? 0,
+      coins: (m['c'] as num?)?.toInt() ?? 50,
+      streak: (m['s'] as num?)?.toInt() ?? 0,
+      hearts: ((m['h'] as num?)?.toInt() ?? 3).clamp(0, 3),
+      totalStars: (m['st'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// Persistent Auto-Save, Gallery, Mushaf Kitabah Progress & Multi-Ayah Exam Store.
 class KitabahStorageService {
   KitabahStorageService._();
@@ -280,12 +410,14 @@ class KitabahStorageService {
 
   static const String _worksKey = 'kitabah_saved_works_v1';
   static const String _examsKey = 'kitabah_exam_reports_v1';
+  static const String _kidsProfileKey = 'kitabah_kids_profile_v1';
   static const int _maxSavedWorks = 60;
   static const int _maxExamReports = 20;
 
   bool _loaded = false;
   final Map<String, KitabahSavedWork> _works = {};
   final List<KitabahExamReport> _examReports = [];
+  KitabahKidsProfile _kidsProfile = const KitabahKidsProfile();
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
@@ -316,6 +448,13 @@ class KitabahStorageService {
           }
         }
       }
+      final rawKids = prefs.getString(_kidsProfileKey);
+      if (rawKids != null && rawKids.isNotEmpty) {
+        final decoded = jsonDecode(rawKids);
+        if (decoded is Map<String, dynamic>) {
+          _kidsProfile = KitabahKidsProfile.fromJson(decoded);
+        }
+      }
     } catch (_) {
       // Ignore corrupt storage gracefully
     }
@@ -326,6 +465,18 @@ class KitabahStorageService {
     _loaded = false;
     _works.clear();
     _examReports.clear();
+    _kidsProfile = const KitabahKidsProfile();
+  }
+
+  KitabahKidsProfile get kidsProfile => _kidsProfile;
+
+  Future<void> saveKidsProfile(KitabahKidsProfile profile) async {
+    await ensureLoaded();
+    _kidsProfile = profile;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kidsProfileKey, jsonEncode(profile.toJson()));
+    } catch (_) {}
   }
 
   KitabahSavedWork? getWork(int surah, int ayah) => _works['${surah}_$ayah'];

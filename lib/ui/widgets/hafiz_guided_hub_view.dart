@@ -11,6 +11,7 @@ import '../../core/highlighting_controller.dart';
 import 'hafiz_guided_exam_screen.dart';
 import 'hafiz_guided_listen_screen.dart';
 import 'hafiz_guided_practice_screen.dart';
+import 'hafiz_kids_ui.dart';
 
 /// **Beranda Hafalan 3 Langkah (mi-qro Guided Studio — Opsi A)**.
 ///
@@ -331,12 +332,20 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppState.instance.colors;
-    final isDark = AppState.instance.isDarkMode;
+    final app = AppState.instance;
+    final c = app.colors;
+    final isDark = app.isDarkMode;
 
     return AnimatedBuilder(
-      animation: Listenable.merge([_store, _prog, _srs]),
+      animation: Listenable.merge([
+        _store,
+        _prog,
+        _srs,
+        app.tahfizKidsModeNotifier,
+        app.kidsStatsVersionNotifier,
+      ]),
       builder: (_, __) {
+        final bool isKids = app.isKidsMode;
         final (activeSurah, activeStart, activeEnd) = _activeBlock();
         final blockInfo =
             HafizGuidedBlock.findBlockForAyah(activeSurah, activeStart);
@@ -347,93 +356,175 @@ class _HafizGuidedHubViewState extends State<HafizGuidedHubView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── 1. Hero Banner (Studio Hafalan · 3 Langkah) ──
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF0EA5E9), Color(0xFF0284C7)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+              if (isKids) ...[
+                KidsTopStatsRow(isId: _isId),
+                const SizedBox(height: 10),
+                // ── Toybox Glossy Kids Hero Card ──
+                KidsDashedCard(
+                  backgroundColor: const Color(0xFFFFFBF0),
+                  borderColor: const Color(0xFFFBBF24),
+                  outerBorderColor: const Color(0xFFFDE68A),
+                  padding: const EdgeInsets.all(15),
+                  child: Row(
+                    children: [
+                      const KidsMascot(
+                        type: KidsMascotType.qoriBot,
+                        mood: KidsMascotMood.happy,
+                        size: 58,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId
+                                  ? 'Petualangan Hafiz Cilik ✨'
+                                  : 'Junior Hafiz Adventure ✨',
+                              style: const TextStyle(
+                                color: KidsToyboxTheme.inkDark,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _isId
+                                  ? 'Mainkan 3 langkah seru, kumpulkan bintang & XP!'
+                                  : 'Play 3 fun steps, collect stars & XP!',
+                              style: const TextStyle(
+                                color: KidsToyboxTheme.inkMuted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFFBBF24)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.star_rounded,
+                              color: Color(0xFFF59E0B),
+                              size: 16,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${_store.totalStars}',
+                              style: const TextStyle(
+                                color: Color(0xFF92400E),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.28),
-                      blurRadius: 16,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
                 ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 50,
-                      height: 50,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        Icons.star_rounded,
-                        color: Color(0xFFFDE047),
-                        size: 32,
-                      ),
+              ] else
+                // ── 1. Hero Banner (Studio Hafalan · 3 Langkah) ──
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0EA5E9), Color(0xFF0284C7)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _isId ? 'Hafalan Terpandu' : 'Guided Memorization',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _isId
-                                ? '3 langkah menghafal dengan AI — pilih caramu ✨'
-                                : '3 AI-guided steps — choose your pace ✨',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.92),
-                              fontSize: 12.2,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF0EA5E9).withValues(alpha: 0.28),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
                       ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(14),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Icon(
+                          Icons.star_rounded,
+                          color: Color(0xFFFDE047),
+                          size: 32,
+                        ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.star_rounded,
-                              color: Color(0xFFFDE047), size: 16),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${_store.totalStars}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w900,
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId
+                                  ? 'Hafalan Terpandu'
+                                  : 'Guided Memorization',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              _isId
+                                  ? '3 langkah menghafal dengan AI — pilih caramu ✨'
+                                  : '3 AI-guided steps — choose your pace ✨',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.92),
+                                fontSize: 12.2,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.star_rounded,
+                                color: Color(0xFFFDE047), size: 16),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${_store.totalStars}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               const SizedBox(height: 14),
 
               // ── 2. Prominent "Lanjutkan" Active Block Card ──

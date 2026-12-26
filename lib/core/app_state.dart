@@ -125,6 +125,72 @@ class AppState extends ChangeNotifier {
   final ValueNotifier<AppBannerInfo?> bannerNotifier =
       ValueNotifier<AppBannerInfo?>(null);
 
+  /// Global Mi-Tahfiz Toybox Glossy Kids Mode state (synced across Hafiz Hub,
+  /// Listen, Practice, Sambung/Tebak Ayat, Stage 5 MHQ & Kitabah Studio).
+  final ValueNotifier<bool> tahfizKidsModeNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> tahfizModeChosenNotifier =
+      ValueNotifier<bool>(false);
+  final ValueNotifier<int> kidsStatsVersionNotifier = ValueNotifier<int>(0);
+
+  bool _tahfizKidsMode = false;
+  bool _hasChosenTahfizMode = false;
+  int _kidsXp = 0;
+  int _kidsCoins = 50;
+  int _kidsStreak = 0;
+  int _kidsHearts = 3;
+
+  bool get isKidsMode => _tahfizKidsMode;
+  bool get hasChosenTahfizMode => _hasChosenTahfizMode;
+  int get kidsXp => _kidsXp;
+  int get kidsCoins => _kidsCoins;
+  int get kidsStreak => _kidsStreak;
+  int get kidsHearts => _kidsHearts;
+  int get kidsLevel => (_kidsXp ~/ 250) + 1;
+
+  Future<void> setTahfizKidsMode(
+    bool enabled, {
+    bool markChosen = true,
+  }) async {
+    _tahfizKidsMode = enabled;
+    tahfizKidsModeNotifier.value = enabled;
+    if (markChosen) {
+      _hasChosenTahfizMode = true;
+      tahfizModeChosenNotifier.value = true;
+    }
+    notifyListeners();
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setBool('tahfiz_kids_mode_v1', enabled);
+      if (markChosen) {
+        await prefs.setBool('tahfiz_mode_chosen_v1', true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> awardKidsProgress({
+    int xp = 0,
+    int coins = 0,
+    int streakDelta = 0,
+    int heartDelta = 0,
+    bool resetStreak = false,
+    bool refillHearts = false,
+  }) async {
+    _kidsXp = (_kidsXp + xp).clamp(0, 999999);
+    _kidsCoins = (_kidsCoins + coins).clamp(0, 999999);
+    _kidsStreak = resetStreak ? 0 : (_kidsStreak + streakDelta).clamp(0, 9999);
+    _kidsHearts =
+        refillHearts ? 3 : (_kidsHearts + heartDelta).clamp(0, 3);
+    kidsStatsVersionNotifier.value++;
+    notifyListeners();
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setInt('tahfiz_kids_xp_v1', _kidsXp);
+      await prefs.setInt('tahfiz_kids_coins_v1', _kidsCoins);
+      await prefs.setInt('tahfiz_kids_streak_v1', _kidsStreak);
+      await prefs.setInt('tahfiz_kids_hearts_v1', _kidsHearts);
+    } catch (_) {}
+  }
+
   /// Web AI model download progress notifier (fine-grained reactive updates).
   final ValueNotifier<ModelDownloadProgress> modelDownloadNotifier =
       ValueNotifier<ModelDownloadProgress>(const ModelDownloadProgress());
@@ -1815,6 +1881,16 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      _tahfizKidsMode = prefs.getBool('tahfiz_kids_mode_v1') ?? false;
+      _hasChosenTahfizMode = prefs.getBool('tahfiz_mode_chosen_v1') ?? false;
+      _kidsXp = prefs.getInt('tahfiz_kids_xp_v1') ?? 0;
+      _kidsCoins = prefs.getInt('tahfiz_kids_coins_v1') ?? 50;
+      _kidsStreak = prefs.getInt('tahfiz_kids_streak_v1') ?? 0;
+      _kidsHearts = (prefs.getInt('tahfiz_kids_hearts_v1') ?? 3).clamp(0, 3);
+      tahfizKidsModeNotifier.value = _tahfizKidsMode;
+      tahfizModeChosenNotifier.value = _hasChosenTahfizMode;
+      kidsStatsVersionNotifier.value++;
+
       themeNotifier.value = _theme;
       languageNotifier.value = _lang;
       modeNotifier.value = currentMode;
@@ -1845,6 +1921,15 @@ class AppState extends ChangeNotifier {
     prayerFlowConfigNotifier.value = PrayerFlowConfig.defaultConfig();
     savedPrayerPresets = const [];
     savedPrayerPresetsNotifier.value = const [];
+    _tahfizKidsMode = false;
+    _hasChosenTahfizMode = false;
+    _kidsXp = 0;
+    _kidsCoins = 50;
+    _kidsStreak = 0;
+    _kidsHearts = 3;
+    tahfizKidsModeNotifier.value = false;
+    tahfizModeChosenNotifier.value = false;
+    kidsStatsVersionNotifier.value++;
     _seenBannerIds.clear();
     await load();
   }

@@ -23,6 +23,7 @@ import '../voice_ayat_guide_screen.dart';
 import '../widgets/dialogs/dialog_service.dart';
 import '../widgets/dialogs/tv_cast_sheet.dart';
 import '../widgets/hafiz_guided_hub_view.dart';
+import '../widgets/hafiz_kids_ui.dart';
 import '../widgets/hafiz_reminder_sheet.dart';
 import 'home_visuals.dart';
 
@@ -840,36 +841,102 @@ class MiHafizFlavorHomeView extends StatelessWidget {
       );
     }
 
-    return Stack(
-      children: [
-        Column(
+    final app = AppState.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.tahfizKidsModeNotifier,
+        app.tahfizModeChosenNotifier,
+      ]),
+      builder: (context, _) {
+        if (!app.hasChosenTahfizMode) {
+          return KidsModeSelectorScreen(
+            onSelectKidsMode: (kids) {
+              unawaited(app.setTahfizKidsMode(kids, markChosen: true));
+            },
+          );
+        }
+        final bool isKids = app.isKidsMode;
+
+        final Widget homeContent = Stack(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-              child: _FlavorTopBar(
-                config: AppFlavorConfig.mihafizConfig,
-                p: p,
-                brandIcon: Icons.workspace_premium_rounded,
-                onOpenSettings: onOpenSettings,
-                trailingExtra: _CircleActionBtn(
-                  p: p,
-                  icon: Icons.notifications_active_rounded,
-                  onTap: () => unawaited(HafizReminderSheet.show(context)),
+            Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: _FlavorTopBar(
+                    config: AppFlavorConfig.mihafizConfig,
+                    p: p,
+                    brandIcon: isKids
+                        ? Icons.sports_esports_rounded
+                        : Icons.workspace_premium_rounded,
+                    onOpenSettings: onOpenSettings,
+                    trailingExtra: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Kids3DButton(
+                          key: const ValueKey('mihafiz_kids_mode_switch_btn'),
+                          palette: isKids
+                              ? KidsToyboxTheme.gold
+                              : KidsToyboxTheme.sky,
+                          borderRadius: 999,
+                          depth: 2.5,
+                          showSparkle: isKids,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          onTap: () => unawaited(
+                            KidsModeSwitchSheet.show(context),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isKids
+                                    ? Icons.sports_esports_rounded
+                                    : Icons.workspace_premium_rounded,
+                                size: 14,
+                                color: isKids
+                                    ? const Color(0xFF78350F)
+                                    : Colors.white,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                isKids ? 'Kids' : 'Pro',
+                                style: TextStyle(
+                                  color: isKids
+                                      ? const Color(0xFF78350F)
+                                      : Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _CircleActionBtn(
+                          p: p,
+                          icon: Icons.notifications_active_rounded,
+                          onTap: () =>
+                              unawaited(HafizReminderSheet.show(context)),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                Expanded(
+                  child: HafizGuidedHubView(
+                    controller: controller,
+                    unifiedMode: true,
+                    bottomPadding: safeBottom + 116,
+                    onOpenProTab: (tabIdx) =>
+                        unawaited(onOpenProStudio(initialTabIndex: tabIdx)),
+                    onOpenMoreHafalanTools: onOpenMoreHafalanTools,
+                  ),
+                ),
+              ],
             ),
-            Expanded(
-              child: HafizGuidedHubView(
-                controller: controller,
-                unifiedMode: true,
-                bottomPadding: safeBottom + 116,
-                onOpenProTab: (tabIdx) =>
-                    unawaited(onOpenProStudio(initialTabIndex: tabIdx)),
-                onOpenMoreHafalanTools: onOpenMoreHafalanTools,
-              ),
-            ),
-          ],
-        ),
 
         // Floating rounded-pill Bottom Navigation Bar (Mi-Qro / Mi-Pray style)
         // with protruding glowing center Resume Hafalan orb button
@@ -991,6 +1058,9 @@ class MiHafizFlavorHomeView extends StatelessWidget {
           ),
         ),
       ],
+    );
+        return isKids ? KidsToyboxBackdrop(child: homeContent) : homeContent;
+      },
     );
   }
 }

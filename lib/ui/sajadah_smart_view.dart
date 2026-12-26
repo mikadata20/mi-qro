@@ -14,11 +14,13 @@ import '../core/app_state.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_ring_remote_service.dart';
 import '../core/prayer_schedule_service.dart';
 import '../core/qibla_compass_service.dart';
 import '../core/qibla_math.dart';
 import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
+import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
 import 'widgets/prayer_posture_widget.dart';
 import 'widgets/qibla_compass_dial.dart';
 
@@ -615,9 +617,92 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
     unawaited(scheduleSvc.ensureLoaded());
     unawaited(_initSensors());
+    unawaited(_initRingRemote());
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+  }
+
+  Future<void> _initRingRemote() async {
+    final ring = PrayerRingRemoteService.instance;
+    await ring.ensureLoaded();
+    if (!mounted) return;
+    await ring.registerConsumer(
+      'sajadah_smart',
+      onAction: _handleRingAction,
+      maxDebounceMs: 180,
+    );
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    if (_tabIndex == 2) {
+      if (_dzikirSubMode == 0) {
+        switch (action) {
+          case PrayerRingAction.nextAyah:
+            _incrementTasbih(fromVoice: false);
+            break;
+          case PrayerRingAction.prevAyah:
+            _tasbihAutoNextTimer?.cancel();
+            if (_tasbihCount > 0) {
+              setState(() => _tasbihCount--);
+            } else {
+              setState(() {
+                _tasbihIndex = (_tasbihIndex - 1 + _tasbihPresets.length) %
+                    _tasbihPresets.length;
+                _tasbihCount = 0;
+                _customTasbihTarget = null;
+              });
+            }
+            break;
+          case PrayerRingAction.nextRakaat:
+            _tasbihAutoNextTimer?.cancel();
+            setState(() {
+              _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
+              _tasbihCount = 0;
+              _customTasbihTarget = null;
+            });
+            break;
+          case PrayerRingAction.toggleMic:
+            unawaited(_toggleVoiceDzikir());
+            break;
+          case PrayerRingAction.none:
+            break;
+        }
+      } else {
+        final items = _alMatsuratItems;
+        switch (action) {
+          case PrayerRingAction.nextAyah:
+            _incrementAlMatsurat(fromVoice: false);
+            break;
+          case PrayerRingAction.prevAyah:
+            _tasbihAutoNextTimer?.cancel();
+            if (_alMatsuratCount > 0) {
+              setState(() => _alMatsuratCount--);
+            } else if (_alMatsuratIndex > 0) {
+              _selectAlMatsuratIndex(_alMatsuratIndex - 1);
+            }
+            break;
+          case PrayerRingAction.nextRakaat:
+            if (items.isNotEmpty) {
+              _selectAlMatsuratIndex((_alMatsuratIndex + 1) % items.length);
+            }
+            break;
+          case PrayerRingAction.toggleMic:
+            unawaited(_toggleVoiceDzikir());
+            break;
+          case PrayerRingAction.none:
+            break;
+        }
+      }
+      return;
+    }
+
+    if (_tabIndex == 1 &&
+        (action == PrayerRingAction.nextAyah ||
+            action == PrayerRingAction.nextRakaat)) {
+      unawaited(LiveSholatScreen.show(context, initialSlot: _selectedSlot));
+    }
   }
 
   Future<void> _initSensors() async {
@@ -754,6 +839,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _clockTimer?.cancel();
     _tasbihBlinkTimer?.cancel();
     _tasbihAutoNextTimer?.cancel();
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('sajadah_smart'),
+    );
     unawaited(_stopVoiceDzikir());
     super.dispose();
   }
@@ -969,7 +1057,67 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          ValueListenableBuilder<PrayerRingInputMode>(
+            valueListenable: PrayerRingRemoteService.instance.inputModeNotifier,
+            builder: (context, ringMode, _) {
+              final bool ringActive = ringMode.ringActive;
+              final Color ringColor =
+                  ringActive ? emerald : const Color(0xFF0EA5E9);
+              return InkWell(
+                key: const ValueKey('sajadah_header_ring_btn'),
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => unawaited(
+                  showPrayerRingRemoteSheet(
+                    context,
+                    forceDark: isDark,
+                    initialTestContext: _tabIndex == 2
+                        ? PrayerRingTestContext.dzikir
+                        : PrayerRingTestContext.sajadah,
+                  ),
+                ),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: ringColor.withValues(
+                      alpha: ringActive
+                          ? (isDark ? 0.22 : 0.14)
+                          : (isDark ? 0.12 : 0.08),
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: ringColor.withValues(
+                        alpha: ringActive ? 0.55 : 0.28,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        ringActive
+                            ? Icons.bluetooth_connected_rounded
+                            : Icons.bluetooth_rounded,
+                        size: 14.5,
+                        color: ringColor,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        'Ring',
+                        style: TextStyle(
+                          color: textCol,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 6),
           InkWell(
             key: const ValueKey('sajadah_location_chip'),
             borderRadius: BorderRadius.circular(14),
@@ -2308,6 +2456,42 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       icon: const Icon(Icons.skip_next_rounded, size: 18),
                       label: Text(isId ? 'Dzikir Berikut' : 'Next Dzikir'),
                     ),
+                    ValueListenableBuilder<PrayerRingInputMode>(
+                      valueListenable:
+                          PrayerRingRemoteService.instance.inputModeNotifier,
+                      builder: (context, ringMode, _) {
+                        final bool active = ringMode.ringActive;
+                        return OutlinedButton.icon(
+                          key: const ValueKey('sajadah_tasbih_ring_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor:
+                                active ? emerald : const Color(0xFF0EA5E9),
+                            side: BorderSide(
+                              color: (active ? emerald : const Color(0xFF0EA5E9))
+                                  .withValues(alpha: 0.55),
+                            ),
+                          ),
+                          onPressed: () => unawaited(
+                            showPrayerRingRemoteSheet(
+                              context,
+                              forceDark: isDark,
+                              initialTestContext: PrayerRingTestContext.dzikir,
+                            ),
+                          ),
+                          icon: Icon(
+                            active
+                                ? Icons.bluetooth_connected_rounded
+                                : Icons.bluetooth_rounded,
+                            size: 17,
+                          ),
+                          label: Text(
+                            active
+                                ? (isId ? 'Ring Aktif' : 'Ring Active')
+                                : (isId ? 'Ring Tasbih' : 'BT Ring'),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -3020,6 +3204,42 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                           ? (isId ? 'Berikut' : 'Next')
                           : (isId ? 'Ulangi' : 'Restart'),
                     ),
+                  ),
+                  ValueListenableBuilder<PrayerRingInputMode>(
+                    valueListenable:
+                        PrayerRingRemoteService.instance.inputModeNotifier,
+                    builder: (context, ringMode, _) {
+                      final bool active = ringMode.ringActive;
+                      return OutlinedButton.icon(
+                        key: const ValueKey('sajadah_almatsurat_ring_btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor:
+                              active ? emerald : const Color(0xFF0EA5E9),
+                          side: BorderSide(
+                            color: (active ? emerald : const Color(0xFF0EA5E9))
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        onPressed: () => unawaited(
+                          showPrayerRingRemoteSheet(
+                            context,
+                            forceDark: isDark,
+                            initialTestContext: PrayerRingTestContext.dzikir,
+                          ),
+                        ),
+                        icon: Icon(
+                          active
+                              ? Icons.bluetooth_connected_rounded
+                              : Icons.bluetooth_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          active
+                              ? (isId ? 'Ring Aktif' : 'Ring Active')
+                              : (isId ? 'Ring Dzikir' : 'BT Ring'),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

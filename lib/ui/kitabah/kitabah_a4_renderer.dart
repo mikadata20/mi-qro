@@ -53,7 +53,7 @@ class KitabahA4Renderer {
     double widthAt(int idx) {
       if (pressures == null || idx >= pressures.length) return baseWidth;
       final p = pressures[idx].clamp(0.45, 1.45);
-      return (baseWidth * p).clamp(1.6, 36.0);
+      return (baseWidth * p).clamp(1.0, 64.0);
     }
 
     if (points.length == 1) {
@@ -138,7 +138,7 @@ class KitabahA4Renderer {
     }
     for (int i = 0; i < points.length - 1; i++) {
       final w = (baseWidth * ((pressures[i] + pressures[i + 1]) * 0.5))
-          .clamp(1.5, 36.0);
+          .clamp(1.0, 64.0);
       canvas.drawLine(
         points[i],
         points[i + 1],

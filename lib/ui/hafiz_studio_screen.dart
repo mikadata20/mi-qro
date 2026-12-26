@@ -19,6 +19,7 @@ import 'widgets/hafiz_adaptive_program_tab.dart';
 import 'widgets/hafiz_advanced_drills_view.dart';
 import 'widgets/hafiz_guided_hub_view.dart';
 import 'widgets/hafiz_khatam_map_tab.dart';
+import 'widgets/hafiz_kids_ui.dart';
 import 'widgets/hafiz_mhq_exam_view.dart';
 import 'widgets/hafiz_practice_drills_view.dart';
 import 'widgets/hafiz_stage_flow_hub.dart';
@@ -907,7 +908,7 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? const Color(0xFF10B981) : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
@@ -918,9 +919,75 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
             color: selected
                 ? Colors.white
                 : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
-            fontSize: 11.2,
+            fontSize: 10.6,
             fontWeight: FontWeight.w800,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKidsModeTogglePill(bool isKids, {bool compact = false}) {
+    if (compact) {
+      return IconButton(
+        key: const ValueKey('studio_kids_mode_toggle_btn'),
+        tooltip: isKids
+            ? (_isId ? 'Mode Kids (Ketuk untuk ganti)' : 'Kids Mode (Tap to switch)')
+            : (_isId ? 'Mode Pro (Ketuk untuk ganti)' : 'Pro Mode (Tap to switch)'),
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.all(4),
+        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+        onPressed: () => unawaited(KidsModeSwitchSheet.show(context)),
+        icon: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: isKids
+                ? const Color(0xFFFDE047)
+                : Colors.white.withValues(alpha: 0.16),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: isKids
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.30),
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            isKids ? '🎈' : '🎓',
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Kids3DButton(
+        key: const ValueKey('studio_kids_mode_toggle_btn'),
+        palette: isKids ? KidsToyboxTheme.gold : KidsToyboxTheme.white,
+        borderRadius: 999,
+        depth: 2.2,
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        onTap: () => unawaited(KidsModeSwitchSheet.show(context)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isKids ? '🎈' : '🎓',
+              style: const TextStyle(fontSize: 12),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              isKids ? 'Kids' : 'Pro',
+              style: TextStyle(
+                color: isKids
+                    ? const Color(0xFF78350F)
+                    : KidsToyboxTheme.inkDark,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -932,217 +999,73 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
     final isDark = app.isDarkMode;
     final c = app.colors;
 
-    if (!_isProMode) {
-      return Scaffold(
-        backgroundColor:
-            isDark ? const Color(0xFF081418) : const Color(0xFFF3F8FC),
-        appBar: AppBar(
-          backgroundColor:
-              isDark ? const Color(0xFF0B1C22) : const Color(0xFFF3F8FC),
-          foregroundColor: c.text,
-          elevation: 0,
-          title: Text(
-            _isId ? 'Studio Hafalan' : 'Memorization Studio',
-            style: TextStyle(
-              color: c.text,
-              fontSize: 16.5,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          actions: [
-            Center(child: _buildModeSwitcherPill(isDark: isDark)),
-          ],
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: HafizGuidedHubView(
-              controller: widget.controller,
-              onOpenProTab: (tabIdx) {
-                setState(() {
-                  _isProMode = true;
-                  _activeStageIndex = tabIdx.clamp(0, 4);
-                });
-              },
-              onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools == null
-                  ? null
-                  : () {
-                      final cb = widget.onOpenMoreHafalanTools!;
-                      Navigator.of(context).pop();
-                      WidgetsBinding.instance.addPostFrameCallback((_) => cb());
-                    },
-            ),
-          ),
-        ),
-      );
-    }
-
-    final scaffoldBg =
-        isDark ? const Color(0xFF0A1419) : const Color(0xFFF1FBF8);
-    final activeStage =
-        _activeStageIndex != null ? kHafizStages[_activeStageIndex!] : null;
-
-    return PopScope(
-      canPop: _activeStageIndex == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _activeStageIndex != null) {
-          HapticFeedback.selectionClick();
-          setState(() => _activeStageIndex = null);
-        }
-      },
-      child: Scaffold(
-        backgroundColor: scaffoldBg,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          leading: IconButton(
-            tooltip: _activeStageIndex != null
-                ? (_isId ? 'Kembali ke Peta Alur' : 'Back to Stage Flow')
-                : MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              if (_activeStageIndex != null) {
-                setState(() => _activeStageIndex = null);
-              } else {
-                Navigator.of(context).maybePop();
-              }
-            },
-            icon: Icon(
-              _activeStageIndex != null
-                  ? Icons.arrow_back_ios_new_rounded
-                  : Icons.arrow_back_rounded,
-              size: 20,
-            ),
-          ),
-          flexibleSpace: AnimatedContainer(
-            duration: const Duration(milliseconds: 360),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: activeStage != null
-                    ? (isDark
-                        ? [
-                            activeStage.colorEnd.withValues(alpha: 0.72),
-                            const Color(0xFF102029),
-                          ]
-                        : [activeStage.colorStart, activeStage.colorEnd])
-                    : (isDark
-                        ? const [Color(0xFF0F2942), Color(0xFF102029)]
-                        : const [Color(0xFF0EA5E9), Color(0xFF4F46E5)]),
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.tahfizKidsModeNotifier,
+      builder: (_, isKids, __) {
+        if (!_isProMode) {
+          final Widget guidedBody = Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: HafizGuidedHubView(
+                controller: widget.controller,
+                onOpenProTab: (tabIdx) {
+                  setState(() {
+                    _isProMode = true;
+                    _activeStageIndex = tabIdx.clamp(0, 4);
+                  });
+                },
+                onOpenMoreHafalanTools: widget.onOpenMoreHafalanTools == null
+                    ? null
+                    : () {
+                        final cb = widget.onOpenMoreHafalanTools!;
+                        Navigator.of(context).pop();
+                        WidgetsBinding.instance
+                            .addPostFrameCallback((_) => cb());
+                      },
               ),
             ),
-          ),
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (activeStage != null) ...[
-                    Text(
-                      'Stage ${activeStage.index + 1} • ',
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Icon(activeStage.icon, size: 16.5, color: Colors.white),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        activeStage.title(_isId),
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ] else
-                    Expanded(
-                      child: Text(
-                        AppFlavorConfig.current.flavor == AppFlavor.mihafiz
-                            ? 'Mi-Hafiz Studio'
-                            : 'Hafiz Studio Pro',
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
-              Text(
-                activeStage != null
-                    ? activeStage.subtitle(_isId)
-                    : (_isId
-                        ? 'Alur Petualangan Hafiz • 5 Stage Seru'
-                        : 'Hafiz Adventure Flow • 5 Fun Stages'),
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: Colors.white.withValues(alpha: 0.88),
-                  fontWeight: FontWeight.w600,
-                ),
+          );
+
+          return Scaffold(
+            backgroundColor: isKids
+                ? KidsToyboxTheme.skyMid
+                : (isDark ? const Color(0xFF081418) : const Color(0xFFF3F8FC)),
+            appBar: AppBar(
+              backgroundColor: isKids
+                  ? KidsToyboxTheme.skyTop
+                  : (isDark
+                      ? const Color(0xFF0B1C22)
+                      : const Color(0xFFF3F8FC)),
+              foregroundColor: isKids ? KidsToyboxTheme.inkDark : c.text,
+              elevation: 0,
+              title: Text(
+                isKids
+                    ? (_isId ? 'Studio Hafalan Kids ⭐' : 'Kids Hafiz Studio ⭐')
+                    : (_isId ? 'Studio Hafalan' : 'Memorization Studio'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-          actions: [
-            if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
-              Center(child: _buildModeSwitcherPill(isDark: true)),
-            IconButton(
-              tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
-              onPressed: () {
-                unawaited(KitabahCanvasScreen.show(
-                  context,
-                  controller: widget.controller,
-                  initialSurah: _tikrarSurah,
-                  initialAyah: _tikrarStart,
-                ));
-              },
-              icon: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.28),
-                  ),
+                style: TextStyle(
+                  color: isKids ? KidsToyboxTheme.inkDark : c.text,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w900,
                 ),
-                alignment: Alignment.center,
-                child: const Icon(Icons.edit_outlined,
-                    color: Colors.white, size: 17),
               ),
+              actions: [
+                Center(child: _buildKidsModeTogglePill(isKids)),
+                Center(child: _buildModeSwitcherPill(isDark: isDark && !isKids)),
+              ],
             ),
-            IconButton(
-              tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
-              onPressed: _showAddUnitDialog,
-              icon: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.28),
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: const Icon(Icons.add_rounded,
-                    color: Colors.white, size: 20),
-              ),
-            ),
-            const SizedBox(width: 4),
-          ],
-        ),
-        body: Center(
+            body: isKids ? KidsToyboxBackdrop(child: guidedBody) : guidedBody,
+          );
+        }
+
+        final scaffoldBg = isKids
+            ? KidsToyboxTheme.skyMid
+            : (isDark ? const Color(0xFF0A1419) : const Color(0xFFF1FBF8));
+        final activeStage =
+            _activeStageIndex != null ? kHafizStages[_activeStageIndex!] : null;
+
+        final Widget stageBody = Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
             child: AnimatedSwitcher(
@@ -1181,11 +1104,189 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                     ),
             ),
           ),
-        ),
-        bottomNavigationBar: activeStage == null
-            ? null
-            : _buildStageBottomNav(activeStage, isDark: isDark),
-      ),
+        );
+
+        return PopScope(
+          canPop: _activeStageIndex == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _activeStageIndex != null) {
+              HapticFeedback.selectionClick();
+              setState(() => _activeStageIndex = null);
+            }
+          },
+          child: Scaffold(
+            backgroundColor: scaffoldBg,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              leading: IconButton(
+                tooltip: _activeStageIndex != null
+                    ? (_isId ? 'Kembali ke Peta Alur' : 'Back to Stage Flow')
+                    : MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  if (_activeStageIndex != null) {
+                    setState(() => _activeStageIndex = null);
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+                icon: Icon(
+                  _activeStageIndex != null
+                      ? Icons.arrow_back_ios_new_rounded
+                      : Icons.arrow_back_rounded,
+                  size: 20,
+                ),
+              ),
+              flexibleSpace: AnimatedContainer(
+                duration: const Duration(milliseconds: 360),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: isKids
+                        ? const [Color(0xFF0EA5E9), Color(0xFF14B8A6)]
+                        : (activeStage != null
+                            ? (isDark
+                                ? [
+                                    activeStage.colorEnd
+                                        .withValues(alpha: 0.72),
+                                    const Color(0xFF102029),
+                                  ]
+                                : [activeStage.colorStart, activeStage.colorEnd])
+                            : (isDark
+                                ? const [Color(0xFF0F2942), Color(0xFF102029)]
+                                : const [
+                                    Color(0xFF0EA5E9),
+                                    Color(0xFF4F46E5),
+                                  ])),
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+              ),
+              titleSpacing: 0,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (activeStage != null) ...[
+                        Icon(activeStage.icon, size: 15, color: Colors.white),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Stage ${activeStage.index + 1} • ${activeStage.title(_isId)}',
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ] else
+                        Expanded(
+                          child: Text(
+                            isKids
+                                ? 'Mi-Hafiz Kids ⭐'
+                                : (AppFlavorConfig.current.flavor ==
+                                        AppFlavor.mihafiz
+                                    ? 'Mi-Hafiz Studio'
+                                    : 'Hafiz Studio Pro'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                  ),
+                  Text(
+                    activeStage != null
+                        ? activeStage.subtitle(_isId)
+                        : (_isId
+                            ? 'Alur Petualangan Hafiz • 5 Stage Seru'
+                            : 'Hafiz Adventure Flow • 5 Fun Stages'),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Colors.white.withValues(alpha: 0.88),
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+              actions: [
+                _buildKidsModeTogglePill(isKids, compact: true),
+                if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
+                  Center(child: _buildModeSwitcherPill(isDark: true)),
+                IconButton(
+                  tooltip: _isId ? 'Latihan Tulis (Kitabah)' : 'Writing Drill',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  onPressed: () {
+                    unawaited(KitabahCanvasScreen.show(
+                      context,
+                      controller: widget.controller,
+                      initialSurah: _tikrarSurah,
+                      initialAyah: _tikrarStart,
+                    ));
+                  },
+                  icon: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.edit_outlined,
+                        color: Colors.white, size: 16),
+                  ),
+                ),
+                IconButton(
+                  tooltip: _isId ? 'Tambah Hafalan' : 'Add Target',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  onPressed: _showAddUnitDialog,
+                  icon: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.add_rounded,
+                        color: Colors.white, size: 18),
+                  ),
+                ),
+                const SizedBox(width: 2),
+              ],
+            ),
+            body: isKids ? KidsToyboxBackdrop(child: stageBody) : stageBody,
+            bottomNavigationBar: activeStage == null
+                ? null
+                : _buildStageBottomNav(
+                    activeStage,
+                    isDark: isDark,
+                    isKids: isKids,
+                  ),
+          ),
+        );
+      },
     );
   }
 
@@ -1231,10 +1332,113 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
     }
   }
 
-  Widget _buildStageBottomNav(HafizStageMeta stage, {required bool isDark}) {
+  Widget _buildStageBottomNav(
+    HafizStageMeta stage, {
+    required bool isDark,
+    bool isKids = false,
+  }) {
     final bool hasNext = stage.index < kHafizStages.length - 1;
     final HafizStageMeta? nextStage =
         hasNext ? kHafizStages[stage.index + 1] : null;
+    if (isKids) {
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.94),
+          border: const Border(
+            top: BorderSide(color: Color(0xFFBAE6FD), width: 1.3),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Row(
+                children: [
+                  Kids3DButton(
+                    palette: KidsToyboxTheme.white,
+                    borderRadius: 999,
+                    depth: 3,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _activeStageIndex = null);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.map_outlined,
+                            size: 17, color: Color(0xFF0F766E)),
+                        const SizedBox(width: 5),
+                        Text(
+                          _isId ? 'Peta Alur' : 'All Stages',
+                          style: const TextStyle(
+                            color: KidsToyboxTheme.inkDark,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Kids3DButton(
+                      palette: nextStage != null
+                          ? KidsToyboxTheme.sky
+                          : KidsToyboxTheme.green,
+                      borderRadius: 999,
+                      depth: 3.5,
+                      showSparkle: true,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 11),
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        if (nextStage != null) {
+                          unawaited(HafizCelebrationSound.instance
+                              .playWordPop(comboIndex: nextStage.index));
+                          _openStage(nextStage.index);
+                        } else {
+                          unawaited(HafizCelebrationSound.instance
+                              .playAyahCompleteChime());
+                          setState(() => _activeStageIndex = null);
+                        }
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              nextStage != null
+                                  ? (_isId
+                                      ? 'Lanjut: ${nextStage.emoji} ${nextStage.titleId}'
+                                      : 'Next: ${nextStage.emoji} ${nextStage.titleEn}')
+                                  : (_isId
+                                      ? '🏆 Selesai • Kembali ke Alur 🚀'
+                                      : '🏆 Finish • Back to Path 🚀'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final barBg = isDark ? const Color(0xFF0E1D26) : Colors.white;
     final border = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
 
@@ -3070,6 +3274,10 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
       return _buildActiveExamQuestion(_examQuestions[_examIndex]);
     }
 
+    if (AppState.instance.isKidsMode) {
+      return _buildKidsTasmiExamTab();
+    }
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
       children: [
@@ -3358,6 +3566,361 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  /// Toybox Glossy Kids Mode Stage 5 • Ujian & Tasmi' MHQ (Mockup 5).
+  Widget _buildKidsTasmiExamTab() {
+    return ListView(
+      key: const ValueKey('kids_stage5_exam_list'),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: KidsTopStatsRow(isId: _isId),
+        ),
+        const SizedBox(height: 10),
+        // Sub-mode 3D Candy Switcher (`🎯 Sambung Acak` | `🏆 Tasmi' MHQ`)
+        Row(
+          children: [
+            Expanded(
+              child: Kids3DButton(
+                palette: _examSubMode == 0
+                    ? KidsToyboxTheme.green
+                    : KidsToyboxTheme.white,
+                borderRadius: 16,
+                depth: 3.5,
+                showSparkle: _examSubMode == 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                onTap: () => setState(() => _examSubMode = 0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _isId ? '🎯 Sambung Acak' : '🎯 Random Exam',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: _examSubMode == 0
+                              ? Colors.white
+                              : KidsToyboxTheme.inkDark,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Kids3DButton(
+                palette: _examSubMode == 1
+                    ? KidsToyboxTheme.gold
+                    : KidsToyboxTheme.white,
+                borderRadius: 16,
+                depth: 3.5,
+                showSparkle: _examSubMode == 1,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                onTap: () => setState(() => _examSubMode = 1),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _isId
+                            ? '🏆 Tasmi\' MHQ (Skor 100)'
+                            : '🏆 MHQ Single-Sitting',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w900,
+                          color: _examSubMode == 1
+                              ? const Color(0xFF78350F)
+                              : KidsToyboxTheme.inkDark,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_examSubMode == 1)
+          HafizMhqExamView(
+            controller: widget.controller,
+            initialJuz: _examJuz,
+            initialSurah: _examCustomSurah,
+          )
+        else
+          KidsDashedCard(
+            key: const ValueKey('kids_stage5_exam_card'),
+            backgroundColor: KidsToyboxTheme.parchment,
+            borderColor: const Color(0xFF2DD4BF),
+            outerBorderColor: const Color(0xFF5EEAD4),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _isId
+                                ? '🎯 Ujian Tasmi\' Berjenjang (4 Tingkat)'
+                                : '🎯 4-Tier Tasmi\' Exam',
+                            style: const TextStyle(
+                              color: KidsToyboxTheme.inkDark,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            _isId
+                                ? 'Pilih jenjang ujian seru: Misi Hari Ini, Sertifikasi 1 Juz, Muroja\'ah Hafalan Saya, atau 1 Surat Penuh!'
+                                : 'Pick your fun challenge: Today\'s Mission, 1-Juz Certification, My SRS, or Single Surah!',
+                            style: const TextStyle(
+                              color: KidsToyboxTheme.inkMuted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const KidsMascot(
+                      type: KidsMascotType.hufiExplorer,
+                      mood: KidsMascotMood.happy,
+                      size: 62,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  _isId ? 'Jenjang Ujian:' : 'Exam Tier:',
+                  style: const TextStyle(
+                    color: KidsToyboxTheme.inkDark,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (HafizProgramService.instance.isEnrolled)
+                      _kidsExamTierBtn(
+                        'today_mission',
+                        _isId ? '1. Misi Hari Ini' : '1. Today',
+                      ),
+                    _kidsExamTierBtn(
+                      'juz_cert',
+                      _isId
+                          ? '2. Sertifikasi Juz $_examJuz'
+                          : '2. Juz $_examJuz Exam',
+                    ),
+                    _kidsExamTierBtn(
+                      'my_hafalan',
+                      _isId
+                          ? '3. Hafalan Saya (${_srs.units.length})'
+                          : '3. My SRS (${_srs.units.length})',
+                    ),
+                    _kidsExamTierBtn(
+                      'custom_surah',
+                      _isId ? '4. 1 Surat Khusus' : '4. Single Surah',
+                    ),
+                  ],
+                ),
+                if (_examScope == 'juz_cert') ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    initialValue: _examJuz,
+                    dropdownColor: Colors.white,
+                    style: const TextStyle(
+                      color: KidsToyboxTheme.inkDark,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: InputDecoration(
+                      labelText:
+                          _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    items: List.generate(30, (i) {
+                      final j = i + 1;
+                      final info = QuranJuzCatalog.getJuz(j);
+                      final rec =
+                          HafizProgramService.instance.juzExamRecord(j);
+                      final badge = rec != null && rec.isPassed
+                          ? ' ✅ (${rec.bestScore}%)'
+                          : '';
+                      return DropdownMenuItem(
+                        value: j,
+                        child: Text('Juz $j • ${info.nameLatin}$badge'),
+                      );
+                    }),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _examJuz = v);
+                    },
+                  ),
+                ],
+                if (_examScope == 'custom_surah') ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    initialValue: _examCustomSurah,
+                    dropdownColor: Colors.white,
+                    style: const TextStyle(
+                      color: KidsToyboxTheme.inkDark,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    items: List.generate(114, (i) {
+                      final s = i + 1;
+                      return DropdownMenuItem(
+                        value: s,
+                        child: Text('$s. ${_surahLatin(s)}'),
+                      );
+                    }),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _examCustomSurah = v);
+                    },
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      _isId ? 'Jumlah Soal:' : 'Questions:',
+                      style: const TextStyle(
+                        color: KidsToyboxTheme.inkDark,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    for (final n in const [3, 5, 7, 10])
+                      Kids3DButton(
+                        palette: _examCount == n
+                            ? KidsToyboxTheme.gold
+                            : KidsToyboxTheme.white,
+                        borderRadius: 12,
+                        depth: 2.5,
+                        showSparkle: _examCount == n,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 13, vertical: 7),
+                        onTap: () => setState(() => _examCount = n),
+                        child: Text(
+                          _examCount == n ? '$n ★' : '$n',
+                          style: TextStyle(
+                            color: _examCount == n
+                                ? const Color(0xFF78350F)
+                                : KidsToyboxTheme.inkDark,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Kids3DButton(
+                  key: const ValueKey('kids_start_tasmi_exam_btn'),
+                  palette: KidsToyboxTheme.green,
+                  borderRadius: 18,
+                  depth: 4,
+                  showSparkle: true,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  onTap: _startTasmiExam,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.play_arrow_rounded,
+                          color: Colors.white, size: 22),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _examScope == 'juz_cert'
+                              ? (_isId
+                                  ? 'Mulai Ujian Sertifikasi Juz $_examJuz'
+                                  : 'Start Juz $_examJuz Exam')
+                              : (_isId
+                                  ? 'Mulai Ujian Tasmi\''
+                                  : 'Start Tasmi\' Exam'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _kidsExamTierBtn(String scope, String label) {
+    final active = _examScope == scope;
+    return Kids3DButton(
+      palette: active ? KidsToyboxTheme.green : KidsToyboxTheme.white,
+      borderRadius: 14,
+      depth: 2.5,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      onTap: () => setState(() => _examScope = scope),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (active) ...[
+            const Icon(Icons.check_rounded, size: 14, color: Colors.white),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: active ? Colors.white : KidsToyboxTheme.inkDark,
+              fontSize: 11.8,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

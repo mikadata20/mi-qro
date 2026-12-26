@@ -13,6 +13,7 @@ import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/quran_translation_service.dart';
 import 'hafiz_guided_practice_screen.dart';
+import 'hafiz_kids_ui.dart';
 
 /// **Step 1: Simak & Ikuti (Word-by-Word Highlighted Block Listening)**.
 ///
@@ -312,6 +313,11 @@ class _HafizGuidedListenScreenState extends State<HafizGuidedListenScreen> {
       addStars: 5,
       markBlockCompleted: true,
     );
+    if (AppState.instance.isKidsMode) {
+      unawaited(
+        AppState.instance.awardKidsProgress(xp: 25, coins: 5, streakDelta: 1),
+      );
+    }
     await HafizSrsService.instance.addUnit(
       surah: _surah,
       startAyah: _startAyah,
@@ -358,6 +364,717 @@ class _HafizGuidedListenScreenState extends State<HafizGuidedListenScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (_, isKids, __) {
+        if (isKids) {
+          return _buildKidsListenScaffold(context);
+        }
+        return _buildProListenScaffold(context);
+      },
+    );
+  }
+
+  Widget _buildKidsListenScaffold(BuildContext context) {
+    final verse = widget.controller.repository.getVerse(_surah, _activeAyah);
+    final words = verse?.uthmaniWords ?? const <String>[];
+    final block = _blockInfo;
+    final progress = (_ayahIndexInBlock / _totalAyahsInBlock).clamp(0.0, 1.0);
+
+    return Scaffold(
+      backgroundColor: KidsToyboxTheme.skyMid,
+      body: KidsToyboxBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Column(
+                children: [
+                  // ── Kids Top Header (Mockup 2) ────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                    child: Row(
+                      children: [
+                        Kids3DCircleButton(
+                          icon: Icons.chevron_left_rounded,
+                          palette: KidsToyboxTheme.sky,
+                          size: 40,
+                          iconSize: 24,
+                          onTap: () => Navigator.of(context).pop(),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      '${_surahName(_surah)} • ${_isId ? "Blok" : "Block"} ${block.blockIndex}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: KidsToyboxTheme.inkDark,
+                                        fontSize: 16.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 18,
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                      color: const Color(0xFFBAE6FD)),
+                                ),
+                                child: Text(
+                                  _isId
+                                      ? 'Ayat $_startAyah–$_endAyah'
+                                      : 'Ayah $_startAyah–$_endAyah',
+                                  style: const TextStyle(
+                                    color: KidsToyboxTheme.inkMuted,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Kids3DCircleButton(
+                          icon: Icons.translate_rounded,
+                          palette: _showTranslation
+                              ? KidsToyboxTheme.sky
+                              : KidsToyboxTheme.white,
+                          iconColor: _showTranslation
+                              ? Colors.white
+                              : KidsToyboxTheme.inkDark,
+                          size: 38,
+                          iconSize: 18,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(
+                                () => _showTranslation = !_showTranslation);
+                            if (_showTranslation) {
+                              unawaited(_fetchTranslationForActiveAyah());
+                            }
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.95),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color: const Color(0xFF93C5FD), width: 1.4),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 17,
+                                color: Color(0xFFF59E0B),
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '$_ayahIndexInBlock/$_totalAyahsInBlock',
+                                style: const TextStyle(
+                                  color: Color(0xFF1D4ED8),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // ── Unified Kids Stats Pill Strip ──────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: KidsTopStatsRow(isId: _isId),
+                    ),
+                  ),
+
+                  // ── Glossy Star Progress Track ────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: KidsStarProgressBar(
+                      progress: progress,
+                      colors: const [Color(0xFF38BDF8), Color(0xFF0284C7)],
+                      height: 9,
+                    ),
+                  ),
+
+                  // ── Dashed Cream Parchment Mushaf Card ────────────────
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                      child: KidsDashedCard(
+                        key: const ValueKey('kids_listen_parchment_card'),
+                        backgroundColor: KidsToyboxTheme.parchment,
+                        borderColor: KidsToyboxTheme.parchmentBorder,
+                        outerBorderColor: const Color(0xFFE7CE9B),
+                        padding: EdgeInsets.zero,
+                        child: AnimatedBuilder(
+                          animation: Listenable.merge([
+                            _audio.audioEventRevisionNotifier,
+                            _audio.activeWordIndexNotifier,
+                            _audio.isPlayingNotifier,
+                          ]),
+                          builder: (_, __) {
+                            final bool playingThisAyah = _audio.isPlaying &&
+                                _audio.activeSurah == _surah &&
+                                _audio.activeAyah == _activeAyah;
+                            final int? rawWordIdx = playingThisAyah
+                                ? (_audio.activeWordIndexNotifier.value ??
+                                    _audio.activeWordIndex)
+                                : null;
+                            final int? activeWordIdx =
+                                (rawWordIdx != null && words.isNotEmpty)
+                                    ? rawWordIdx.clamp(0, words.length - 1)
+                                    : null;
+
+                            return Column(
+                              children: [
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 18, 16, 14),
+                                    child: Column(
+                                      children: [
+                                        // Golden Ribbon `✨ AYAT 1 ✨`
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 18, vertical: 7),
+                                          decoration: BoxDecoration(
+                                            gradient: const LinearGradient(
+                                              colors: [
+                                                Color(0xFFFDE047),
+                                                Color(0xFFF59E0B),
+                                              ],
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                                color: Colors.white,
+                                                width: 1.8),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: const Color(0xFFD97706)
+                                                    .withValues(alpha: 0.30),
+                                                blurRadius: 10,
+                                                offset: const Offset(0, 3),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.auto_awesome_rounded,
+                                                size: 14,
+                                                color: Colors.white,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                '${_isId ? "AYAT" : "AYAH"} $_activeAyah',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF78350F),
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w900,
+                                                  letterSpacing: 0.9,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              const Icon(
+                                                Icons.auto_awesome_rounded,
+                                                size: 14,
+                                                color: Colors.white,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+
+                                        const SizedBox(height: 20),
+
+                                        // 3D Glossy Tactile Arabic Word Tiles
+                                        Directionality(
+                                          textDirection: TextDirection.rtl,
+                                          child: Wrap(
+                                            alignment: WrapAlignment.center,
+                                            runAlignment: WrapAlignment.center,
+                                            spacing: 10,
+                                            runSpacing: 12,
+                                            children: List.generate(
+                                                words.length, (i) {
+                                              final bool highlighted =
+                                                  activeWordIdx == i;
+                                              return _buildKidsWordTile(
+                                                word: words[i],
+                                                highlighted: highlighted,
+                                                showSpeakerBadge: i == 0,
+                                                onTap: () {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  unawaited(
+                                                    AppState.instance
+                                                        .awardKidsProgress(
+                                                            xp: 2),
+                                                  );
+                                                  unawaited(
+                                                    _audio.playWord(
+                                                      surah: _surah,
+                                                      ayah: _activeAyah,
+                                                      wordIndex: i,
+                                                      endWordIndex: i,
+                                                    ),
+                                                  );
+                                                },
+                                              );
+                                            }),
+                                          ),
+                                        ),
+
+                                        const SizedBox(height: 18),
+
+                                        // Hint Row + Hufi Megaphone Mascot
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            const Icon(
+                                              Icons.volume_up_rounded,
+                                              size: 18,
+                                              color: Color(0xFFB45309),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                _isId
+                                                    ? 'Ketuk kata Arab mana saja untuk dengar pelafalannya!'
+                                                    : 'Tap any Arabic word to hear its pronunciation!',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF78350F),
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            KidsMascot(
+                                              type:
+                                                  KidsMascotType.hufiMegaphone,
+                                              mood: playingThisAyah
+                                                  ? KidsMascotMood.happy
+                                                  : KidsMascotMood.idle,
+                                              size: 52,
+                                            ),
+                                          ],
+                                        ),
+
+                                        if (_showTranslation &&
+                                            (_loadedTranslation?.isNotEmpty ??
+                                                false)) ...[
+                                          const SizedBox(height: 14),
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.all(12),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFFF6DE),
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                  color:
+                                                      const Color(0xFFE7CE9B)),
+                                            ),
+                                            child: Text(
+                                              '“$_loadedTranslation”',
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                color: Color(0xFF5C4421),
+                                                fontSize: 13,
+                                                height: 1.5,
+                                                fontStyle: FontStyle.italic,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+
+                                // Qari & Repeat Glossy Cream Pills
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      ValueListenableBuilder<QariReciter>(
+                                        valueListenable:
+                                            _audio.selectedQariNotifier,
+                                        builder: (_, qari, __) {
+                                          return GestureDetector(
+                                            onTap: _showQariPicker,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFFFF4D6),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color:
+                                                      const Color(0xFFE2C488),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.headphones_rounded,
+                                                    size: 14,
+                                                    color: Color(0xFF78350F),
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                  Text(
+                                                    '${qari.shortName} ⌄',
+                                                    style: const TextStyle(
+                                                      color: Color(0xFF78350F),
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                      GestureDetector(
+                                        onTap: _cycleRepeatMode,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: _repeatMode > 0
+                                                ? const Color(0xFFDBEAFE)
+                                                : const Color(0xFFFFF4D6),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: _repeatMode > 0
+                                                  ? const Color(0xFF38BDF8)
+                                                  : const Color(0xFFE2C488),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.repeat_rounded,
+                                                size: 14,
+                                                color: _repeatMode > 0
+                                                    ? const Color(0xFF0284C7)
+                                                    : const Color(0xFF78350F),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                _repeatMode == 0
+                                                    ? '1×'
+                                                    : (_repeatMode == 1
+                                                        ? (_currentRep > 0
+                                                            ? '$_currentRep/3'
+                                                            : '3×')
+                                                        : '∞'),
+                                                style: TextStyle(
+                                                  color: _repeatMode > 0
+                                                      ? const Color(0xFF0284C7)
+                                                      : const Color(0xFF78350F),
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w900,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // ── Toybox Glossy Bottom Dock (Mockup 2) ──────────────
+                  Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.92),
+                      border: const Border(
+                        top: BorderSide(color: Color(0xFFBAE6FD), width: 1.3),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _audio.isPlayingNotifier,
+                          builder: (_, audioPlaying, __) {
+                            final bool active = _isLoopPlaying || audioPlaying;
+                            final bool canPrev = _activeAyah > _startAyah;
+                            final bool canNext = _activeAyah < _endAyah;
+
+                            return Row(
+                              children: [
+                                Kids3DButton(
+                                  palette: KidsToyboxTheme.gold,
+                                  borderRadius: 14,
+                                  depth: 3,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 11, vertical: 10),
+                                  onTap: () =>
+                                      unawaited(KidsModeSwitchSheet.show(context)),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.star_rounded,
+                                          color: Color(0xFF78350F), size: 18),
+                                      SizedBox(width: 3),
+                                      Text(
+                                        '+5',
+                                        style: TextStyle(
+                                          color: Color(0xFF78350F),
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.all(4),
+                                  constraints: const BoxConstraints(
+                                      minWidth: 32, minHeight: 32),
+                                  onPressed:
+                                      canPrev ? () => _stepAyah(-1) : null,
+                                  icon: Icon(
+                                    Icons.skip_previous_rounded,
+                                    size: 26,
+                                    color: canPrev
+                                        ? const Color(0xFF1D4ED8)
+                                        : const Color(0xFF94A3B8),
+                                  ),
+                                ),
+                                Kids3DCircleButton(
+                                  icon: active
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  palette: KidsToyboxTheme.sky,
+                                  size: 52,
+                                  iconSize: 30,
+                                  onTap: _togglePlay,
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.all(4),
+                                  constraints: const BoxConstraints(
+                                      minWidth: 32, minHeight: 32),
+                                  onPressed:
+                                      canNext ? () => _stepAyah(1) : null,
+                                  icon: Icon(
+                                    Icons.skip_next_rounded,
+                                    size: 26,
+                                    color: canNext
+                                        ? const Color(0xFF1D4ED8)
+                                        : const Color(0xFF94A3B8),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Kids3DButton(
+                                    key: const ValueKey(
+                                        'kids_listen_memorized_btn'),
+                                    palette: KidsToyboxTheme.sky,
+                                    borderRadius: 16,
+                                    depth: 3.5,
+                                    showSparkle: true,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 11),
+                                    onTap: _completeBlockAndContinue,
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(Icons.check_rounded,
+                                            color: Colors.white, size: 19),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            _isId
+                                                ? 'Sudah hafal!'
+                                                : 'Memorized!',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.8,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKidsWordTile({
+    required String word,
+    required bool highlighted,
+    required bool showSpeakerBadge,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedScale(
+        scale: highlighted ? 1.08 : 1.0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: highlighted
+                  ? const [Color(0xFFFEF08A), Color(0xFFFDE047)]
+                  : const [Color(0xFFFFFDF7), Color(0xFFFAF0DA)],
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: highlighted
+                  ? const Color(0xFFF59E0B)
+                  : const Color(0xFFE5CFA4),
+              width: highlighted ? 2.2 : 1.4,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: highlighted
+                    ? const Color(0xFFD97706)
+                    : const Color(0xFFD6BE8F),
+                offset: const Offset(0, 3),
+                blurRadius: 0,
+              ),
+              if (highlighted)
+                BoxShadow(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.40),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+            ],
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 7, 14, 5),
+                    child: Text(
+                      word,
+                      style: TextStyle(
+                        fontFamily: QuranTypography.quranWordsFont,
+                        fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
+                        color: KidsToyboxTheme.inkDark,
+                        fontSize: 31,
+                        height: 1.55,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    height: highlighted ? 3.5 : 2.5,
+                    width: 36,
+                    margin: const EdgeInsets.only(bottom: 4),
+                    decoration: BoxDecoration(
+                      color: highlighted
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFFD1B380),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ],
+              ),
+              if (showSpeakerBadge)
+                const Positioned(
+                  top: 4,
+                  left: 5,
+                  child: Icon(
+                    Icons.volume_up_rounded,
+                    size: 13,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProListenScaffold(BuildContext context) {
     final c = AppState.instance.colors;
     final isDark = AppState.instance.isDarkMode;
     final verse = widget.controller.repository.getVerse(_surah, _activeAyah);

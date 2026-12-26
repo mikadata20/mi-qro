@@ -11,6 +11,7 @@ import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import '../../core/quran_study_service.dart' show QuranJuzCatalog;
+import 'hafiz_kids_ui.dart';
 
 /// Full **Tasmi' Sekali Duduk (Simulasi MHQ — Musabaqah Hifzhil Qur'an)** view.
 ///
@@ -222,147 +223,348 @@ class _HafizMhqExamViewState extends State<HafizMhqExamView> {
     if (_finished) return _buildReportCard();
     if (_running && _cursor < _queue.length) return _buildActiveStage();
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _cardBg,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: const Color(0xFFF59E0B).withValues(alpha: _dark ? 0.45 : 0.4),
-          width: 1.3,
-        ),
-        boxShadow: _cardShadow,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            _isId
-                ? '🏆 Simulasi Tasmi\' Sekali Duduk (Standar Juri MHQ)'
-                : '🏆 Single-Sitting Tasmi\' Simulation (MHQ Judge Scoring)',
-            style: TextStyle(
-              color: _ink,
-              fontSize: 15,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _isId
-                ? 'Mulai dari skor 100 dengan stopwatch & potongan ala juri Musabaqah (Tajwid -1, Tawaqquf -2, Bisik Talqin 2 Kata -3). Cocok untuk persiapan wisuda tahfidz atau setor ke guru.'
-                : 'Starts at 100 pts with live stopwatch and authentic Musabaqah deductions (Tajwid -1, Hesitation -2, 2-Word Talqin -3).',
-            style: TextStyle(color: _inkMuted, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: ChoiceChip(
-                  label: Center(
-                    child: Text(
-                      _isId ? '1 Juz Penuh' : 'Full Juz',
-                      style: TextStyle(
-                        color: _isJuzScope ? Colors.white : _inkSub,
-                        fontWeight: FontWeight.w800,
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (_, isKids, __) {
+        if (isKids) {
+          return KidsDashedCard(
+            key: const ValueKey('kids_mhq_exam_card'),
+            backgroundColor: KidsToyboxTheme.parchment,
+            borderColor: const Color(0xFFF59E0B),
+            outerBorderColor: const Color(0xFFFCD34D),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _isId
+                                ? '🏆 Simulasi Tasmi\' Sekali Duduk (MHQ)'
+                                : '🏆 Single-Sitting Tasmi\' (MHQ)',
+                            style: const TextStyle(
+                              color: KidsToyboxTheme.inkDark,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            _isId
+                                ? 'Mulai dari skor 100 dengan stopwatch & potongan ala juri Musabaqah!'
+                                : 'Starts at 100 pts with live stopwatch and Musabaqah judge scoring!',
+                            style: const TextStyle(
+                              color: KidsToyboxTheme.inkMuted,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    const KidsMascot(
+                      type: KidsMascotType.hufiExplorer,
+                      mood: KidsMascotMood.happy,
+                      size: 56,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Kids3DButton(
+                        palette: _isJuzScope
+                            ? KidsToyboxTheme.gold
+                            : KidsToyboxTheme.white,
+                        borderRadius: 14,
+                        depth: 3,
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        onTap: () => setState(() => _isJuzScope = true),
+                        child: Text(
+                          _isId ? '1 Juz Penuh' : 'Full Juz',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: _isJuzScope
+                                ? const Color(0xFF78350F)
+                                : KidsToyboxTheme.inkDark,
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Kids3DButton(
+                        palette: !_isJuzScope
+                            ? KidsToyboxTheme.green
+                            : KidsToyboxTheme.white,
+                        borderRadius: 14,
+                        depth: 3,
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        onTap: () => setState(() => _isJuzScope = false),
+                        child: Text(
+                          _isId ? '1 Surat Penuh' : 'Full Surah',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: !_isJuzScope
+                                ? Colors.white
+                                : KidsToyboxTheme.inkDark,
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (_isJuzScope)
+                  DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    initialValue: _juz,
+                    dropdownColor: Colors.white,
+                    style: const TextStyle(
+                        color: KidsToyboxTheme.inkDark, fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText:
+                          _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    items: List.generate(30, (i) {
+                      final j = i + 1;
+                      final info = QuranJuzCatalog.getJuz(j);
+                      return DropdownMenuItem(
+                        value: j,
+                        child: Text('Juz $j • ${info.nameLatin}'),
+                      );
+                    }),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _juz = v);
+                    },
+                  )
+                else
+                  DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    initialValue: _surah,
+                    dropdownColor: Colors.white,
+                    style: const TextStyle(
+                        color: KidsToyboxTheme.inkDark, fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: _isId ? 'Pilih Surat' : 'Select Surah',
+                      filled: true,
+                      fillColor: Colors.white,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    items: List.generate(114, (i) {
+                      final s = i + 1;
+                      return DropdownMenuItem(
+                        value: s,
+                        child:
+                            Text('$s. ${QuranMetadata.getSurahNameEnglish(s)}'),
+                      );
+                    }),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _surah = v);
+                    },
                   ),
-                  selected: _isJuzScope,
-                  backgroundColor: _fieldBg,
-                  selectedColor: const Color(0xFFF59E0B),
-                  onSelected: (_) => setState(() => _isJuzScope = true),
+                const SizedBox(height: 14),
+                Kids3DButton(
+                  palette: KidsToyboxTheme.gold,
+                  borderRadius: 16,
+                  depth: 4,
+                  showSparkle: true,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  onTap: _startMhqSession,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.timer_rounded,
+                          color: Color(0xFF78350F), size: 20),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _isId
+                              ? 'Mulai Simulasi Tasmi\' MHQ'
+                              : 'Start MHQ Tasmi\' Session',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF78350F),
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color:
+                  const Color(0xFFF59E0B).withValues(alpha: _dark ? 0.45 : 0.4),
+              width: 1.3,
+            ),
+            boxShadow: _cardShadow,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _isId
+                    ? '🏆 Simulasi Tasmi\' Sekali Duduk (Standar Juri MHQ)'
+                    : '🏆 Single-Sitting Tasmi\' Simulation (MHQ Judge Scoring)',
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ChoiceChip(
-                  label: Center(
-                    child: Text(
-                      _isId ? '1 Surat Penuh' : 'Full Surah',
-                      style: TextStyle(
-                        color: !_isJuzScope ? Colors.white : _inkSub,
-                        fontWeight: FontWeight.w800,
+              const SizedBox(height: 6),
+              Text(
+                _isId
+                    ? 'Mulai dari skor 100 dengan stopwatch & potongan ala juri Musabaqah (Tajwid -1, Tawaqquf -2, Bisik Talqin 2 Kata -3). Cocok untuk persiapan wisuda tahfidz atau setor ke guru.'
+                    : 'Starts at 100 pts with live stopwatch and authentic Musabaqah deductions (Tajwid -1, Hesitation -2, 2-Word Talqin -3).',
+                style: TextStyle(color: _inkMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Center(
+                        child: Text(
+                          _isId ? '1 Juz Penuh' : 'Full Juz',
+                          style: TextStyle(
+                            color: _isJuzScope ? Colors.white : _inkSub,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
+                      selected: _isJuzScope,
+                      backgroundColor: _fieldBg,
+                      selectedColor: const Color(0xFFF59E0B),
+                      onSelected: (_) => setState(() => _isJuzScope = true),
                     ),
                   ),
-                  selected: !_isJuzScope,
-                  backgroundColor: _fieldBg,
-                  selectedColor: const Color(0xFF10B981),
-                  onSelected: (_) => setState(() => _isJuzScope = false),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Center(
+                        child: Text(
+                          _isId ? '1 Surat Penuh' : 'Full Surah',
+                          style: TextStyle(
+                            color: !_isJuzScope ? Colors.white : _inkSub,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      selected: !_isJuzScope,
+                      backgroundColor: _fieldBg,
+                      selectedColor: const Color(0xFF10B981),
+                      onSelected: (_) => setState(() => _isJuzScope = false),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_isJuzScope)
+                DropdownButtonFormField<int>(
+                  initialValue: _juz,
+                  dropdownColor: _cardBg,
+                  style: TextStyle(color: _ink, fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
+                    labelStyle: TextStyle(color: _inkMuted),
+                    filled: true,
+                    fillColor: _fieldBg,
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  items: List.generate(30, (i) {
+                    final j = i + 1;
+                    final info = QuranJuzCatalog.getJuz(j);
+                    return DropdownMenuItem(
+                      value: j,
+                      child: Text('Juz $j • ${info.nameLatin}'),
+                    );
+                  }),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _juz = v);
+                  },
+                )
+              else
+                DropdownButtonFormField<int>(
+                  initialValue: _surah,
+                  dropdownColor: _cardBg,
+                  style: TextStyle(color: _ink, fontSize: 13),
+                  decoration: InputDecoration(
+                    labelText: _isId ? 'Pilih Surat' : 'Select Surah',
+                    labelStyle: TextStyle(color: _inkMuted),
+                    filled: true,
+                    fillColor: _fieldBg,
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  items: List.generate(114, (i) {
+                    final s = i + 1;
+                    return DropdownMenuItem(
+                      value: s,
+                      child:
+                          Text('$s. ${QuranMetadata.getSurahNameEnglish(s)}'),
+                    );
+                  }),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _surah = v);
+                  },
+                ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFF59E0B),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: _startMhqSession,
+                icon: const Icon(Icons.timer_rounded),
+                label: Text(
+                  _isId
+                      ? 'Mulai Simulasi Tasmi\' MHQ'
+                      : 'Start MHQ Tasmi\' Session',
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w900),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (_isJuzScope)
-            DropdownButtonFormField<int>(
-              initialValue: _juz,
-              dropdownColor: _cardBg,
-              style: TextStyle(color: _ink, fontSize: 13),
-              decoration: InputDecoration(
-                labelText: _isId ? 'Pilih Juz (1–30)' : 'Select Juz (1–30)',
-                labelStyle: TextStyle(color: _inkMuted),
-                filled: true,
-                fillColor: _fieldBg,
-                isDense: true,
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              items: List.generate(30, (i) {
-                final j = i + 1;
-                final info = QuranJuzCatalog.getJuz(j);
-                return DropdownMenuItem(
-                  value: j,
-                  child: Text('Juz $j • ${info.nameLatin}'),
-                );
-              }),
-              onChanged: (v) {
-                if (v != null) setState(() => _juz = v);
-              },
-            )
-          else
-            DropdownButtonFormField<int>(
-              initialValue: _surah,
-              dropdownColor: _cardBg,
-              style: TextStyle(color: _ink, fontSize: 13),
-              decoration: InputDecoration(
-                labelText: _isId ? 'Pilih Surat' : 'Select Surah',
-                labelStyle: TextStyle(color: _inkMuted),
-                filled: true,
-                fillColor: _fieldBg,
-                isDense: true,
-                border:
-                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              items: List.generate(114, (i) {
-                final s = i + 1;
-                return DropdownMenuItem(
-                  value: s,
-                  child: Text('$s. ${QuranMetadata.getSurahNameEnglish(s)}'),
-                );
-              }),
-              onChanged: (v) {
-                if (v != null) setState(() => _surah = v);
-              },
-            ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFF59E0B),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: _startMhqSession,
-            icon: const Icon(Icons.timer_rounded),
-            label: Text(
-              _isId ? 'Mulai Simulasi Tasmi\' MHQ' : 'Start MHQ Tasmi\' Session',
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 

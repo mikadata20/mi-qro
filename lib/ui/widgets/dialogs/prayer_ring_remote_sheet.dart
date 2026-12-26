@@ -6,10 +6,18 @@ import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/prayer_ring_remote_service.dart';
 
-/// Opens the Mi-Pray Bluetooth Ring Remote Configuration & Live Connection Tester sheet.
+/// Live simulator target inside [PrayerRingRemoteSheet].
+enum PrayerRingTestContext {
+  prayer,
+  sajadah,
+  dzikir,
+}
+
+/// Opens the Bluetooth Ring Remote Configuration & Live Connection Tester sheet.
 Future<void> showPrayerRingRemoteSheet(
   BuildContext context, {
   bool? forceDark,
+  PrayerRingTestContext initialTestContext = PrayerRingTestContext.prayer,
 }) async {
   await PrayerRingRemoteService.instance.ensureLoaded();
   if (!context.mounted) return;
@@ -21,16 +29,21 @@ Future<void> showPrayerRingRemoteSheet(
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => PrayerRingRemoteSheet(isDark: isDark),
+    builder: (ctx) => PrayerRingRemoteSheet(
+      isDark: isDark,
+      initialTestContext: initialTestContext,
+    ),
   );
 }
 
 class PrayerRingRemoteSheet extends StatefulWidget {
   final bool isDark;
+  final PrayerRingTestContext initialTestContext;
 
   const PrayerRingRemoteSheet({
     super.key,
     required this.isDark,
+    this.initialTestContext = PrayerRingTestContext.prayer,
   });
 
   @override
@@ -48,10 +61,34 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
     'صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ',
   ];
 
+  static const List<(String idLabel, String enLabel, String arabic)>
+      _previewPostures = [
+    ('Berdiri / Qiyam', 'Standing / Qiyam', 'اللَّهُ أَكْبَرُ'),
+    ("Ruku'", "Ruku'", 'سُبْحَانَ رَبِّيَ الْعَظِيمِ'),
+    ("I'tidal", "I'tidal", 'سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ'),
+    ('Sujud Pertama', 'First Sujud', 'سُبْحَانَ رَبِّيَ الْأَعْلَى'),
+    ('Duduk Antara 2 Sujud', 'Sitting Between Sujud', 'رَبِّ اغْفِرْ لِي'),
+    ('Sujud Kedua', 'Second Sujud', 'سُبْحَانَ رَبِّيَ الْأَعْلَى'),
+    ('Tasyahud & Salam', 'Tashahhud & Salam', 'السَّلَامُ عَلَيْكُمْ'),
+  ];
+
+  static const List<(String arabic, String latin, int target)> _previewDzikirs =
+      [
+    ('سُبْحَانَ اللَّهِ', 'Subhanallah', 33),
+    ('الْحَمْدُ لِلَّهِ', 'Alhamdulillah', 33),
+    ('اللَّهُ أَكْبَرُ', 'Allahu Akbar', 33),
+  ];
+
   final PrayerRingRemoteService _ring = PrayerRingRemoteService.instance;
 
+  late PrayerRingTestContext _testContext;
   int _previewRakaat = 1;
   int _previewAyahIndex = 0; // 0..6
+  int _previewPostureIndex = 0; // 0..6
+  int _previewSajadahRakaat = 1;
+  bool _previewSajadahPaused = false;
+  int _previewDzikirIndex = 0; // 0..2
+  int _previewDzikirCount = 0; // 0..33
   bool _previewMicOn = true;
   bool _pulseActive = false;
   String? _lastActionFeedback;
@@ -71,6 +108,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
   @override
   void initState() {
     super.initState();
+    _testContext = widget.initialTestContext;
     _ring.onTesterSignal = _handleLiveTesterSignal;
     unawaited(_ring.setTesterSheetActive(true));
   }
@@ -90,49 +128,162 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
     _pulseTimer?.cancel();
     setState(() {
       _pulseActive = true;
-      switch (action) {
-        case PrayerRingAction.nextAyah:
-          if (_previewAyahIndex < _previewAyahs.length - 1) {
-            _previewAyahIndex++;
-          } else {
-            _previewAyahIndex = 0;
-            _previewRakaat = _previewRakaat >= 4 ? 1 : _previewRakaat + 1;
-          }
-          _lastActionFeedback = _isId
-              ? '▶ Ayat ${_previewAyahIndex + 1} (Rakaat $_previewRakaat)'
-              : '▶ Ayah ${_previewAyahIndex + 1} (Rakaat $_previewRakaat)';
+      switch (_testContext) {
+        case PrayerRingTestContext.prayer:
+          _applyPrayerPreviewAction(action);
           break;
-        case PrayerRingAction.prevAyah:
-          if (_previewAyahIndex > 0) {
-            _previewAyahIndex--;
-          } else {
-            _previewAyahIndex = _previewAyahs.length - 1;
-          }
-          _lastActionFeedback = _isId
-              ? '◀ Kembali ke Ayat ${_previewAyahIndex + 1}'
-              : '◀ Back to Ayah ${_previewAyahIndex + 1}';
+        case PrayerRingTestContext.sajadah:
+          _applySajadahPreviewAction(action);
           break;
-        case PrayerRingAction.nextRakaat:
-          _previewRakaat = _previewRakaat >= 4 ? 1 : _previewRakaat + 1;
-          _previewAyahIndex = 0;
-          _lastActionFeedback = _isId
-              ? '⏭ Lanjut ke Rakaat $_previewRakaat'
-              : '⏭ Jumped to Rakaat $_previewRakaat';
-          break;
-        case PrayerRingAction.toggleMic:
-          _previewMicOn = !_previewMicOn;
-          _lastActionFeedback = _previewMicOn
-              ? (_isId ? '🎙 Mic Suara AI: AKTIF' : '🎙 Voice AI Mic: ON')
-              : (_isId ? '🔇 Mic Suara AI: MATI' : '🔇 Voice AI Mic: OFF');
-          break;
-        case PrayerRingAction.none:
-          _lastActionFeedback = null;
+        case PrayerRingTestContext.dzikir:
+          _applyDzikirPreviewAction(action);
           break;
       }
     });
     _pulseTimer = Timer(const Duration(milliseconds: 520), () {
       if (mounted) setState(() => _pulseActive = false);
     });
+  }
+
+  void _applyPrayerPreviewAction(PrayerRingAction action) {
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        if (_previewAyahIndex < _previewAyahs.length - 1) {
+          _previewAyahIndex++;
+        } else {
+          _previewAyahIndex = 0;
+          _previewRakaat = _previewRakaat >= 4 ? 1 : _previewRakaat + 1;
+        }
+        _lastActionFeedback = _isId
+            ? '▶ Ayat ${_previewAyahIndex + 1} (Rakaat $_previewRakaat)'
+            : '▶ Ayah ${_previewAyahIndex + 1} (Rakaat $_previewRakaat)';
+        break;
+      case PrayerRingAction.prevAyah:
+        if (_previewAyahIndex > 0) {
+          _previewAyahIndex--;
+        } else {
+          _previewAyahIndex = _previewAyahs.length - 1;
+        }
+        _lastActionFeedback = _isId
+            ? '◀ Kembali ke Ayat ${_previewAyahIndex + 1}'
+            : '◀ Back to Ayah ${_previewAyahIndex + 1}';
+        break;
+      case PrayerRingAction.nextRakaat:
+        _previewRakaat = _previewRakaat >= 4 ? 1 : _previewRakaat + 1;
+        _previewAyahIndex = 0;
+        _lastActionFeedback = _isId
+            ? '⏭ Lanjut ke Rakaat $_previewRakaat'
+            : '⏭ Jumped to Rakaat $_previewRakaat';
+        break;
+      case PrayerRingAction.toggleMic:
+        _previewMicOn = !_previewMicOn;
+        _lastActionFeedback = _previewMicOn
+            ? (_isId ? '🎙 Mic Suara AI: AKTIF' : '🎙 Voice AI Mic: ON')
+            : (_isId ? '🔇 Mic Suara AI: MATI' : '🔇 Voice AI Mic: OFF');
+        break;
+      case PrayerRingAction.none:
+        _lastActionFeedback = null;
+        break;
+    }
+  }
+
+  void _applySajadahPreviewAction(PrayerRingAction action) {
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        if (_previewPostureIndex < _previewPostures.length - 1) {
+          _previewPostureIndex++;
+        } else {
+          _previewPostureIndex = 0;
+          _previewSajadahRakaat =
+              _previewSajadahRakaat >= 4 ? 1 : _previewSajadahRakaat + 1;
+        }
+        final p = _previewPostures[_previewPostureIndex];
+        _lastActionFeedback = _isId
+            ? '▶ ${p.$1} (Rakaat $_previewSajadahRakaat)'
+            : '▶ ${p.$2} (Rakaat $_previewSajadahRakaat)';
+        break;
+      case PrayerRingAction.prevAyah:
+        if (_previewPostureIndex > 0) {
+          _previewPostureIndex--;
+        } else {
+          _previewPostureIndex = _previewPostures.length - 1;
+        }
+        final p = _previewPostures[_previewPostureIndex];
+        _lastActionFeedback = _isId ? '◀ Kembali: ${p.$1}' : '◀ Back: ${p.$2}';
+        break;
+      case PrayerRingAction.nextRakaat:
+        _previewSajadahRakaat =
+            _previewSajadahRakaat >= 4 ? 1 : _previewSajadahRakaat + 1;
+        _previewPostureIndex = 0;
+        _lastActionFeedback = _isId
+            ? '⏭ Koreksi Rakaat $_previewSajadahRakaat'
+            : '⏭ Rakaat $_previewSajadahRakaat';
+        break;
+      case PrayerRingAction.toggleMic:
+        _previewSajadahPaused = !_previewSajadahPaused;
+        _lastActionFeedback = _previewSajadahPaused
+            ? (_isId ? '⏸ Live Sholat Dijeda' : '⏸ Live Sholat Paused')
+            : (_isId ? '▶ Live Sholat Lanjut' : '▶ Live Sholat Resumed');
+        break;
+      case PrayerRingAction.none:
+        _lastActionFeedback = null;
+        break;
+    }
+  }
+
+  void _applyDzikirPreviewAction(PrayerRingAction action) {
+    final current = _previewDzikirs[_previewDzikirIndex];
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        final next = _previewDzikirCount + 1;
+        if (next >= current.$3) {
+          _previewDzikirCount = 0;
+          _previewDzikirIndex =
+              (_previewDzikirIndex + 1) % _previewDzikirs.length;
+          final nextDzikir = _previewDzikirs[_previewDzikirIndex];
+          _lastActionFeedback = _isId
+              ? '✨ 33× Selesai! Lanjut ${nextDzikir.$2}'
+              : '✨ 33× Done! Next ${nextDzikir.$2}';
+        } else {
+          _previewDzikirCount = next;
+          _lastActionFeedback = _isId
+              ? '📿 ${current.$2} • $_previewDzikirCount/${current.$3}'
+              : '📿 ${current.$2} • $_previewDzikirCount/${current.$3}';
+        }
+        break;
+      case PrayerRingAction.prevAyah:
+        if (_previewDzikirCount > 0) {
+          _previewDzikirCount--;
+          _lastActionFeedback = _isId
+              ? '↩ Undo hitungan → $_previewDzikirCount/${current.$3}'
+              : '↩ Undo count → $_previewDzikirCount/${current.$3}';
+        } else {
+          _previewDzikirIndex =
+              (_previewDzikirIndex - 1 + _previewDzikirs.length) %
+                  _previewDzikirs.length;
+          _lastActionFeedback = _isId
+              ? '◀ Bacaan: ${_previewDzikirs[_previewDzikirIndex].$2}'
+              : '◀ Dzikir: ${_previewDzikirs[_previewDzikirIndex].$2}';
+        }
+        break;
+      case PrayerRingAction.nextRakaat:
+        _previewDzikirIndex =
+            (_previewDzikirIndex + 1) % _previewDzikirs.length;
+        _previewDzikirCount = 0;
+        _lastActionFeedback = _isId
+            ? '⏭ Ganti Dzikir: ${_previewDzikirs[_previewDzikirIndex].$2}'
+            : '⏭ Switched to ${_previewDzikirs[_previewDzikirIndex].$2}';
+        break;
+      case PrayerRingAction.toggleMic:
+        _previewMicOn = !_previewMicOn;
+        _lastActionFeedback = _previewMicOn
+            ? (_isId ? '🎙 Dzikir Suara: AKTIF' : '🎙 Voice Dzikir: ON')
+            : (_isId ? '🔇 Dzikir Suara: MATI' : '🔇 Voice Dzikir: OFF');
+        break;
+      case PrayerRingAction.none:
+        _lastActionFeedback = null;
+        break;
+    }
   }
 
   Future<void> _refreshDevices() async {
@@ -214,8 +365,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                       const SizedBox(height: 2),
                       Text(
                         _isId
-                            ? 'Ganti ayat & rakaat Mi-Pray lewat R1 Ring / Cincin BT'
-                            : 'Step ayahs & rakaats hands-free with R1 / BT Ring',
+                            ? 'Mi-Pray • Sajadah Pintar • Dzikir Tasbih 33×'
+                            : 'Mi-Pray • Smart Sajadah • 33× Tasbih Dzikir',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: _inkSub, fontSize: 11.5),
@@ -469,7 +620,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             const SizedBox(height: 10),
           ],
 
-          // Live Signal Readout Box + Mini Ayah Simulator
+          // Live Signal Readout Box + 3-Context Simulator (Mi-Pray | Sajadah | Dzikir 33×)
           AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             padding: const EdgeInsets.all(13),
@@ -495,7 +646,40 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Top Mini-Status: Rakaat + Ayah + Signal Count
+                // 3-Segment Context Switcher (Mi-Pray | Sajadah | Dzikir 33×)
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: _dark
+                        ? Colors.black.withValues(alpha: 0.28)
+                        : const Color(0xFFE2E8F0).withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      _contextTabChip(
+                        ctx: PrayerRingTestContext.prayer,
+                        icon: Icons.menu_book_rounded,
+                        label: 'Mi-Pray',
+                      ),
+                      const SizedBox(width: 4),
+                      _contextTabChip(
+                        ctx: PrayerRingTestContext.sajadah,
+                        icon: Icons.mosque_rounded,
+                        label: _isId ? 'Sajadah' : 'Mat',
+                      ),
+                      const SizedBox(width: 4),
+                      _contextTabChip(
+                        ctx: PrayerRingTestContext.dzikir,
+                        icon: Icons.brightness_low_rounded,
+                        label: _isId ? 'Dzikir 33×' : '33× Dzikir',
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                // Top Mini-Status + Signal Count
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -508,9 +692,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          _isId
-                              ? 'Simulasi: Rakaat $_previewRakaat • Ayat ${_previewAyahIndex + 1}/7'
-                              : 'Preview: Rakaat $_previewRakaat • Ayah ${_previewAyahIndex + 1}/7',
+                          _previewHeaderBadgeText(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -536,52 +718,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                 ),
                 const SizedBox(height: 10),
 
-                // Live Arabic Verse Preview (changes on real physical ring press!)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: _cardBg,
-                    borderRadius: BorderRadius.circular(13),
-                    border: Border.all(
-                      color: _pulseActive
-                          ? const Color(0xFF10B981).withValues(alpha: 0.7)
-                          : _cardBorder,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        _previewAyahs[_previewAyahIndex],
-                        textAlign: TextAlign.center,
-                        textDirection: TextDirection.rtl,
-                        style: TextStyle(
-                          fontFamily: QuranTypography.quranWordsFont,
-                          fontSize: 22,
-                          height: 1.55,
-                          color: _ink,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _lastActionFeedback ??
-                            (_isId
-                                ? 'Tekan tombol/joystick cincin Bluetooth Anda — ayat ini akan berpindah otomatis'
-                                : 'Press your Bluetooth ring button/joystick — this ayah will step live'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: _lastActionFeedback != null
-                              ? const Color(0xFF059669)
-                              : _inkSub,
-                          fontSize: 11,
-                          fontWeight: _lastActionFeedback != null
-                              ? FontWeight.w800
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                // Live Preview Display (changes on real physical ring press!)
+                _buildLivePreviewBox(),
                 const SizedBox(height: 10),
 
                 // Raw Signal Diagnostic Pill (KeyCode + Mapped Action)
@@ -600,13 +738,13 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: _signalMetricBox(
-                        label: _isId ? 'Aksi Mi-Pray' : 'Mi-Pray Action',
+                        label: _actionMetricTitle(),
                         value: lastSig != null
                             ? (lastSig.wasDebounced
                                 ? (_isId
                                     ? 'Ditahan (Anti-Kepencet)'
                                     : 'Debounced')
-                                : lastSig.mappedAction.label(_isId))
+                                : _contextActionLabel(lastSig.mappedAction))
                             : (_isId ? 'Siap Menerima' : 'Ready'),
                         sub: lastSig != null
                             ? '${lastSig.actionType} • ${lastSig.source}'
@@ -622,7 +760,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                 ),
                 const SizedBox(height: 10),
 
-                // Quick Simulate Buttons (so user can test UI & preset logic immediately)
+                // Quick Simulate Buttons (labels adapt to Mi-Pray / Sajadah / Dzikir)
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -630,19 +768,21 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                   children: [
                     _simTestButton(
                       icon: Icons.skip_previous_rounded,
-                      label: _isId ? 'Uji Mundur' : 'Test Prev',
+                      label: _simPrevLabel(),
                       color: const Color(0xFF3B82F6),
                       onTap: () => _ring.simulateSignal('KEYCODE_MEDIA_PREVIOUS'),
                     ),
                     _simTestButton(
-                      icon: Icons.play_arrow_rounded,
-                      label: _isId ? 'Uji Lanjut Ayat' : 'Test Next Ayah',
+                      icon: _testContext == PrayerRingTestContext.dzikir
+                          ? Icons.add_circle_rounded
+                          : Icons.play_arrow_rounded,
+                      label: _simNextLabel(),
                       color: const Color(0xFF10B981),
                       onTap: () => _ring.simulateSignal('KEYCODE_MEDIA_NEXT'),
                     ),
                     _simTestButton(
                       icon: Icons.fast_forward_rounded,
-                      label: _isId ? 'Uji Rakaat' : 'Test Rakaat',
+                      label: _simJumpLabel(),
                       color: const Color(0xFF8B5CF6),
                       onTap: () =>
                           _ring.simulateSignal('KEYCODE_MEDIA_PLAY_PAUSE'),
@@ -703,6 +843,365 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         ],
       ),
     );
+  }
+
+  Widget _contextTabChip({
+    required PrayerRingTestContext ctx,
+    required IconData icon,
+    required String label,
+  }) {
+    final bool selected = _testContext == ctx;
+    return Expanded(
+      child: InkWell(
+        key: ValueKey('ring_test_ctx_${ctx.name}'),
+        borderRadius: BorderRadius.circular(9),
+        onTap: () {
+          if (_testContext != ctx) {
+            setState(() {
+              _testContext = ctx;
+              _lastActionFeedback = null;
+            });
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6.5),
+          decoration: BoxDecoration(
+            color: selected
+                ? (_dark ? const Color(0xFF10B981) : Colors.white)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: selected && !_dark
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 13.5,
+                color: selected
+                    ? (_dark ? Colors.black : const Color(0xFF047857))
+                    : _inkSub,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected
+                        ? (_dark ? Colors.black : const Color(0xFF047857))
+                        : _inkSub,
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _previewHeaderBadgeText() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+        return _isId
+            ? 'Simulasi: Rakaat $_previewRakaat • Ayat ${_previewAyahIndex + 1}/7'
+            : 'Preview: Rakaat $_previewRakaat • Ayah ${_previewAyahIndex + 1}/7';
+      case PrayerRingTestContext.sajadah:
+        final p = _previewPostures[_previewPostureIndex];
+        return _isId
+            ? 'Sajadah: Rakaat $_previewSajadahRakaat • ${p.$1}'
+            : 'Mat: Rakaat $_previewSajadahRakaat • ${p.$2}';
+      case PrayerRingTestContext.dzikir:
+        final d = _previewDzikirs[_previewDzikirIndex];
+        return _isId
+            ? 'Tasbih: ${d.$2} • $_previewDzikirCount/${d.$3}'
+            : 'Tasbih: ${d.$2} • $_previewDzikirCount/${d.$3}';
+    }
+  }
+
+  Widget _buildLivePreviewBox() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+          decoration: BoxDecoration(
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: _pulseActive
+                  ? const Color(0xFF10B981).withValues(alpha: 0.7)
+                  : _cardBorder,
+            ),
+          ),
+          child: Column(
+            children: [
+              Text(
+                _previewAyahs[_previewAyahIndex],
+                textAlign: TextAlign.center,
+                textDirection: TextDirection.rtl,
+                style: TextStyle(
+                  fontFamily: QuranTypography.quranWordsFont,
+                  fontSize: 22,
+                  height: 1.55,
+                  color: _ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _lastActionFeedback ??
+                    (_isId
+                        ? 'Tekan tombol/joystick cincin Bluetooth Anda — ayat ini akan berpindah otomatis'
+                        : 'Press your Bluetooth ring button/joystick — this ayah will step live'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _lastActionFeedback != null
+                      ? const Color(0xFF059669)
+                      : _inkSub,
+                  fontSize: 11,
+                  fontWeight: _lastActionFeedback != null
+                      ? FontWeight.w800
+                      : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        );
+
+      case PrayerRingTestContext.sajadah:
+        final posture = _previewPostures[_previewPostureIndex];
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: _pulseActive
+                  ? const Color(0xFF10B981).withValues(alpha: 0.7)
+                  : _cardBorder,
+            ),
+          ),
+          child: Column(
+            children: [
+              Text(
+                posture.$3,
+                textAlign: TextAlign.center,
+                textDirection: TextDirection.rtl,
+                style: TextStyle(
+                  fontFamily: QuranTypography.quranWordsFont,
+                  fontSize: 21,
+                  height: 1.45,
+                  color: _ink,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _isId
+                    ? '${posture.$1} • Rakaat $_previewSajadahRakaat${_previewSajadahPaused ? " (Dijeda)" : ""}'
+                    : '${posture.$2} • Rakaat $_previewSajadahRakaat${_previewSajadahPaused ? " (Paused)" : ""}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: const Color(0xFF10B981),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                _lastActionFeedback ??
+                    (_isId
+                        ? 'Tekan cincin BT untuk pindah gerakan Live Sholat / tambah rakaat'
+                        : 'Press BT ring to advance Live Sholat posture or rakaat'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _lastActionFeedback != null
+                      ? const Color(0xFF059669)
+                      : _inkSub,
+                  fontSize: 11,
+                  fontWeight: _lastActionFeedback != null
+                      ? FontWeight.w800
+                      : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        );
+
+      case PrayerRingTestContext.dzikir:
+        final dzikir = _previewDzikirs[_previewDzikirIndex];
+        final double progress = (_previewDzikirCount / dzikir.$3).clamp(0.0, 1.0);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: _pulseActive
+                  ? const Color(0xFF10B981).withValues(alpha: 0.7)
+                  : _cardBorder,
+            ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      dzikir.$1,
+                      textAlign: TextAlign.center,
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        fontFamily: QuranTypography.quranWordsFont,
+                        fontSize: 24,
+                        height: 1.4,
+                        color: _ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      '$_previewDzikirCount/${dzikir.$3}',
+                      key: const ValueKey('ring_tester_dzikir_counter'),
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 5,
+                  backgroundColor:
+                      const Color(0xFF10B981).withValues(alpha: 0.14),
+                  valueColor:
+                      const AlwaysStoppedAnimation<Color>(Color(0xFF10B981)),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _lastActionFeedback ??
+                    (_isId
+                        ? 'Klik cincin BT Anda untuk menghitung Tasbih 33× cepat (debounce 180ms)'
+                        : 'Click your BT ring to count Tasbih 33× rapidly (180ms debounce)'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _lastActionFeedback != null
+                      ? const Color(0xFF059669)
+                      : _inkSub,
+                  fontSize: 11,
+                  fontWeight: _lastActionFeedback != null
+                      ? FontWeight.w800
+                      : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        );
+    }
+  }
+
+  String _actionMetricTitle() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+        return _isId ? 'Aksi Mi-Pray' : 'Mi-Pray Action';
+      case PrayerRingTestContext.sajadah:
+        return _isId ? 'Aksi Sajadah' : 'Sajadah Action';
+      case PrayerRingTestContext.dzikir:
+        return _isId ? 'Aksi Dzikir' : 'Dzikir Action';
+    }
+  }
+
+  String _contextActionLabel(PrayerRingAction action) {
+    if (_testContext == PrayerRingTestContext.prayer) {
+      return action.label(_isId);
+    }
+    if (_testContext == PrayerRingTestContext.sajadah) {
+      switch (action) {
+        case PrayerRingAction.nextAyah:
+          return _isId ? 'Gerakan Berikutnya' : 'Next Posture';
+        case PrayerRingAction.prevAyah:
+          return _isId ? 'Gerakan Sebelumnya' : 'Prev Posture';
+        case PrayerRingAction.nextRakaat:
+          return _isId ? 'Tambah Rakaat (+1)' : 'Adjust Rakaat (+1)';
+        case PrayerRingAction.toggleMic:
+          return _isId ? 'Jeda / Lanjut Sholat' : 'Pause / Resume';
+        case PrayerRingAction.none:
+          return action.label(_isId);
+      }
+    }
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        return _isId ? 'Tasbih +1' : 'Count +1';
+      case PrayerRingAction.prevAyah:
+        return _isId ? 'Undo Hitungan (-1)' : 'Undo Count (-1)';
+      case PrayerRingAction.nextRakaat:
+        return _isId ? 'Ganti Bacaan Dzikir' : 'Next Dzikir';
+      case PrayerRingAction.toggleMic:
+        return _isId ? 'Toggle Dzikir Suara' : 'Toggle Voice Dzikir';
+      case PrayerRingAction.none:
+        return action.label(_isId);
+    }
+  }
+
+  String _simPrevLabel() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+        return _isId ? 'Uji Mundur' : 'Test Prev';
+      case PrayerRingTestContext.sajadah:
+        return _isId ? 'Gerakan -1' : 'Posture -1';
+      case PrayerRingTestContext.dzikir:
+        return _isId ? 'Undo -1' : 'Undo -1';
+    }
+  }
+
+  String _simNextLabel() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+        return _isId ? 'Uji Lanjut Ayat' : 'Test Next Ayah';
+      case PrayerRingTestContext.sajadah:
+        return _isId ? 'Gerakan +1' : 'Posture +1';
+      case PrayerRingTestContext.dzikir:
+        return _isId ? 'Uji +1 Tasbih' : 'Test +1 Tasbih';
+    }
+  }
+
+  String _simJumpLabel() {
+    switch (_testContext) {
+      case PrayerRingTestContext.prayer:
+      case PrayerRingTestContext.sajadah:
+        return _isId ? 'Uji Rakaat' : 'Test Rakaat';
+      case PrayerRingTestContext.dzikir:
+        return _isId ? 'Ganti Dzikir' : 'Next Dzikir';
+    }
   }
 
   Widget _signalMetricBox({

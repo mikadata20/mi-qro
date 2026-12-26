@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -287,6 +288,10 @@ class PrayerRingRemoteService {
   /// `inputMode == voiceOnly`, so users can test before enabling!).
   void Function(PrayerRingAction action, RingSignalEvent event)? onTesterSignal;
 
+  /// LIFO stack of screen-level Ring Remote consumers (e.g. Smart Sajadah,
+  /// Live Sholat, Tasbih / Al-Ma'tsurat). Topmost eligible consumer wins.
+  final List<RingRemoteConsumer> _consumers = <RingRemoteConsumer>[];
+
   bool _initialized = false;
   bool _prayerScreenActive = false;
   bool _testerSheetActive = false;
@@ -311,8 +316,22 @@ class PrayerRingRemoteService {
   bool get blockBack => blockBackNotifier.value;
   bool get hapticFeedback => hapticFeedbackNotifier.value;
   bool get isRingEnabled => inputMode.ringActive;
+
+  RingRemoteConsumer? get _activeConsumer {
+    for (int i = _consumers.length - 1; i >= 0; i--) {
+      final c = _consumers[i];
+      if (c.bypassInputModeGate || isRingEnabled) return c;
+    }
+    return null;
+  }
+
+  /// Active screen consumer id (for diagnostics/tests), or null.
+  String? get activeConsumerId => _activeConsumer?.id;
+
   bool get isCaptureActive =>
-      _testerSheetActive || (_prayerScreenActive && isRingEnabled);
+      _testerSheetActive ||
+      _activeConsumer != null ||
+      (_prayerScreenActive && isRingEnabled);
 
   // ── Lifecycle & Persistence ───────────────────────────────────────────────
 
@@ -369,6 +388,7 @@ class PrayerRingRemoteService {
     _lastDispatchedAt = null;
     _prayerScreenActive = false;
     _testerSheetActive = false;
+    _consumers.clear();
     _detachHardwareKeyboard();
     inputModeNotifier.value = PrayerRingInputMode.voiceOnly;
     presetNotifier.value = PrayerRingPreset.r1Ring;
@@ -385,6 +405,38 @@ class PrayerRingRemoteService {
     onPrayerAction = null;
     onTesterSignal = null;
     _initialized = false;
+  }
+
+  /// Registers (or updates and brings to top) a screen-level Ring Remote consumer.
+  Future<void> registerConsumer(
+    String id, {
+    required void Function(PrayerRingAction action, RingSignalEvent event)
+        onAction,
+    int? maxDebounceMs,
+    bool bypassInputModeGate = false,
+  }) async {
+    _consumers.removeWhere((c) => c.id == id);
+    _consumers.add(
+      RingRemoteConsumer(
+        id: id,
+        onAction: onAction,
+        maxDebounceMs: maxDebounceMs,
+        bypassInputModeGate: bypassInputModeGate,
+      ),
+    );
+    await _syncNativeCaptureState();
+  }
+
+  /// Unregisters a previously registered screen-level Ring Remote consumer.
+  Future<void> unregisterConsumer(String id) async {
+    final before = _consumers.length;
+    _consumers.removeWhere((c) => c.id == id);
+    if (_consumers.length != before) {
+      if (!isCaptureActive) {
+        _cancelSingleButtonTimers();
+      }
+      await _syncNativeCaptureState();
+    }
   }
 
   Future<void> setPrayerScreenActive(bool active) async {
@@ -955,7 +1007,12 @@ class PrayerRingRemoteService {
     required DateTime now,
     bool bypassDebounce = false,
   }) {
-    final int minGap = debounceMsNotifier.value;
+    final RingRemoteConsumer? activeConsumer =
+        _testerSheetActive ? null : _activeConsumer;
+    int minGap = debounceMsNotifier.value;
+    if (activeConsumer?.maxDebounceMs != null) {
+      minGap = math.min(minGap, activeConsumer!.maxDebounceMs!);
+    }
     final bool debounced = !bypassDebounce &&
         _lastDispatchedAt != null &&
         now.difference(_lastDispatchedAt!).inMilliseconds < minGap;
@@ -981,6 +1038,8 @@ class PrayerRingRemoteService {
 
     if (_testerSheetActive) {
       onTesterSignal?.call(mappedAction, ev);
+    } else if (activeConsumer != null) {
+      activeConsumer.onAction(mappedAction, ev);
     } else if (_prayerScreenActive && isRingEnabled) {
       onPrayerAction?.call(mappedAction, ev);
     }
@@ -1004,4 +1063,23 @@ class PrayerRingRemoteService {
     _singleButtonLongPressed = false;
     _singleButtonDoubleTapped = false;
   }
+}
+
+/// A registered screen-level consumer of Ring Remote signals (LIFO stack).
+class RingRemoteConsumer {
+  final String id;
+  final void Function(PrayerRingAction action, RingSignalEvent event) onAction;
+
+  /// Optional upper cap on debounce (e.g. `180` ms for fast 33× Tasbih clicks).
+  final int? maxDebounceMs;
+
+  /// When true, receives signals even if `inputMode == voiceOnly`.
+  final bool bypassInputModeGate;
+
+  const RingRemoteConsumer({
+    required this.id,
+    required this.onAction,
+    this.maxDebounceMs,
+    this.bypassInputModeGate = false,
+  });
 }

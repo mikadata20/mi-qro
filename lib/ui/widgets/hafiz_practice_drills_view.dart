@@ -13,6 +13,7 @@ import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
 import 'hafiz_celebration_widgets.dart';
+import 'hafiz_kids_ui.dart';
 
 /// Colorful Active-Recall Practice Tools:
 /// 1. **Tebak Ayat / Isi Kata Rumpang** (`isRabtMode: false`) — hides words in the
@@ -702,6 +703,14 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       unawaited(
         HafizCelebrationSound.instance.playWordPop(comboIndex: _clozeCorrectCount),
       );
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 3));
+      }
+    } else {
+      unawaited(HafizCelebrationSound.instance.playWrongBeep());
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(heartDelta: -1));
+      }
     }
     setState(() {
       _selectedClozeChoice = choice;
@@ -741,6 +750,14 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       unawaited(
         HafizCelebrationSound.instance.playWordPop(comboIndex: _rabtCorrectCount),
       );
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 3));
+      }
+    } else {
+      unawaited(HafizCelebrationSound.instance.playWrongBeep());
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(heartDelta: -1));
+      }
     }
     setState(() {
       _selectedRabtChoice = choice;
@@ -822,8 +839,1116 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
       : const Color(0xFFCBD5E1).withValues(alpha: 0.55);
 
   @override
+  @override
   Widget build(BuildContext context) {
-    return widget.isRabtMode ? _buildRabtView() : _buildClozeView();
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (_, isKids, __) {
+        if (isKids) {
+          return widget.isRabtMode
+              ? _buildKidsRabtView()
+              : _buildKidsClozeView();
+        }
+        return widget.isRabtMode ? _buildRabtView() : _buildClozeView();
+      },
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // KIDS TOYBOX GLOSSY: TEBAK AYAT (MOCKUP 4)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Widget _buildKidsClozeView() {
+    const rose = Color(0xFFDB2777);
+    if (_clozeSteps.isEmpty) {
+      return _emptyBox(
+        _isId
+            ? 'Teks ayat belum siap untuk latihan tebak ayat.'
+            : 'Verse words are not ready for cloze drill.',
+      );
+    }
+
+    if (_clozeFinished) {
+      final pct =
+          ((_clozeCorrectCount / _clozeSteps.length) * 100).round().clamp(0, 100);
+      return _finishCard(
+        title: _isId
+            ? 'Latihan Tebak Ayat Selesai! 🎉'
+            : 'Cloze Recall Drill Complete! 🎉',
+        scorePct: pct,
+        accent: rose,
+        detail: _isId
+            ? 'Benar $_clozeCorrectCount dari ${_clozeSteps.length} ayat (${_surahLatin(widget.surah)} ${widget.startAyah}–${widget.endAyah}).'
+            : '$_clozeCorrectCount / ${_clozeSteps.length} correct (${_surahLatin(widget.surah)} ${widget.startAyah}–${widget.endAyah}).',
+        onRetry: _buildClozeSteps,
+      );
+    }
+
+    final step = _clozeSteps[_clozeIndex];
+    final correctWord = step.words[step.targetHiddenIndex];
+    const tilePalettes = [
+      KidsToyboxTheme.blue,
+      KidsToyboxTheme.green,
+      KidsToyboxTheme.gold,
+      KidsToyboxTheme.purple,
+    ];
+
+    return Column(
+      key: const ValueKey('kids_cloze_toybox_view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Difficulty Candy Pills
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              _isId ? 'Tingkat Uji:' : 'Difficulty:',
+              style: const TextStyle(
+                color: KidsToyboxTheme.inkDark,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            _kidsClozeLevelPill(0, _isId ? '35% Rumpang' : '35% Blank'),
+            _kidsClozeLevelPill(1, _isId ? '55% Rumpang' : '55% Blank'),
+            _kidsClozeLevelPill(2, _isId ? 'Awa\'il–Awakhir' : 'First & Last'),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 2. Cream Dashed Parchment Mystery Card (with golden `?` box)
+        KidsDashedCard(
+          backgroundColor: KidsToyboxTheme.parchment,
+          borderColor: KidsToyboxTheme.parchmentBorder,
+          outerBorderColor: const Color(0xFFE7CE9B),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFCE7F3),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: const Color(0xFFF9A8D4)),
+                    ),
+                    child: Text(
+                      '${_surahLatin(widget.surah)} : ${step.ayah} • ${_clozeIndex + 1}/${_clozeSteps.length}',
+                      style: const TextStyle(
+                        color: Color(0xFFBE185D),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Kids3DButton(
+                    palette: KidsToyboxTheme.gold,
+                    borderRadius: 999,
+                    depth: 2.5,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    onTap: () => unawaited(
+                      _audio.play(
+                        surah: widget.surah,
+                        ayah: step.ayah,
+                        continuous: false,
+                      ),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.volume_up_rounded,
+                            size: 14, color: Color(0xFF78350F)),
+                        SizedBox(width: 4),
+                        Text(
+                          'Qari',
+                          style: TextStyle(
+                            color: Color(0xFF78350F),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Directionality(
+                textDirection: TextDirection.rtl,
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (int i = 0; i < step.words.length; i++)
+                      if (i == step.targetHiddenIndex &&
+                          _clozeWasCorrect == null)
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFFDE047), Color(0xFFF59E0B)],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            border:
+                                Border.all(color: Colors.white, width: 2.0),
+                            boxShadow: [
+                              const BoxShadow(
+                                color: Color(0xFFD97706),
+                                offset: Offset(0, 3),
+                              ),
+                              BoxShadow(
+                                color: const Color(0xFFF59E0B)
+                                    .withValues(alpha: 0.40),
+                                blurRadius: 12,
+                              ),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            '?',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        )
+                      else if (step.hiddenIndices.contains(i) &&
+                          _clozeWasCorrect == null)
+                        Container(
+                          width: 54,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE2E8F0),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        )
+                      else
+                        Text(
+                          step.words[i],
+                          style: TextStyle(
+                            color: i == step.targetHiddenIndex
+                                ? (_clozeWasCorrect == true
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFB91C1C))
+                                : KidsToyboxTheme.inkDark,
+                            fontSize: 28,
+                            height: 1.5,
+                            fontFamily: 'HafsSmart',
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 3. Instruction Row + Thinking Hufi Bird
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _isId
+                    ? 'Pilih kata yang tepat untuk kotak kuning (?):'
+                    : 'Pick the missing word for the yellow box (?):',
+                style: const TextStyle(
+                  color: KidsToyboxTheme.inkDark,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            KidsMascot(
+              type: KidsMascotType.hufiThinking,
+              mood: _clozeWasCorrect == true
+                  ? KidsMascotMood.happy
+                  : (_clozeWasCorrect == false
+                      ? KidsMascotMood.oops
+                      : KidsMascotMood.idle),
+              size: 46,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+
+        // 4. 2x2 Glossy 3D Candy Answer Buttons
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 2.15,
+          children: List.generate(step.choices.length, (idx) {
+            final choice = step.choices[idx];
+            final answered = _clozeWasCorrect != null;
+            final isRight = choice == correctWord;
+            final isPicked = choice == _selectedClozeChoice;
+            final basePalette = tilePalettes[idx % tilePalettes.length];
+            final palette = answered
+                ? (isRight
+                    ? KidsToyboxTheme.green
+                    : (isPicked ? KidsToyboxTheme.pink : KidsToyboxTheme.white))
+                : basePalette;
+            final bool darkText = palette == KidsToyboxTheme.gold ||
+                palette == KidsToyboxTheme.white;
+
+            return Kids3DButton(
+              palette: palette,
+              borderRadius: 18,
+              depth: 4,
+              showSparkle: answered && isRight,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              onTap: answered ? null : () => _pickClozeChoice(choice),
+              child: Center(
+                child: Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: Text(
+                    choice,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: darkText
+                          ? KidsToyboxTheme.inkDark
+                          : Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      fontFamily: 'HafsSmart',
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+
+        const SizedBox(height: 14),
+        Kids3DButton(
+          key: const ValueKey('kids_cloze_next_btn'),
+          palette: _clozeWasCorrect == null
+              ? KidsToyboxTheme.white
+              : (_clozeWasCorrect!
+                  ? KidsToyboxTheme.green
+                  : KidsToyboxTheme.orange),
+          borderRadius: 18,
+          depth: 4,
+          showSparkle: _clozeWasCorrect == true,
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          onTap: _clozeWasCorrect == null ? null : _nextClozeStep,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                _clozeWasCorrect == null
+                    ? Icons.touch_app_rounded
+                    : (_clozeIndex + 1 < _clozeSteps.length
+                        ? Icons.check_rounded
+                        : Icons.emoji_events_rounded),
+                color: _clozeWasCorrect == null
+                    ? KidsToyboxTheme.inkMuted
+                    : Colors.white,
+                size: 20,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  _clozeWasCorrect == null
+                      ? (_isId ? 'Ketuk Jawaban di Atas' : 'Tap an Answer Above')
+                      : (_clozeIndex + 1 < _clozeSteps.length
+                          ? (_isId ? 'Ayat Berikutnya!' : 'Next Ayah!')
+                          : (_isId ? 'Lihat Hasil!' : 'See Results!')),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _clozeWasCorrect == null
+                        ? KidsToyboxTheme.inkMuted
+                        : Colors.white,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _kidsClozeLevelPill(int lvl, String label) {
+    final active = _clozeLevel == lvl;
+    return Kids3DButton(
+      palette: active ? KidsToyboxTheme.pink : KidsToyboxTheme.white,
+      borderRadius: 999,
+      depth: 2.5,
+      showSparkle: active,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      onTap: () {
+        if (_clozeLevel == lvl) return;
+        HapticFeedback.selectionClick();
+        setState(() => _clozeLevel = lvl);
+        _buildClozeSteps();
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (active) ...[
+            const Icon(Icons.check_rounded, size: 13, color: Colors.white),
+            const SizedBox(width: 3),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: active ? Colors.white : const Color(0xFF1D4ED8),
+              fontSize: 11.2,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // KIDS TOYBOX GLOSSY: SAMBUNG AYAT (MOCKUP 3)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Widget _buildKidsRabtView() {
+    const orange = Color(0xFFEA580C);
+    if (_rabtSteps.isEmpty) {
+      return _emptyBox(
+        _isId
+            ? 'Pilih minimal 2 ayat berurutan untuk melatih Sambung Ayat.'
+            : 'Select at least 2 consecutive ayahs for transition drill.',
+      );
+    }
+
+    if (_rabtFinished) {
+      final pct =
+          ((_rabtCorrectCount / _rabtSteps.length) * 100).round().clamp(0, 100);
+      return _finishCard(
+        title: _isId
+            ? 'Latihan Sambung Ayat Selesai! 🎉'
+            : 'Sambung Ayat Drill Complete! 🎉',
+        scorePct: pct,
+        accent: orange,
+        detail: _isId
+            ? 'Sambungan lancar $_rabtCorrectCount dari ${_rabtSteps.length} transisi ayat.'
+            : '$_rabtCorrectCount / ${_rabtSteps.length} verse transitions mastered.',
+        onRetry: _buildRabtSteps,
+      );
+    }
+
+    final step = _rabtSteps[_rabtIndex];
+    final targetCount = _targetWordCountFor(step);
+    final double wordProgress = targetCount <= 0
+        ? 0.0
+        : (_voiceMatchedWords.length / targetCount).clamp(0.0, 1.0);
+    int nextUnmatched = -1;
+    for (int i = 0; i < targetCount; i++) {
+      if (!_voiceMatchedWords.contains(i)) {
+        nextUnmatched = i;
+        break;
+      }
+    }
+
+    return Column(
+      key: const ValueKey('kids_rabt_toybox_view'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Mode Switch (`🎙️ Suara AI ✨` | `Pilihan Ganda`) + Gold Speaker
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFBAE6FD)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Kids3DButton(
+                        palette: _rabtVoiceMode
+                            ? KidsToyboxTheme.orange
+                            : KidsToyboxTheme.white,
+                        borderRadius: 14,
+                        depth: _rabtVoiceMode ? 3 : 0,
+                        showSparkle: _rabtVoiceMode,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        onTap: () {
+                          if (_rabtVoiceMode) return;
+                          HapticFeedback.selectionClick();
+                          setState(() => _rabtVoiceMode = true);
+                          unawaited(_startVoiceRabt(autoStart: true));
+                        },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.mic_rounded,
+                              size: 15,
+                              color: _rabtVoiceMode
+                                  ? Colors.white
+                                  : KidsToyboxTheme.inkMuted,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                _isId ? 'Suara AI' : 'AI Voice',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _rabtVoiceMode
+                                      ? Colors.white
+                                      : KidsToyboxTheme.inkMuted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Kids3DButton(
+                        palette: !_rabtVoiceMode
+                            ? KidsToyboxTheme.purple
+                            : KidsToyboxTheme.white,
+                        borderRadius: 14,
+                        depth: !_rabtVoiceMode ? 3 : 0,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        onTap: () {
+                          if (!_rabtVoiceMode) return;
+                          HapticFeedback.selectionClick();
+                          unawaited(_stopVoiceRabt());
+                          setState(() => _rabtVoiceMode = false);
+                        },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.touch_app_rounded,
+                              size: 15,
+                              color: !_rabtVoiceMode
+                                  ? Colors.white
+                                  : KidsToyboxTheme.inkMuted,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                _isId ? 'Pilihan Ganda' : 'Choices',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: !_rabtVoiceMode
+                                      ? Colors.white
+                                      : KidsToyboxTheme.inkMuted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<bool>(
+              valueListenable: HafizCelebrationSound.instance.sfxEnabledNotifier,
+              builder: (_, sfxOn, __) {
+                return Kids3DCircleButton(
+                  icon: sfxOn
+                      ? Icons.volume_up_rounded
+                      : Icons.volume_off_rounded,
+                  palette: sfxOn ? KidsToyboxTheme.gold : KidsToyboxTheme.white,
+                  iconColor: sfxOn
+                      ? const Color(0xFF78350F)
+                      : KidsToyboxTheme.inkMuted,
+                  size: 40,
+                  iconSize: 20,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(HafizCelebrationSound.instance.toggleSfx());
+                  },
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // 2. Candy Options Strip (Mockup 3)
+        if (_rabtVoiceMode) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              _kidsRabtOptionBtn(
+                active: !_rabtFullAyahTarget,
+                palette: KidsToyboxTheme.orange,
+                icon: Icons.bolt_rounded,
+                label: _isId ? 'Cepat (3 Kata)' : 'Fast (3 Words)',
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _rabtFullAyahTarget = false;
+                    _voiceMatchedWords.clear();
+                    _voiceHintedWords.clear();
+                  });
+                },
+              ),
+              _kidsRabtOptionBtn(
+                active: _rabtFullAyahTarget,
+                palette: KidsToyboxTheme.blue,
+                icon: Icons.auto_stories_rounded,
+                label: _isId ? 'Penuh (1 Ayat)' : 'Full Ayah',
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _rabtFullAyahTarget = true;
+                    _voiceMatchedWords.clear();
+                    _voiceHintedWords.clear();
+                  });
+                },
+              ),
+              _kidsRabtOptionBtn(
+                active: _autoTalqin,
+                palette: KidsToyboxTheme.teal,
+                icon: Icons.record_voice_over_rounded,
+                label: 'Talqin',
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _autoTalqin = !_autoTalqin);
+                },
+              ),
+              _kidsRabtOptionBtn(
+                active: _autoPancingQari,
+                palette: KidsToyboxTheme.purple,
+                icon: Icons.headphones_rounded,
+                label: _isId ? 'Auto Pancing' : 'Auto Cue',
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _autoPancingQari = !_autoPancingQari);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // 3. Cream Dashed Prompt Card (`Akhir Ayat 1 → 2 • 1/6` + `Pancing Qari`)
+        KidsDashedCard(
+          backgroundColor: KidsToyboxTheme.parchment,
+          borderColor: KidsToyboxTheme.parchmentBorder,
+          outerBorderColor: const Color(0xFFE7CE9B),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFF87171), Color(0xFFEF4444)],
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${_isId ? "Akhir Ayat" : "End Ayah"} ${step.promptAyah} → ${step.nextAyah} • ${_rabtIndex + 1}/${_rabtSteps.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Kids3DButton(
+                    palette: KidsToyboxTheme.gold,
+                    borderRadius: 999,
+                    depth: 2.5,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    onTap: () => unawaited(
+                      _audio.play(
+                        surah: widget.surah,
+                        ayah: step.promptAyah,
+                        continuous: false,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.volume_up_rounded,
+                            size: 14, color: Color(0xFF78350F)),
+                        const SizedBox(width: 4),
+                        Text(
+                          _isId ? 'Pancing Qari' : 'Qari Cue',
+                          style: const TextStyle(
+                            color: Color(0xFF78350F),
+                            fontSize: 11.2,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Directionality(
+                textDirection: TextDirection.rtl,
+                child: Text(
+                  '... ${step.promptEnding} ﴿${step.promptAyah}﴾',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: KidsToyboxTheme.inkDark,
+                    fontSize: 27,
+                    height: 1.6,
+                    fontFamily: 'HafsSmart',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 4A. Kids Voice Puzzle Panel
+        if (_rabtVoiceMode) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.96),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: _voiceStepCompleted
+                    ? const Color(0xFF22C55E)
+                    : const Color(0xFFFB923C),
+                width: 2.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFFEA580C).withValues(alpha: 0.14),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      _voiceStepCompleted
+                          ? Icons.verified_rounded
+                          : Icons.record_voice_over_rounded,
+                      size: 18,
+                      color: _voiceStepCompleted
+                          ? const Color(0xFF16A34A)
+                          : orange,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _isId
+                            ? 'Ucapkan sambungan Ayat ${step.nextAyah} (${_voiceMatchedWords.length}/$targetCount kata)'
+                            : 'Recite Ayah ${step.nextAyah} (${_voiceMatchedWords.length}/$targetCount words)',
+                        style: const TextStyle(
+                          color: KidsToyboxTheme.inkDark,
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 9,
+                    children: List.generate(targetCount, (i) {
+                      final matched = _voiceMatchedWords.contains(i);
+                      final wrong = _voiceWrongWords.contains(i);
+                      final hinted = _voiceHintedWords.contains(i);
+                      final revealed =
+                          matched || wrong || hinted || _voiceStepCompleted;
+                      return KidsPuzzleWordTile(
+                        index: i,
+                        revealedArabic: revealed ? step.nextWords[i] : null,
+                        isCurrent: i == nextUnmatched,
+                        isWrong: wrong,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _voiceStepUsedHint = true;
+                            _voiceHintedWords.add(i);
+                          });
+                          unawaited(
+                            _audio.playWord(
+                              surah: widget.surah,
+                              ayah: step.nextAyah,
+                              wordIndex: i,
+                              endWordIndex: i,
+                            ),
+                          );
+                        },
+                      );
+                    }),
+                  ),
+                ),
+                if (!_rabtFullAyahTarget &&
+                    step.nextWords.length > targetCount) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _isId
+                        ? '... (cukup 3 kata pembuka Ayat ${step.nextAyah})'
+                        : '... (first 3 opening words of Ayah ${step.nextAyah})',
+                    style: const TextStyle(
+                      color: KidsToyboxTheme.inkMuted,
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF1E6),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFDBA74)),
+                  ),
+                  child: Text(
+                    _voiceStatusMsg ??
+                        (_isId
+                            ? '🎙️ AI Aktif • Sambung langsung Ayat ${step.nextAyah}!'
+                            : '🎙️ Live AI • Continue Ayah ${step.nextAyah}!'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFF9A3412),
+                      fontSize: 11.8,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                KidsStarProgressBar(
+                  progress: wordProgress,
+                  colors: const [Color(0xFFFB923C), Color(0xFFFACC15)],
+                  height: 8,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Kids3DButton(
+                  palette: KidsToyboxTheme.white,
+                  borderRadius: 15,
+                  depth: 3,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  onTap: _peekNextVoiceRabtWord,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.visibility_outlined,
+                          size: 16, color: KidsToyboxTheme.inkDark),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _isId ? 'Intip 1 Kata' : 'Hint Word',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: KidsToyboxTheme.inkDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Kids3DButton(
+                  palette: KidsToyboxTheme.blue,
+                  borderRadius: 15,
+                  depth: 3,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _voiceStepUsedHint = true);
+                    unawaited(
+                      _audio.play(
+                        surah: widget.surah,
+                        ayah: step.nextAyah,
+                        continuous: false,
+                      ),
+                    );
+                  },
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.volume_up_rounded,
+                          size: 16, color: Colors.white),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _isId ? 'Dengar Ayat' : 'Play Ayah',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Kids3DCircleButton(
+                icon: Icons.skip_next_rounded,
+                palette: KidsToyboxTheme.teal,
+                size: 40,
+                iconSize: 22,
+                onTap: () => unawaited(_skipCurrentVoiceRabtStep()),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Kids3DButton(
+                  key: const ValueKey('kids_rabt_mic_btn'),
+                  palette: _listening
+                      ? KidsToyboxTheme.green
+                      : KidsToyboxTheme.orange,
+                  borderRadius: 18,
+                  depth: 4,
+                  showSparkle: true,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  onTap: _startingMic ? null : _toggleVoiceRabt,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _listening
+                            ? Icons.graphic_eq_rounded
+                            : Icons.mic_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _startingMic
+                              ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
+                              : _listening
+                                  ? (_isId
+                                      ? 'AI Aktif • Sambung Langsung (Jeda)'
+                                      : 'Live AI • Recite Now (Pause)')
+                                  : (_isId
+                                      ? 'Aktifkan AI Sambung Ayat'
+                                      : 'Enable Voice Sambung (AI)'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13.8,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_voiceStepCompleted) ...[
+                const SizedBox(width: 8),
+                Kids3DButton(
+                  palette: KidsToyboxTheme.green,
+                  borderRadius: 16,
+                  depth: 4,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  onTap: () => unawaited(_advanceRabtStep()),
+                  child: Text(
+                    _isId ? 'Lanjut →' : 'Next →',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ] else ...[
+          // 4B. Kids Candy Multiple Choice Panel
+          Text(
+            _isId
+                ? 'Pilih sambungan awal Ayat ${step.nextAyah}:'
+                : 'Pick the opening of Ayah ${step.nextAyah}:',
+            style: const TextStyle(
+              color: KidsToyboxTheme.inkDark,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (int i = 0; i < step.choices.length; i++) ...[
+            Builder(
+              builder: (_) {
+                final choice = step.choices[i];
+                final answered = _rabtWasCorrect != null;
+                final isRight = choice == step.correctOpening;
+                final isPicked = choice == _selectedRabtChoice;
+                const pals = [
+                  KidsToyboxTheme.blue,
+                  KidsToyboxTheme.green,
+                  KidsToyboxTheme.gold,
+                  KidsToyboxTheme.purple,
+                ];
+                final pal = answered
+                    ? (isRight
+                        ? KidsToyboxTheme.green
+                        : (isPicked
+                            ? KidsToyboxTheme.pink
+                            : KidsToyboxTheme.white))
+                    : pals[i % pals.length];
+                final darkTxt =
+                    pal == KidsToyboxTheme.gold || pal == KidsToyboxTheme.white;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Kids3DButton(
+                    palette: pal,
+                    borderRadius: 16,
+                    depth: 3.5,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    onTap: answered ? null : () => _pickRabtChoice(choice),
+                    child: Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Text(
+                        choice,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color:
+                              darkTxt ? KidsToyboxTheme.inkDark : Colors.white,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          fontFamily: 'HafsSmart',
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+          if (_rabtWasCorrect != null) ...[
+            const SizedBox(height: 6),
+            Kids3DButton(
+              palette: _rabtWasCorrect!
+                  ? KidsToyboxTheme.green
+                  : KidsToyboxTheme.orange,
+              borderRadius: 16,
+              depth: 4,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              onTap: () => unawaited(_advanceRabtStep()),
+              child: Text(
+                _rabtIndex + 1 < _rabtSteps.length
+                    ? (_isId ? 'Sambungan Berikutnya →' : 'Next Transition →')
+                    : (_isId ? 'Lihat Hasil!' : 'See Results!'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _kidsRabtOptionBtn({
+    required bool active,
+    required (Color, Color, Color) palette,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Kids3DButton(
+      palette: active ? palette : KidsToyboxTheme.white,
+      borderRadius: 999,
+      depth: 2.5,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 13.5,
+            color: active ? Colors.white : KidsToyboxTheme.inkMuted,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: active ? Colors.white : KidsToyboxTheme.inkDark,
+              fontSize: 11,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -131,16 +132,29 @@ class HafizCelebrationSound {
     );
   }
 
-  /// Clear 2-beat low "dong-dong" warning tone when AI detects a recitation mistake.
-  Future<void> playWrongDongDong() async {
+  /// Clear, unmistakable 2-tone warning beep when AI detects a recitation mistake.
+  /// Never hijacks Android AudioFocus so active microphone tracking stays uninterrupted.
+  Future<void> playWrongBeep() async {
     await ensureLoaded();
     if (!sfxEnabledNotifier.value) return;
-    _wrongDongDongWav ??= _synthesizeDongDong();
+    _wrongDongDongWav ??= _synthesizeWrongBeep();
     await _playWithPlayer(
       isWord: false,
       wavBytes: _wrongDongDongWav!,
-      cacheName: 'hafiz_wrong_dongdong_v1.wav',
-      volume: 0.72,
+      cacheName: 'hafiz_wrong_beep_v2.wav',
+      volume: 0.88,
+      fallbackAlert: true,
+    );
+  }
+
+  /// Alias retained for existing call sites — plays the crisp mistake warning beep.
+  Future<void> playWrongDongDong() => playWrongBeep();
+
+  AudioPlayer _createNonInterruptingPlayer() {
+    return AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
+      androidApplyAudioAttributes: false,
     );
   }
 
@@ -149,14 +163,15 @@ class HafizCelebrationSound {
     required Uint8List wavBytes,
     required String cacheName,
     required double volume,
+    bool fallbackAlert = false,
   }) async {
     try {
       AudioPlayer player;
       if (isWord) {
-        _wordPlayer ??= AudioPlayer();
+        _wordPlayer ??= _createNonInterruptingPlayer();
         player = _wordPlayer!;
       } else {
-        _chimePlayer ??= AudioPlayer();
+        _chimePlayer ??= _createNonInterruptingPlayer();
         player = _chimePlayer!;
       }
       await player.stop();
@@ -175,6 +190,11 @@ class HafizCelebrationSound {
       unawaited(player.play());
     } catch (e) {
       debugPrint('[HafizCelebrationSound] play error: $e');
+      if (fallbackAlert) {
+        try {
+          await SystemSound.play(SystemSoundType.alert);
+        } catch (_) {}
+      }
     }
   }
 
@@ -243,14 +263,15 @@ class HafizCelebrationSound {
     return MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: _sampleRate);
   }
 
-  /// Synthesizes a distinct 2-pulse low descending "dong-dong" buzzer (260Hz -> 185Hz).
-  static Uint8List _synthesizeDongDong() {
-    const double stepSec = 0.135;
-    const double pulseDur = 0.155;
-    const List<double> freqs = [261.63, 185.00];
+  /// Synthesizes a crisp, unmistakable 2-pulse descending warning beep (780Hz -> 440Hz).
+  static Uint8List _synthesizeWrongBeep() {
+    const double stepSec = 0.125;
+    const double pulseDur = 0.115;
+    const List<double> freqs = [784.0, 440.0];
     final totalSamples = ((stepSec + pulseDur + 0.04) * _sampleRate).round();
     final mix = Float64List(totalSamples);
-    final attackSamples = math.max(1, (0.008 * _sampleRate).round());
+    final attackSamples = math.max(1, (0.005 * _sampleRate).round());
+    final releaseSamples = math.max(1, (0.018 * _sampleRate).round());
 
     for (int p = 0; p < freqs.length; p++) {
       final startIdx = (p * stepSec * _sampleRate).round();
@@ -261,11 +282,13 @@ class HafizCelebrationSound {
         if (outIdx >= totalSamples) break;
         final t = i / _sampleRate;
         final envA = i < attackSamples ? (i / attackSamples) : 1.0;
-        final envD = math.exp(-t * 11.5);
-        final wave = math.sin(2.0 * math.pi * freq * t) +
-            0.35 * math.sin(2.0 * math.pi * freq * 1.5 * t) +
-            0.18 * math.sin(2.0 * math.pi * freq * 2.0 * t);
-        mix[outIdx] += 0.58 * envA * envD * wave;
+        final rem = pulseSamples - 1 - i;
+        final envR = rem < releaseSamples ? (rem / releaseSamples) : 1.0;
+        // Clean electronic beep with gentle 2nd/3rd harmonic for phone speaker clarity
+        final wave = 0.72 * math.sin(2.0 * math.pi * freq * t) +
+            0.20 * math.sin(2.0 * math.pi * freq * 2.0 * t) +
+            0.08 * math.sin(2.0 * math.pi * freq * 3.0 * t);
+        mix[outIdx] += 0.78 * envA * envR * wave;
       }
     }
 

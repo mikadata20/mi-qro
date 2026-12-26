@@ -10,9 +10,11 @@ import '../core/app_state.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_ring_remote_service.dart';
 import '../core/sholat_posture.dart';
 import 'sajadah_smart_view.dart';
 import 'widgets/animated_sholat_rig.dart';
+import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
 
 /// Full-screen "Sajadah Pintar" Live Sholat mode.
 ///
@@ -92,6 +94,7 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
     _engine = _createEngine();
     unawaited(QuranAudioService.instance.stop());
     unawaited(_probeSensors());
+    unawaited(_initRingRemote());
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)) {
@@ -101,6 +104,64 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_startLivePrayer());
       });
+    }
+  }
+
+  Future<void> _initRingRemote() async {
+    final ring = PrayerRingRemoteService.instance;
+    await ring.ensureLoaded();
+    if (!mounted) return;
+    await ring.registerConsumer(
+      'live_sholat',
+      onAction: _handleRingAction,
+    );
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted || _report != null) return;
+    if (!_engine.started) {
+      if (action == PrayerRingAction.nextAyah ||
+          action == PrayerRingAction.nextRakaat) {
+        unawaited(_startLivePrayer());
+      }
+      return;
+    }
+
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        _engine.next();
+        _showAlertBanner(
+          _isId ? 'Ring • Gerakan Berikutnya' : 'Ring • Next Posture',
+          const Color(0xFF10B981),
+        );
+        break;
+      case PrayerRingAction.prevAyah:
+        _engine.previous();
+        _showAlertBanner(
+          _isId ? 'Ring • Gerakan Sebelumnya' : 'Ring • Previous Posture',
+          const Color(0xFF38BDF8),
+        );
+        break;
+      case PrayerRingAction.nextRakaat:
+        _engine.adjustRakaat(1);
+        break;
+      case PrayerRingAction.toggleMic:
+        if (_engine.paused) {
+          _engine.resume(_nowSec);
+          _showAlertBanner(
+            _isId ? 'Ring • Sholat Dilanjutkan' : 'Ring • Resumed',
+            const Color(0xFF10B981),
+          );
+        } else {
+          _engine.pause(_nowSec);
+          _showAlertBanner(
+            _isId ? 'Ring • Sholat Dijeda' : 'Ring • Paused',
+            const Color(0xFFF59E0B),
+          );
+        }
+        break;
+      case PrayerRingAction.none:
+        break;
     }
   }
 
@@ -359,6 +420,9 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
     _alertTimer?.cancel();
     _matchedCueTimer?.cancel();
     _tickTimer?.cancel();
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('live_sholat'),
+    );
     _mic.speaking.removeListener(_onMicSpeakingChanged);
     _mic.calibrating.removeListener(_onCalibratingChanged);
     _mic.dispose();
@@ -432,6 +496,59 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                     ),
                   ),
                 ),
+                ValueListenableBuilder<PrayerRingInputMode>(
+                  valueListenable:
+                      PrayerRingRemoteService.instance.inputModeNotifier,
+                  builder: (context, ringMode, _) {
+                    final bool active = ringMode.ringActive;
+                    final Color chipCol =
+                        active ? emerald : const Color(0xFF38BDF8);
+                    return InkWell(
+                      key: const ValueKey('live_sholat_ring_setup_btn'),
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => unawaited(
+                        showPrayerRingRemoteSheet(
+                          context,
+                          forceDark: true,
+                          initialTestContext: PrayerRingTestContext.sajadah,
+                        ),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: chipCol.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: chipCol.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              active
+                                  ? Icons.bluetooth_connected_rounded
+                                  : Icons.bluetooth_rounded,
+                              color: chipCol,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              'Ring',
+                              style: TextStyle(
+                                color: chipCol,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(width: 6),
                 InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: () => unawaited(
@@ -462,24 +579,26 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: emerald.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: emerald.withValues(alpha: 0.4)),
-                  ),
-                  child: Text(
-                    isId ? 'Sajadah Pintar' : 'Smart Mat',
-                    style: const TextStyle(
-                      color: emerald,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                if (MediaQuery.of(context).size.width >= 440) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: emerald.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: emerald.withValues(alpha: 0.4)),
+                    ),
+                    child: Text(
+                      isId ? 'Sajadah Pintar' : 'Smart Mat',
+                      style: const TextStyle(
+                        color: emerald,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -678,7 +797,11 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                 ),
 
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     Text(
                       isId ? 'Tempo Cadangan:' : 'Fallback Pace:',
@@ -688,29 +811,31 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const Spacer(),
-                    for (final entry in [
-                      (0.8, isId ? 'Cepat' : 'Fast'),
-                      (1.0, 'Normal'),
-                      (1.3, isId ? 'Tenang' : 'Calm'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: ChoiceChip(
-                          label: Text(entry.$2),
-                          selected: (_tempo - entry.$1).abs() < 0.05,
-                          selectedColor: emerald,
-                          backgroundColor: const Color(0xFF121A17),
-                          labelStyle: TextStyle(
-                            color: (_tempo - entry.$1).abs() < 0.05
-                                ? Colors.black
-                                : Colors.white70,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final entry in [
+                          (0.8, isId ? 'Cepat' : 'Fast'),
+                          (1.0, 'Normal'),
+                          (1.3, isId ? 'Tenang' : 'Calm'),
+                        ])
+                          ChoiceChip(
+                            label: Text(entry.$2),
+                            selected: (_tempo - entry.$1).abs() < 0.05,
+                            selectedColor: emerald,
+                            backgroundColor: const Color(0xFF121A17),
+                            labelStyle: TextStyle(
+                              color: (_tempo - entry.$1).abs() < 0.05
+                                  ? Colors.black
+                                  : Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            onSelected: (_) => setState(() => _tempo = entry.$1),
                           ),
-                          onSelected: (_) => setState(() => _tempo = entry.$1),
-                        ),
-                      ),
+                      ],
+                    ),
                   ],
                 ),
               ],
@@ -934,6 +1059,32 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
                     color: const Color(0xFF38BDF8),
                   ),
                 ],
+                const SizedBox(width: 6),
+                ValueListenableBuilder<PrayerRingInputMode>(
+                  valueListenable:
+                      PrayerRingRemoteService.instance.inputModeNotifier,
+                  builder: (context, ringMode, _) {
+                    final bool active = ringMode.ringActive;
+                    return InkWell(
+                      key: const ValueKey('live_sholat_ring_oled_btn'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => unawaited(
+                        showPrayerRingRemoteSheet(
+                          context,
+                          forceDark: true,
+                          initialTestContext: PrayerRingTestContext.sajadah,
+                        ),
+                      ),
+                      child: _sensorChip(
+                        icon: active
+                            ? Icons.bluetooth_connected_rounded
+                            : Icons.bluetooth_rounded,
+                        active: active,
+                        color: active ? emerald : const Color(0xFF38BDF8),
+                      ),
+                    );
+                  },
+                ),
                 if (_matchedCueText != null) ...[
                   const SizedBox(width: 6),
                   Container(

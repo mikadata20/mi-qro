@@ -17,6 +17,7 @@ import '../kitabah_canvas_screen.dart';
 import 'hafiz_celebration_widgets.dart';
 import 'hafiz_guided_exam_screen.dart';
 import 'hafiz_guided_listen_screen.dart';
+import 'hafiz_kids_ui.dart';
 import 'hafiz_practice_hub_art.dart';
 
 /// **Step 2: Latihan Hafalan — Colorful Hub + AI Progressive Word Reveal**.
@@ -115,12 +116,22 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   bool _listening = false;
   bool _startingMic = false;
   bool _ctrlListenerAttached = false;
+  bool _asrTextListenerAttached = false;
   double _liveMicLevel = 0.0;
   String? _statusMsg;
   String? _talqinHintArabic;
   Timer? _stallTimer;
+  Timer? _mistakeFlashTimer;
+  bool _mistakeFlashActive = false;
+  int _ayahMistakeCount = 0;
+  String _lastCheckedAsrText = '';
   DateTime _lastProgressAt = DateTime.now();
   DateTime _lastWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastMismatchBeepAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  int get _liveDrillScorePercent =>
+      (100 - (_ayahMistakeCount * GuidedAyahTestResult.penaltyPerMistakePercent))
+          .clamp(0, 100);
 
   @override
   void initState() {
@@ -147,6 +158,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   @override
   void dispose() {
     _autoAdvanceTimer?.cancel();
+    _mistakeFlashTimer?.cancel();
     unawaited(_stopVoiceDrill(disposeAudio: true));
     unawaited(_audio.stop());
     super.dispose();
@@ -182,9 +194,14 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     ctrl.setManualAyah(_surah, _activeAyah);
     ctrl.clearHighlightsForwardFrom(_surah, _activeAyah);
     ctrl.startRecordingSession();
+    _lastCheckedAsrText = ctrl.debugRecognizedText.value;
     if (!_ctrlListenerAttached) {
       ctrl.addListener(_onAsrTick);
       _ctrlListenerAttached = true;
+    }
+    if (!_asrTextListenerAttached) {
+      ctrl.debugRecognizedText.addListener(_onAsrTranscriptCheck);
+      _asrTextListenerAttached = true;
     }
     _audioProc.clearBuffer();
   }
@@ -209,6 +226,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
       _aiWrongWords.clear();
+      _ayahMistakeCount = 0;
+      _mistakeFlashActive = false;
       _showAyahCelebration = false;
       _celebratedAyahKey = null;
       _autoAdvanceTimer?.cancel();
@@ -348,6 +367,66 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     }
   }
 
+  void _triggerPracticeMistake(int wordIdx) {
+    HapticFeedback.heavyImpact();
+    unawaited(HafizCelebrationSound.instance.playWrongBeep());
+    _ayahMistakeCount++;
+    _aiWrongWords.add(wordIdx);
+    if (AppState.instance.isKidsMode) {
+      unawaited(AppState.instance.awardKidsProgress(heartDelta: -1));
+    }
+    _mistakeFlashTimer?.cancel();
+    _mistakeFlashTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => _mistakeFlashActive = false);
+    });
+    setState(() {
+      _mistakeFlashActive = true;
+      _talqinHintArabic = null;
+      _statusMsg = _isId
+          ? '🔴 Beep! Salah pada kata ke-${wordIdx + 1} (Skor -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $_liveDrillScorePercent%) — ulangi.'
+          : '🔴 Beep! Mistake on word ${wordIdx + 1} (Score -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $_liveDrillScorePercent%) — try again.';
+    });
+  }
+
+  void _onAsrTranscriptCheck() {
+    if (!mounted || !_listening || _audio.isPlaying) return;
+    final current = widget.controller.debugRecognizedText.value;
+    if (current.isEmpty || current == _lastCheckedAsrText) return;
+    final suffix = current.startsWith(_lastCheckedAsrText)
+        ? current.substring(_lastCheckedAsrText.length).trim()
+        : current.trim();
+    if (suffix.length < 3) return;
+
+    final now = DateTime.now();
+    if (now.difference(_lastProgressAt).inMilliseconds < 1300) return;
+    if (now.difference(_lastMismatchBeepAt).inMilliseconds < 1800) return;
+
+    final words = _wordsFor(_surah, _activeAyah);
+    if (words.isEmpty) return;
+    int nextIdx = -1;
+    for (int i = 0; i < words.length; i++) {
+      if (!_aiMatchedWords.contains(i)) {
+        nextIdx = i;
+        break;
+      }
+    }
+    if (nextIdx < 0) return;
+
+    final acceptable = <String>[
+      words[nextIdx],
+      if (nextIdx > 0) words[nextIdx - 1],
+      if (nextIdx + 1 < words.length) words[nextIdx + 1],
+    ];
+    if (HafizVoiceMistakeHelper.isClearWrongSpokenWord(
+      spokenSuffix: suffix,
+      acceptableTargetWords: acceptable,
+    )) {
+      _lastMismatchBeepAt = now;
+      _lastCheckedAsrText = current;
+      _triggerPracticeMistake(nextIdx);
+    }
+  }
+
   void _onAsrTick() {
     if (!mounted || !_listening) return;
     final words = _wordsFor(_surah, _activeAyah);
@@ -368,17 +447,16 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       }
     }
     if (newlyWrongIdx != null) {
-      HapticFeedback.heavyImpact();
-      unawaited(HafizCelebrationSound.instance.playWrongDongDong());
-      setState(() {
-        _talqinHintArabic = null;
-        _statusMsg = _isId
-            ? '🔴 Dong-dong! Keliru pada kata ke-${newlyWrongIdx! + 1} — coba ulangi.'
-            : '🔴 Mistake on word ${newlyWrongIdx! + 1} — try again.';
-      });
+      _lastMismatchBeepAt = DateTime.now();
+      _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
+      _triggerPracticeMistake(newlyWrongIdx);
     }
     if (newlyMatched > 0) {
+      _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
       _talqinHintArabic = null;
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(xp: newlyMatched * 10));
+      }
       final isAyahComplete =
           words.isNotEmpty && _aiMatchedWords.length >= words.length;
       if (isAyahComplete) {
@@ -388,6 +466,15 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
           _celebratedAyahKey = ayahKey;
           HapticFeedback.heavyImpact();
           unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
+          if (AppState.instance.isKidsMode) {
+            unawaited(
+              AppState.instance.awardKidsProgress(
+                xp: 40,
+                coins: 8,
+                streakDelta: 1,
+              ),
+            );
+          }
           unawaited(
             _store.recordActivity(
               surah: _surah,
@@ -469,6 +556,10 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       widget.controller.removeListener(_onAsrTick);
       _ctrlListenerAttached = false;
     }
+    if (_asrTextListenerAttached) {
+      widget.controller.debugRecognizedText.removeListener(_onAsrTranscriptCheck);
+      _asrTextListenerAttached = false;
+    }
     try {
       widget.controller.finalize();
     } catch (_) {}
@@ -495,10 +586,13 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _manualRevealedWords.clear();
       _aiMatchedWords.clear();
       _aiWrongWords.clear();
+      _ayahMistakeCount = 0;
+      _mistakeFlashActive = false;
       _showAyahCelebration = false;
       _celebratedAyahKey = null;
       _talqinHintArabic = null;
       _lastProgressAt = DateTime.now();
+      _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
       _statusMsg = wasListening
           ? (_isId
               ? '🎙️ AI Aktif • Bacakan Ayat $clamped langsung!'
@@ -729,51 +823,61 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   Widget build(BuildContext context) {
     final c = AppState.instance.colors;
     final isDark = AppState.instance.isDarkMode;
-    return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC),
-      body: Stack(
-        children: [
-          SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: _inDrill
-                    ? _buildVoiceRevealDrill(c, isDark)
-                    : _buildModeChooser(c, isDark),
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (_, isKids, __) {
+        final Widget content = Stack(
+          children: [
+            SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: _inDrill
+                      ? (isKids
+                          ? _buildKidsVoiceRevealDrill(c)
+                          : _buildVoiceRevealDrill(c, isDark))
+                      : _buildModeChooser(c, isDark, isKids: isKids),
+                ),
               ),
             ),
-          ),
-          if (_showAyahCelebration)
-            Positioned.fill(
-              child: HafizAyahCelebrationOverlay(
-                ayahNumber: _activeAyah,
-                accuracyPercent: 100,
-                starsEarned: 1,
-                isId: _isId,
-                hasNextAyah: _activeAyah < _endAyah,
-                onContinue: () {
-                  _autoAdvanceTimer?.cancel();
-                  setState(() => _showAyahCelebration = false);
-                  if (_activeAyah < _endAyah) {
-                    unawaited(_switchAyah(_activeAyah + 1));
-                  } else {
-                    unawaited(_goToStep3Exam());
-                  }
-                },
-                onDismiss: () {
-                  _autoAdvanceTimer?.cancel();
-                  setState(() => _showAyahCelebration = false);
-                },
+            if (_showAyahCelebration)
+              Positioned.fill(
+                child: HafizAyahCelebrationOverlay(
+                  ayahNumber: _activeAyah,
+                  accuracyPercent: 100,
+                  starsEarned: 1,
+                  isId: _isId,
+                  hasNextAyah: _activeAyah < _endAyah,
+                  onContinue: () {
+                    _autoAdvanceTimer?.cancel();
+                    setState(() => _showAyahCelebration = false);
+                    if (_activeAyah < _endAyah) {
+                      unawaited(_switchAyah(_activeAyah + 1));
+                    } else {
+                      unawaited(_goToStep3Exam());
+                    }
+                  },
+                  onDismiss: () {
+                    _autoAdvanceTimer?.cancel();
+                    setState(() => _showAyahCelebration = false);
+                  },
+                ),
               ),
-            ),
-        ],
-      ),
+          ],
+        );
+
+        return Scaffold(
+          backgroundColor: isKids
+              ? KidsToyboxTheme.skyMid
+              : (isDark ? const Color(0xFF0A1419) : const Color(0xFFF3F8FC)),
+          body: isKids ? KidsToyboxBackdrop(child: content) : content,
+        );
+      },
     );
   }
 
   // ── Phase A: Colorful Latihan Hafalan Hub (Ziyadah, Murojaah, 6 Metode & Statistik) ──
-  Widget _buildModeChooser(ThemeColors c, bool isDark) {
+  Widget _buildModeChooser(ThemeColors c, bool isDark, {bool isKids = false}) {
     return AnimatedBuilder(
       animation: Listenable.merge([_srs, _store]),
       builder: (_, __) {
@@ -788,6 +892,66 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (isKids) ...[
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: KidsTopStatsRow(isId: _isId),
+                ),
+                const SizedBox(height: 8),
+                KidsDashedCard(
+                  key: const ValueKey('kids_practice_hub_hero'),
+                  backgroundColor: const Color(0xFFEFF9FF),
+                  borderColor: const Color(0xFF38BDF8),
+                  outerBorderColor: const Color(0xFF7DD3FC),
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      Kids3DCircleButton(
+                        icon: Icons.chevron_left_rounded,
+                        palette: KidsToyboxTheme.sky,
+                        size: 38,
+                        iconSize: 22,
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isId ? 'Latihan Hafalan ✨' : 'Practice Hub ✨',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: KidsToyboxTheme.inkDark,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _isId
+                                  ? 'Pilih permainan hafalan seru bersama QoriBot!'
+                                  : 'Pick a fun memorization game with QoriBot!',
+                              style: const TextStyle(
+                                color: KidsToyboxTheme.inkMuted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const KidsMascot(
+                        type: KidsMascotType.qoriBot,
+                        mood: KidsMascotMood.happy,
+                        size: 62,
+                      ),
+                    ],
+                  ),
+                ),
+              ] else
               // ── 1. Colorful Hero Header + Custom Vector Al-Qur'an & Mosque Artwork ──
               Container(
                 clipBehavior: Clip.antiAlias,
@@ -1773,6 +1937,452 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     );
   }
 
+  // ── Phase B (Kids Toybox Glossy): Voice-Reveal Puzzle Drill ──
+  Widget _buildKidsVoiceRevealDrill(ThemeColors c) {
+    final words = _wordsFor(_surah, _activeAyah);
+    final totalInBlock = (_endAyah - _startAyah + 1).clamp(1, 286);
+    final ayahPos = (_activeAyah - _startAyah) + 1;
+    final matchedCount = _aiMatchedWords.length;
+    final double wordProgress =
+        words.isEmpty ? 0.0 : (matchedCount / words.length).clamp(0.0, 1.0);
+    final KidsMascotMood botMood = _mistakeFlashActive
+        ? KidsMascotMood.oops
+        : (_listening ? KidsMascotMood.listening : KidsMascotMood.idle);
+    int nextUnmatched = -1;
+    for (int i = 0; i < words.length; i++) {
+      if (!_aiMatchedWords.contains(i)) {
+        nextUnmatched = i;
+        break;
+      }
+    }
+
+    return Column(
+      key: const ValueKey('kids_practice_drill_view'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Row(
+            children: [
+              Kids3DCircleButton(
+                icon: Icons.chevron_left_rounded,
+                palette: KidsToyboxTheme.sky,
+                size: 40,
+                iconSize: 24,
+                onTap: () {
+                  unawaited(_stopVoiceDrill());
+                  if (widget.autoEnterDrill) {
+                    Navigator.of(context).pop();
+                  } else {
+                    setState(() => _inDrill = false);
+                  }
+                },
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_surahName(_surah)} • ${_mode == "murojaah" ? "Murojaah" : "Ziyadah"} ⭐',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: KidsToyboxTheme.inkDark,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    Text(
+                      '${_isId ? "Ayat" : "Ayah"} $_activeAyah ($ayahPos/$totalInBlock) • AI ${(wordProgress * 100).round()}%',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: KidsToyboxTheme.inkMuted,
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Kids3DButton(
+                palette: _autoTalqin
+                    ? KidsToyboxTheme.purple
+                    : KidsToyboxTheme.white,
+                borderRadius: 999,
+                depth: 2.5,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _autoTalqin = !_autoTalqin);
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.headphones_rounded,
+                      size: 13,
+                      color:
+                          _autoTalqin ? Colors.white : KidsToyboxTheme.inkMuted,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Talqin',
+                      style: TextStyle(
+                        color: _autoTalqin
+                            ? Colors.white
+                            : KidsToyboxTheme.inkMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: KidsTopStatsRow(isId: _isId),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              _kidsMaskBtn(0, _isId ? 'Tutup Semua' : 'Hide All'),
+              _kidsMaskBtn(1, _isId ? 'Awalan 1 Kata' : '1st Word'),
+              _kidsMaskBtn(2, _isId ? 'Tampil Penuh' : 'Full Text'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: _mistakeFlashActive
+                    ? const Color(0xFFFEF2F2)
+                    : Colors.white.withValues(alpha: 0.96),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: _mistakeFlashActive
+                      ? const Color(0xFFEF4444)
+                      : const Color(0xFF2DD4BF),
+                  width: 2.4,
+                ),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        KidsMascot(
+                          type: KidsMascotType.qoriBot,
+                          mood: botMood,
+                          size: 48,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${_isId ? "AYAT" : "AYAH"} $_activeAyah',
+                            style: TextStyle(
+                              color: _mistakeFlashActive
+                                  ? const Color(0xFFDC2626)
+                                  : KidsToyboxTheme.inkDark,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          key: const ValueKey('practice_live_score_pill'),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _mistakeFlashActive ||
+                                    _liveDrillScorePercent < 70
+                                ? const Color(0xFFFEE2E2)
+                                : const Color(0xFFDCFCE7),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _mistakeFlashActive
+                                ? '${_isId ? "Skor" : "Score"} $_liveDrillScorePercent% (-${GuidedAyahTestResult.penaltyPerMistakePercent}%)'
+                                : '${_isId ? "Skor" : "Score"} $_liveDrillScorePercent%',
+                            style: TextStyle(
+                              color: _mistakeFlashActive ||
+                                      _liveDrillScorePercent < 70
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFF15803D),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 9,
+                        children: List.generate(words.length, (i) {
+                          final matched = _aiMatchedWords.contains(i);
+                          final wrong = _aiWrongWords.contains(i);
+                          final revealed = _maskLevel == 2 ||
+                              (_maskLevel == 1 && i == 0) ||
+                              matched ||
+                              wrong ||
+                              _manualRevealedWords.contains(i);
+                          return KidsPuzzleWordTile(
+                            index: i,
+                            revealedArabic: revealed ? words[i] : null,
+                            isCurrent: i == nextUnmatched,
+                            isWrong: wrong,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _manualRevealedWords.add(i));
+                              unawaited(
+                                _audio.playWord(
+                                  surah: _surah,
+                                  ayah: _activeAyah,
+                                  wordIndex: i,
+                                  endWordIndex: i,
+                                ),
+                              );
+                            },
+                          );
+                        }),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    KidsStarProgressBar(progress: wordProgress, height: 8),
+                    if (_statusMsg != null || _talqinHintArabic != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: _mistakeFlashActive
+                              ? const Color(0xFFFEE2E2)
+                              : const Color(0xFFE0F2FE),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          _statusMsg ?? '💡 $_talqinHintArabic',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: KidsToyboxTheme.inkDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Kids3DButton(
+                  palette: KidsToyboxTheme.white,
+                  borderRadius: 15,
+                  depth: 3,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  onTap: _peekNextWord,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.visibility_outlined,
+                          size: 17, color: KidsToyboxTheme.inkDark),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _isId ? 'Intip 1 Kata' : 'Hint 1 Word',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: KidsToyboxTheme.inkDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Kids3DButton(
+                  palette: KidsToyboxTheme.blue,
+                  borderRadius: 15,
+                  depth: 3,
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(
+                      _audio.play(
+                          surah: _surah, ayah: _activeAyah, continuous: false),
+                    );
+                  },
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.volume_up_rounded,
+                          size: 17, color: Colors.white),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _isId ? 'Dengar Qari' : 'Play Qari',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: Row(
+            children: [
+              Kids3DCircleButton(
+                icon: Icons.chevron_left_rounded,
+                palette: KidsToyboxTheme.orange,
+                size: 44,
+                iconSize: 24,
+                onTap: _activeAyah > _startAyah
+                    ? () => unawaited(_switchAyah(_activeAyah - 1))
+                    : null,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Kids3DButton(
+                  palette: _listening
+                      ? KidsToyboxTheme.green
+                      : KidsToyboxTheme.teal,
+                  borderRadius: 18,
+                  depth: 4,
+                  showSparkle: true,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+                  onTap: _startingMic ? null : _toggleVoiceDrill,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _listening
+                            ? Icons.graphic_eq_rounded
+                            : Icons.mic_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _startingMic
+                              ? (_isId ? 'Menyiapkan AI...' : 'Starting AI...')
+                              : _listening
+                                  ? (_isId
+                                      ? 'AI Aktif • Baca Langsung (Jeda)'
+                                      : 'Live AI • Recite Now (Pause)')
+                                  : (_isId
+                                      ? 'Aktifkan AI Real-Time'
+                                      : 'Enable Real-Time AI'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _activeAyah < _endAyah
+                  ? Kids3DCircleButton(
+                      icon: Icons.chevron_right_rounded,
+                      palette: KidsToyboxTheme.blue,
+                      size: 44,
+                      iconSize: 24,
+                      onTap: () => unawaited(_switchAyah(_activeAyah + 1)),
+                    )
+                  : Kids3DButton(
+                      palette: KidsToyboxTheme.sky,
+                      borderRadius: 16,
+                      depth: 4,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 13),
+                      onTap: _goToStep3Exam,
+                      child: Text(
+                        _isId ? 'Uji →' : 'Test →',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _kidsMaskBtn(int level, String label) {
+    final active = _maskLevel == level;
+    return Kids3DButton(
+      palette: active ? KidsToyboxTheme.teal : KidsToyboxTheme.white,
+      borderRadius: 999,
+      depth: 2.5,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _maskLevel = level);
+      },
+      child: Text(
+        label,
+        style: TextStyle(
+          color: active ? Colors.white : KidsToyboxTheme.inkDark,
+          fontSize: 11.2,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+    );
+  }
+
   // ── Phase B: Progressive Voice-Reveal Practice Drill ──
   Widget _buildVoiceRevealDrill(ThemeColors c, bool isDark) {
     final words = _wordsFor(_surah, _activeAyah);
@@ -1944,14 +2554,61 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
                 child: Column(
                   children: [
-                    Text(
-                      '${_isId ? "AYAT" : "AYAH"} $_activeAyah',
-                      style: TextStyle(
-                        color: c.muted,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '${_isId ? "AYAT" : "AYAH"} $_activeAyah',
+                          style: TextStyle(
+                            color: _mistakeFlashActive
+                                ? const Color(0xFFEF4444)
+                                : c.muted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          key: const ValueKey('practice_live_score_pill'),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: (_mistakeFlashActive ||
+                                        _liveDrillScorePercent < 70
+                                    ? const Color(0xFFEF4444)
+                                    : (_liveDrillScorePercent < 90
+                                        ? const Color(0xFFF59E0B)
+                                        : const Color(0xFF10B981)))
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: (_mistakeFlashActive ||
+                                          _liveDrillScorePercent < 70
+                                      ? const Color(0xFFEF4444)
+                                      : (_liveDrillScorePercent < 90
+                                          ? const Color(0xFFF59E0B)
+                                          : const Color(0xFF10B981)))
+                                  .withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Text(
+                            _mistakeFlashActive
+                                ? '${_isId ? "Skor" : "Score"} $_liveDrillScorePercent% (-${GuidedAyahTestResult.penaltyPerMistakePercent}%)'
+                                : '${_isId ? "Skor" : "Score"} $_liveDrillScorePercent%',
+                            style: TextStyle(
+                              color: _mistakeFlashActive ||
+                                      _liveDrillScorePercent < 70
+                                  ? const Color(0xFFDC2626)
+                                  : (_liveDrillScorePercent < 90
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF059669)),
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Directionality(

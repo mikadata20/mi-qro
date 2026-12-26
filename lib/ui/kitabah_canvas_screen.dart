@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../audio/hafiz_celebration_sound.dart';
 import '../audio/quran_audio_service.dart';
 import '../core/app_flavor.dart';
 import '../core/app_state.dart';
@@ -16,6 +17,7 @@ import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/quran_translation_service.dart';
 import 'kitabah/kitabah_a4_renderer.dart';
+import 'kitabah/kitabah_kids_widgets.dart';
 import 'kitabah/kitabah_pedagogy_helper.dart';
 import 'kitabah/kitabah_print_platform.dart';
 import 'kitabah/kitabah_sheets.dart';
@@ -121,12 +123,14 @@ class KitabahCanvasScreen extends StatefulWidget {
   final HighlightingController controller;
   final int initialSurah;
   final int initialAyah;
+  final bool? initialKidsMode;
 
   const KitabahCanvasScreen({
     super.key,
     required this.controller,
     this.initialSurah = 1,
     this.initialAyah = 1,
+    this.initialKidsMode,
   });
 
   static Future<void> show(
@@ -134,6 +138,7 @@ class KitabahCanvasScreen extends StatefulWidget {
     required HighlightingController controller,
     int? initialSurah,
     int? initialAyah,
+    bool? initialKidsMode,
   }) {
     final app = AppState.instance;
     final s = initialSurah ?? app.lastSurah;
@@ -144,6 +149,7 @@ class KitabahCanvasScreen extends StatefulWidget {
           controller: controller,
           initialSurah: QuranMetadata.isValidSurah(s) ? s : 1,
           initialAyah: a > 0 ? a : 1,
+          initialKidsMode: initialKidsMode,
         ),
       ),
     );
@@ -196,12 +202,13 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
   double _pinchStartDist = 1.0;
   Offset _pinchStartFocal = Offset.zero;
 
-  // Pen state (Emerald, Gold, Black) + Redo, Eraser, Stylus Pressure
+  // Pen state (Emerald, Gold, Black) + Redo, Eraser, Stylus Pressure, Auto Taper
   _PenNibStyle _nibStyle = _PenNibStyle.qalam;
   Color _penColor = const Color(0xFF064E3B);
   double _penWidth = 10.5;
   bool _eraserMode = false;
   bool _pressureSensitive = true;
+  bool _autoTaper = true;
   bool _tajweedGuideColors = false;
   int _hijaiyahIndex = 0;
   bool _hijaiyahShowForms = false;
@@ -243,6 +250,12 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
   bool _cinemaMode = false;
   WebVideoCaptureHandle? _videoRecorder;
 
+  // Gamified Kids Mode state
+  bool _kidsMode = false;
+  KitabahKidsProfile _kidsProfile = const KitabahKidsProfile();
+  int? _lastKidsEarnedPoints;
+  int _lastKidsEarnedStars = 0;
+
   @override
   void initState() {
     super.initState();
@@ -251,6 +264,9 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
         : 1;
     final maxA = QuranMetadata.getAyahCount(_surah).clamp(1, 286);
     _ayah = widget.initialAyah.clamp(1, maxA);
+    if (widget.initialKidsMode != null) {
+      _kidsMode = widget.initialKidsMode!;
+    }
     _ticker = createTicker(_onTick);
     unawaited(_initStorageAndRestore());
 
@@ -266,7 +282,73 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
   Future<void> _initStorageAndRestore() async {
     await KitabahStorageService.instance.ensureLoaded();
     if (!mounted) return;
+    final savedKids = KitabahStorageService.instance.kidsProfile;
+    setState(() {
+      _kidsProfile = savedKids;
+      if (widget.initialKidsMode == null) {
+        _kidsMode = AppState.instance.isKidsMode || savedKids.enabled;
+      }
+    });
     _restoreWorkForCurrentAyah();
+  }
+
+  Future<void> _setKidsMode(bool enabled) async {
+    HapticFeedback.selectionClick();
+    final updated = _kidsProfile.copyWith(enabled: enabled);
+    setState(() {
+      _kidsMode = enabled;
+      _kidsProfile = updated;
+      if (enabled) {
+        _showKhatGuides = true;
+        _magicReveal = true;
+      }
+    });
+    await KitabahStorageService.instance.saveKidsProfile(updated);
+  }
+
+  void _cycleKidsZoom() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_zoomScale < 1.2) {
+        _zoomScale = 1.45;
+      } else if (_zoomScale < 1.65) {
+        _zoomScale = 1.85;
+      } else {
+        _resetZoom();
+      }
+    });
+  }
+
+  Future<void> _showKidsColorSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => KitabahKidsColorSheet(
+        currentColor: _penColor,
+        isId: _isId,
+        onPick: (c) => setState(() {
+          _penColor = c;
+          _eraserMode = false;
+        }),
+      ),
+    );
+  }
+
+  Future<void> _showKidsTrophySheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => KitabahKidsTrophySheet(
+        profile: _kidsProfile,
+        isId: _isId,
+        onRefillHearts: () {
+          final updated = _kidsProfile.copyWith(hearts: 3);
+          setState(() => _kidsProfile = updated);
+          unawaited(KitabahStorageService.instance.saveKidsProfile(updated));
+        },
+        onSwitchToStandard: () => unawaited(_setKidsMode(false)),
+      ),
+    );
   }
 
   void _restoreWorkForCurrentAyah() {
@@ -1370,6 +1452,24 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
         return;
       }
 
+      KitabahKidsProfile? nextKidsProfile;
+      int? earnedKidsPts;
+      int earnedKidsStars = 0;
+      if (_kidsMode) {
+        final reward = _kidsProfile.applyScore(score);
+        nextKidsProfile = reward.profile;
+        earnedKidsPts = reward.earnedXp;
+        earnedKidsStars = reward.stars;
+        unawaited(KitabahStorageService.instance.saveKidsProfile(reward.profile));
+        if (score >= 82) {
+          unawaited(HafizCelebrationSound.instance.playBlockTriumphFanfare());
+        } else if (score >= 62) {
+          unawaited(HafizCelebrationSound.instance.playAyahCompleteChime());
+        } else if (score < 40) {
+          unawaited(HafizCelebrationSound.instance.playWrongBeep());
+        }
+      }
+
       setState(() {
         _checking = false;
         _disposeDiffOverlay();
@@ -1377,6 +1477,11 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
         _lastScore = score;
         _lastFeedback = fb;
         _srsSyncNote = srsNote;
+        if (nextKidsProfile != null) {
+          _kidsProfile = nextKidsProfile;
+          _lastKidsEarnedPoints = earnedKidsPts;
+          _lastKidsEarnedStars = earnedKidsStars;
+        }
         if (_mode == _KitabahMode.imla) {
           _imlaPeek = true;
         }
@@ -2082,24 +2187,24 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
   Future<void> _showPenSettingsSheet() async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF0E1B16),
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
       builder: (_) => KitabahPenSettingsSheet(
         penWidth: _penWidth,
         isQalam: _nibStyle == _PenNibStyle.qalam,
         eraserMode: _eraserMode,
         pressureEnabled: _pressureSensitive,
+        autoTaperEnabled: _autoTaper,
         penColor: _penColor,
         isId: _isId,
+        isDark: _kidsMode ? false : (_paper == _PaperTheme.dark),
         onPenWidthChanged: (w) => setState(() => _penWidth = w),
         onNibQalamChanged: (q) => setState(
           () => _nibStyle = q ? _PenNibStyle.qalam : _PenNibStyle.round,
         ),
         onEraserChanged: (e) => setState(() => _eraserMode = e),
         onPressureChanged: (p) => setState(() => _pressureSensitive = p),
+        onAutoTaperChanged: (t) => setState(() => _autoTaper = t),
       ),
     );
   }
@@ -2554,10 +2659,24 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
             : DateTime.now().difference(_strokeStartWall!).inMicroseconds /
                 1e6;
         final double t = _strokeBaseTime + dt;
+        final Offset paperPt = _toPaperCoords(e.localPosition);
+        double effectivePressure = pressure;
+        if (_autoTaper && _activeStroke!.points.isNotEmpty) {
+          final Offset prevPt = _activeStroke!.points.last;
+          final double prevT = _activeStroke!.timestamps.last;
+          final double stepDt = math.max(0.004, t - prevT);
+          final double speed = (paperPt - prevPt).distance / stepDt;
+          // Slower strokes get slightly fuller ink; faster strokes taper thinner
+          final double velFactor =
+              (1.16 - (speed / 1200.0).clamp(0.0, 0.56)).clamp(0.58, 1.16);
+          final double prevP = _activeStroke!.pressures.last;
+          effectivePressure =
+              (prevP * 0.45 + (pressure * velFactor) * 0.55).clamp(0.45, 1.45);
+        }
         setState(() {
-          _activeStroke!.points.add(_toPaperCoords(e.localPosition));
+          _activeStroke!.points.add(paperPt);
           _activeStroke!.timestamps.add(t);
-          _activeStroke!.pressures.add(pressure);
+          _activeStroke!.pressures.add(effectivePressure);
           _playbackTime = t;
         });
       }
@@ -2586,9 +2705,25 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
       if (_activeStroke != null) {
         if (_activeStroke!.points.length == 1) {
           _activeStroke!.timestamps[0] = _strokeBaseTime + 0.08;
+        } else if (_autoTaper && _activeStroke!.pressures.length >= 4) {
+          // Gentle calligraphic entry & exit taper
+          final prs = _activeStroke!.pressures;
+          prs[0] = (prs[0] * 0.62).clamp(0.45, 1.45);
+          prs[1] = (prs[1] * 0.82).clamp(0.45, 1.45);
+          prs[prs.length - 1] =
+              (prs[prs.length - 1] * 0.56).clamp(0.45, 1.45);
+          prs[prs.length - 2] =
+              (prs[prs.length - 2] * 0.78).clamp(0.45, 1.45);
         }
         if (_magicReveal && _mode == _KitabahMode.tracing) {
           HapticFeedback.lightImpact();
+        }
+        if (_kidsMode) {
+          unawaited(
+            HafizCelebrationSound.instance.playWordPop(
+              comboIndex: _strokes.length,
+            ),
+          );
         }
         unawaited(_autoSaveCurrentWork());
       }
@@ -2615,9 +2750,6 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
             : const Color(0xFFF1F5F9));
     final Color uiFg = isDarkPaper ? Colors.white : const Color(0xFF0F172A);
     final double ghostOp = _effectiveGhostOpacity;
-    final Color ghostColor = isDarkPaper
-        ? Colors.white.withValues(alpha: ghostOp)
-        : const Color(0xFF0F172A).withValues(alpha: ghostOp);
 
     final String ghostLabel = _mode == _KitabahMode.imla
         ? (_imlaPeek
@@ -2644,10 +2776,113 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
     final mqSize = MediaQuery.sizeOf(context);
     final bool naturalLandscape = mqSize.width > mqSize.height;
     final bool isLandscape = naturalLandscape || _forceRotatedLandscape;
+    final bool kidsUi = _kidsMode && !isLandscape && !_cinemaMode;
+    final bool canvasDarkPaper = kidsUi ? false : isDarkPaper;
+    final Color canvasGhostColor = canvasDarkPaper
+        ? Colors.white.withValues(alpha: ghostOp)
+        : const Color(0xFF0F172A).withValues(alpha: ghostOp);
+
+    final String kidsGameModeLabel = switch (_mode) {
+      _KitabahMode.tracing =>
+        _isId ? 'Mode: Tracing Game' : 'Mode: Tracing Game',
+      _KitabahMode.imla =>
+        _isId ? "Mode: Imla' Game" : "Mode: Imla' Game",
+      _KitabahMode.lauh =>
+        _isId ? 'Mode: Lauh Game' : 'Mode: Lauh Game',
+      _KitabahMode.hijaiyah =>
+        _isId ? 'Mode: Hijaiyah Game' : 'Mode: Hijaiyah Game',
+    };
 
     final Widget studioBody = Column(
       children: [
-        if (!_cinemaMode) ...[
+        if (!_cinemaMode && kidsUi) ...[
+          KitabahKidsTopBar(
+            surahLabel: '${_surahLatin(_surah)} $_surah:$_ayah',
+            coins: _kidsProfile.coins,
+            isPlaying: _isPlaying,
+            isExporting: _exporting,
+            isId: _isId,
+            onBack: () => Navigator.of(context).pop(),
+            onPickSurah: _showSurahAyahPicker,
+            onTapCrown: () => unawaited(_showKidsTrophySheet()),
+            onTapAudio: _playDictationPrompt,
+            onTapPrint: _showExportSheet,
+            onTapPlayPause: _togglePlayPause,
+          ),
+          KitabahKidsStatsBar(
+            profile: _kidsProfile,
+            gameModeLabel: kidsGameModeLabel,
+            isId: _isId,
+            onTapStats: () => unawaited(_showKidsTrophySheet()),
+            onTapSwitchMode: () => unawaited(_showKidsTrophySheet()),
+          ),
+          KitabahKidsModeTabs(
+            activeIndex: _mode.index,
+            onSelect: (idx) => _switchMode(_KitabahMode.values[idx]),
+          ),
+          if (_mode == _KitabahMode.hijaiyah)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD5F7EC),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '${_hijaiyahIndex + 1}/28 ${_currentHijaiyah.name} (${_currentHijaiyah.isolated})',
+                        style: const TextStyle(
+                          color: Color(0xFF059669),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _currentHijaiyah.tip(_isId),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: KitabahKidsTheme.inkMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          KitabahKidsQuickChips(
+            hintActive: _mode == _KitabahMode.imla
+                ? _imlaPeek
+                : _tracingGhostOpacity > 0.30,
+            zoomActive: _zoomScale > 1.05,
+            guidesActive: _showKhatGuides,
+            activeInkColor: _penColor,
+            isId: _isId,
+            onTapHint: _cycleGhostOpacity,
+            onTapZoom: _cycleKidsZoom,
+            onTapGuides: () =>
+                setState(() => _showKhatGuides = !_showKhatGuides),
+            onTapColor: () => unawaited(_showKidsColorSheet()),
+          ),
+        ] else if (!_cinemaMode) ...[
           _buildTopBar(
             isLandscape: isLandscape,
             isDarkPaper: isDarkPaper,
@@ -2829,13 +3064,21 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
                   ),
                 ),
               ),
-            // Scrollable quick customization strip (Ghost, Khat, A-/A+, Chunk, Fading, Tajwid, Reveal, Guides, Stylus, Qalam)
+            // Scrollable quick customization strip (Mode Kids, Ghost, Khat, A-/A+, Chunk, Fading, Tajwid, Reveal, Guides, Stylus, Qalam)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    _topMiniChip(
+                      label: _isId ? 'Mode Kids' : 'Kids Mode',
+                      icon: Icons.sports_esports_rounded,
+                      bg: const Color(0xFFFEF3C7),
+                      fg: const Color(0xFFB45309),
+                      onTap: () => unawaited(_setKidsMode(true)),
+                    ),
+                    const SizedBox(width: 4),
                     if (_mode != _KitabahMode.lauh) ...[
                       _topMiniChip(
                         label: ghostLabel,
@@ -3070,68 +3313,86 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
                 final double? replayCutoff =
                     _isReplayActive ? _playbackTime : null;
 
+                final Widget interactiveCanvas = Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: _handlePointerDown,
+                  onPointerMove: _handlePointerMove,
+                  onPointerUp: (e) =>
+                      _handlePointerUpOrCancel(e, isCancel: false),
+                  onPointerCancel: (e) =>
+                      _handlePointerUpOrCancel(e, isCancel: true),
+                  child: CustomPaint(
+                    size: size,
+                    painter: _KitabahPaperPainter(
+                      arabicText: arabicText,
+                      fontFamily: _khatStyle.fontFamily,
+                      lineHeight:
+                          _khatStyle == _KhatStyle.ruqaa ? 1.85 : 1.72,
+                      fontSize: fontSize,
+                      ghostColor: canvasGhostColor,
+                      ghostOpacity: ghostOp,
+                      tajweedGuideColors: _tajweedGuideColors &&
+                          _mode == _KitabahMode.tracing,
+                      hijaiyahArrows: (_mode == _KitabahMode.hijaiyah &&
+                              !_hijaiyahShowForms)
+                          ? _currentHijaiyah.arrows
+                          : const [],
+                      isDarkPaper: canvasDarkPaper,
+                      isLauhMode:
+                          !kidsUi && (_mode == _KitabahMode.lauh || _cinemaMode),
+                      showKhatGuides: _showKhatGuides,
+                      magicReveal: _magicReveal &&
+                          (_mode == _KitabahMode.tracing ||
+                              _mode == _KitabahMode.hijaiyah),
+                      zoomScale: _zoomScale,
+                      panOffset: _panOffset,
+                      diffOverlayImage: _diffOverlayImage,
+                      strokes: strokesToPaint,
+                      replayTime: replayCutoff,
+                    ),
+                  ),
+                );
+
                 return Stack(
                   children: [
                     Positioned.fill(
-                      child: Container(
-                        key: _canvasKey,
-                        decoration: BoxDecoration(
-                          color: bgColor,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: _mode == _KitabahMode.lauh || _cinemaMode
-                                ? const Color(0xFFD4A017).withValues(alpha: 0.55)
-                                : (isDarkPaper
-                                    ? Colors.white.withValues(alpha: 0.10)
-                                    : Colors.black.withValues(alpha: 0.08)),
-                            width: _mode == _KitabahMode.lauh || _cinemaMode
-                                ? 2.0
-                                : 1.0,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerDown: _handlePointerDown,
-                            onPointerMove: _handlePointerMove,
-                            onPointerUp: (e) =>
-                                _handlePointerUpOrCancel(e, isCancel: false),
-                            onPointerCancel: (e) =>
-                                _handlePointerUpOrCancel(e, isCancel: true),
-                            child: CustomPaint(
-                              size: size,
-                              painter: _KitabahPaperPainter(
-                                arabicText: arabicText,
-                                fontFamily: _khatStyle.fontFamily,
-                                lineHeight:
-                                    _khatStyle == _KhatStyle.ruqaa ? 1.85 : 1.72,
-                                fontSize: fontSize,
-                                ghostColor: ghostColor,
-                                ghostOpacity: ghostOp,
-                                tajweedGuideColors: _tajweedGuideColors &&
-                                    _mode == _KitabahMode.tracing,
-                                hijaiyahArrows: (_mode == _KitabahMode.hijaiyah &&
-                                        !_hijaiyahShowForms)
-                                    ? _currentHijaiyah.arrows
-                                    : const [],
-                                isDarkPaper: isDarkPaper,
-                                isLauhMode:
-                                    _mode == _KitabahMode.lauh || _cinemaMode,
-                                showKhatGuides: _showKhatGuides,
-                                magicReveal: _magicReveal &&
-                                    (_mode == _KitabahMode.tracing ||
-                                        _mode == _KitabahMode.hijaiyah),
-                                zoomScale: _zoomScale,
-                                panOffset: _panOffset,
-                                diffOverlayImage: _diffOverlayImage,
-                                strokes: strokesToPaint,
-                                replayTime: replayCutoff,
+                      child: kidsUi
+                          ? KitabahKidsParchmentFrame(
+                              lastScore: _lastScore,
+                              lastEarnedPoints: _lastScore != null
+                                  ? _lastKidsEarnedPoints
+                                  : null,
+                              isId: _isId,
+                              child: SizedBox.expand(
+                                key: _canvasKey,
+                                child: interactiveCanvas,
+                              ),
+                            )
+                          : Container(
+                              key: _canvasKey,
+                              decoration: BoxDecoration(
+                                color: bgColor,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: _mode == _KitabahMode.lauh ||
+                                          _cinemaMode
+                                      ? const Color(0xFFD4A017)
+                                          .withValues(alpha: 0.55)
+                                      : (isDarkPaper
+                                          ? Colors.white.withValues(alpha: 0.10)
+                                          : Colors.black
+                                              .withValues(alpha: 0.08)),
+                                  width:
+                                      _mode == _KitabahMode.lauh || _cinemaMode
+                                          ? 2.0
+                                          : 1.0,
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(20),
+                                child: interactiveCanvas,
                               ),
                             ),
-                          ),
-                        ),
-                      ),
                     ),
 
                     // Cinema Time-Lapse header & exit pill
@@ -3272,8 +3533,8 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
                         ),
                       ),
 
-                    // Floating Score + Diff Legend + Hafiz SRS Sync Banner
-                    if (!_cinemaMode && _lastScore != null)
+                    // Floating Score + Diff Legend + Hafiz SRS Sync Banner (Pro Mode)
+                    if (!_cinemaMode && !kidsUi && _lastScore != null)
                       Positioned(
                         top: 10,
                         left: 16,
@@ -3346,7 +3607,59 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
               uiBg: uiBg,
               uiFg: uiFg,
             )
-          else ...[
+          else if (kidsUi) ...[
+            Builder(
+              builder: (_) {
+                final strokes = _playerStrokes(_lastCanvasSize);
+                final double total = _totalDuration(strokes);
+                final double current = _isReplayActive
+                    ? _playbackTime.clamp(0.0, total)
+                    : (_strokes.isEmpty ? 0.0 : total);
+                final int strokeIdx = _currentStrokeIndex(strokes);
+                final String speedLabel =
+                    _playbackSpeed == _playbackSpeed.roundToDouble()
+                        ? '${_playbackSpeed.toInt()}x'
+                        : '${_playbackSpeed}x';
+                return KitabahKidsStarPlayerBar(
+                  usingDemo: _usingDemoStrokes,
+                  strokeIdx: strokeIdx,
+                  totalStrokes: strokes.length,
+                  currentSec: current,
+                  totalSec: total,
+                  isPlaying: _isPlaying,
+                  speedLabel: speedLabel,
+                  earnedStars: _lastScore != null ? _lastKidsEarnedStars : 0,
+                  isId: _isId,
+                  onTogglePlay: _togglePlayPause,
+                  onStepBack: () => _stepStroke(-1),
+                  onStepForward: () => _stepStroke(1),
+                  onSeek: (v) {
+                    _pausePlayback();
+                    _seekTo(v);
+                  },
+                  onCycleSpeed: _cyclePlaybackSpeed,
+                );
+              },
+            ),
+            KitabahKidsBottomDock(
+              penWidth: _penWidth,
+              penColor: _penColor,
+              eraserMode: _eraserMode,
+              canRedo: _redoStack.isNotEmpty,
+              showCheckButton: _mode != _KitabahMode.lauh,
+              checking: _checking,
+              isId: _isId,
+              onPrev: () => _stepPosition(-1),
+              onNext: () => _stepPosition(1),
+              onOpenPenSettings: _showPenSettingsSheet,
+              onUndo: _undoStroke,
+              onRedo: _redoStroke,
+              onToggleEraser: () => setState(() => _eraserMode = !_eraserMode),
+              onClear: _clearCanvas,
+              onPickColor: () => unawaited(_showKidsColorSheet()),
+              onCheck: _evaluateWriting,
+            ),
+          ] else ...[
             _buildPlayerBar(isDarkPaper: isDarkPaper, uiBg: uiBg, uiFg: uiFg),
             _buildInkDock(isDarkPaper: isDarkPaper, uiBg: uiBg, uiFg: uiFg),
           ],
@@ -3354,13 +3667,30 @@ class _KitabahCanvasScreenState extends State<KitabahCanvasScreen>
       ],
     );
 
+    final Widget wrappedBody = kidsUi
+        ? Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  KitabahKidsTheme.bgTop,
+                  KitabahKidsTheme.bgMid,
+                  KitabahKidsTheme.bgBottom,
+                ],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+            ),
+            child: SafeArea(child: studioBody),
+          )
+        : SafeArea(
+            child: _forceRotatedLandscape
+                ? RotatedBox(quarterTurns: 1, child: studioBody)
+                : studioBody,
+          );
+
     return Scaffold(
-      backgroundColor: bgColor,
-      body: SafeArea(
-        child: _forceRotatedLandscape
-            ? RotatedBox(quarterTurns: 1, child: studioBody)
-            : studioBody,
-      ),
+      backgroundColor: kidsUi ? KitabahKidsTheme.bgTop : bgColor,
+      body: wrappedBody,
     );
   }
 
