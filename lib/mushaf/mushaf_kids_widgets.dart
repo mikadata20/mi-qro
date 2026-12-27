@@ -1119,16 +1119,31 @@ class _MushafKidsTranslationCardState extends State<MushafKidsTranslationCard> {
 
 /// Toybox Glossy Bottom Dock for Mushaf Kids Mode with raised central green
 /// AI Mic orb wired directly to the existing Sherpa-ONNX / Whisper AI engine.
+///
+/// - **Idle state**: Displays a compact floating Toybox AI Pill Ribbon
+///   (`Talqin`, `Sambung`, `Tajwid`, `Sembunyi`) right above the 6-item Kids
+///   dock (`Home`, `Dengar`, `Warnai` | AI Mic | `Terjemah`, `Cari`, `Kuis`).
+/// - **Recording state (AI Aktif)**: Smoothly morphs into the dedicated
+///   5-button Toybox Glossy AI Recording Dock (`Sambung`, `Talqin` | AI Mic |
+///   `Tajwid`, `Sembunyi`, `Arti`) mirroring the Pro recording bar 1-to-1.
 class MushafKidsBottomDock extends StatefulWidget {
   final bool isRecording;
   final bool isLoadingEngine;
   final bool isIndonesian;
   final bool isTranslationActive;
+  final bool isAutoTalqin;
+  final bool isSambungAyat;
+  final bool isTajweed;
+  final bool isBlur;
   final VoidCallback onHomeTap;
   final VoidCallback onPlayReciteTap;
   final VoidCallback onTracePenTap;
   final VoidCallback onMicTap;
   final VoidCallback onToggleTranslationTap;
+  final VoidCallback? onToggleAutoTalqin;
+  final VoidCallback? onToggleSambungAyat;
+  final VoidCallback? onToggleTajweed;
+  final VoidCallback? onToggleBlur;
   final VoidCallback onSearchTap;
   final VoidCallback onQuizTap;
 
@@ -1138,11 +1153,19 @@ class MushafKidsBottomDock extends StatefulWidget {
     required this.isLoadingEngine,
     required this.isIndonesian,
     required this.isTranslationActive,
+    this.isAutoTalqin = false,
+    this.isSambungAyat = false,
+    this.isTajweed = false,
+    this.isBlur = false,
     required this.onHomeTap,
     required this.onPlayReciteTap,
     required this.onTracePenTap,
     required this.onMicTap,
     required this.onToggleTranslationTap,
+    this.onToggleAutoTalqin,
+    this.onToggleSambungAyat,
+    this.onToggleTajweed,
+    this.onToggleBlur,
     required this.onSearchTap,
     required this.onQuizTap,
   });
@@ -1184,20 +1207,354 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
     super.dispose();
   }
 
+  Widget _buildIdleDockRow(bool isId, bool isQoriPlaying) {
+    return Row(
+      key: const ValueKey('mushaf_kids_dock_row_idle'),
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_home'),
+            icon: Icons.home_rounded,
+            label: 'Home',
+            badgeColors: const [
+              Color(0xFFFDE047),
+              Color(0xFFF59E0B),
+            ],
+            iconColor: Colors.white,
+            isHighlighted: true,
+            onTap: widget.onHomeTap,
+          ),
+        ),
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_play'),
+            icon:
+                isQoriPlaying ? Icons.pause_rounded : Icons.music_note_rounded,
+            label: isQoriPlaying
+                ? (isId ? 'Jeda' : 'Pause')
+                : (isId ? 'Dengar' : 'Play'),
+            badgeColors: isQoriPlaying
+                ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
+                : const [Color(0xFFDBEAFE), Color(0xFFBFDBFE)],
+            iconColor:
+                isQoriPlaying ? Colors.white : const Color(0xFF1D4ED8),
+            isHighlighted: isQoriPlaying,
+            onTap: widget.onPlayReciteTap,
+          ),
+        ),
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_pen'),
+            icon: Icons.edit_rounded,
+            label: isId ? 'Warnai' : 'Draw',
+            badgeColors: const [
+              Color(0xFFFEF3C7),
+              Color(0xFFFDE68A),
+            ],
+            iconColor: const Color(0xFFD97706),
+            onTap: widget.onTracePenTap,
+          ),
+        ),
+        // Center gap for raised green AI Mic orb
+        const SizedBox(width: 72),
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_translate'),
+            icon: Icons.translate_rounded,
+            label: isId ? 'Terjemah' : 'Meaning',
+            badgeColors: widget.isTranslationActive
+                ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
+                : const [Color(0xFFE0F2FE), Color(0xFFBAE6FD)],
+            iconColor: widget.isTranslationActive
+                ? Colors.white
+                : const Color(0xFF0369A1),
+            isHighlighted: widget.isTranslationActive,
+            showActiveDot: widget.isTranslationActive,
+            onTap: widget.onToggleTranslationTap,
+          ),
+        ),
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_search'),
+            icon: Icons.search_rounded,
+            label: isId ? 'Cari' : 'Search',
+            badgeColors: const [
+              Color(0xFFDBEAFE),
+              Color(0xFF93C5FD),
+            ],
+            iconColor: const Color(0xFF1E40AF),
+            onTap: widget.onSearchTap,
+          ),
+        ),
+        Expanded(
+          child: _KidsDockItem(
+            key: const ValueKey('mushaf_kids_dock_quiz'),
+            icon: Icons.auto_awesome_rounded,
+            label: isId ? 'Kuis' : 'Quiz',
+            badgeColors: const [
+              Color(0xFFF3E8FF),
+              Color(0xFFD8B4FE),
+            ],
+            iconColor: const Color(0xFF7E22CE),
+            onTap: widget.onQuizTap,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecordingDockRow(bool isId) {
+    return Row(
+      key: const ValueKey('mushaf_kids_dock_row_recording'),
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        // Left side: Sambung Ayat + Auto-Talqin
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: isId
+                      ? 'Sambung Ayat (AI lanjutkan bacaan)'
+                      : 'Verse Relay',
+                  child: _KidsDockItem(
+                    key: const ValueKey('mushaf_kids_rec_sambung'),
+                    icon: Icons.menu_book_rounded,
+                    label: isId ? 'Sambung' : 'Relay',
+                    badgeColors: widget.isSambungAyat
+                        ? const [Color(0xFF34D399), Color(0xFF059669)]
+                        : const [Color(0xFFDCFCE7), Color(0xFFBBF7D0)],
+                    iconColor: widget.isSambungAyat
+                        ? Colors.white
+                        : const Color(0xFF15803D),
+                    isHighlighted: widget.isSambungAyat,
+                    showActiveDot: widget.isSambungAyat,
+                    onTap: widget.onToggleSambungAyat ?? () {},
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: isId
+                      ? 'Auto-Talqin (bantu saat lupa)'
+                      : 'Auto-Talqin',
+                  child: _KidsDockItem(
+                    key: const ValueKey('mushaf_kids_rec_talqin'),
+                    icon: Icons.hearing_rounded,
+                    label: 'Talqin',
+                    badgeColors: widget.isAutoTalqin
+                        ? const [Color(0xFFA855F7), Color(0xFF7C3AED)]
+                        : const [Color(0xFFF3E8FF), Color(0xFFE9D5FF)],
+                    iconColor: widget.isAutoTalqin
+                        ? Colors.white
+                        : const Color(0xFF6D28D9),
+                    isHighlighted: widget.isAutoTalqin,
+                    showActiveDot: widget.isAutoTalqin,
+                    onTap: widget.onToggleAutoTalqin ?? () {},
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Center gap for raised pulsing Stop AI Mic orb
+        const SizedBox(width: 72),
+        // Right side: Tajwid + Sembunyikan Ayat + Terjemahan
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: isId ? 'Pemeriksa Tajwid' : 'Tajweed Checker',
+                  child: _KidsDockItem(
+                    key: const ValueKey('mushaf_kids_rec_tajwid'),
+                    icon: Icons.record_voice_over_rounded,
+                    label: 'Tajwid',
+                    badgeColors: widget.isTajweed
+                        ? const [Color(0xFFFBBF24), Color(0xFFD97706)]
+                        : const [Color(0xFFFEF3C7), Color(0xFFFDE68A)],
+                    iconColor: widget.isTajweed
+                        ? Colors.white
+                        : const Color(0xFFB45309),
+                    isHighlighted: widget.isTajweed,
+                    showActiveDot: widget.isTajweed,
+                    onTap: widget.onToggleTajweed ?? () {},
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: isId ? 'Sembunyikan Ayat (Hafalan)' : 'Hide Verses',
+                  child: _KidsDockItem(
+                    key: const ValueKey('mushaf_kids_rec_blur'),
+                    icon: widget.isBlur
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
+                    label: isId ? 'Sembunyi' : 'Hide',
+                    badgeColors: widget.isBlur
+                        ? const [Color(0xFF14B8A6), Color(0xFF0F766E)]
+                        : const [Color(0xFFCCFBF1), Color(0xFF99F6E4)],
+                    iconColor: widget.isBlur
+                        ? Colors.white
+                        : const Color(0xFF0F766E),
+                    isHighlighted: widget.isBlur,
+                    showActiveDot: widget.isBlur,
+                    onTap: widget.onToggleBlur ?? () {},
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: isId ? 'Terjemahan Ayat' : 'Translation',
+                  child: _KidsDockItem(
+                    key: const ValueKey('mushaf_kids_rec_translate'),
+                    icon: Icons.translate_rounded,
+                    label: isId ? 'Arti' : 'Trans',
+                    badgeColors: widget.isTranslationActive
+                        ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
+                        : const [Color(0xFFE0F2FE), Color(0xFFBAE6FD)],
+                    iconColor: widget.isTranslationActive
+                        ? Colors.white
+                        : const Color(0xFF0369A1),
+                    isHighlighted: widget.isTranslationActive,
+                    showActiveDot: widget.isTranslationActive,
+                    onTap: widget.onToggleTranslationTap,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildIdleAiPillRibbon(bool isId) {
+    return Container(
+      key: const ValueKey('mushaf_kids_ai_pill_ribbon'),
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xF5FFFFFF), Color(0xF0EBF8FF)],
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: const Color(0xFFBAE6FD),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0284C7).withValues(alpha: 0.14),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _KidsAiToolPill(
+              key: const ValueKey('mushaf_kids_pill_talqin'),
+              icon: Icons.hearing_rounded,
+              label: 'Talqin',
+              tooltip: isId
+                  ? 'Auto-Talqin (bantu saat lupa)'
+                  : 'Auto-Talqin',
+              isActive: widget.isAutoTalqin,
+              activeColors: const [Color(0xFFA855F7), Color(0xFF7C3AED)],
+              idleColors: const [Color(0xFFF3E8FF), Color(0xFFE9D5FF)],
+              idleFg: const Color(0xFF6D28D9),
+              borderColor: const Color(0xFFA855F7),
+              onTap: widget.onToggleAutoTalqin ?? () {},
+            ),
+            const SizedBox(width: 5),
+            _KidsAiToolPill(
+              key: const ValueKey('mushaf_kids_pill_sambung'),
+              icon: Icons.menu_book_rounded,
+              label: isId ? 'Sambung' : 'Relay',
+              tooltip: isId
+                  ? 'Sambung Ayat (AI lanjutkan bacaan)'
+                  : 'Verse Relay',
+              isActive: widget.isSambungAyat,
+              activeColors: const [Color(0xFF34D399), Color(0xFF059669)],
+              idleColors: const [Color(0xFFDCFCE7), Color(0xFFBBF7D0)],
+              idleFg: const Color(0xFF15803D),
+              borderColor: const Color(0xFF22C55E),
+              onTap: widget.onToggleSambungAyat ?? () {},
+            ),
+            const SizedBox(width: 5),
+            _KidsAiToolPill(
+              key: const ValueKey('mushaf_kids_pill_tajwid'),
+              icon: Icons.record_voice_over_rounded,
+              label: 'Tajwid',
+              tooltip: isId ? 'Pemeriksa Tajwid' : 'Tajweed Checker',
+              isActive: widget.isTajweed,
+              activeColors: const [Color(0xFFFBBF24), Color(0xFFD97706)],
+              idleColors: const [Color(0xFFFEF3C7), Color(0xFFFDE68A)],
+              idleFg: const Color(0xFFB45309),
+              borderColor: const Color(0xFFF59E0B),
+              onTap: widget.onToggleTajweed ?? () {},
+            ),
+            const SizedBox(width: 5),
+            _KidsAiToolPill(
+              key: const ValueKey('mushaf_kids_pill_blur'),
+              icon: widget.isBlur
+                  ? Icons.visibility_off_rounded
+                  : Icons.visibility_rounded,
+              label: isId ? 'Sembunyi' : 'Hide',
+              tooltip: isId
+                  ? 'Sembunyikan Ayat (Mode Hafalan)'
+                  : 'Hide Verses (Hifz)',
+              isActive: widget.isBlur,
+              activeColors: const [Color(0xFF14B8A6), Color(0xFF0F766E)],
+              idleColors: const [Color(0xFFCCFBF1), Color(0xFF99F6E4)],
+              idleFg: const Color(0xFF0F766E),
+              borderColor: const Color(0xFF14B8A6),
+              onTap: widget.onToggleBlur ?? () {},
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final double bottomSafe = MediaQuery.paddingOf(context).bottom;
     final bool isId = widget.isIndonesian;
+    final bool hasAiQuickPills = !widget.isRecording &&
+        (widget.onToggleAutoTalqin != null ||
+            widget.onToggleSambungAyat != null ||
+            widget.onToggleTajweed != null ||
+            widget.onToggleBlur != null);
+    final double totalHeight = (hasAiQuickPills ? 114.0 : 78.0) + bottomSafe;
 
     return ValueListenableBuilder<bool>(
       valueListenable: QuranAudioService.instance.isPlayingNotifier,
       builder: (context, isQoriPlaying, _) {
         return SizedBox(
-          height: 76.0 + bottomSafe,
+          height: totalHeight,
           child: Stack(
             clipBehavior: Clip.none,
             alignment: Alignment.bottomCenter,
             children: [
+              // Floating compact Toybox AI Pill Ribbon (Idle state: 1-tap Talqin, Sambung, Tajwid, Sembunyi!)
+              if (hasAiQuickPills)
+                Positioned(
+                  bottom: bottomSafe + 78.0,
+                  left: 10,
+                  right: 10,
+                  child: Center(
+                    child: _buildIdleAiPillRibbon(isId),
+                  ),
+                ),
+
               // Glossy rounded ice-white dock surface
               Container(
                 height: 62.0 + bottomSafe,
@@ -1211,114 +1568,36 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(24),
                   ),
-                  border: const Border(
-                    top: BorderSide(color: Color(0xFFBAE6FD), width: 1.8),
+                  border: Border(
+                    top: BorderSide(
+                      color: widget.isRecording
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFFBAE6FD),
+                      width: 1.8,
+                    ),
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.14),
+                      color: (widget.isRecording
+                              ? const Color(0xFFEF4444)
+                              : const Color(0xFF0284C7))
+                          .withValues(alpha: 0.14),
                       blurRadius: 16,
                       offset: const Offset(0, -4),
                     ),
                   ],
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_home'),
-                        icon: Icons.home_rounded,
-                        label: 'Home',
-                        badgeColors: const [
-                          Color(0xFFFDE047),
-                          Color(0xFFF59E0B),
-                        ],
-                        iconColor: Colors.white,
-                        isHighlighted: true,
-                        onTap: widget.onHomeTap,
-                      ),
-                    ),
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_play'),
-                        icon: isQoriPlaying
-                            ? Icons.pause_rounded
-                            : Icons.music_note_rounded,
-                        label: isQoriPlaying
-                            ? (isId ? 'Jeda' : 'Pause')
-                            : (isId ? 'Dengar' : 'Play'),
-                        badgeColors: isQoriPlaying
-                            ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
-                            : const [Color(0xFFDBEAFE), Color(0xFFBFDBFE)],
-                        iconColor: isQoriPlaying
-                            ? Colors.white
-                            : const Color(0xFF1D4ED8),
-                        isHighlighted: isQoriPlaying,
-                        onTap: widget.onPlayReciteTap,
-                      ),
-                    ),
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_pen'),
-                        icon: Icons.edit_rounded,
-                        label: isId ? 'Warnai' : 'Draw',
-                        badgeColors: const [
-                          Color(0xFFFEF3C7),
-                          Color(0xFFFDE68A),
-                        ],
-                        iconColor: const Color(0xFFD97706),
-                        onTap: widget.onTracePenTap,
-                      ),
-                    ),
-                    // Center gap for raised green AI Mic orb
-                    const SizedBox(width: 72),
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_translate'),
-                        icon: Icons.chat_bubble_rounded,
-                        label: isId ? 'Terjemah' : 'Meaning',
-                        badgeColors: widget.isTranslationActive
-                            ? const [Color(0xFF38BDF8), Color(0xFF0284C7)]
-                            : const [Color(0xFFE0F2FE), Color(0xFFBAE6FD)],
-                        iconColor: widget.isTranslationActive
-                            ? Colors.white
-                            : const Color(0xFF0369A1),
-                        isHighlighted: widget.isTranslationActive,
-                        onTap: widget.onToggleTranslationTap,
-                      ),
-                    ),
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_search'),
-                        icon: Icons.search_rounded,
-                        label: isId ? 'Cari' : 'Search',
-                        badgeColors: const [
-                          Color(0xFFDBEAFE),
-                          Color(0xFF93C5FD),
-                        ],
-                        iconColor: const Color(0xFF1E40AF),
-                        onTap: widget.onSearchTap,
-                      ),
-                    ),
-                    Expanded(
-                      child: _KidsDockItem(
-                        key: const ValueKey('mushaf_kids_dock_quiz'),
-                        icon: Icons.auto_awesome_rounded,
-                        label: isId ? 'Kuis' : 'Quiz',
-                        badgeColors: const [
-                          Color(0xFFF3E8FF),
-                          Color(0xFFD8B4FE),
-                        ],
-                        iconColor: const Color(0xFF7E22CE),
-                        onTap: widget.onQuizTap,
-                      ),
-                    ),
-                  ],
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: widget.isRecording
+                      ? _buildRecordingDockRow(isId)
+                      : _buildIdleDockRow(isId, isQoriPlaying),
                 ),
               ),
 
-              // Center raised glossy 3D green AI Mic orb
+              // Center raised glossy 3D green/orange AI Mic orb
               Positioned(
                 bottom: bottomSafe + 10,
                 child: AnimatedBuilder(
@@ -1332,15 +1611,15 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: widget.isRecording
-                            ? const Color(0xFF22C55E)
+                            ? const Color(0xFFEF4444)
                                 .withValues(alpha: 0.28 - pulse * 0.14)
                             : Colors.white.withValues(alpha: 0.88),
                         boxShadow: [
                           BoxShadow(
                             color: (widget.isRecording
-                                    ? const Color(0xFF16A34A)
+                                    ? const Color(0xFFDC2626)
                                     : const Color(0xFF0284C7))
-                                .withValues(alpha: 0.24),
+                                .withValues(alpha: 0.26),
                             blurRadius: 14,
                             offset: const Offset(0, 4),
                           ),
@@ -1353,7 +1632,7 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
                   child: Kids3DButton(
                     key: const ValueKey('mushaf_kids_dock_mic'),
                     palette: widget.isRecording
-                        ? KidsToyboxTheme.orange
+                        ? KidsToyboxTheme.pink
                         : KidsToyboxTheme.green,
                     borderRadius: 999,
                     depth: 4.0,
@@ -1409,12 +1688,110 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
   }
 }
 
+class _KidsAiToolPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final bool isActive;
+  final List<Color> activeColors;
+  final List<Color> idleColors;
+  final Color idleFg;
+  final Color borderColor;
+  final VoidCallback onTap;
+
+  const _KidsAiToolPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.isActive,
+    required this.activeColors,
+    required this.idleColors,
+    required this.idleFg,
+    required this.borderColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 8.5),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: isActive ? activeColors : idleColors,
+            ),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: isActive
+                  ? Colors.white
+                  : borderColor.withValues(alpha: 0.55),
+              width: 1.25,
+            ),
+            boxShadow: isActive
+                ? [
+                    BoxShadow(
+                      color: borderColor.withValues(alpha: 0.34),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 13.0,
+                color: isActive ? Colors.white : idleFg,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: isActive ? Colors.white : idleFg,
+                  fontSize: 10.4,
+                  fontWeight: FontWeight.w900,
+                  height: 1.0,
+                ),
+              ),
+              if (isActive) ...[
+                const SizedBox(width: 3.5),
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFEF08A),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _KidsDockItem extends StatelessWidget {
   final IconData icon;
   final String label;
   final List<Color> badgeColors;
   final Color iconColor;
   final bool isHighlighted;
+  final bool showActiveDot;
   final VoidCallback onTap;
 
   const _KidsDockItem({
@@ -1424,6 +1801,7 @@ class _KidsDockItem extends StatelessWidget {
     required this.badgeColors,
     required this.iconColor,
     this.isHighlighted = false,
+    this.showActiveDot = false,
     required this.onTap,
   });
 
@@ -1439,31 +1817,53 @@ class _KidsDockItem extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: badgeColors,
-              ),
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(
-                color: isHighlighted
-                    ? Colors.white
-                    : iconColor.withValues(alpha: 0.25),
-                width: 1.3,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: iconColor.withValues(alpha: 0.16),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: badgeColors,
+                  ),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: isHighlighted
+                        ? Colors.white
+                        : iconColor.withValues(alpha: 0.25),
+                    width: 1.3,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: iconColor.withValues(
+                        alpha: isHighlighted ? 0.28 : 0.16,
+                      ),
+                      blurRadius: isHighlighted ? 6 : 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: Icon(icon, size: 18, color: iconColor),
+                child: Icon(icon, size: 18, color: iconColor),
+              ),
+              if (showActiveDot)
+                Positioned(
+                  top: -2,
+                  right: -2,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFACC15),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.3),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 2.5),
           Text(

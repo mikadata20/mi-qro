@@ -968,6 +968,10 @@ class _TrackingScreenState extends State<TrackingScreen>
             isLoadingEngine: widget.isLoadingEngine,
             isIndonesian: app.isIndonesian,
             isTranslationActive: translationShown,
+            isAutoTalqin: app.autoTalqinEnabled,
+            isSambungAyat: app.sambungAyatEnabled,
+            isTajweed: app.currentMode == AppMode.tajweed,
+            isBlur: app.isBlurMode,
             onHomeTap: () {
               app.setHomeMode(true);
             },
@@ -1006,6 +1010,20 @@ class _TrackingScreenState extends State<TrackingScreen>
               app.mushafTranslationPinnedNotifier.value = next;
               if (next && !app.mushafLiveSubtitleNotifier.value) {
                 unawaited(app.toggleMushafLiveSubtitle());
+              }
+            },
+            onToggleAutoTalqin: _handleToggleAutoTalqin,
+            onToggleSambungAyat: _handleToggleSambungAyat,
+            onToggleTajweed: _handleToggleTajweed,
+            onToggleBlur: () {
+              app.toggleBlurMode();
+              CamcorderSoundHelper.instance.playToggleClick(
+                isOn: app.isBlurMode,
+              );
+              if (app.isBlurMode) {
+                app.showBlurBanner(true);
+              } else {
+                app.dismissBanner();
               }
             },
             onSearchTap: _showSurahPicker,
@@ -1261,7 +1279,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                                 (app.isKidsMode ? 88.0 : 56.0),
                             bottomInset: widget.isRecording
                                 ? bottom + (app.isKidsMode ? 136.0 : 132.0)
-                                : bottom + (app.isKidsMode ? 86.0 : 82.0),
+                                : bottom + (app.isKidsMode ? 120.0 : 82.0),
                             c: c,
                             app: app,
                           ),

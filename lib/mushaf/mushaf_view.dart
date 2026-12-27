@@ -1547,7 +1547,9 @@ class _MushafViewState extends State<MushafView>
     // (or above the 2-row Mushaf Tulis calligraphy dock when Trace Mode is ON)
     final double bottomPadding = isTraceMode
         ? (safeBottom + 94.0)
-        : (isKids ? (safeBottom + 74.0) : (safeBottom + 54.0));
+        : (isKids
+            ? (widget.isRecording ? (safeBottom + 78.0) : (safeBottom + 114.0))
+            : (safeBottom + 54.0));
 
     return Directionality(
       textDirection: TextDirection.rtl,
