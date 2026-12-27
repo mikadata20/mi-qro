@@ -57,6 +57,7 @@ import android.util.DisplayMetrics
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
@@ -129,6 +130,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var prayerRingCapturePointerSwipe: Boolean = true
     private var lastRingJoystickDir: String? = null
     private var btPointerActive: Boolean = false
+    private var btPointerSource: Int = 0
     private var btPointerStartX: Float = 0f
     private var btPointerStartY: Float = 0f
     private var btPointerLastX: Float = 0f
@@ -1692,12 +1694,86 @@ class MainActivity : FlutterFragmentActivity() {
         return false
     }
 
+    private fun currentDisplayRotation(): Int {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.rotation ?: Surface.ROTATION_0
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            }
+        } catch (_: Throwable) {
+            Surface.ROTATION_0
+        }
+    }
+
+    /**
+     * Converts screen-space drag deltas (rotated by Android's TouchInputMapper
+     * when the display rotates to Landscape / Reverse Landscape / 180°) back
+     * into the device's natural ROTATION_0 physical axes so Bluetooth TikTok
+     * HID digitizer buttons (▲ ▼ ◄ ►) always emit identical SWIPE_* signals
+     * in Portrait, Landscape (90°), Upside-Down (180°), and Reverse Landscape (270°).
+     */
+    private fun unrotateTouchDeltaToNatural(
+        dx: Float,
+        dy: Float,
+        displayRotation: Int
+    ): Pair<Float, Float> {
+        return when (displayRotation) {
+            Surface.ROTATION_90 -> Pair(-dy, dx)
+            Surface.ROTATION_180 -> Pair(-dx, -dy)
+            Surface.ROTATION_270 -> Pair(dy, -dx)
+            else -> Pair(dx, dy)
+        }
+    }
+
+    private fun finishPrayerRingPointerGesture(allowTap: Boolean) {
+        val rawDx = btPointerLastX - btPointerStartX
+        val rawDy = btPointerLastY - btPointerStartY
+        val dist = hypot(rawDx.toDouble(), rawDy.toDouble()).toFloat()
+        val swipeThresholdPx = 16f * resources.displayMetrics.density
+
+        if (dist >= swipeThresholdPx) {
+            val isTouchDigitizer =
+                (btPointerSource and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN ||
+                (btPointerSource and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+            val (dx, dy) = if (isTouchDigitizer) {
+                unrotateTouchDeltaToNatural(rawDx, rawDy, currentDisplayRotation())
+            } else {
+                Pair(rawDx, rawDy)
+            }
+            val keyId = if (abs(dx) >= abs(dy)) {
+                if (dx > 0f) "SWIPE_RIGHT" else "SWIPE_LEFT"
+            } else {
+                if (dy < 0f) "SWIPE_UP" else "SWIPE_DOWN"
+            }
+            dispatchPrayerRingSignal(
+                keyId = keyId,
+                keyCode = 0,
+                action = "down",
+                deviceName = btPointerDeviceName,
+                isExternal = true,
+                source = "bt_swipe"
+            )
+        } else if (allowTap) {
+            dispatchPrayerRingSignal(
+                keyId = "BT_POINTER_TAP",
+                keyCode = 0,
+                action = "down",
+                deviceName = btPointerDeviceName,
+                isExternal = true,
+                source = "bt_tap"
+            )
+        }
+    }
+
     private fun handlePrayerRingExternalPointerTouch(event: MotionEvent): Boolean {
         if (!btPointerActive && !isExternalBluetoothPointer(event)) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!isExternalBluetoothPointer(event)) return false
                 btPointerActive = true
+                btPointerSource = event.source
                 btPointerStartX = event.rawX
                 btPointerStartY = event.rawY
                 btPointerLastX = event.rawX
@@ -1716,41 +1792,15 @@ class MainActivity : FlutterFragmentActivity() {
                 btPointerLastX = event.rawX
                 btPointerLastY = event.rawY
                 btPointerActive = false
-
-                val dx = btPointerLastX - btPointerStartX
-                val dy = btPointerLastY - btPointerStartY
-                val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
-                val swipeThresholdPx = 22f * resources.displayMetrics.density
-
-                if (dist >= swipeThresholdPx) {
-                    val keyId = if (abs(dx) >= abs(dy)) {
-                        if (dx > 0f) "SWIPE_RIGHT" else "SWIPE_LEFT"
-                    } else {
-                        if (dy < 0f) "SWIPE_UP" else "SWIPE_DOWN"
-                    }
-                    dispatchPrayerRingSignal(
-                        keyId = keyId,
-                        keyCode = 0,
-                        action = "down",
-                        deviceName = btPointerDeviceName,
-                        isExternal = true,
-                        source = "bt_swipe"
-                    )
-                } else {
-                    dispatchPrayerRingSignal(
-                        keyId = "BT_POINTER_TAP",
-                        keyCode = 0,
-                        action = "down",
-                        deviceName = btPointerDeviceName,
-                        isExternal = true,
-                        source = "bt_tap"
-                    )
-                }
+                finishPrayerRingPointerGesture(allowTap = true)
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 if (!btPointerActive) return false
                 btPointerActive = false
+                // In Landscape + immersive mode, SystemUI edge gestures can cancel a
+                // remote swipe mid-flight; still dispatch if a clear swipe occurred.
+                finishPrayerRingPointerGesture(allowTap = false)
                 return true
             }
             else -> return btPointerActive

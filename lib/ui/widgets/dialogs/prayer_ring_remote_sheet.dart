@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../audio/tasbih_sound_helper.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/prayer_ring_remote_service.dart';
@@ -111,6 +112,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
     _testContext = widget.initialTestContext;
     _ring.onTesterSignal = _handleLiveTesterSignal;
     unawaited(_ring.setTesterSheetActive(true));
+    unawaited(TasbihSoundHelper.instance.ensureLoaded());
   }
 
   @override
@@ -237,6 +239,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
       case PrayerRingAction.nextAyah:
         final next = _previewDzikirCount + 1;
         if (next >= current.$3) {
+          unawaited(TasbihSoundHelper.instance.playTargetChime());
           _previewDzikirCount = 0;
           _previewDzikirIndex =
               (_previewDzikirIndex + 1) % _previewDzikirs.length;
@@ -245,6 +248,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
               ? '✨ 33× Selesai! Lanjut ${nextDzikir.$2}'
               : '✨ 33× Done! Next ${nextDzikir.$2}';
         } else {
+          unawaited(TasbihSoundHelper.instance.playBeadClick());
           _previewDzikirCount = next;
           _lastActionFeedback = _isId
               ? '📿 ${current.$2} • $_previewDzikirCount/${current.$3}'
@@ -252,6 +256,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         }
         break;
       case PrayerRingAction.prevAyah:
+        unawaited(TasbihSoundHelper.instance.playBeadUndo());
         if (_previewDzikirCount > 0) {
           _previewDzikirCount--;
           _lastActionFeedback = _isId
@@ -267,6 +272,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         }
         break;
       case PrayerRingAction.nextRakaat:
+        unawaited(TasbihSoundHelper.instance.playNextDzikir());
         _previewDzikirIndex =
             (_previewDzikirIndex + 1) % _previewDzikirs.length;
         _previewDzikirCount = 0;

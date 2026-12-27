@@ -568,6 +568,11 @@ class PrayerRingRemoteService {
     updated[action] = normalized;
     customBindingsNotifier.value = updated;
     presetNotifier.value = PrayerRingPreset.custom;
+    // Clear any prior invertDirection toggle so explicit Auto-Learn bindings
+    // always fire the exact action the user just recorded.
+    if (invertDirectionNotifier.value) {
+      invertDirectionNotifier.value = false;
+    }
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -575,6 +580,7 @@ class PrayerRingRemoteService {
       updated.forEach((act, k) => encoded[act.id] = k);
       await prefs.setString(_prefCustomMap, jsonEncode(encoded));
       await prefs.setString(_prefPreset, PrayerRingPreset.custom.id);
+      await prefs.setBool(_prefInvertDirection, false);
     } catch (_) {}
   }
 

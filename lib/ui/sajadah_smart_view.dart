@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
 
-import '../audio/maqam_tone_synthesizer.dart';
+import '../audio/tasbih_sound_helper.dart';
 import '../core/almatsurat_catalog.dart';
 import '../core/app_audio_processor.dart';
 import '../core/app_state.dart';
@@ -171,6 +170,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   AlMatsuratVariant _alMatsuratVariant = AlMatsuratVariant.sughro;
   int _alMatsuratIndex = 0;
   int _alMatsuratCount = 0;
+  int _alMatsuratAyah = 1;
   bool _alMatsuratShowTranslation = true;
   int _alMatsuratPrayerBoundSurah = 0;
   bool _alMatsuratPassageCompletedGuard = false;
@@ -184,12 +184,30 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     return items[_alMatsuratIndex.clamp(0, items.length - 1)];
   }
 
+  int _currentAlMatsuratDisplayAyah(AlMatsuratItem item) {
+    if (!item.isQuranPassage) return 1;
+    return _alMatsuratAyah.clamp(item.quranStartAyah!, item.quranEndAyah!);
+  }
+
+  void _syncAlMatsuratManualAyahToPrayerEngine(AlMatsuratItem item, int ayah) {
+    if (!_voiceDzikirActive || !item.isQuranPassage) return;
+    final ctrl = AppState.instance.highlightingController;
+    if (ctrl == null ||
+        _alMatsuratPrayerBoundSurah != item.quranSurah ||
+        ctrl.targetSurah != item.quranSurah) {
+      return;
+    }
+    ctrl.setManualAyah(item.quranSurah!, ayah);
+    ctrl.clearHighlightsForwardFrom(item.quranSurah!, ayah);
+  }
+
   Future<void> _bindAlMatsuratQuranEngine(AlMatsuratItem item) async {
     final ctrl = AppState.instance.highlightingController;
     if (ctrl == null || !item.isQuranPassage) return;
     final int surah = item.quranSurah!;
     final int startAyah = item.quranStartAyah!;
     _alMatsuratPassageCompletedGuard = false;
+    _alMatsuratAyah = startAyah;
     ctrl.clearAudio();
     ctrl.setRemoteReciting(false);
     await ctrl.setTargetSurah(
@@ -235,8 +253,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     if (ctrl == null || ctrl.targetSurah != item.quranSurah) return;
 
     final int surah = item.quranSurah!;
+    final int startAyah = item.quranStartAyah!;
     final int endAyah = item.quranEndAyah!;
     final int? activeAyah = ctrl.activeAyah.value;
+    if (activeAyah != null) {
+      final int clampedAyah = activeAyah.clamp(startAyah, endAyah);
+      if (clampedAyah != _alMatsuratAyah) {
+        setState(() => _alMatsuratAyah = clampedAyah);
+      }
+    }
+
     final endVerse = ctrl.repository.getVerse(surah, endAyah);
     if (endVerse == null || endVerse.uthmaniWords.isEmpty) return;
 
@@ -256,12 +282,13 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _tasbihAutoNextTimer?.cancel();
     final items = _alMatsuratItems;
     final clamped = index.clamp(0, items.length - 1);
+    final nextItem = items[clamped];
     setState(() {
       _alMatsuratIndex = clamped;
       _alMatsuratCount = 0;
+      _alMatsuratAyah = nextItem.quranStartAyah ?? 1;
       _alMatsuratPassageCompletedGuard = false;
     });
-    final nextItem = _currentAlMatsuratItem;
     if (_voiceDzikirActive && nextItem.isQuranPassage) {
       unawaited(_bindAlMatsuratQuranEngine(nextItem));
     } else {
@@ -269,27 +296,103 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     }
   }
 
+  /// Advances multi-ayah Quran passages (e.g. Al-Ikhlas 1–4, Al-Falaq 1–5,
+  /// An-Nas 1–6) verse-by-verse on each Tap or Remote Next press. Only after
+  /// completing the final ayah does the repetition counter increment by 1×
+  /// and loop back to the first ayah for the next repetition.
+  void _stepAlMatsuratForward() {
+    final item = _currentAlMatsuratItem;
+    if (item.isQuranPassage && item.quranEndAyah! > item.quranStartAyah!) {
+      final int startAyah = item.quranStartAyah!;
+      final int endAyah = item.quranEndAyah!;
+      final int curAyah = _alMatsuratAyah.clamp(startAyah, endAyah);
+      if (curAyah < endAyah) {
+        final int nextAyah = curAyah + 1;
+        setState(() => _alMatsuratAyah = nextAyah);
+        _triggerTasbihBlink();
+        unawaited(HapticFeedback.lightImpact());
+        _playTasbihAudio();
+        _syncAlMatsuratManualAyahToPrayerEngine(item, nextAyah);
+        return;
+      }
+    }
+    _incrementAlMatsurat(fromVoice: false);
+  }
+
+  /// Steps back one ayah within a multi-ayah Quran passage, or decrements the
+  /// repetition counter (returning to the passage's last ayah), or navigates
+  /// to the previous Al-Ma'tsurat item when already at the beginning.
+  void _stepAlMatsuratBackward() {
+    _tasbihAutoNextTimer?.cancel();
+    final item = _currentAlMatsuratItem;
+    if (item.isQuranPassage && item.quranEndAyah! > item.quranStartAyah!) {
+      final int startAyah = item.quranStartAyah!;
+      final int endAyah = item.quranEndAyah!;
+      final int curAyah = _alMatsuratAyah.clamp(startAyah, endAyah);
+      if (curAyah > startAyah) {
+        final int prevAyah = curAyah - 1;
+        setState(() => _alMatsuratAyah = prevAyah);
+        unawaited(HapticFeedback.selectionClick());
+        _playTasbihAudio(isUndo: true);
+        _syncAlMatsuratManualAyahToPrayerEngine(item, prevAyah);
+        return;
+      }
+      if (_alMatsuratCount > 0) {
+        setState(() {
+          _alMatsuratCount--;
+          _alMatsuratAyah = endAyah;
+        });
+        unawaited(HapticFeedback.selectionClick());
+        _playTasbihAudio(isUndo: true);
+        _syncAlMatsuratManualAyahToPrayerEngine(item, endAyah);
+        return;
+      }
+      if (_alMatsuratIndex > 0) {
+        unawaited(HapticFeedback.selectionClick());
+        _playTasbihAudio(isUndo: true);
+        _selectAlMatsuratIndex(_alMatsuratIndex - 1);
+      }
+      return;
+    }
+    _playTasbihAudio(isUndo: true);
+    if (_alMatsuratCount > 0) {
+      setState(() => _alMatsuratCount--);
+    } else if (_alMatsuratIndex > 0) {
+      _selectAlMatsuratIndex(_alMatsuratIndex - 1);
+    }
+  }
+
   void _incrementAlMatsurat({bool fromVoice = false}) {
     final item = _currentAlMatsuratItem;
     final int target = item.repeatCount;
     final int next = _alMatsuratCount + 1;
-    setState(() => _alMatsuratCount = next);
+    final bool hasMoreRepeats = next < target;
+    final bool isMultiAyah =
+        item.isQuranPassage && item.quranEndAyah! > item.quranStartAyah!;
+    setState(() {
+      _alMatsuratCount = next;
+      if (hasMoreRepeats && item.isQuranPassage) {
+        _alMatsuratAyah = item.quranStartAyah!;
+      }
+    });
     _triggerTasbihBlink();
 
     if (next >= target) {
       unawaited(HapticFeedback.heavyImpact());
-      unawaited(_playTargetBeep());
+      _playTasbihAudio(isTarget: true);
       if (_tasbihAutoNext && _alMatsuratIndex + 1 < _alMatsuratItems.length) {
         _tasbihAutoNextTimer?.cancel();
         _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
           if (!mounted || _dzikirSubMode != 1) return;
           if (_alMatsuratIndex + 1 < _alMatsuratItems.length) {
+            _playTasbihAudio(isNextSwitch: true);
             _selectAlMatsuratIndex(_alMatsuratIndex + 1);
           }
         });
       }
     } else {
       unawaited(HapticFeedback.lightImpact());
+      _playTasbihAudio(isNextSwitch: isMultiAyah);
       // For multi-repeat Quran passages (e.g. Al-Ikhlas / Al-Falaq / An-Nas 3x),
       // re-arm Mode Prayer HighlightingController cleanly for the next repetition!
       if (_voiceDzikirActive && item.isQuranPassage) {
@@ -315,6 +418,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   int _voiceSpeechMs = 0;
   int _voiceSilenceMs = 0;
   DateTime? _lastVoiceCountAt;
+  DateTime? _voiceIgnoreAudioUntil;
 
   bool _checkWudhu = false;
   bool _checkQiblaLocked = false;
@@ -334,36 +438,6 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   int _effectiveTasbihTarget(_TasbihPreset preset) =>
       _customTasbihTarget ?? preset.target;
 
-  /// Synthesizes a clean, gentle 2-tone ascending chime/beep (A5 → D6) offline
-  /// so target completion works identically on Web & Android with zero asset deps.
-  static Uint8List _buildTargetBeepWav() {
-    const int sr = 16000;
-    const int note1Samples = 2400; // 150ms
-    const int gapSamples = 640; // 40ms
-    const int note2Samples = 3680; // 230ms
-    final int total = note1Samples + gapSamples + note2Samples;
-    final pcm = Int16List(total);
-
-    for (int i = 0; i < note1Samples; i++) {
-      final t = i / sr;
-      final env = math.sin(math.pi * (i / note1Samples)) *
-          math.exp(-3.0 * (i / note1Samples));
-      final wave = 0.65 * math.sin(2 * math.pi * 880.0 * t) +
-          0.25 * math.sin(2 * math.pi * 1760.0 * t);
-      pcm[i] = (wave * env * 24000).round().clamp(-32767, 32767);
-    }
-    final int start2 = note1Samples + gapSamples;
-    for (int i = 0; i < note2Samples; i++) {
-      final t = i / sr;
-      final frac = i / note2Samples;
-      final env = (frac < 0.08 ? frac / 0.08 : 1.0) * math.exp(-3.6 * frac);
-      final wave = 0.68 * math.sin(2 * math.pi * 1174.66 * t) +
-          0.22 * math.sin(2 * math.pi * 2349.32 * t);
-      pcm[start2 + i] = (wave * env * 25500).round().clamp(-32767, 32767);
-    }
-    return MaqamToneSynthesizer.encodeWavMono16(pcm, sampleRate: sr);
-  }
-
   void _triggerTasbihBlink() {
     _tasbihBlinkTimer?.cancel();
     if (mounted) {
@@ -374,17 +448,29 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     });
   }
 
-  Future<void> _playTargetBeep() async {
-    try {
-      final wav = _buildTargetBeepWav();
-      await MaqamToneSynthesizer.instance.playWavBytes(
-        wav,
-        volume: 0.92,
-      );
-    } catch (_) {
-      try {
-        await SystemSound.play(SystemSoundType.alert);
-      } catch (_) {}
+  /// Plays the Tasbih bead / next / undo / target sound when "Suara Tasbih" is
+  /// enabled, and briefly mutes the Voice Dzikir VAD window to prevent speaker
+  /// self-echo from double-counting.
+  void _playTasbihAudio({
+    bool isTarget = false,
+    bool isNextSwitch = false,
+    bool isUndo = false,
+  }) {
+    final sound = TasbihSoundHelper.instance;
+    if (!sound.isEnabled) return;
+    if (_voiceDzikirActive) {
+      final int guardMs = isTarget ? 580 : (isNextSwitch ? 300 : 220);
+      _voiceIgnoreAudioUntil =
+          DateTime.now().add(Duration(milliseconds: guardMs));
+    }
+    if (isTarget) {
+      unawaited(sound.playTargetChime());
+    } else if (isNextSwitch) {
+      unawaited(sound.playNextDzikir());
+    } else if (isUndo) {
+      unawaited(sound.playBeadUndo());
+    } else {
+      unawaited(sound.playBeadClick());
     }
   }
 
@@ -397,7 +483,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
     if (next == target) {
       unawaited(HapticFeedback.heavyImpact());
-      unawaited(_playTargetBeep());
+      _playTasbihAudio(isTarget: true);
       if (AppState.instance.isKidsMode) {
         unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 5));
       }
@@ -407,6 +493,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           if (!mounted) return;
           final currentPreset = _tasbihPresets[_tasbihIndex];
           if (_tasbihCount >= _effectiveTasbihTarget(currentPreset)) {
+            _playTasbihAudio(isNextSwitch: true);
             setState(() {
               _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
               _tasbihCount = 0;
@@ -417,6 +504,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       }
     } else {
       unawaited(HapticFeedback.lightImpact());
+      _playTasbihAudio();
     }
   }
 
@@ -500,6 +588,15 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                 _voiceLiveLevel = normLevel;
               });
             }
+            return;
+          }
+
+          // Ignore speaker self-echo right after a Tasbih bead/chime plays.
+          if (_voiceIgnoreAudioUntil != null &&
+              DateTime.now().isBefore(_voiceIgnoreAudioUntil!)) {
+            _voiceInPhrase = false;
+            _voiceSpeechMs = 0;
+            _voiceSilenceMs = 0;
             return;
           }
 
@@ -631,6 +728,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _headingDeg = _manualHeadingDeg;
 
     unawaited(scheduleSvc.ensureLoaded());
+    unawaited(TasbihSoundHelper.instance.ensureLoaded());
     unawaited(_initSensors());
     unawaited(_initRingRemote());
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -659,6 +757,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             break;
           case PrayerRingAction.prevAyah:
             _tasbihAutoNextTimer?.cancel();
+            _playTasbihAudio(isUndo: true);
             if (_tasbihCount > 0) {
               setState(() => _tasbihCount--);
             } else {
@@ -672,6 +771,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             break;
           case PrayerRingAction.nextRakaat:
             _tasbihAutoNextTimer?.cancel();
+            _playTasbihAudio(isNextSwitch: true);
             setState(() {
               _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
               _tasbihCount = 0;
@@ -688,18 +788,14 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         final items = _alMatsuratItems;
         switch (action) {
           case PrayerRingAction.nextAyah:
-            _incrementAlMatsurat(fromVoice: false);
+            _stepAlMatsuratForward();
             break;
           case PrayerRingAction.prevAyah:
-            _tasbihAutoNextTimer?.cancel();
-            if (_alMatsuratCount > 0) {
-              setState(() => _alMatsuratCount--);
-            } else if (_alMatsuratIndex > 0) {
-              _selectAlMatsuratIndex(_alMatsuratIndex - 1);
-            }
+            _stepAlMatsuratBackward();
             break;
           case PrayerRingAction.nextRakaat:
             if (items.isNotEmpty) {
+              _playTasbihAudio(isNextSwitch: true);
               _selectAlMatsuratIndex((_alMatsuratIndex + 1) % items.length);
             }
             break;
@@ -2386,6 +2482,10 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                   ),
                   onSelected: (_) {
                     _tasbihAutoNextTimer?.cancel();
+                    if (i != _tasbihIndex) {
+                      unawaited(HapticFeedback.selectionClick());
+                      _playTasbihAudio(isNextSwitch: true);
+                    }
                     setState(() {
                       _tasbihIndex = i;
                       _tasbihCount = 0;
@@ -2680,9 +2780,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       label: Text(isId ? 'Reset' : 'Reset'),
                     ),
                     FilledButton.icon(
+                      key: const ValueKey('sajadah_tasbih_next_btn'),
                       style: FilledButton.styleFrom(backgroundColor: emerald),
                       onPressed: () {
                         _tasbihAutoNextTimer?.cancel();
+                        unawaited(HapticFeedback.selectionClick());
+                        _playTasbihAudio(isNextSwitch: true);
                         setState(() {
                           _tasbihIndex =
                               (_tasbihIndex + 1) % _tasbihPresets.length;
@@ -2767,6 +2870,37 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       ),
                       visualDensity: VisualDensity.compact,
                       onSelected: (v) => setState(() => _tasbihAutoNext = v),
+                    ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable:
+                          TasbihSoundHelper.instance.enabledNotifier,
+                      builder: (context, soundOn, _) {
+                        return FilterChip(
+                          key: const ValueKey('sajadah_tasbih_sound_chip'),
+                          avatar: Icon(
+                            soundOn
+                                ? Icons.volume_up_rounded
+                                : Icons.volume_off_rounded,
+                            size: 15,
+                            color: soundOn ? emerald : subCol,
+                          ),
+                          label: Text(
+                            isId ? 'Suara Tasbih' : 'Tasbih Sound',
+                          ),
+                          selected: soundOn,
+                          selectedColor: emerald.withValues(alpha: 0.18),
+                          showCheckmark: false,
+                          labelStyle: TextStyle(
+                            color: soundOn ? emerald : subCol,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (v) => unawaited(
+                            TasbihSoundHelper.instance.setEnabled(v),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -2944,7 +3078,17 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     final item = _currentAlMatsuratItem;
     final int target = item.repeatCount;
     final bool doneTarget = _alMatsuratCount >= target;
-    final double itemProgress = (_alMatsuratCount / target).clamp(0.0, 1.0);
+    final bool isMultiAyah =
+        item.isQuranPassage && item.quranEndAyah! > item.quranStartAyah!;
+    final int curAyah = _currentAlMatsuratDisplayAyah(item);
+    final bool onLastAyah = !isMultiAyah || curAyah >= item.quranEndAyah!;
+    final double ayahFraction = isMultiAyah && !doneTarget
+        ? (curAyah - item.quranStartAyah!) /
+            (item.quranEndAyah! - item.quranStartAyah! + 1)
+        : 0.0;
+    final double itemProgress = doneTarget
+        ? 1.0
+        : ((_alMatsuratCount + ayahFraction) / target).clamp(0.0, 1.0);
     final double overallProgress =
         ((_alMatsuratIndex + (doneTarget ? 1 : 0)) / items.length)
             .clamp(0.0, 1.0);
@@ -3015,6 +3159,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       _alMatsuratVariant = AlMatsuratVariant.sughro;
                       _alMatsuratIndex = 0;
                       _alMatsuratCount = 0;
+                      _alMatsuratAyah =
+                          _currentAlMatsuratItem.quranStartAyah ?? 1;
+                      _alMatsuratPassageCompletedGuard = false;
                     });
                     if (_voiceDzikirActive &&
                         _currentAlMatsuratItem.isQuranPassage) {
@@ -3042,6 +3189,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       _alMatsuratVariant = AlMatsuratVariant.kubro;
                       _alMatsuratIndex = 0;
                       _alMatsuratCount = 0;
+                      _alMatsuratAyah =
+                          _currentAlMatsuratItem.quranStartAyah ?? 1;
+                      _alMatsuratPassageCompletedGuard = false;
                     });
                     if (_voiceDzikirActive &&
                         _currentAlMatsuratItem.isQuranPassage) {
@@ -3190,9 +3340,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     final bool bound = prayerCtrl != null &&
                         _alMatsuratPrayerBoundSurah == surah &&
                         prayerCtrl.targetSurah == surah;
-                    final int rawAyah =
-                        bound ? (prayerCtrl.activeAyah.value ?? startAyah) : startAyah;
-                    final int displayAyah = rawAyah.clamp(startAyah, endAyah);
+                    final int displayAyah = _currentAlMatsuratDisplayAyah(item);
                     final rq.QuranVerse? verse =
                         prayerCtrl?.repository.getVerse(surah, displayAyah);
 
@@ -3218,16 +3366,63 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       children: [
                         if (endAyah > startAyah)
                           Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: Text(
-                              isId
-                                  ? 'Ayat $displayAyah dari $startAyah–$endAyah'
-                                  : 'Ayah $displayAyah of $startAyah–$endAyah',
-                              style: TextStyle(
-                                color: subCol,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                InkWell(
+                                  key: const ValueKey(
+                                      'sajadah_almatsurat_prev_ayah_btn'),
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: displayAyah > startAyah
+                                      ? _stepAlMatsuratBackward
+                                      : null,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.chevron_left_rounded,
+                                      size: 20,
+                                      color: displayAyah > startAyah
+                                          ? emerald
+                                          : subCol.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: emerald.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    isId
+                                        ? 'Ayat $displayAyah dari $startAyah–$endAyah'
+                                        : 'Ayah $displayAyah of $startAyah–$endAyah',
+                                    key: const ValueKey(
+                                        'sajadah_almatsurat_ayah_label'),
+                                    style: TextStyle(
+                                      color: emerald,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  key: const ValueKey(
+                                      'sajadah_almatsurat_next_ayah_btn'),
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: _stepAlMatsuratForward,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                      color: emerald,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         if (verse != null)
@@ -3370,7 +3565,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               // Compact Tactile Blink Counter Ring
               GestureDetector(
                 key: const ValueKey('sajadah_almatsurat_tap_btn'),
-                onTap: () => _incrementAlMatsurat(fromVoice: false),
+                onTap: _stepAlMatsuratForward,
                 child: AnimatedScale(
                   scale: _tasbihBlink
                       ? 1.07
@@ -3437,10 +3632,20 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                                     ? (isId ? 'Selesai ✨' : 'Done ✨')
                                     : (_voiceDzikirActive
                                         ? (isId ? 'Dengar...' : 'Listening...')
-                                        : (isId ? 'Ketuk +1' : 'Tap +1')),
+                                        : (isMultiAyah && !onLastAyah
+                                            ? (isId
+                                                ? 'Ayat $curAyah/${item.quranEndAyah} →'
+                                                : 'Ayah $curAyah/${item.quranEndAyah} →')
+                                            : (isMultiAyah
+                                                ? (isId
+                                                    ? 'Selesai +1×'
+                                                    : 'Finish +1×')
+                                                : (isId
+                                                    ? 'Ketuk +1'
+                                                    : 'Tap +1')))),
                                 style: TextStyle(
                                   color: doneTarget ? gold : emerald,
-                                  fontSize: 10,
+                                  fontSize: 9.5,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -3505,23 +3710,64 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     ),
                   ),
                   OutlinedButton.icon(
+                    key: const ValueKey('sajadah_almatsurat_prev_item_btn'),
                     onPressed: _alMatsuratIndex > 0
-                        ? () => _selectAlMatsuratIndex(_alMatsuratIndex - 1)
+                        ? () {
+                            unawaited(HapticFeedback.selectionClick());
+                            _playTasbihAudio(isUndo: true);
+                            _selectAlMatsuratIndex(_alMatsuratIndex - 1);
+                          }
                         : null,
                     icon: const Icon(Icons.skip_previous_rounded, size: 17),
                     label: Text(isId ? 'Sebelum' : 'Prev'),
                   ),
                   FilledButton.icon(
+                    key: const ValueKey('sajadah_almatsurat_next_item_btn'),
                     style: FilledButton.styleFrom(backgroundColor: emerald),
-                    onPressed: _alMatsuratIndex + 1 < items.length
-                        ? () => _selectAlMatsuratIndex(_alMatsuratIndex + 1)
-                        : () => _selectAlMatsuratIndex(0),
+                    onPressed: () {
+                      unawaited(HapticFeedback.selectionClick());
+                      _playTasbihAudio(isNextSwitch: true);
+                      _selectAlMatsuratIndex(
+                        _alMatsuratIndex + 1 < items.length
+                            ? _alMatsuratIndex + 1
+                            : 0,
+                      );
+                    },
                     icon: const Icon(Icons.skip_next_rounded, size: 17),
                     label: Text(
                       _alMatsuratIndex + 1 < items.length
                           ? (isId ? 'Berikut' : 'Next')
                           : (isId ? 'Ulangi' : 'Restart'),
                     ),
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: TasbihSoundHelper.instance.enabledNotifier,
+                    builder: (context, soundOn, _) {
+                      return OutlinedButton.icon(
+                        key: const ValueKey('sajadah_almatsurat_sound_chip'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: soundOn ? emerald : subCol,
+                          side: BorderSide(
+                            color: (soundOn ? emerald : subCol)
+                                .withValues(alpha: 0.45),
+                          ),
+                        ),
+                        onPressed: () => unawaited(
+                          TasbihSoundHelper.instance.setEnabled(!soundOn),
+                        ),
+                        icon: Icon(
+                          soundOn
+                              ? Icons.volume_up_rounded
+                              : Icons.volume_off_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          isId
+                              ? (soundOn ? 'Suara ON' : 'Suara OFF')
+                              : (soundOn ? 'Sound ON' : 'Sound OFF'),
+                        ),
+                      );
+                    },
                   ),
                   ValueListenableBuilder<PrayerRingInputMode>(
                     valueListenable:

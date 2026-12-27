@@ -116,6 +116,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
   DateTime? _recStartedAt;
   Timer? _talqinWatchdog;
   Timer? _autoAdvanceTimer;
+  Timer? _celebrationDelayTimer;
   Timer? _mistakeFlashTimer;
   DateTime _lastWordProgressAt = DateTime.now();
   DateTime _lastTalqinWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -179,6 +180,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
 
   @override
   void dispose() {
+    _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     _mistakeFlashTimer?.cancel();
     _talqinWatchdog?.cancel();
@@ -243,6 +245,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     final clamped = ayah.clamp(_startAyah, _endAyah);
     if (clamped == _activeAyah && !_isRecording) return;
     HapticFeedback.selectionClick();
+    _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     final bool wasListening = _isRecording;
     if (wasListening &&
@@ -297,6 +300,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     if (_isRecording || _isStartingMic) return;
 
     if (!autoStart) HapticFeedback.mediumImpact();
+    _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     await _audio.stop();
     await _synth.stop();
@@ -622,24 +626,17 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
         _floatingPointIsPenalty = false;
         _floatingPointLabel = '+${earned + 20} ★';
         _pointPopCtrl.forward(from: 0.0);
-        // Mark all words revealed on full ayah completion
+        // Mark all words revealed on full ayah completion so user can read
+        // the complete ayah clearly before the celebration dialog appears.
         for (int i = 0; i < words.length; i++) {
           _liveAiMatchedWords.add(i);
         }
-        _saveCurrentAyahResult(celebrateNow: true);
-        // Auto-advance to next ayah smoothly after celebration
-        if (_activeAyah < _endAyah) {
-          final nextAyah = _activeAyah + 1;
-          _autoAdvanceTimer?.cancel();
-          _autoAdvanceTimer = Timer(const Duration(milliseconds: 2400), () {
-            if (!mounted) return;
-            setState(() {
-              _celebrationAyahNum = null;
-              _celebrationAyahScore = null;
-            });
-            unawaited(_selectAyah(nextAyah));
-          });
-        } else {
+        final int? nextAyah = _activeAyah < _endAyah ? _activeAyah + 1 : null;
+        _saveCurrentAyahResult(
+          celebrateNow: true,
+          autoAdvanceNextAyah: nextAyah,
+        );
+        if (nextAyah == null) {
           unawaited(_stopRecording(saveResult: false));
         }
       } else {
@@ -654,7 +651,10 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     }
   }
 
-  void _saveCurrentAyahResult({required bool celebrateNow}) {
+  void _saveCurrentAyahResult({
+    required bool celebrateNow,
+    int? autoAdvanceNextAyah,
+  }) {
     final words = _wordsFor(_surah, _activeAyah);
     Uint8List? wavBytes;
     double durSec = _recStartedAt != null
@@ -697,6 +697,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     _resultsByAyah[_activeAyah] = result;
     if (!mounted) return;
 
+    final int completedAyah = _activeAyah;
     final bool celebrate = celebrateNow && result.accuracyPercent >= 75;
     if (celebrate) {
       HapticFeedback.heavyImpact();
@@ -704,12 +705,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     } else {
       HapticFeedback.mediumImpact();
     }
+
+    _celebrationDelayTimer?.cancel();
+    _autoAdvanceTimer?.cancel();
+
     setState(() {
       _talqinHintArabic = null;
-      if (celebrate) {
-        _celebrationAyahNum = _activeAyah;
-        _celebrationAyahScore = result.accuracyPercent;
-      }
       if (_activeAyah < _endAyah) {
         _bannerNotice = _isId
             ? '✨ MasyaAllah! Ayat $_activeAyah lulus AI (${result.accuracyPercent}%). Lanjut ke Ayat ${_activeAyah + 1}...'
@@ -720,6 +721,34 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
             : '🎉 Block passed! Tap "View Results" below.';
       }
     });
+
+    // Give the user 1.6s to see the complete revealed ayah before showing the
+    // Mumtaz celebration dialog (or advancing to the next ayah).
+    if (celebrate) {
+      _celebrationDelayTimer = Timer(const Duration(milliseconds: 1600), () {
+        if (!mounted || _showingResults || _activeAyah != completedAyah) return;
+        setState(() {
+          _celebrationAyahNum = completedAyah;
+          _celebrationAyahScore = result.accuracyPercent;
+        });
+        if (autoAdvanceNextAyah != null) {
+          _autoAdvanceTimer?.cancel();
+          _autoAdvanceTimer = Timer(const Duration(milliseconds: 2400), () {
+            if (!mounted || _showingResults) return;
+            setState(() {
+              _celebrationAyahNum = null;
+              _celebrationAyahScore = null;
+            });
+            unawaited(_selectAyah(autoAdvanceNextAyah));
+          });
+        }
+      });
+    } else if (autoAdvanceNextAyah != null) {
+      _autoAdvanceTimer = Timer(const Duration(milliseconds: 1600), () {
+        if (!mounted || _showingResults || _activeAyah != completedAyah) return;
+        unawaited(_selectAyah(autoAdvanceNextAyah));
+      });
+    }
   }
 
   Future<void> _stopRecording({
@@ -776,6 +805,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
 
   void _openResultsView() {
     HapticFeedback.selectionClick();
+    _celebrationDelayTimer?.cancel();
+    _autoAdvanceTimer?.cancel();
     unawaited(_stopRecording(saveResult: false));
     unawaited(_audio.stop());
     final results = _orderedResults;

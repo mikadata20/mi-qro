@@ -107,6 +107,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   bool _showAyahCelebration = false;
   String? _celebratedAyahKey;
   Timer? _autoAdvanceTimer;
+  Timer? _celebrationDelayTimer;
   final Set<int> _manualRevealedWords = <int>{};
   final Set<int> _aiMatchedWords = <int>{};
   final Set<int> _aiWrongWords = <int>{};
@@ -157,6 +158,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
 
   @override
   void dispose() {
+    _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     _mistakeFlashTimer?.cancel();
     unawaited(_stopVoiceDrill(disposeAudio: true));
@@ -230,6 +232,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
       _mistakeFlashActive = false;
       _showAyahCelebration = false;
       _celebratedAyahKey = null;
+      _celebrationDelayTimer?.cancel();
       _autoAdvanceTimer?.cancel();
       _statusMsg = null;
       _talqinHintArabic = null;
@@ -484,18 +487,29 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
               addStars: 1,
             ),
           );
+          _celebrationDelayTimer?.cancel();
           _autoAdvanceTimer?.cancel();
-          if (_autoAdvance && _activeAyah < _endAyah) {
-            final nextAyah = _activeAyah + 1;
-            _autoAdvanceTimer = Timer(const Duration(milliseconds: 2400), () {
-              if (!mounted || !_showAyahCelebration) return;
-              setState(() => _showAyahCelebration = false);
-              unawaited(_switchAyah(nextAyah));
-            });
-          }
+          final int completedAyah = _activeAyah;
+          final int? nextAyah =
+              (_autoAdvance && _activeAyah < _endAyah) ? _activeAyah + 1 : null;
+          // Give the user 1.6s to see the complete revealed ayah before
+          // showing the Mumtaz celebration dialog.
+          _celebrationDelayTimer =
+              Timer(const Duration(milliseconds: 1600), () {
+            if (!mounted || !_inDrill || _activeAyah != completedAyah) return;
+            setState(() => _showAyahCelebration = true);
+            if (nextAyah != null) {
+              _autoAdvanceTimer?.cancel();
+              _autoAdvanceTimer =
+                  Timer(const Duration(milliseconds: 2400), () {
+                if (!mounted || !_showAyahCelebration) return;
+                setState(() => _showAyahCelebration = false);
+                unawaited(_switchAyah(nextAyah));
+              });
+            }
+          });
         }
         setState(() {
-          if (firstTimeCelebrating) _showAyahCelebration = true;
           _statusMsg = _isId
               ? '✅ MasyaAllah! Ayat $_activeAyah terbaca lengkap!'
               : '✅ Awesome! Ayah $_activeAyah completed!';
@@ -577,6 +591,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     final clamped = targetAyah.clamp(_startAyah, _endAyah);
     if (clamped == _activeAyah) return;
     HapticFeedback.selectionClick();
+    _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     final wasListening = _listening;
     await _audio.stop();
@@ -627,6 +642,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   }
 
   Future<void> _goToStep3Exam() async {
+    _celebrationDelayTimer?.cancel();
+    _autoAdvanceTimer?.cancel();
     await _stopVoiceDrill();
     await _audio.stop();
     final prog = HafizProgramService.instance;
@@ -1969,11 +1986,16 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                 size: 40,
                 iconSize: 24,
                 onTap: () {
+                  _celebrationDelayTimer?.cancel();
+                  _autoAdvanceTimer?.cancel();
                   unawaited(_stopVoiceDrill());
                   if (widget.autoEnterDrill) {
                     Navigator.of(context).pop();
                   } else {
-                    setState(() => _inDrill = false);
+                    setState(() {
+                      _showAyahCelebration = false;
+                      _inDrill = false;
+                    });
                   }
                 },
               ),
@@ -2404,11 +2426,16 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                 isDark: isDark,
                 c: c,
                 onTap: () {
+                  _celebrationDelayTimer?.cancel();
+                  _autoAdvanceTimer?.cancel();
                   unawaited(_stopVoiceDrill());
                   if (widget.autoEnterDrill) {
                     Navigator.of(context).pop();
                   } else {
-                    setState(() => _inDrill = false);
+                    setState(() {
+                      _showAyahCelebration = false;
+                      _inDrill = false;
+                    });
                   }
                 },
               ),
