@@ -27,6 +27,15 @@
       ]
     },
     {
+      "source": "/(index\\.html|sw\\.js|flutter_bootstrap\\.js|main\\.dart\\.js|main\\.dart\\.wasm|version\\.json)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate"
+        }
+      ]
+    },
+    {
       "source": "/(.*)\\.wasm",
       "headers": [
         {

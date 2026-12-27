@@ -1092,46 +1092,52 @@ class KidsPuzzleWordTile extends StatelessWidget {
         scale: isCurrent ? 1.06 : 1.0,
         child: CustomPaint(
           painter: _PuzzleTicketPainter(fill: fill, border: border),
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 68, minHeight: 40),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            alignment: Alignment.center,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 260),
-              transitionBuilder: (child, anim) => ScaleTransition(
-                scale: CurvedAnimation(parent: anim, curve: Curves.easeOutBack),
-                child: child,
-              ),
-              child: isRevealed
-                  ? Text(
-                      revealedArabic!,
-                      key: ValueKey('rev_$index'),
-                      textDirection: TextDirection.rtl,
-                      style: const TextStyle(
-                        fontFamily: 'AmiriQuran',
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: KidsToyboxTheme.inkDark,
-                        height: 1.35,
-                      ),
-                    )
-                  : Row(
-                      key: ValueKey('hid_$index'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (int d = 0; d < 4; d++) ...[
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: BoxDecoration(
-                              color: dot.withValues(alpha: 0.72),
-                              shape: BoxShape.circle,
-                            ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 68, minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Center(
+                widthFactor: 1.0,
+                heightFactor: 1.0,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  transitionBuilder: (child, anim) => ScaleTransition(
+                    scale: CurvedAnimation(
+                        parent: anim, curve: Curves.easeOutBack),
+                    child: child,
+                  ),
+                  child: isRevealed
+                      ? Text(
+                          revealedArabic!,
+                          key: ValueKey('rev_$index'),
+                          textDirection: TextDirection.rtl,
+                          style: const TextStyle(
+                            fontFamily: 'HafsSmart',
+                            fontFamilyFallback: ['AmiriQuran', 'Amiri'],
+                            fontSize: 25,
+                            color: KidsToyboxTheme.inkDark,
+                            height: 1.45,
                           ),
-                          if (d < 3) const SizedBox(width: 4),
-                        ],
-                      ],
-                    ),
+                        )
+                      : Row(
+                          key: ValueKey('hid_$index'),
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (int d = 0; d < 4; d++) ...[
+                              Container(
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  color: dot.withValues(alpha: 0.72),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              if (d < 3) const SizedBox(width: 4),
+                            ],
+                          ],
+                        ),
+                ),
+              ),
             ),
           ),
         ),

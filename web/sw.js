@@ -1,7 +1,7 @@
 // Service Worker for ngabar
 // Provides complete offline caching, dynamic caching, and Cross-Origin Isolation (COOP/COEP) for WebAssembly.
 
-const CACHE_NAME = 'ngabar-pwa-v1.4.103';
+const CACHE_NAME = 'ngabar-pwa-v1.4.104';
 const PERMANENT_CACHE_NAME = 'ngabar-permanent-assets';
 
 const STATIC_PRECACHE = [
@@ -35,6 +35,8 @@ const STATIC_PRECACHE = [
   'assets/assets/fonts/Cairo-SemiBold.ttf',
   'assets/assets/fonts/Cairo-Bold.ttf',
   'assets/assets/fonts/HafsSmart_08.ttf',
+  'assets/assets/fonts/AmiriQuran-Regular.ttf',
+  'assets/assets/fonts/Amiri-Regular.ttf',
   'assets/fonts/MaterialIcons-Regular.otf',
   'assets/assets/icon/app_icon.png',
   'assets/assets/icon/maglis_icon.jpg',
@@ -161,9 +163,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Navigation requests, main Flutter bundle & entry bootstrap scripts: Network First, fallback to cached
+  // 1. Navigation requests, main Flutter bundle & entry bootstrap scripts: Network First (bypassing browser HTTP cache), fallback to cached
   const isBootstrapOrVersion = url.pathname.endsWith('/flutter_bootstrap.js') ||
     url.pathname.endsWith('/main.dart.js') ||
+    url.pathname.endsWith('/main.dart.wasm') ||
+    url.pathname.endsWith('/main.dart.mjs') ||
     url.pathname.endsWith('/version.json') ||
     url.pathname.endsWith('/manifest.json') ||
     url.pathname.endsWith('/pwa_install.js') ||
@@ -171,7 +175,7 @@ self.addEventListener('fetch', (event) => {
 
   if (event.request.mode === 'navigate' || isBootstrapOrVersion) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.status === 200) {
             const clone = res.clone();
