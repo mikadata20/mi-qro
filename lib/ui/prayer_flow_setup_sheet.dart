@@ -10,6 +10,7 @@ import '../core/sholat_posture.dart';
 import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/animated_sholat_rig.dart';
+import 'widgets/hafiz_kids_ui.dart';
 
 /// Portrait & Landscape responsive modal dialog for configuring Prayer Mode
 /// Rakaat Flow and Inter-Ayah Countdown settings with a visual, icon-first
@@ -155,6 +156,56 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
       } else {
         _draft = _draft.copyWith(enabled: true, prayerSlot: slot).normalized();
       }
+      _selectedRakaatIndex = 0;
+      _pinnedMilestonePosture = null;
+      _poseStepIndex = 0;
+    });
+    _startPoseCycleTimer();
+  }
+
+  void _applyKidsCeriaPreset() {
+    final slot = _draft.prayerSlot.isFiveDailyFardhu
+        ? _draft.prayerSlot
+        : PrayerSlotKind.subuh;
+    final int count = switch (slot) {
+      PrayerSlotKind.subuh => 2,
+      PrayerSlotKind.maghrib => 3,
+      _ => 4,
+    };
+    final List<RakaatConfig> rakaats = [
+      const RakaatConfig(
+        includeFatihah: true,
+        hasSurah: true,
+        surahNumber: 108, // Al-Kautsar
+        startAyah: 1,
+        endAyah: 3,
+      ),
+      const RakaatConfig(
+        includeFatihah: true,
+        hasSurah: true,
+        surahNumber: 112, // Al-Ikhlas
+        startAyah: 1,
+        endAyah: 4,
+      ),
+      for (int i = 2; i < count; i++)
+        const RakaatConfig(
+          includeFatihah: true,
+          hasSurah: false,
+          surahNumber: 1,
+          startAyah: 1,
+          endAyah: 7,
+        ),
+    ];
+    setState(() {
+      _draft = _draft
+          .copyWith(
+            enabled: true,
+            prayerSlot: slot,
+            rakaatCount: count,
+            rakaats: rakaats,
+            autoContinueNextRakaat: false,
+          )
+          .normalized();
       _selectedRakaatIndex = 0;
       _pinnedMilestonePosture = null;
       _poseStepIndex = 0;
@@ -383,19 +434,25 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isKids = AppState.instance.isKidsMode;
+    final bool effectiveDark = !isKids && widget.isDark;
     final Size size = MediaQuery.of(context).size;
     final bool isCompact = size.width < 520;
-    final Color surface =
-        widget.isDark ? const Color(0xFF0F151B) : const Color(0xFFF6FBF9);
-    final Color cardBg =
-        widget.isDark ? const Color(0xFF172029) : Colors.white;
-    final Color border = widget.isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : const Color(0xFF10B981).withValues(alpha: 0.14);
-    final Color primaryText =
-        widget.isDark ? const Color(0xFFF3EFE6) : const Color(0xFF102A24);
-    final Color mutedText =
-        widget.isDark ? Colors.white60 : const Color(0xFF52726A);
+    final Color surface = isKids
+        ? const Color(0xFFF0F9FF)
+        : (effectiveDark ? const Color(0xFF0F151B) : const Color(0xFFF6FBF9));
+    final Color cardBg = effectiveDark ? const Color(0xFF172029) : Colors.white;
+    final Color border = isKids
+        ? const Color(0xFF7DD3FC)
+        : (effectiveDark
+            ? Colors.white.withValues(alpha: 0.10)
+            : const Color(0xFF10B981).withValues(alpha: 0.14));
+    final Color primaryText = isKids
+        ? KidsToyboxTheme.inkDark
+        : (effectiveDark ? const Color(0xFFF3EFE6) : const Color(0xFF102A24));
+    final Color mutedText = isKids
+        ? KidsToyboxTheme.inkMuted
+        : (effectiveDark ? Colors.white60 : const Color(0xFF52726A));
     const Color accent = Color(0xFF10B981);
     const Color gold = Color(0xFFD4AF37);
 
@@ -534,6 +591,74 @@ class _PrayerFlowSetupDialogState extends State<_PrayerFlowSetupDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (isKids) ...[
+                      KidsDashedCard(
+                        backgroundColor: const Color(0xFFFFFBF0),
+                        borderColor: const Color(0xFFF59E0B),
+                        outerBorderColor: const Color(0xFFFDE68A),
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            const KidsMascot(
+                              type: KidsMascotType.hufiExplorer,
+                              mood: KidsMascotMood.happy,
+                              size: 46,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _id
+                                        ? '🎈 Preset Sholat Anak Ceria'
+                                        : '🎈 Kids Cheerful Prayer Preset',
+                                    style: const TextStyle(
+                                      color: KidsToyboxTheme.inkDark,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  Text(
+                                    _id
+                                        ? 'R1: Al-Kautsar • R2: Al-Ikhlas (Juz \'Amma)'
+                                        : 'R1: Al-Kautsar • R2: Al-Ikhlas (Short Surahs)',
+                                    style: const TextStyle(
+                                      color: KidsToyboxTheme.inkMuted,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Kids3DButton(
+                              key: const ValueKey(
+                                'prayer_setup_kids_preset_btn',
+                              ),
+                              palette: KidsToyboxTheme.green,
+                              borderRadius: 14,
+                              depth: 2.5,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 8,
+                              ),
+                              onTap: _applyKidsCeriaPreset,
+                              child: Text(
+                                _id ? 'Pakai' : 'Apply',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     // 1. Visual 1-Tap Prayer Slot Icon Strip
                     _buildSlotIconStrip(
                       builtInPresets: builtInPresets,

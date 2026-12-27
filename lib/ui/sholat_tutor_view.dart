@@ -14,6 +14,8 @@ import '../core/sholat_tutor_models.dart';
 import '../iqro/iqro_audio_service.dart';
 import 'live_sholat_view.dart';
 import 'widgets/animated_sholat_rig.dart';
+import 'widgets/hafiz_kids_ui.dart';
+import 'widgets/mipray_kids_widgets.dart';
 
 /// Autonomous Sholat Tutor Player (Mode Pembelajaran Sholat Otonom):
 /// Continuously guides beginners/learners through Niat -> Takbir -> Iftitah ->
@@ -71,6 +73,8 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
   int _activeRepeat = 1;
   int? _activeQuranAyah;
   bool _completedAllSteps = false;
+  final Set<int> _kidsQuizClaimedSteps = <int>{};
+  bool _kidsCompletionXpAwarded = false;
 
   Timer? _countdownTimer;
   AudioPlayer? _quranPlayer;
@@ -115,6 +119,8 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
     if (resetStep) {
       _stepIdx = 0;
       _completedAllSteps = false;
+      _kidsQuizClaimedSteps.clear();
+      _kidsCompletionXpAwarded = false;
     } else {
       _stepIdx = _stepIdx.clamp(0, _steps.length - 1);
     }
@@ -503,19 +509,44 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
     if (_slot.isFiveDailyFardhu) {
       unawaited(PrayerScheduleService.instance.markSlotCompleted(_slot));
     }
+    if (AppState.instance.isKidsMode && !_kidsCompletionXpAwarded) {
+      _kidsCompletionXpAwarded = true;
+      unawaited(
+        AppState.instance.awardKidsProgress(
+          xp: 40,
+          coins: 15,
+          streakDelta: 1,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (context, isKids, _) => _buildScreen(context, isKids: isKids),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context, {required bool isKids}) {
     final bool isId = _isId;
-    final bool isDark = AppState.instance.isDarkMode;
-    final Color bg = isDark ? const Color(0xFF060B09) : const Color(0xFFF6F5F0);
-    final Color cardBg =
-        isDark ? const Color(0xFF101916) : Colors.white;
-    final Color border = isDark ? Colors.white12 : Colors.black12;
-    final Color primaryText =
-        isDark ? const Color(0xFFF3EFE6) : const Color(0xFF141B18);
-    final Color mutedText = isDark ? Colors.white60 : Colors.black54;
+    final bool isDark = !isKids && AppState.instance.isDarkMode;
+    final Color bg = isKids
+        ? Colors.transparent
+        : (isDark ? const Color(0xFF060B09) : const Color(0xFFF6F5F0));
+    final Color cardBg = isKids
+        ? Colors.white.withValues(alpha: 0.96)
+        : (isDark ? const Color(0xFF101916) : Colors.white);
+    final Color border = isKids
+        ? const Color(0xFFBAE6FD)
+        : (isDark ? Colors.white12 : Colors.black12);
+    final Color primaryText = isKids
+        ? KidsToyboxTheme.inkDark
+        : (isDark ? const Color(0xFFF3EFE6) : const Color(0xFF141B18));
+    final Color mutedText = isKids
+        ? KidsToyboxTheme.inkMuted
+        : (isDark ? Colors.white60 : Colors.black54);
     const Color emerald = Color(0xFF10B981);
     const Color gold = Color(0xFFD4AF37);
 
@@ -523,29 +554,41 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
     final int totalRakaats = SholatTutorCurriculum.rakaatCountFor(_slot);
     final bool isWide = MediaQuery.sizeOf(context).width >= 760;
 
-    return Scaffold(
+    final Widget scaffold = Scaffold(
       backgroundColor: bg,
       body: SafeArea(
         child: Column(
           children: [
-            // ── Compact Single-Row Top Bar (48px) ──────────────────────────
+            // ── Compact Single-Row Top Bar (48-54px) ───────────────────────
             SizedBox(
-              height: 48,
+              height: isKids ? 54 : 48,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Row(
                   children: [
-                    IconButton(
-                      constraints:
-                          const BoxConstraints.tightFor(width: 34, height: 34),
-                      padding: EdgeInsets.zero,
-                      iconSize: 20,
-                      icon: Icon(Icons.arrow_back_rounded, color: primaryText),
-                      onPressed: () {
-                        _stopAutonomousEngine();
-                        Navigator.of(context).pop();
-                      },
-                    ),
+                    if (isKids)
+                      Kids3DCircleButton(
+                        icon: Icons.arrow_back_rounded,
+                        palette: KidsToyboxTheme.sky,
+                        size: 34,
+                        iconSize: 18,
+                        onTap: () {
+                          _stopAutonomousEngine();
+                          Navigator.of(context).pop();
+                        },
+                      )
+                    else
+                      IconButton(
+                        constraints:
+                            const BoxConstraints.tightFor(width: 34, height: 34),
+                        padding: EdgeInsets.zero,
+                        iconSize: 20,
+                        icon: Icon(Icons.arrow_back_rounded, color: primaryText),
+                        onPressed: () {
+                          _stopAutonomousEngine();
+                          Navigator.of(context).pop();
+                        },
+                      ),
                     const SizedBox(width: 4),
                     // Prayer Selector Dropdown Pill (saves whole row of chips)
                     PopupMenuButton<PrayerSlotKind>(
@@ -577,10 +620,14 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 9, vertical: 5),
                         decoration: BoxDecoration(
-                          color: emerald.withValues(alpha: 0.14),
+                          color: isKids
+                              ? const Color(0xFFFEF3C7)
+                              : emerald.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: emerald.withValues(alpha: 0.45),
+                            color: isKids
+                                ? const Color(0xFFF59E0B)
+                                : emerald.withValues(alpha: 0.45),
                           ),
                         ),
                         child: Row(
@@ -589,7 +636,9 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                             Text(
                               '${_slot.label(isId: isId)} ${totalRakaats}R',
                               style: TextStyle(
-                                color: primaryText,
+                                color: isKids
+                                    ? const Color(0xFF78350F)
+                                    : primaryText,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
                               ),
@@ -598,7 +647,9 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                             Icon(
                               Icons.keyboard_arrow_down_rounded,
                               size: 16,
-                              color: emerald,
+                              color: isKids
+                                  ? const Color(0xFFD97706)
+                                  : emerald,
                             ),
                           ],
                         ),
@@ -635,47 +686,49 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                       ),
                     ),
                     const Spacer(),
-                    // Quick switch to Live Sholat (Sajadah Pintar)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () {
-                        _stopAutonomousEngine();
-                        unawaited(
-                          LiveSholatScreen.show(context, initialSlot: _slot),
-                        );
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: emerald.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: emerald.withValues(alpha: 0.55),
+                    if (!isKids) ...[
+                      // Quick switch to Live Sholat (Sajadah Pintar)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          _stopAutonomousEngine();
+                          unawaited(
+                            LiveSholatScreen.show(context, initialSlot: _slot),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: emerald.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: emerald.withValues(alpha: 0.55),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.sensors_rounded,
+                                size: 13,
+                                color: emerald,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                'Live',
+                                style: TextStyle(
+                                  color: primaryText,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.sensors_rounded,
-                              size: 13,
-                              color: emerald,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              'Live',
-                              style: TextStyle(
-                                color: primaryText,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
-                    ),
-                    const SizedBox(width: 5),
+                      const SizedBox(width: 5),
+                    ],
                     // Compact Speed Pill (0.75x / 1.0x)
                     InkWell(
                       borderRadius: BorderRadius.circular(14),
@@ -687,7 +740,7 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 5),
+                            horizontal: 7, vertical: 5),
                         decoration: BoxDecoration(
                           color: (_speed < 1.0 ? gold : emerald)
                               .withValues(alpha: 0.14),
@@ -731,13 +784,37 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
               ),
             ),
 
-            // ── Slim 3px Linear Progress Bar ───────────────────────────────
-            LinearProgressIndicator(
-              value: (_stepIdx + 1) / _steps.length,
-              minHeight: 3,
-              backgroundColor: border,
-              valueColor: const AlwaysStoppedAnimation<Color>(emerald),
-            ),
+            if (isKids)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    KidsTopStatsRow(isId: isId),
+                    const MiPrayKidsModePill(isKids: true),
+                  ],
+                ),
+              ),
+
+            // ── Progress Bar (Toybox Star Bar in Kids, Slim 3px in Pro) ────
+            if (isKids)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: KidsStarProgressBar(
+                  progress: (_stepIdx + 1) / _steps.length,
+                  height: 9,
+                ),
+              )
+            else
+              LinearProgressIndicator(
+                value: (_stepIdx + 1) / _steps.length,
+                minHeight: 3,
+                backgroundColor: border,
+                valueColor: const AlwaysStoppedAnimation<Color>(emerald),
+              ),
 
             // ── Center Animated Stage + Synced Text Cards ──────────────────
             Expanded(
@@ -746,60 +823,80 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 920),
-                    child: isWide
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                flex: 4,
-                                child: _buildAnimationStageCard(
-                                  step: step,
-                                  totalRakaats: totalRakaats,
-                                  cardBg: cardBg,
-                                  border: border,
-                                  primaryText: primaryText,
-                                  mutedText: mutedText,
-                                  isDark: isDark,
-                                  isId: isId,
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                flex: 6,
-                                child: _buildRecitationTextCard(
-                                  step: step,
-                                  cardBg: cardBg,
-                                  border: border,
-                                  primaryText: primaryText,
-                                  mutedText: mutedText,
-                                  isId: isId,
-                                ),
-                              ),
-                            ],
-                          )
-                        : Column(
-                            children: [
-                              _buildAnimationStageCard(
-                                step: step,
-                                totalRakaats: totalRakaats,
-                                cardBg: cardBg,
-                                border: border,
-                                primaryText: primaryText,
-                                mutedText: mutedText,
-                                isDark: isDark,
-                                isId: isId,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildRecitationTextCard(
-                                step: step,
-                                cardBg: cardBg,
-                                border: border,
-                                primaryText: primaryText,
-                                mutedText: mutedText,
-                                isId: isId,
-                              ),
-                            ],
+                    child: Column(
+                      children: [
+                        if (isKids && _completedAllSteps) ...[
+                          MiPrayKidsCelebrationBanner(
+                            title: isId
+                                ? 'MasyaAllah! Panduan Sholat Selesai! 🏆'
+                                : 'MashaAllah! Salah Guide Complete! 🏆',
+                            subtitle: isId
+                                ? 'Kamu sudah menyelesaikan semua gerakan sholat ${_slot.label(isId: true)}!'
+                                : 'You finished every posture of ${_slot.label(isId: false)} prayer!',
+                            xpBadge: '+40 XP',
                           ),
+                          const SizedBox(height: 12),
+                        ],
+                        isWide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 4,
+                                    child: _buildAnimationStageCard(
+                                      step: step,
+                                      totalRakaats: totalRakaats,
+                                      cardBg: cardBg,
+                                      border: border,
+                                      primaryText: primaryText,
+                                      mutedText: mutedText,
+                                      isDark: isDark,
+                                      isId: isId,
+                                      isKids: isKids,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    flex: 6,
+                                    child: _buildRecitationTextCard(
+                                      step: step,
+                                      cardBg: cardBg,
+                                      border: border,
+                                      primaryText: primaryText,
+                                      mutedText: mutedText,
+                                      isId: isId,
+                                      isKids: isKids,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                children: [
+                                  _buildAnimationStageCard(
+                                    step: step,
+                                    totalRakaats: totalRakaats,
+                                    cardBg: cardBg,
+                                    border: border,
+                                    primaryText: primaryText,
+                                    mutedText: mutedText,
+                                    isDark: isDark,
+                                    isId: isId,
+                                    isKids: isKids,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _buildRecitationTextCard(
+                                    step: step,
+                                    cardBg: cardBg,
+                                    border: border,
+                                    primaryText: primaryText,
+                                    mutedText: mutedText,
+                                    isId: isId,
+                                    isKids: isKids,
+                                  ),
+                                ],
+                              ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -809,7 +906,7 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
             Container(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               decoration: BoxDecoration(
-                color: cardBg,
+                color: isKids ? Colors.white.withValues(alpha: 0.96) : cardBg,
                 border: Border(top: BorderSide(color: border)),
               ),
               child: Column(
@@ -820,6 +917,11 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                     children: [
                       // Voice On/Off toggle
                       IconButton(
+                        constraints: const BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        ),
+                        padding: EdgeInsets.zero,
                         tooltip: isId
                             ? 'Suara Panduan On/Off'
                             : 'Toggle Audio Guidance',
@@ -838,59 +940,117 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                           setState(() => _voiceEnabled = next);
                         },
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 2),
                       // Previous Step
                       IconButton(
+                        constraints: const BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        ),
+                        padding: EdgeInsets.zero,
                         tooltip: isId ? 'Gerakan Sebelumnya' : 'Previous Step',
                         icon: Icon(
                           Icons.skip_previous_rounded,
-                          size: 30,
+                          size: 28,
                           color: _stepIdx > 0 ? primaryText : mutedText,
                         ),
                         onPressed: _stepIdx > 0
                             ? () => unawaited(_selectStep(_stepIdx - 1))
                             : null,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       // Main Play / Pause Autonomous Button
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: emerald,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 22, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(28),
-                          ),
-                        ),
-                        onPressed: () => unawaited(_togglePlayPause()),
-                        icon: Icon(
-                          _isPlaying
-                              ? Icons.pause_rounded
-                              : (_completedAllSteps
-                                  ? Icons.replay_rounded
-                                  : Icons.play_arrow_rounded),
-                          size: 24,
-                        ),
-                        label: Text(
-                          _isPlaying
-                              ? (isId ? 'Jeda' : 'Pause')
-                              : (_completedAllSteps
-                                  ? (isId ? 'Ulangi Sholat' : 'Replay')
-                                  : (isId ? 'Putar Otonom' : 'Play All')),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                      Flexible(
+                        child: isKids
+                            ? Kids3DButton(
+                                palette: _isPlaying
+                                    ? KidsToyboxTheme.orange
+                                    : KidsToyboxTheme.green,
+                                borderRadius: 28,
+                                showSparkle: !_isPlaying,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                onTap: () => unawaited(_togglePlayPause()),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _isPlaying
+                                          ? Icons.pause_rounded
+                                          : (_completedAllSteps
+                                              ? Icons.replay_rounded
+                                              : Icons.play_arrow_rounded),
+                                      size: 20,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        _isPlaying
+                                            ? (isId ? 'Jeda' : 'Pause')
+                                            : (_completedAllSteps
+                                                ? (isId ? 'Ulangi!' : 'Replay!')
+                                                : (isId ? 'Putar!' : 'Play!')),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: emerald,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 18, vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(28),
+                                  ),
+                                ),
+                                onPressed: () => unawaited(_togglePlayPause()),
+                                icon: Icon(
+                                  _isPlaying
+                                      ? Icons.pause_rounded
+                                      : (_completedAllSteps
+                                          ? Icons.replay_rounded
+                                          : Icons.play_arrow_rounded),
+                                  size: 22,
+                                ),
+                                label: Text(
+                                  _isPlaying
+                                      ? (isId ? 'Jeda' : 'Pause')
+                                      : (_completedAllSteps
+                                          ? (isId ? 'Ulangi Sholat' : 'Replay')
+                                          : (isId ? 'Putar Otonom' : 'Play All')),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       // Next Step
                       IconButton(
+                        constraints: const BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        ),
+                        padding: EdgeInsets.zero,
                         tooltip: isId ? 'Gerakan Berikutnya' : 'Next Step',
                         icon: Icon(
                           Icons.skip_next_rounded,
-                          size: 30,
+                          size: 28,
                           color: _stepIdx + 1 < _steps.length
                               ? primaryText
                               : mutedText,
@@ -899,9 +1059,14 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
                             ? () => unawaited(_selectStep(_stepIdx + 1))
                             : null,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 2),
                       // Loop Current Movement Toggle
                       IconButton(
+                        constraints: const BoxConstraints.tightFor(
+                          width: 38,
+                          height: 38,
+                        ),
+                        padding: EdgeInsets.zero,
                         tooltip: isId
                             ? 'Ulangi Gerakan Ini Terus'
                             : 'Loop This Movement',
@@ -921,6 +1086,8 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
         ),
       ),
     );
+
+    return isKids ? KidsToyboxBackdrop(child: scaffold) : scaffold;
   }
 
   Widget _buildAnimationStageCard({
@@ -932,12 +1099,144 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
     required Color mutedText,
     required bool isDark,
     required bool isId,
+    required bool isKids,
   }) {
     const Color emerald = Color(0xFF10B981);
     const Color gold = Color(0xFFD4AF37);
     final double timerProgress = _totalStepSeconds > 0
         ? (_remainingSeconds / _totalStepSeconds).clamp(0.0, 1.0)
         : 1.0;
+
+    final Widget stageBody = Column(
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: isKids
+                    ? const Color(0xFFFEF3C7)
+                    : gold.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '${isId ? "Rakaat" : "Rakaat"} ${step.rakaatNumber} / $totalRakaats',
+                style: TextStyle(
+                  color: isKids ? const Color(0xFFB45309) : gold,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                step.posture.label(isId: isId),
+                style: const TextStyle(
+                  color: emerald,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (isKids)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: KidsMascot(
+                  type: KidsMascotType.hufiExplorer,
+                  mood: _isPlaying ? KidsMascotMood.happy : KidsMascotMood.idle,
+                  size: 32,
+                ),
+              ),
+            SizedBox(
+              width: 34,
+              height: 34,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CircularProgressIndicator(
+                    value: timerProgress,
+                    strokeWidth: 3,
+                    backgroundColor: border,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      _isPlaying ? emerald : gold,
+                    ),
+                  ),
+                  Text(
+                    '$_remainingSeconds',
+                    style: TextStyle(
+                      color: primaryText,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+          decoration: BoxDecoration(
+            color: isKids
+                ? const Color(0xFFE0F2FE).withValues(alpha: 0.55)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.03)
+                    : const Color(0xFFF3EFE6)),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: AnimatedSholatRig(
+            posture: step.posture,
+            size: 168,
+            accentColor: step.posture == SholatPosture.qunut ? gold : emerald,
+            figureColor: primaryText,
+            isPlaying: _isPlaying,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (step.repeatCount > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: emerald.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '${isId ? "Bacaan ke" : "Repetition"} $_activeRepeat / ${step.repeatCount}',
+                style: const TextStyle(
+                  color: emerald,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        Text(
+          step.instruction(isId: isId),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: primaryText.withValues(alpha: 0.88),
+            fontSize: 12.5,
+            height: 1.4,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+
+    if (isKids) {
+      return KidsDashedCard(
+        key: const ValueKey('sholat_tutor_kids_stage_card'),
+        backgroundColor: Colors.white.withValues(alpha: 0.96),
+        borderColor: const Color(0xFF38BDF8),
+        outerBorderColor: const Color(0xFFBAE6FD),
+        padding: const EdgeInsets.all(14),
+        child: stageBody,
+      );
+    }
 
     return Container(
       width: double.infinity,
@@ -949,115 +1248,7 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
           color: (_isPlaying ? emerald : gold).withValues(alpha: 0.35),
         ),
       ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: gold.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${isId ? "Rakaat" : "Rakaat"} ${step.rakaatNumber} / $totalRakaats',
-                  style: const TextStyle(
-                    color: gold,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  step.posture.label(isId: isId),
-                  style: TextStyle(
-                    color: emerald,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 34,
-                height: 34,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CircularProgressIndicator(
-                      value: timerProgress,
-                      strokeWidth: 3,
-                      backgroundColor: border,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        _isPlaying ? emerald : gold,
-                      ),
-                    ),
-                    Text(
-                      '$_remainingSeconds',
-                      style: TextStyle(
-                        color: primaryText,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.03)
-                  : const Color(0xFFF3EFE6),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: AnimatedSholatRig(
-              posture: step.posture,
-              size: 168,
-              accentColor:
-                  step.posture == SholatPosture.qunut ? gold : emerald,
-              figureColor: primaryText,
-              isPlaying: _isPlaying,
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (step.repeatCount > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: emerald.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${isId ? "Bacaan ke" : "Repetition"} $_activeRepeat / ${step.repeatCount}',
-                  style: const TextStyle(
-                    color: emerald,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-          Text(
-            step.instruction(isId: isId),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: primaryText.withValues(alpha: 0.88),
-              fontSize: 12.5,
-              height: 1.4,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
+      child: stageBody,
     );
   }
 
@@ -1068,9 +1259,272 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
     required Color primaryText,
     required Color mutedText,
     required bool isId,
+    required bool isKids,
   }) {
     const Color emerald = Color(0xFF10B981);
     const Color gold = Color(0xFFD4AF37);
+    final bool stepQuizClaimed = _kidsQuizClaimedSteps.contains(_stepIdx);
+
+    final Widget textBody = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                step.title(isId: isId),
+                style: TextStyle(
+                  color: primaryText,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (step.hasQuranRecitation && _activeQuranAyah != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: emerald.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Ayat $_activeQuranAyah / ${step.quranEndAyah}',
+                  style: const TextStyle(
+                    color: emerald,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          decoration: BoxDecoration(
+            color: isKids
+                ? const Color(0xFFFFFBEB)
+                : gold.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isKids
+                  ? const Color(0xFFFBBF24)
+                  : gold.withValues(alpha: 0.25),
+            ),
+          ),
+          child: SelectableText(
+            step.arabicText,
+            textDirection: TextDirection.rtl,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: QuranTypography.quranWordsFont,
+              fontFamilyFallback: const ['AmiriQuran', 'Amiri'],
+              fontSize: isKids ? 27 : 25,
+              height: 1.75,
+              color: primaryText,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (!_blindQuizMode) ...[
+          Text(
+            step.latinText,
+            style: TextStyle(
+              color: isKids ? const Color(0xFF0369A1) : gold,
+              fontSize: 13.5,
+              height: 1.45,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            step.translation(isId: isId),
+            style: TextStyle(
+              color: mutedText,
+              fontSize: 12.5,
+              height: 1.45,
+            ),
+          ),
+        ] else ...[
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: gold.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.visibility_off_rounded,
+                    size: 16, color: gold),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isId
+                        ? 'Mode Uji Hafalan Aktif — teks Latin & Arti disembunyikan'
+                        : 'Blind Test Active — transliteration & meaning hidden',
+                    style: TextStyle(
+                      color: mutedText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isKids) ...[
+            const SizedBox(height: 10),
+            Kids3DButton(
+              key: const ValueKey('sholat_tutor_kids_quiz_claim_btn'),
+              palette:
+                  stepQuizClaimed ? KidsToyboxTheme.white : KidsToyboxTheme.green,
+              showSparkle: !stepQuizClaimed,
+              onTap: stepQuizClaimed
+                  ? null
+                  : () {
+                      setState(() => _kidsQuizClaimedSteps.add(_stepIdx));
+                      unawaited(
+                        AppState.instance.awardKidsProgress(xp: 10, coins: 5),
+                      );
+                    },
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    stepQuizClaimed
+                        ? Icons.verified_rounded
+                        : Icons.star_rounded,
+                    color: stepQuizClaimed
+                        ? const Color(0xFF16A34A)
+                        : Colors.white,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      stepQuizClaimed
+                          ? (isId
+                              ? 'Lulus Kuis Langkah Ini ✓'
+                              : 'Step Quiz Passed ✓')
+                          : (isId
+                              ? 'Aku Hafal Bacaan Ini! (+10 XP)'
+                              : 'I Memorized This! (+10 XP)'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: stepQuizClaimed
+                            ? const Color(0xFF15803D)
+                            : Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ActionChip(
+              avatar: Icon(
+                _guideNarration
+                    ? Icons.record_voice_over_rounded
+                    : Icons.voice_over_off_rounded,
+                size: 15,
+                color: _guideNarration ? emerald : mutedText,
+              ),
+              label: Text(
+                isId ? 'Narasi Langkah' : 'Step Voice Cue',
+                style: TextStyle(
+                  color: primaryText,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              backgroundColor: cardBg,
+              side: BorderSide(color: _guideNarration ? emerald : border),
+              onPressed: () =>
+                  setState(() => _guideNarration = !_guideNarration),
+            ),
+            if (step.rakaatNumber <= 2)
+              PopupMenuButton<int>(
+                tooltip: isId ? 'Ganti Surah Pendek' : 'Switch Short Surah',
+                color: cardBg,
+                onSelected: (s) {
+                  setState(() {
+                    if (step.rakaatNumber == 1) {
+                      _firstSurah = s;
+                    } else {
+                      _secondSurah = s;
+                    }
+                    _rebuildCurriculum(resetStep: false);
+                  });
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 103,
+                    child: Text(
+                      '103. Al-\'Ashr',
+                      style: TextStyle(color: primaryText, fontSize: 13),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 108,
+                    child: Text(
+                      '108. Al-Kautsar',
+                      style: TextStyle(color: primaryText, fontSize: 13),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 112,
+                    child: Text(
+                      '112. Al-Ikhlas',
+                      style: TextStyle(color: primaryText, fontSize: 13),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 113,
+                    child: Text(
+                      '113. Al-Falaq',
+                      style: TextStyle(color: primaryText, fontSize: 13),
+                    ),
+                  ),
+                ],
+                child: Chip(
+                  avatar: const Icon(Icons.menu_book_rounded,
+                      size: 15, color: gold),
+                  label: Text(
+                    isId ? 'Ganti Surah' : 'Change Surah',
+                    style: TextStyle(
+                      color: primaryText,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  backgroundColor: cardBg,
+                  side: BorderSide(color: border),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    if (isKids) {
+      return KidsDashedCard(
+        key: const ValueKey('sholat_tutor_kids_text_card'),
+        backgroundColor: KidsToyboxTheme.parchment,
+        borderColor: const Color(0xFFF59E0B),
+        outerBorderColor: const Color(0xFFFDE68A),
+        padding: const EdgeInsets.all(16),
+        child: textBody,
+      );
+    }
 
     return Container(
       width: double.infinity,
@@ -1080,196 +1534,7 @@ class _SholatTutorScreenState extends State<SholatTutorScreen> {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  step.title(isId: isId),
-                  style: TextStyle(
-                    color: primaryText,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              if (step.hasQuranRecitation && _activeQuranAyah != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: emerald.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Ayat $_activeQuranAyah / ${step.quranEndAyah}',
-                    style: const TextStyle(
-                      color: emerald,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            decoration: BoxDecoration(
-              color: gold.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: gold.withValues(alpha: 0.25)),
-            ),
-            child: SelectableText(
-              step.arabicText,
-              textDirection: TextDirection.rtl,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: QuranTypography.quranWordsFont,
-                fontSize: 25,
-                height: 1.75,
-                color: primaryText,
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (!_blindQuizMode) ...[
-            Text(
-              step.latinText,
-              style: TextStyle(
-                color: gold,
-                fontSize: 13.5,
-                height: 1.45,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              step.translation(isId: isId),
-              style: TextStyle(
-                color: mutedText,
-                fontSize: 12.5,
-                height: 1.45,
-              ),
-            ),
-          ] else
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: gold.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.visibility_off_rounded,
-                      size: 16, color: gold),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isId
-                          ? 'Mode Uji Hafalan Aktif — teks Latin & Arti disembunyikan'
-                          : 'Blind Test Active — transliteration & meaning hidden',
-                      style: TextStyle(
-                        color: mutedText,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              ActionChip(
-                avatar: Icon(
-                  _guideNarration
-                      ? Icons.record_voice_over_rounded
-                      : Icons.voice_over_off_rounded,
-                  size: 15,
-                  color: _guideNarration ? emerald : mutedText,
-                ),
-                label: Text(
-                  isId ? 'Narasi Langkah' : 'Step Voice Cue',
-                  style: TextStyle(
-                    color: primaryText,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                backgroundColor: cardBg,
-                side: BorderSide(color: _guideNarration ? emerald : border),
-                onPressed: () =>
-                    setState(() => _guideNarration = !_guideNarration),
-              ),
-              if (step.rakaatNumber <= 2)
-                PopupMenuButton<int>(
-                  tooltip: isId ? 'Ganti Surah Pendek' : 'Switch Short Surah',
-                  color: cardBg,
-                  onSelected: (s) {
-                    setState(() {
-                      if (step.rakaatNumber == 1) {
-                        _firstSurah = s;
-                      } else {
-                        _secondSurah = s;
-                      }
-                      _rebuildCurriculum(resetStep: false);
-                    });
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 103,
-                      child: Text(
-                        '103. Al-\'Ashr',
-                        style: TextStyle(color: primaryText, fontSize: 13),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 108,
-                      child: Text(
-                        '108. Al-Kautsar',
-                        style: TextStyle(color: primaryText, fontSize: 13),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 112,
-                      child: Text(
-                        '112. Al-Ikhlas',
-                        style: TextStyle(color: primaryText, fontSize: 13),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 113,
-                      child: Text(
-                        '113. Al-Falaq',
-                        style: TextStyle(color: primaryText, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                  child: Chip(
-                    avatar: const Icon(Icons.menu_book_rounded,
-                        size: 15, color: gold),
-                    label: Text(
-                      isId ? 'Ganti Surah' : 'Change Surah',
-                      style: TextStyle(
-                        color: primaryText,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    backgroundColor: cardBg,
-                    side: BorderSide(color: border),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
+      child: textBody,
     );
   }
 }

@@ -11,10 +11,12 @@ import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
 import '../core/prayer_flow_models.dart';
 import '../core/prayer_ring_remote_service.dart';
+import '../core/prayer_schedule_service.dart';
 import '../core/sholat_posture.dart';
 import 'sajadah_smart_view.dart';
 import 'widgets/animated_sholat_rig.dart';
 import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
+import 'widgets/mipray_kids_widgets.dart';
 
 /// Full-screen "Sajadah Pintar" Live Sholat mode.
 ///
@@ -410,6 +412,18 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
     final report = _engine.buildReport();
     if (mounted) {
       setState(() => _report = report);
+    }
+    if (AppState.instance.isKidsMode) {
+      unawaited(
+        AppState.instance.awardKidsProgress(
+          xp: 50,
+          coins: 20,
+          streakDelta: 1,
+        ),
+      );
+      if (report.slot.isFiveDailyFardhu) {
+        unawaited(PrayerScheduleService.instance.markSlotCompleted(report.slot));
+      }
     }
     if (_useHaptics) unawaited(_vibratePattern(2));
     unawaited(_stopLiveHardware());
@@ -1513,6 +1527,18 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (AppState.instance.isKidsMode) ...[
+                  MiPrayKidsCelebrationBanner(
+                    title: isId
+                        ? 'Alhamdulillah! Sholat Pintar Selesai! 🏆'
+                        : 'Alhamdulillah! Smart Prayer Complete! 🏆',
+                    subtitle: isId
+                        ? 'Stiker sholat ${report.slot.label(isId: true)} hari ini otomatis tercentang!'
+                        : "Today's ${report.slot.label(isId: false)} star sticker is now unlocked!",
+                    xpBadge: '+50 XP',
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 // Summary Hero Card
                 Container(
                   padding: const EdgeInsets.all(16),

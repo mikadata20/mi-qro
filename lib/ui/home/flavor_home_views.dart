@@ -25,6 +25,7 @@ import '../widgets/dialogs/tv_cast_sheet.dart';
 import '../widgets/hafiz_guided_hub_view.dart';
 import '../widgets/hafiz_kids_ui.dart';
 import '../widgets/hafiz_reminder_sheet.dart';
+import '../widgets/mipray_kids_widgets.dart';
 import 'home_visuals.dart';
 
 /// Shared colorful header bar used by the 4 standalone flavor apps
@@ -226,26 +227,32 @@ class _FlavorFeatureCard extends StatelessWidget {
                   child: Icon(icon, color: Colors.white, size: 22),
                 ),
                 const Spacer(),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: gradient.first.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      badge!,
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: p.isDark ? Colors.white : gradient.last,
+                if (badge != null) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: gradient.first.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badge!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: p.isDark ? Colors.white : gradient.last,
+                        ),
                       ),
                     ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 12),
@@ -1263,12 +1270,495 @@ class MiPrayFlavorHomeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isId = AppState.instance.isIndonesian;
-    final svc = PrayerScheduleService.instance;
-    final city = svc.cityNotifier.value;
-    final snap = svc.computeSchedule();
-    final qiblaDeg = QiblaMath.bearingDeg(city.latitude, city.longitude);
-    final qiblaKm = QiblaMath.distanceKm(city.latitude, city.longitude);
+    final app = AppState.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        app.tahfizKidsModeNotifier,
+        app.tahfizModeChosenNotifier,
+        PrayerScheduleService.instance.cityNotifier,
+      ]),
+      builder: (context, _) {
+        if (!app.hasChosenTahfizMode) {
+          return KidsModeSelectorScreen(
+            onSelectKidsMode: (kids) {
+              unawaited(app.setTahfizKidsMode(kids, markChosen: true));
+            },
+          );
+        }
+        final bool isId = app.isIndonesian;
+        final svc = PrayerScheduleService.instance;
+        final city = svc.cityNotifier.value;
+        final snap = svc.computeSchedule();
+        final qiblaDeg = QiblaMath.bearingDeg(city.latitude, city.longitude);
+        final qiblaKm = QiblaMath.distanceKm(city.latitude, city.longitude);
+
+        if (app.isKidsMode) {
+          return _buildKidsHome(
+            context,
+            isId: isId,
+            city: city,
+            snap: snap,
+            qiblaDeg: qiblaDeg,
+            qiblaKm: qiblaKm,
+          );
+        }
+
+        return _buildProHome(
+          context,
+          isId: isId,
+          svc: svc,
+          city: city,
+          snap: snap,
+          qiblaDeg: qiblaDeg,
+          qiblaKm: qiblaKm,
+        );
+      },
+    );
+  }
+
+  Widget _buildKidsHome(
+    BuildContext context, {
+    required bool isId,
+    required PrayerCityPreset city,
+    required PrayerScheduleSnapshot snap,
+    required double qiblaDeg,
+    required double qiblaKm,
+  }) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final String nextName = snap.nextSlot.label(isId: isId);
+    final String nextTime = PrayerScheduleSnapshot.formatHm(snap.nextSlotTime);
+    final String countdown = snap.formatCountdown(isId: isId);
+
+    return MiPrayKidsSkyBackdrop(
+      slot: snap.nextSlot,
+      child: Stack(
+        children: [
+          ListView(
+            key: const ValueKey('mipray_kids_home_list'),
+            padding: EdgeInsets.fromLTRB(16, 10, 16, safeBottom + 118),
+            children: [
+              // 1. Toybox Top Bar: Brand + City + Kids/Pro Toggle + Settings
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF34D399), Color(0xFF0D9488)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white, width: 2),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF0F766E).withValues(alpha: 0.30),
+                          offset: const Offset(0, 3),
+                          blurRadius: 0,
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.mosque_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Mi-Pray Kids',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 17,
+                            fontWeight: FontWeight.w900,
+                            color: KidsToyboxTheme.inkDark,
+                            height: 1.05,
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () => _showCityPicker(context),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.location_on_rounded,
+                                size: 12,
+                                color: Color(0xFF0D9488),
+                              ),
+                              const SizedBox(width: 2),
+                              Flexible(
+                                child: Text(
+                                  '${city.name} • ${qiblaDeg.toStringAsFixed(0)}°',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'cairo',
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: KidsToyboxTheme.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const MiPrayKidsModePill(isKids: true),
+                  const SizedBox(width: 6),
+                  Kids3DCircleButton(
+                    icon: Icons.tune_rounded,
+                    palette: KidsToyboxTheme.white,
+                    iconColor: KidsToyboxTheme.inkDark,
+                    size: 36,
+                    iconSize: 18,
+                    onTap: onOpenSettings,
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 10),
+
+              // 2. Unified Kids XP / Hearts / Level Row
+              Center(child: KidsTopStatsRow(isId: isId)),
+
+              const SizedBox(height: 12),
+
+              // 3. Hufi Explorer Mascot + Living 5-Waktu Countdown Hero Card
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0EA5E9), Color(0xFF0D9488)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.70),
+                    width: 2.0,
+                  ),
+                  boxShadow: [
+                    const BoxShadow(
+                      color: Color(0xFF0F766E),
+                      offset: Offset(0, 4.5),
+                      blurRadius: 0,
+                    ),
+                    BoxShadow(
+                      color: const Color(0xFF0284C7).withValues(alpha: 0.25),
+                      offset: const Offset(0, 10),
+                      blurRadius: 18,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const KidsMascot(
+                      type: KidsMascotType.hufiExplorer,
+                      mood: KidsMascotMood.happy,
+                      size: 64,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              isId
+                                  ? '🕌 Sholat Berikutnya: $nextName'
+                                  : '🕌 Next Prayer: $nextName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                nextTime,
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 29,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  height: 1.0,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: Text(
+                                    isId ? 'dalam $countdown' : 'in $countdown',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFFFEF08A),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isId
+                                ? '🧭 Arah Ka\'bah ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km'
+                                : '🧭 Qibla ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.92),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 14),
+
+              // 4. Daily 5-Waktu Star Sticker Board (+25 XP / +75 XP bonus)
+              MiPrayKidsStickerBoard(snapshot: snap, isId: isId),
+
+              const SizedBox(height: 14),
+
+              // 5. Primary Toybox Feature Card: Ayo Sholat! (Prayer Mode & Setup Anak)
+              MiPrayKidsFeatureCard(
+                key: const ValueKey('mipray_kids_card_prayer_mode'),
+                icon: Icons.mosque_rounded,
+                palette: KidsToyboxTheme.green,
+                title: isId ? 'Ayo Sholat Pintar!' : 'Smart Prayer Adventure!',
+                subtitle: isId
+                    ? 'Atur Rakaat Anak, surat pendek Juz \'Amma & pengingat ayat otomatis'
+                    : 'Kid-friendly rakaat flow, Juz 30 short surahs & live AI tracking',
+                badge: '+50 XP',
+                onTap: onOpenImamSetup,
+              ),
+
+              const SizedBox(height: 10),
+
+              // 6. Side-by-Side Toybox Cards: Kiblat & Sajadah | Belajar Sholat
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 0.95,
+                children: [
+                  MiPrayKidsFeatureCard(
+                    key: const ValueKey('mipray_kids_card_sajadah'),
+                    compact: true,
+                    icon: Icons.explore_rounded,
+                    palette: KidsToyboxTheme.sky,
+                    title: isId ? 'Petualangan Kiblat' : 'Qibla Quest',
+                    subtitle: isId
+                        ? 'Kompas Ka\'bah & sensor sujud pintar'
+                        : 'Kaaba compass & smart sujud sensor',
+                    badge: '+10 XP',
+                    onTap: () => unawaited(
+                      SajadahSmartScreen.show(
+                        context,
+                        onOpenImamMode: onOpenImamSetup,
+                      ),
+                    ),
+                  ),
+                  MiPrayKidsFeatureCard(
+                    key: const ValueKey('mipray_kids_card_tutor'),
+                    compact: true,
+                    icon: Icons.menu_book_rounded,
+                    palette: KidsToyboxTheme.orange,
+                    title: isId ? 'Belajar Sholat' : 'Salah Tutor',
+                    subtitle: isId
+                        ? 'Animasi gerakan, bacaan Arab & kuis seru'
+                        : 'Animated postures, Arabic audio & quiz',
+                    badge: '+40 XP',
+                    onTap: () => unawaited(SholatTutorScreen.show(context)),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 10),
+
+              // 7. Pop-It Tasbih & Dzikir Anak
+              MiPrayKidsFeatureCard(
+                key: const ValueKey('mipray_kids_card_tasbih'),
+                icon: Icons.bubble_chart_rounded,
+                palette: KidsToyboxTheme.pink,
+                title: isId
+                    ? 'Gelembung Tasbih & Dzikir'
+                    : 'Pop-It Tasbih & Dhikr',
+                subtitle: isId
+                    ? 'Tekan bola tasbih warna-warni, kumpulkan bintang & baca Al-Ma\'tsurat'
+                    : 'Tap colorful tasbih bubbles, collect stars & recite Al-Ma\'tsurat',
+                badge: '+15 XP',
+                onTap: () => unawaited(
+                  SajadahSmartScreen.show(
+                    context,
+                    initialTab: 2,
+                    onOpenImamMode: onOpenImamSetup,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 10),
+
+              // 8. Cari Surat Pendek via Suara
+              MiPrayKidsFeatureCard(
+                key: const ValueKey('mipray_kids_card_voice_search'),
+                icon: Icons.mic_rounded,
+                palette: KidsToyboxTheme.purple,
+                title: isId
+                    ? 'Cari Surat Pendek via Suara'
+                    : 'Voice Surah Finder',
+                subtitle: isId
+                    ? 'Bacakan potongan ayat, QoriBot langsung temukan suratnya!'
+                    : 'Recite any verse and QoriBot finds the surah instantly!',
+                badge: 'AI Voice',
+                onTap: onOpenVoiceSearch,
+              ),
+
+              const SizedBox(height: 12),
+
+              // 9. Quick Toybox 3D Action Pills
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Kids3DButton(
+                    palette: KidsToyboxTheme.teal,
+                    borderRadius: 999,
+                    depth: 2.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    onTap: onOpenPrayerMode,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isId ? 'Mulai Sholat Langsung' : 'Quick Prayer Mode',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Kids3DButton(
+                    palette: KidsToyboxTheme.gold,
+                    borderRadius: 999,
+                    depth: 2.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    onTap: onOpenJuzAmma,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.auto_stories_rounded,
+                          color: Color(0xFF78350F),
+                          size: 15,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          isId ? "Surat Pendek Juz 'Amma" : 'Short Surahs (Juz 30)',
+                          style: const TextStyle(
+                            color: Color(0xFF78350F),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          // Toybox Glossy Bottom Navigation Dock with raised Sujud orb
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: MiPrayKidsBottomDock(
+              isId: isId,
+              onOpenDzikir: () => unawaited(
+                SajadahSmartScreen.show(
+                  context,
+                  initialTab: 2,
+                  onOpenImamMode: onOpenImamSetup,
+                ),
+              ),
+              onOpenSajadah: () => unawaited(
+                SajadahSmartScreen.show(
+                  context,
+                  onOpenImamMode: onOpenImamSetup,
+                ),
+              ),
+              onOpenPrayerMode: onOpenPrayerMode,
+              onOpenImamSetup: onOpenImamSetup,
+              onOpenPanduan: () => unawaited(SholatTutorScreen.show(context)),
+              onOpenSettings: onOpenSettings,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProHome(
+    BuildContext context, {
+    required bool isId,
+    required PrayerScheduleService svc,
+    required PrayerCityPreset city,
+    required PrayerScheduleSnapshot snap,
+    required double qiblaDeg,
+    required double qiblaKm,
+  }) {
     final slots = const [
       PrayerSlotKind.subuh,
       PrayerSlotKind.dzuhur,
@@ -1370,33 +1860,46 @@ class MiPrayFlavorHomeView extends StatelessWidget {
           p: p,
           brandIcon: Icons.mosque_rounded,
           onOpenSettings: onOpenSettings,
-          trailingExtra: Material(
-            color: const Color(0xFF0D9488).withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => _showCityPicker(context),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.location_on_rounded,
-                        size: 14, color: Color(0xFF0D9488)),
-                    const SizedBox(width: 4),
-                    Text(
-                      city.name,
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: p.textPrimary,
-                      ),
+          trailingExtra: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MiPrayKidsModePill(isKids: false),
+              const SizedBox(width: 6),
+              Material(
+                color: const Color(0xFF0D9488).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _showCityPicker(context),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.location_on_rounded,
+                            size: 13, color: Color(0xFF0D9488)),
+                        const SizedBox(width: 3),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 74),
+                          child: Text(
+                            city.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 14),
@@ -1409,33 +1912,42 @@ class MiPrayFlavorHomeView extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.20),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '🕌 ${isId ? 'Berikutnya' : 'Next'}: ${snap.nextSlot.label(isId: isId)}',
-                      style: const TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.20),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '🕌 ${isId ? 'Berikutnya' : 'Next'}: ${snap.nextSlot.label(isId: isId)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
-                  Text(
-                    '🧭 ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km',
-                    style: TextStyle(
-                      fontFamily: 'cairo',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white.withValues(alpha: 0.90),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '🧭 ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontFamily: 'cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white.withValues(alpha: 0.90),
+                      ),
                     ),
                   ),
                 ],
@@ -1455,17 +1967,21 @@ class MiPrayFlavorHomeView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      isId
-                          ? 'dalam ${snap.formatCountdown(isId: true)}'
-                          : 'in ${snap.formatCountdown(isId: false)}',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white.withValues(alpha: 0.92),
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        isId
+                            ? 'dalam ${snap.formatCountdown(isId: true)}'
+                            : 'in ${snap.formatCountdown(isId: false)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white.withValues(alpha: 0.92),
+                        ),
                       ),
                     ),
                   ),

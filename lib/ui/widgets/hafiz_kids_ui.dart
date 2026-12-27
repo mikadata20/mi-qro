@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
 
 /// Design System **"Toybox Glossy"** for **Mi-Tahfiz Kids Mode**.
@@ -1432,6 +1433,7 @@ class KidsModeSwitchSheet extends StatelessWidget {
     final app = AppState.instance;
     final bool isId = app.isIndonesian;
     final bool isKids = app.isKidsMode;
+    final bool isMiPray = AppFlavorConfig.current.flavor == AppFlavor.mipray;
 
     return Container(
       decoration: const BoxDecoration(
@@ -1459,8 +1461,10 @@ class KidsModeSwitchSheet extends StatelessWidget {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  const KidsMascot(
-                    type: KidsMascotType.qoriBot,
+                  KidsMascot(
+                    type: isMiPray
+                        ? KidsMascotType.hufiExplorer
+                        : KidsMascotType.qoriBot,
                     mood: KidsMascotMood.happy,
                     size: 50,
                   ),
@@ -1470,9 +1474,13 @@ class KidsModeSwitchSheet extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isId
-                              ? 'Mode Tampilan Mi-Tahfiz'
-                              : 'Mi-Tahfiz Display Mode',
+                          isMiPray
+                              ? (isId
+                                  ? 'Mode Tampilan Mi-Pray'
+                                  : 'Mi-Pray Display Mode')
+                              : (isId
+                                  ? 'Mode Tampilan Mi-Tahfiz'
+                                  : 'Mi-Tahfiz Display Mode'),
                           style: const TextStyle(
                             color: KidsToyboxTheme.inkDark,
                             fontSize: 17,
@@ -1634,6 +1642,7 @@ class KidsModeSelectorScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isId = AppState.instance.isIndonesian;
+    final bool isMiPray = AppFlavorConfig.current.flavor == AppFlavor.mipray;
 
     return KidsToyboxBackdrop(
       child: SafeArea(
@@ -1672,9 +1681,13 @@ class KidsModeSelectorScreen extends StatelessWidget {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              isId
-                                  ? 'Selamat Datang di Mi-Tahfiz'
-                                  : 'Welcome to Mi-Tahfiz',
+                              isMiPray
+                                  ? (isId
+                                      ? 'Selamat Datang di Mi-Pray'
+                                      : 'Welcome to Mi-Pray')
+                                  : (isId
+                                      ? 'Selamat Datang di Mi-Tahfiz'
+                                      : 'Welcome to Mi-Tahfiz'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -1690,7 +1703,13 @@ class KidsModeSelectorScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    isId ? 'Pilih Dunia Belajarmu' : 'Choose Your Learning Mode',
+                    isMiPray
+                        ? (isId
+                            ? 'Pilih Mode Ibadahmu'
+                            : 'Choose Your Prayer Mode')
+                        : (isId
+                            ? 'Pilih Dunia Belajarmu'
+                            : 'Choose Your Learning Mode'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: KidsToyboxTheme.inkDark,
@@ -1713,7 +1732,7 @@ class KidsModeSelectorScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
 
-                  // Card 1: Mi-Tahfiz Kids (Toybox Glossy Game)
+                  // Card 1: Kids Mode (Toybox Glossy Game)
                   KidsDashedCard(
                     backgroundColor: const Color(0xFFFFFBF0),
                     borderColor: const Color(0xFFFBBF24),
@@ -1750,7 +1769,11 @@ class KidsModeSelectorScreen extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
-                                      isId ? 'TOYBOX GAME' : 'TOYBOX GAME',
+                                      isMiPray
+                                          ? (isId
+                                              ? 'TOYBOX SHOLAT'
+                                              : 'KIDS PRAYER')
+                                          : 'TOYBOX GAME',
                                       style: const TextStyle(
                                         color: Color(0xFFB45309),
                                         fontSize: 10,
@@ -1759,18 +1782,22 @@ class KidsModeSelectorScreen extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text(
-                                    'Mi-Tahfiz Kids',
-                                    style: TextStyle(
+                                  Text(
+                                    isMiPray ? 'Mi-Pray Kids' : 'Mi-Tahfiz Kids',
+                                    style: const TextStyle(
                                       color: KidsToyboxTheme.inkDark,
                                       fontSize: 19,
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
                                   Text(
-                                    isId
-                                        ? 'Roda Ayat • Puzzle Kata • XP & Hati ❤️ • Kitabah Game'
-                                        : 'Ayah Wheel • Word Puzzle • XP & Hearts ❤️ • Kitabah Game',
+                                    isMiPray
+                                        ? (isId
+                                            ? 'Stiker 5 Waktu ⭐ • Kompas Ka\'bah • Panduan Sholat • Pop-It Tasbih'
+                                            : '5-Prayer Stars ⭐ • Qibla Quest • Salah Tutor • Pop-It Tasbih')
+                                        : (isId
+                                            ? 'Roda Ayat • Puzzle Kata • XP & Hati ❤️ • Kitabah Game'
+                                            : 'Ayah Wheel • Word Puzzle • XP & Hearts ❤️ • Kitabah Game'),
                                     style: const TextStyle(
                                       color: KidsToyboxTheme.inkMuted,
                                       fontSize: 11.5,
@@ -1803,9 +1830,13 @@ class KidsModeSelectorScreen extends StatelessWidget {
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
-                                  isId
-                                      ? 'Mulai Mode Kids (Game)'
-                                      : 'Start Kids Mode (Game)',
+                                  isMiPray
+                                      ? (isId
+                                          ? 'Mulai Mi-Pray Kids (Ceria)'
+                                          : 'Start Mi-Pray Kids')
+                                      : (isId
+                                          ? 'Mulai Mode Kids (Game)'
+                                          : 'Start Kids Mode (Game)'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -1823,7 +1854,7 @@ class KidsModeSelectorScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
 
-                  // Card 2: Mi-Tahfiz Pro (Focus Studio)
+                  // Card 2: Pro Mode (Focus Studio)
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -1858,9 +1889,11 @@ class KidsModeSelectorScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               alignment: Alignment.center,
-                              child: const Icon(
-                                Icons.workspace_premium_rounded,
-                                color: Color(0xFFFDE047),
+                              child: Icon(
+                                isMiPray
+                                    ? Icons.mosque_rounded
+                                    : Icons.workspace_premium_rounded,
+                                color: const Color(0xFFFDE047),
                                 size: 28,
                               ),
                             ),
@@ -1879,7 +1912,9 @@ class KidsModeSelectorScreen extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
-                                      isId ? 'STUDIO PRO' : 'PRO STUDIO',
+                                      isMiPray
+                                          ? (isId ? 'IBADAH PRO' : 'PRO PRAYER')
+                                          : (isId ? 'STUDIO PRO' : 'PRO STUDIO'),
                                       style: const TextStyle(
                                         color: Color(0xFFA7F3D0),
                                         fontSize: 10,
@@ -1888,18 +1923,22 @@ class KidsModeSelectorScreen extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text(
-                                    'Mi-Tahfiz Pro',
-                                    style: TextStyle(
+                                  Text(
+                                    isMiPray ? 'Mi-Pray Pro' : 'Mi-Tahfiz Pro',
+                                    style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 19,
                                       fontWeight: FontWeight.w900,
                                     ),
                                   ),
                                   Text(
-                                    isId
-                                        ? '5 Stage Fokus • SRS Mutqin • Peta 30 Juz • Ujian MHQ'
-                                        : '5 Focus Stages • Mutqin SRS • 30 Juz Map • MHQ Exam',
+                                    isMiPray
+                                        ? (isId
+                                            ? 'Mode Imam AI • Sajadah Pintar OLED • Kompas Kiblat • Al-Ma\'tsurat'
+                                            : 'Imam AI Mode • Smart Mat OLED • Qibla Compass • Al-Ma\'tsurat')
+                                        : (isId
+                                            ? '5 Stage Fokus • SRS Mutqin • Peta 30 Juz • Ujian MHQ'
+                                            : '5 Focus Stages • Mutqin SRS • 30 Juz Map • MHQ Exam'),
                                     style: TextStyle(
                                       color: Colors.white.withValues(alpha: 0.85),
                                       fontSize: 11.5,
@@ -1923,17 +1962,23 @@ class KidsModeSelectorScreen extends StatelessWidget {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              const Icon(
-                                Icons.school_rounded,
-                                color: Color(0xFF065F46),
+                              Icon(
+                                isMiPray
+                                    ? Icons.mosque_rounded
+                                    : Icons.school_rounded,
+                                color: const Color(0xFF065F46),
                                 size: 19,
                               ),
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
-                                  isId
-                                      ? 'Masuk Mode Pro (Santri / Dewasa)'
-                                      : 'Enter Pro Mode (Standard)',
+                                  isMiPray
+                                      ? (isId
+                                          ? 'Masuk Mode Pro (Khusyuk / Dewasa)'
+                                          : 'Enter Pro Mode (Standard)')
+                                      : (isId
+                                          ? 'Masuk Mode Pro (Santri / Dewasa)'
+                                          : 'Enter Pro Mode (Standard)'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(

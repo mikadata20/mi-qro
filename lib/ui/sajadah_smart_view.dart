@@ -21,6 +21,8 @@ import '../core/qibla_math.dart';
 import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
+import 'widgets/hafiz_kids_ui.dart';
+import 'widgets/mipray_kids_widgets.dart';
 import 'widgets/prayer_posture_widget.dart';
 import 'widgets/qibla_compass_dial.dart';
 
@@ -318,6 +320,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   bool _checkQiblaLocked = false;
   bool _checkDnd = false;
   bool _checkPlacement = false;
+  bool _kidsQiblaXpAwarded = false;
+  bool _kidsChecklistXpAwarded = false;
+
+  void _checkAndAwardKidsChecklistXp() {
+    if (!AppState.instance.isKidsMode || _kidsChecklistXpAwarded) return;
+    if (_checkWudhu && _checkQiblaLocked && _checkDnd && _checkPlacement) {
+      _kidsChecklistXpAwarded = true;
+      unawaited(AppState.instance.awardKidsProgress(xp: 20, coins: 10));
+    }
+  }
 
   int _effectiveTasbihTarget(_TasbihPreset preset) =>
       _customTasbihTarget ?? preset.target;
@@ -386,6 +398,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     if (next == target) {
       unawaited(HapticFeedback.heavyImpact());
       unawaited(_playTargetBeep());
+      if (AppState.instance.isKidsMode) {
+        unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 5));
+      }
       if (_tasbihAutoNext) {
         _tasbihAutoNextTimer?.cancel();
         _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
@@ -768,6 +783,10 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       _wasAligned = true;
       _checkQiblaLocked = true;
       unawaited(HapticFeedback.heavyImpact());
+      if (AppState.instance.isKidsMode && !_kidsQiblaXpAwarded) {
+        _kidsQiblaXpAwarded = true;
+        unawaited(AppState.instance.awardKidsProgress(xp: 10, coins: 5));
+      }
     } else if (!aligned && _wasAligned) {
       _wasAligned = false;
     }
@@ -848,16 +867,29 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppState.instance.tahfizKidsModeNotifier,
+      builder: (context, isKids, _) => _buildScreen(context, isKids: isKids),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context, {required bool isKids}) {
     final app = AppState.instance;
-    final bool isDark = app.isDarkMode;
+    final bool isDark = !isKids && app.isDarkMode;
     final bool isId = app.isIndonesian;
 
-    final Color bg = isDark ? const Color(0xFF06120E) : const Color(0xFFF3FAF7);
-    final Color surface = isDark ? const Color(0xFF0B1C16) : Colors.white;
-    final Color textCol =
-        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF062C22);
-    final Color subCol =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+    final Color bg = isKids
+        ? Colors.transparent
+        : (isDark ? const Color(0xFF06120E) : const Color(0xFFF3FAF7));
+    final Color surface = isKids
+        ? Colors.white.withValues(alpha: 0.96)
+        : (isDark ? const Color(0xFF0B1C16) : Colors.white);
+    final Color textCol = isKids
+        ? KidsToyboxTheme.inkDark
+        : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF062C22));
+    final Color subCol = isKids
+        ? KidsToyboxTheme.inkMuted
+        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569));
     const Color emerald = Color(0xFF10B981);
     const Color gold = Color(0xFFF59E0B);
 
@@ -875,7 +907,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         final double? solarAzimuth =
             solar.elevationDeg > 2.0 ? solar.azimuthDeg : null;
 
-        return Scaffold(
+        final Widget scaffold = Scaffold(
           backgroundColor: bg,
           body: SafeArea(
             child: Center(
@@ -890,11 +922,27 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       qiblaDeg: qiblaDeg,
                       isDark: isDark,
                       isId: isId,
+                      isKids: isKids,
                       surface: surface,
                       textCol: textCol,
                       subCol: subCol,
                       emerald: emerald,
                     ),
+
+                    if (isKids)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            KidsTopStatsRow(isId: isId),
+                            const MiPrayKidsModePill(isKids: true),
+                          ],
+                        ),
+                      ),
 
                     // Segmented 3-Tab Pill
                     Padding(
@@ -904,12 +952,15 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                         decoration: BoxDecoration(
                           color: isDark
                               ? const Color(0xFF0B1C16)
-                              : Colors.white.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(16),
+                              : Colors.white.withValues(alpha: 0.95),
+                          borderRadius: BorderRadius.circular(18),
                           border: Border.all(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.10)
-                                : emerald.withValues(alpha: 0.18),
+                            color: isKids
+                                ? const Color(0xFF7DD3FC)
+                                : (isDark
+                                    ? Colors.white.withValues(alpha: 0.10)
+                                    : emerald.withValues(alpha: 0.18)),
+                            width: isKids ? 1.5 : 1.0,
                           ),
                         ),
                         child: Row(
@@ -918,9 +969,13 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                               key: const ValueKey('sajadah_tab_kiblat'),
                               index: 0,
                               icon: Icons.explore_rounded,
-                              label: isId ? 'Kompas Kiblat' : 'Qibla',
+                              label: isKids
+                                  ? (isId ? 'Kiblat' : 'Qibla')
+                                  : (isId ? 'Kompas Kiblat' : 'Qibla'),
                               isDark: isDark,
-                              emerald: emerald,
+                              emerald: isKids
+                                  ? const Color(0xFF0284C7)
+                                  : emerald,
                               textCol: textCol,
                               subCol: subCol,
                             ),
@@ -928,7 +983,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                               key: const ValueKey('sajadah_tab_live'),
                               index: 1,
                               icon: Icons.sensors_rounded,
-                              label: isId ? 'Sajadah Pintar' : 'Smart Mat',
+                              label: isKids
+                                  ? (isId ? 'Misi Sholat' : 'Smart Mat')
+                                  : (isId ? 'Sajadah Pintar' : 'Smart Mat'),
                               isDark: isDark,
                               emerald: emerald,
                               textCol: textCol,
@@ -937,10 +994,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             _segmentTab(
                               key: const ValueKey('sajadah_tab_dzikir'),
                               index: 2,
-                              icon: Icons.fingerprint_rounded,
-                              label: isId ? 'Dzikir & Siap' : 'Tasbih',
+                              icon: isKids
+                                  ? Icons.bubble_chart_rounded
+                                  : Icons.fingerprint_rounded,
+                              label: isKids
+                                  ? (isId ? 'Tasbih Pop' : 'Tasbih Pop')
+                                  : (isId ? 'Dzikir & Siap' : 'Tasbih'),
                               isDark: isDark,
-                              emerald: emerald,
+                              emerald: isKids
+                                  ? const Color(0xFFDB2777)
+                                  : emerald,
                               textCol: textCol,
                               subCol: subCol,
                             ),
@@ -962,6 +1025,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             solarAzimuth: solarAzimuth,
                             isDark: isDark,
                             isId: isId,
+                            isKids: isKids,
                             surface: surface,
                             textCol: textCol,
                             subCol: subCol,
@@ -974,6 +1038,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             qiblaDeg: qiblaDeg,
                             isDark: isDark,
                             isId: isId,
+                            isKids: isKids,
                             surface: surface,
                             textCol: textCol,
                             subCol: subCol,
@@ -984,6 +1049,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             context,
                             isDark: isDark,
                             isId: isId,
+                            isKids: isKids,
                             surface: surface,
                             textCol: textCol,
                             subCol: subCol,
@@ -999,6 +1065,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             ),
           ),
         );
+
+        return isKids ? KidsToyboxBackdrop(child: scaffold) : scaffold;
       },
     );
   }
@@ -1009,6 +1077,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     required double qiblaDeg,
     required bool isDark,
     required bool isId,
+    required bool isKids,
     required Color surface,
     required Color textCol,
     required Color subCol,
@@ -1018,21 +1087,39 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       padding: const EdgeInsets.fromLTRB(8, 8, 14, 4),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () {
-              if (Navigator.of(context).canPop()) {
-                Navigator.of(context).pop();
-              }
-            },
-            icon: Icon(Icons.arrow_back_rounded, color: textCol),
-          ),
+          if (isKids)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Kids3DCircleButton(
+                icon: Icons.arrow_back_rounded,
+                palette: KidsToyboxTheme.sky,
+                size: 36,
+                iconSize: 18,
+                onTap: () {
+                  if (Navigator.of(context).canPop()) {
+                    Navigator.of(context).pop();
+                  }
+                },
+              ),
+            )
+          else
+            IconButton(
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+              icon: Icon(Icons.arrow_back_rounded, color: textCol),
+            ),
           const SizedBox(width: 2),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isId ? 'Sajadah Smart' : 'Smart Sajadah',
+                  isKids
+                      ? (isId ? 'Petualangan Sajadah' : 'Smart Mat Quest')
+                      : (isId ? 'Sajadah Smart' : 'Smart Sajadah'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1236,6 +1323,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     required double? solarAzimuth,
     required bool isDark,
     required bool isId,
+    required bool isKids,
     required Color surface,
     required Color textCol,
     required Color subCol,
@@ -1250,9 +1338,13 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         _hasLiveCompassData && !_manualMode && (_pitchDeg.abs() > 12 || _rollDeg.abs() > 12);
 
     final String guideText = isAligned
-        ? (isId
-            ? '✓ TEPAT ARAH KIBLAT — Hamparkan Sajadah'
-            : '✓ ALIGNED WITH QIBLA — Lay Down Mat')
+        ? (isKids
+            ? (isId
+                ? '🎉 KETEMU KA\'BAH! +10 XP — Hamparkan Sajadah'
+                : '🎉 FOUND KAABA! +10 XP — Lay Down Mat')
+            : (isId
+                ? '✓ TEPAT ARAH KIBLAT — Hamparkan Sajadah'
+                : '✓ ALIGNED WITH QIBLA — Lay Down Mat'))
         : (delta > 0
             ? (isId
                 ? 'Putar ke Kanan ${delta.abs().round()}° ↻'
@@ -1266,6 +1358,62 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (isKids) ...[
+            KidsDashedCard(
+              key: const ValueKey('qibla_kids_quest_banner'),
+              backgroundColor: isAligned
+                  ? const Color(0xFFDCFCE7)
+                  : const Color(0xFFFFFBF0),
+              borderColor: isAligned
+                  ? const Color(0xFF22C55E)
+                  : const Color(0xFFF59E0B),
+              outerBorderColor: isAligned
+                  ? const Color(0xFF86EFAC)
+                  : const Color(0xFFFDE68A),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  KidsMascot(
+                    type: KidsMascotType.hufiExplorer,
+                    mood: isAligned
+                        ? KidsMascotMood.happy
+                        : KidsMascotMood.idle,
+                    size: 46,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isId
+                              ? '🧭 Temukan Arah Ka\'bah!'
+                              : '🧭 Find the Kaaba Direction!',
+                          style: const TextStyle(
+                            color: KidsToyboxTheme.inkDark,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          guideText,
+                          key: const ValueKey('qibla_alignment_banner'),
+                          style: TextStyle(
+                            color: isAligned
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFFB45309),
+                            fontSize: 12.2,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else
           // Live Alignment Coaching Banner
           AnimatedContainer(
             key: const ValueKey('qibla_alignment_banner'),
@@ -1678,6 +1826,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     required double qiblaDeg,
     required bool isDark,
     required bool isId,
+    required bool isKids,
     required Color surface,
     required Color textCol,
     required Color subCol,
@@ -1936,35 +2085,78 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               const SizedBox(height: 14),
 
               // Primary Launch Button for Live Sholat OLED
-              SizedBox(
-                height: 54,
-                child: ElevatedButton.icon(
+              if (isKids)
+                Kids3DButton(
                   key: const ValueKey('sajadah_start_live_btn'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: emerald,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                  palette: KidsToyboxTheme.green,
+                  showSparkle: true,
+                  borderRadius: 18,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
                   ),
-                  onPressed: () {
+                  onTap: () {
                     unawaited(
                       LiveSholatScreen.show(context, initialSlot: _selectedSlot),
                     );
                   },
-                  icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                  label: Text(
-                    isId
-                        ? 'Mulai Sajadah Pintar • ${_selectedSlot.label(isId: true)} (${selectedRakaat}R)'
-                        : 'Start Smart Mat • ${_selectedSlot.label(isId: false)} (${selectedRakaat}R)',
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w900,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.rocket_launch_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          isId
+                              ? 'Mulai Sholat Pintar! • ${_selectedSlot.label(isId: true)} (${selectedRakaat}R)'
+                              : 'Start Smart Prayer! • ${_selectedSlot.label(isId: false)} (${selectedRakaat}R)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                SizedBox(
+                  height: 54,
+                  child: ElevatedButton.icon(
+                    key: const ValueKey('sajadah_start_live_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: emerald,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: () {
+                      unawaited(
+                        LiveSholatScreen.show(
+                            context, initialSlot: _selectedSlot),
+                      );
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                    label: Text(
+                      isId
+                          ? 'Mulai Sajadah Pintar • ${_selectedSlot.label(isId: true)} (${selectedRakaat}R)'
+                          : 'Start Smart Mat • ${_selectedSlot.label(isId: false)} (${selectedRakaat}R)',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ),
-              ),
 
               const SizedBox(height: 12),
 
@@ -2021,6 +2213,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     BuildContext context, {
     required bool isDark,
     required bool isId,
+    required bool isKids,
     required Color surface,
     required Color textCol,
     required Color subCol,
@@ -2244,6 +2437,50 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
+                if (isKids) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (final t in const [10, 33])
+                        ChoiceChip(
+                          label: Text(
+                            t == 10
+                                ? (isId ? '🎈 Target Anak 10×' : '🎈 Kids 10×')
+                                : (isId ? '⭐ Sunnah 33×' : '⭐ Sunnah 33×'),
+                          ),
+                          selected: target == t,
+                          selectedColor: const Color(0xFF0284C7),
+                          backgroundColor: const Color(0xFFE0F2FE),
+                          labelStyle: TextStyle(
+                            color: target == t
+                                ? Colors.white
+                                : KidsToyboxTheme.inkDark,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                          onSelected: (_) {
+                            setState(() {
+                              _customTasbihTarget = t;
+                              if (_tasbihCount > t) _tasbihCount = 0;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  MiPrayKidsTasbihOrb(
+                    count: _tasbihCount,
+                    target: target,
+                    doneTarget: doneTarget,
+                    isBlinking: _tasbihBlink,
+                    voiceActive: _voiceDzikirActive,
+                    voiceSpeaking: _voiceSpeakingNow,
+                    isId: isId,
+                    onTap: () => _incrementTasbih(fromVoice: false),
+                  ),
+                ] else
                 GestureDetector(
                   key: const ValueKey('sajadah_tasbih_tap_btn'),
                   onTap: () => _incrementTasbih(fromVoice: false),
@@ -2540,16 +2777,97 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           ],
           const SizedBox(height: 14),
 
-          Text(
-            isId ? 'Checklist Persiapan Khusyuk' : 'Prayer Preparation Checklist',
-            style: TextStyle(
-              color: textCol,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  isKids
+                      ? (isId
+                          ? '🌟 Misi Siap Sholat (+20 XP)'
+                          : '🌟 Ready-to-Pray Mission (+20 XP)')
+                      : (isId
+                          ? 'Checklist Persiapan Khusyuk'
+                          : 'Prayer Preparation Checklist'),
+                  style: TextStyle(
+                    color: textCol,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (isKids && _kidsChecklistXpAwarded)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCFCE7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    '+20 XP ✓',
+                    style: TextStyle(
+                      color: Color(0xFF15803D),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
 
+          if (isKids)
+            Column(
+              children: [
+                MiPrayKidsChecklistCard(
+                  icon: Icons.water_drop_rounded,
+                  title: isId ? 'Sudah Berwudhu Sempurna' : 'Wudhu Completed',
+                  checked: _checkWudhu,
+                  accent: const Color(0xFF0EA5E9),
+                  onTap: () {
+                    setState(() => _checkWudhu = !_checkWudhu);
+                    _checkAndAwardKidsChecklistXp();
+                  },
+                ),
+                MiPrayKidsChecklistCard(
+                  icon: Icons.explore_rounded,
+                  title: isId
+                      ? 'Arah Kiblat Sudah Tepat'
+                      : 'Qibla Direction Aligned',
+                  checked: _checkQiblaLocked,
+                  accent: const Color(0xFF10B981),
+                  onTap: () {
+                    setState(() => _checkQiblaLocked = !_checkQiblaLocked);
+                    _checkAndAwardKidsChecklistXp();
+                  },
+                ),
+                MiPrayKidsChecklistCard(
+                  icon: Icons.do_not_disturb_on_rounded,
+                  title: isId
+                      ? 'Aktifkan Mode Tenang / Hening'
+                      : 'Enable Quiet / DND Mode',
+                  checked: _checkDnd,
+                  accent: const Color(0xFF8B5CF6),
+                  onTap: () {
+                    setState(() => _checkDnd = !_checkDnd);
+                    _checkAndAwardKidsChecklistXp();
+                  },
+                ),
+                MiPrayKidsChecklistCard(
+                  icon: Icons.smartphone_rounded,
+                  title: isId
+                      ? 'Letakkan HP di Ujung Depan Sajadah'
+                      : 'Place Phone at Front of Prayer Mat',
+                  checked: _checkPlacement,
+                  accent: const Color(0xFFF59E0B),
+                  onTap: () {
+                    setState(() => _checkPlacement = !_checkPlacement);
+                    _checkAndAwardKidsChecklistXp();
+                  },
+                ),
+              ],
+            )
+          else
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(

@@ -19,6 +19,8 @@ import 'prayer_flow_setup_sheet.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/dialogs/dialog_base.dart';
 import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
+import 'widgets/hafiz_kids_ui.dart';
+import 'widgets/mipray_kids_widgets.dart';
 import 'widgets/prayer_posture_widget.dart';
 
 enum _PrayerPhase {
@@ -351,6 +353,7 @@ class _PrayerModeViewState extends State<PrayerModeView>
   Timer? _autoRukuSilenceTimer;
   Timer? _ringToastTimer;
   String? _ringToastText;
+  bool _kidsCompletionXpAwarded = false;
 
   PrayerFlowConfig get _flow => AppState.instance.prayerFlowConfig;
   bool get _isRakaatContext => AppState.instance.isPrayerRakaatContext;
@@ -1123,6 +1126,16 @@ class _PrayerModeViewState extends State<PrayerModeView>
         PrayerScheduleService.instance.markSlotCompleted(_flow.prayerSlot),
       );
     }
+    if (AppState.instance.isKidsMode && !_kidsCompletionXpAwarded) {
+      _kidsCompletionXpAwarded = true;
+      unawaited(
+        AppState.instance.awardKidsProgress(
+          xp: 50,
+          coins: 20,
+          streakDelta: 1,
+        ),
+      );
+    }
     if (mounted) setState(() {});
   }
 
@@ -1797,6 +1810,21 @@ class _PrayerModeViewState extends State<PrayerModeView>
   @override
   Widget build(BuildContext context) {
     final app = AppState.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.tahfizKidsModeNotifier,
+      builder: (context, isKids, _) => _buildPrayerScaffold(
+        context,
+        app: app,
+        isKids: isKids,
+      ),
+    );
+  }
+
+  Widget _buildPrayerScaffold(
+    BuildContext context, {
+    required AppState app,
+    required bool isKids,
+  }) {
     final bool isId = app.isIndonesian;
 
     final bool isAyahPause = _phase == _PrayerPhase.ayahPause;
@@ -1821,28 +1849,36 @@ class _PrayerModeViewState extends State<PrayerModeView>
     final String surahEn = verse?.surahNameEn ?? _surahNameEn(surah);
     final int activeWordIdx = _findActiveWordIndex(surah, ayah, words.length);
 
+    final bool effectiveDark = useUltraDimBg || (!isKids && _localDark);
     final Color bg = useUltraDimBg
         ? const Color(0xFF000000)
-        : (_localDark ? const Color(0xFF000000) : const Color(0xFFFDFBF7));
-    final bool effectiveDark = useUltraDimBg || _localDark;
-    final Color primaryText =
-        effectiveDark ? const Color(0xFFF3EFE6) : const Color(0xFF1A1F24);
+        : (isKids
+            ? KidsToyboxTheme.parchment
+            : (_localDark ? const Color(0xFF000000) : const Color(0xFFFDFBF7)));
+    final Color primaryText = effectiveDark
+        ? const Color(0xFFF3EFE6)
+        : (isKids ? KidsToyboxTheme.inkDark : const Color(0xFF1A1F24));
     final Color readText =
         effectiveDark ? const Color(0xFF6EE7B7) : const Color(0xFF059669);
     final Color unreadText = effectiveDark
         ? const Color(0xFFF3EFE6).withValues(alpha: 0.72)
-        : const Color(0xFF1A1F24).withValues(alpha: 0.72);
+        : primaryText.withValues(alpha: 0.72);
     final Color activeBacklight = effectiveDark
         ? const Color(0xFFF59E0B).withValues(alpha: 0.22)
-        : const Color(0xFF10B981).withValues(alpha: 0.16);
+        : (isKids
+            ? const Color(0xFFFEF08A)
+            : const Color(0xFF10B981).withValues(alpha: 0.16));
     final Color activeWordColor =
         effectiveDark ? const Color(0xFFFDE68A) : const Color(0xFF047857);
-    final Color mutedText =
-        effectiveDark ? Colors.white54 : Colors.black54;
-    final Color pillBg =
-        effectiveDark ? const Color(0xFF111417) : const Color(0xFFEFECE6);
-    final Color pillBorder =
-        effectiveDark ? Colors.white12 : Colors.black12;
+    final Color mutedText = effectiveDark
+        ? Colors.white54
+        : (isKids ? KidsToyboxTheme.inkMuted : Colors.black54);
+    final Color pillBg = effectiveDark
+        ? const Color(0xFF111417)
+        : (isKids ? const Color(0xFFE0F2FE) : const Color(0xFFEFECE6));
+    final Color pillBorder = effectiveDark
+        ? Colors.white12
+        : (isKids ? const Color(0xFF7DD3FC) : Colors.black12);
 
     // Smart Teleprompter auto-scroll whenever measured text overflows 1 screen
     if (!isPauseOrFinished) {
@@ -4396,6 +4432,21 @@ class _PrayerModeViewState extends State<PrayerModeView>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (AppState.instance.isKidsMode) ...[
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: MiPrayKidsCelebrationBanner(
+                  title: isId
+                      ? 'MasyaAllah! Sholat Selesai! 🏆'
+                      : 'MashaAllah! Prayer Complete! 🏆',
+                  subtitle: isId
+                      ? 'Hebat! ${_flow.rakaatCount} rakaat selesai & stiker hari ini terbuka!'
+                      : 'Awesome! ${_flow.rakaatCount} rakaats done & daily star unlocked!',
+                  xpBadge: '+50 XP',
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             PrayerRakaatAndPostureHud(
               currentRakaatOneBased: _flow.rakaatCount,
               totalRakaats: _flow.rakaatCount,
