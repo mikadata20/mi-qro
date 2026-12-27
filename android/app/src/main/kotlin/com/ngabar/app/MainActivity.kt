@@ -19,7 +19,7 @@ import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.RectF
 import android.graphics.drawable.Icon
-import android.graphics.pdf.PrintedPdfDocument
+import android.print.pdf.PrintedPdfDocument
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener

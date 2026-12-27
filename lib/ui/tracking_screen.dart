@@ -25,6 +25,8 @@ import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import 'widgets/hafiz_live_tasmi_bar.dart';
 import 'widgets/mic_bar.dart';
+import 'hafiz_studio_screen.dart';
+import '../mushaf/mushaf_kids_widgets.dart';
 import '../mushaf/mushaf_view.dart';
 import '../verse_list/verse_list_view.dart';
 import '../maglis/maglis_controller.dart';
@@ -114,6 +116,7 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.deviceLayoutNotifier,
       app.mushafPageLayoutNotifier,
       app.mushafTraceModeNotifier,
+      app.tahfizKidsModeNotifier,
     ]);
     _bottomBarListenable = Listenable.merge([
       app.themeNotifier,
@@ -125,6 +128,9 @@ class _TrackingScreenState extends State<TrackingScreen>
       app.deviceLayoutNotifier,
       app.mushafPageLayoutNotifier,
       app.mushafTraceModeNotifier,
+      app.tahfizKidsModeNotifier,
+      app.mushafTranslationPinnedNotifier,
+      app.mushafLiveSubtitleNotifier,
       app.iqroPositionNotifier,
       app.autoTalqinNotifier,
       app.sambungAyatNotifier,
@@ -757,8 +763,24 @@ class _TrackingScreenState extends State<TrackingScreen>
 
     final active = widget.controller.activeAyah.value;
     if (active != null && active != _lastAyah) {
+      final int? prevAyah = _lastAyah;
       _lastAyah = active;
       AppState.instance.saveLastPosition(widget.controller.targetSurah, active);
+      // Award Toybox Kids XP whenever AI recitation advances to the next ayah
+      // in Kids Mushaf Mode (pure observer — AI engine stays 100% unchanged).
+      if (widget.isRecording &&
+          AppState.instance.isMushafMode &&
+          AppState.instance.isKidsMode &&
+          prevAyah != null &&
+          active == prevAyah + 1) {
+        unawaited(
+          AppState.instance.awardKidsProgress(
+            xp: 15,
+            coins: 5,
+            streakDelta: 1,
+          ),
+        );
+      }
     }
   }
 
@@ -928,6 +950,78 @@ class _TrackingScreenState extends State<TrackingScreen>
         final int peerCount = maglis.participantCount;
         final bool isMiHafizOnly =
             AppFlavorConfig.current.flavor == AppFlavor.mihafiz;
+
+        // Toybox Glossy Kids Mode Bottom Dock for Mushaf (identical AI Mic engine!)
+        if (!isSideRail &&
+            app.isMushafMode &&
+            app.isKidsMode &&
+            !app.isIqroMode &&
+            !app.isPrayerMode) {
+          final bool translationShown =
+              app.mushafTranslationPinnedNotifier.value ||
+                  ((widget.isRecording ||
+                          QuranAudioService.instance.isPlayingNotifier.value) &&
+                      app.mushafLiveSubtitleNotifier.value);
+          return MushafKidsBottomDock(
+            key: const ValueKey('mushaf_kids_bottom_dock'),
+            isRecording: widget.isRecording,
+            isLoadingEngine: widget.isLoadingEngine,
+            isIndonesian: app.isIndonesian,
+            isTranslationActive: translationShown,
+            onHomeTap: () {
+              app.setHomeMode(true);
+            },
+            onPlayReciteTap: () async {
+              final player = QuranAudioService.instance;
+              if (player.isPlayingNotifier.value) {
+                await player.pause();
+              } else {
+                final curSurah = effectiveSurah;
+                final curAyah =
+                    widget.controller.activeAyah.value ?? app.lastAyah;
+                await player.play(
+                  surah: curSurah,
+                  ayah: curAyah,
+                  continuous: true,
+                );
+              }
+            },
+            onTracePenTap: () {
+              app.dismissBanner();
+              app.setMushafTraceMode(true);
+            },
+            onMicTap: () {
+              app.dismissBanner();
+              CamcorderSoundHelper.instance.playRecordChime(
+                isStart: !widget.isRecording,
+              );
+              if (widget.isVoiceSearching) {
+                widget.onVoiceSearchToggle();
+              } else {
+                widget.onToggleRecord();
+              }
+            },
+            onToggleTranslationTap: () {
+              final next = !app.mushafTranslationPinnedNotifier.value;
+              app.mushafTranslationPinnedNotifier.value = next;
+              if (next && !app.mushafLiveSubtitleNotifier.value) {
+                unawaited(app.toggleMushafLiveSubtitle());
+              }
+            },
+            onSearchTap: _showSurahPicker,
+            onQuizTap: () {
+              if (widget.isRecording) {
+                widget.onToggleRecord();
+              }
+              unawaited(
+                HafizStudioScreen.show(
+                  context,
+                  controller: widget.controller,
+                ),
+              );
+            },
+          );
+        }
 
         return BottomActionBar(
           key: ValueKey(isSideRail ? 'adaptive_side_rail' : 'unified_dock_bar'),
@@ -1163,9 +1257,11 @@ class _TrackingScreenState extends State<TrackingScreen>
                           child: _MushafLiveTranslationSubtitle(
                             controller: widget.controller,
                             isRecording: widget.isRecording,
-                            topInset: MediaQuery.of(context).padding.top + 56.0,
-                            bottomInset:
-                                widget.isRecording ? bottom + 132.0 : bottom + 82.0,
+                            topInset: MediaQuery.of(context).padding.top +
+                                (app.isKidsMode ? 88.0 : 56.0),
+                            bottomInset: widget.isRecording
+                                ? bottom + (app.isKidsMode ? 136.0 : 132.0)
+                                : bottom + (app.isKidsMode ? 86.0 : 82.0),
                             c: c,
                             app: app,
                           ),
@@ -2483,6 +2579,7 @@ class _MushafLiveTranslationSubtitleState
         widget.app.mushafLiveSubtitleNotifier,
         widget.app.mushafTranslationPinnedNotifier,
         widget.app.currentMushafPage,
+        widget.app.tahfizKidsModeNotifier,
         widget.controller.activeAyah,
         widget.controller.globalRevision,
         audio.isPlayingNotifier,
@@ -2573,6 +2670,66 @@ class _MushafLiveTranslationSubtitleState
 
         final double maxBodyHeight =
             math.min(250.0, MediaQuery.sizeOf(context).height * 0.34);
+
+        if (widget.app.isKidsMode) {
+          final String shownKey = '${ed.id}_${surah}_$ayah';
+          if (_lastShownKey != shownKey) {
+            _lastShownKey = shownKey;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  _scrollController.hasClients &&
+                  _scrollController.offset > 0) {
+                _scrollController.jumpTo(0);
+              }
+            });
+          }
+          final String kidsSurahTitle = widget.app.isArabic
+              ? surahName
+              : QuranMetadata.getSurahNameEnglish(surah);
+          return AnimatedAlign(
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+            alignment: placeAtTop ? Alignment.topCenter : Alignment.bottomCenter,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                placeAtTop ? widget.topInset : 0,
+                14,
+                placeAtTop ? 0 : widget.bottomInset,
+              ),
+              child: MushafKidsTranslationCard(
+                surah: surah,
+                ayah: ayah,
+                surahTitle: kidsSurahTitle,
+                translationText: text,
+                isRtl: isRtl,
+                isIndonesian: widget.app.isIndonesian,
+                isRecording: widget.isRecording,
+                isAudioPlaying: isAudioPlaying,
+                maxBodyHeight: maxBodyHeight,
+                scrollController: _scrollController,
+                shownKey: shownKey,
+                onHeaderTap: () {
+                  AyahDetailSheet.show(
+                    context,
+                    surah: surah,
+                    ayah: ayah,
+                    arabicText: verse?.uthmaniWords.join(' ') ?? '',
+                  );
+                },
+                onCloseTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.app.mushafTranslationPinnedNotifier.value = false;
+                  if (widget.isRecording || isAudioPlaying) {
+                    unawaited(widget.app.toggleMushafLiveSubtitle());
+                  }
+                },
+                onPrevAyah: () => _stepAyah(surah, ayah, -1),
+                onNextAyah: () => _stepAyah(surah, ayah, 1),
+              ),
+            ),
+          );
+        }
 
         return AnimatedAlign(
           duration: const Duration(milliseconds: 280),

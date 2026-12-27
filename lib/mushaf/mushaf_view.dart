@@ -17,6 +17,8 @@ import '../core/quran_study_service.dart';
 import '../maglis/maglis_controller.dart';
 import '../ui/widgets/dialogs/ayah_detail_sheet.dart';
 import '../ui/widgets/dialogs/quran_tafsir_chat_sheet.dart';
+import '../ui/widgets/hafiz_kids_ui.dart';
+import 'mushaf_kids_widgets.dart';
 import 'mushaf_kitab_panel.dart';
 import 'mushaf_overlays.dart';
 import 'mushaf_provider.dart';
@@ -274,6 +276,7 @@ class _MushafViewState extends State<MushafView>
     app.mushafSpotlightAyahNotifier.addListener(_onSpotlightAyahTriggered);
     app.currentMushafPage.addListener(_onExternalPageChanged);
     app.themeNotifier.addListener(_onVisualSettingsChanged);
+    app.tahfizKidsModeNotifier.addListener(_onVisualSettingsChanged);
     app.blurModeNotifier.addListener(_onVisualSettingsChanged);
     app.modeNotifier.addListener(_onVisualSettingsChanged);
     app.deviceLayoutNotifier.addListener(_onLayoutPreferencesChanged);
@@ -522,6 +525,7 @@ class _MushafViewState extends State<MushafView>
     app.mushafSpotlightAyahNotifier.removeListener(_onSpotlightAyahTriggered);
     app.currentMushafPage.removeListener(_onExternalPageChanged);
     app.themeNotifier.removeListener(_onVisualSettingsChanged);
+    app.tahfizKidsModeNotifier.removeListener(_onVisualSettingsChanged);
     app.blurModeNotifier.removeListener(_onVisualSettingsChanged);
     app.modeNotifier.removeListener(_onVisualSettingsChanged);
     app.deviceLayoutNotifier.removeListener(_onLayoutPreferencesChanged);
@@ -1533,15 +1537,17 @@ class _MushafViewState extends State<MushafView>
     final safeLeft = math.max(padding.left, viewPadding.left);
     final safeRight = math.max(padding.right, viewPadding.right);
 
+    final bool isKids = app.isKidsMode;
+    final bool isTraceMode = app.isMushafTraceMode;
     final double headerTop = safeTop > 0 ? safeTop + 2.0 : 4.0;
     final double topPadding = widget.showBottomPageNumber
-        ? (headerTop + 26.0)
+        ? (isKids && !isTraceMode ? (headerTop + 72.0) : (headerTop + 26.0))
         : (safeTop > 0 ? safeTop + 2.0 : 4.0);
-    final bool isTraceMode = app.isMushafTraceMode;
     // Reserve tight bottom clearance just above the compact centered Mic dock
     // (or above the 2-row Mushaf Tulis calligraphy dock when Trace Mode is ON)
-    final double bottomPadding =
-        isTraceMode ? (safeBottom + 94.0) : (safeBottom + 54.0);
+    final double bottomPadding = isTraceMode
+        ? (safeBottom + 94.0)
+        : (isKids ? (safeBottom + 74.0) : (safeBottom + 54.0));
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1632,13 +1638,7 @@ class _MushafViewState extends State<MushafView>
               }
             }
 
-            final Widget mushafPagerArea = Padding(
-              padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-              child: Center(
-                child: SizedBox(
-                  width: pageContainerWidth,
-                  height: usableHeight,
-                  child: NotificationListener<ScrollNotification>(
+            final Widget rawPager = NotificationListener<ScrollNotification>(
                     onNotification: (notification) {
                       if (notification is ScrollStartNotification) {
                         MushafProvider.instance.isPageScrolling.value = true;
@@ -1671,12 +1671,22 @@ class _MushafViewState extends State<MushafView>
                             )
                           : _buildPageItem(context, index + 1),
                     ),
-                  ),
+                  );
+
+            final Widget mushafPagerArea = Padding(
+              padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+              child: Center(
+                child: SizedBox(
+                  width: pageContainerWidth,
+                  height: usableHeight,
+                  child: isKids && !isTraceMode
+                      ? MushafKidsParchmentFrame(child: rawPager)
+                      : rawPager,
                 ),
               ),
             );
 
-            return Listener(
+            final Widget mainStack = Listener(
               onPointerSignal: _onPointerSignal,
               child: Stack(
                 children: [
@@ -1749,21 +1759,33 @@ class _MushafViewState extends State<MushafView>
                   if (widget.showBottomPageNumber)
                     Positioned(
                       top: headerTop,
-                      left: math.max(safeLeft + 6.0, horizontalMargin + 4.0),
+                      left: math.max(safeLeft + 8.0, horizontalMargin + 6.0),
                       right: showSplitKitab
                           ? (splitKitabWidth + 20.0)
-                          : math.max(safeRight + 6.0, horizontalMargin + 4.0),
+                          : math.max(safeRight + 8.0, horizontalMargin + 6.0),
                       child: Directionality(
                         textDirection: TextDirection.ltr,
-                        child: _MushafStudyHeaderBar(
-                          controller: widget.controller,
-                          fallbackPage: _currentPage,
-                          canToggleTwoPage: layout.canToggleTwoPageMushaf,
-                          isTwoPageActive: twoPageMode,
-                          onOpenNavigatorTap: widget.onOpenNavigatorTap,
-                          onOpenBookmarksTap: widget.onOpenBookmarksTap,
-                          onToggleKitabTap: openOrToggleKitabPanel,
-                        ),
+                        child: isKids && !isTraceMode
+                            ? MushafKidsHeaderBar(
+                                controller: widget.controller,
+                                fallbackPage: _currentPage,
+                                canToggleTwoPage:
+                                    layout.canToggleTwoPageMushaf,
+                                isTwoPageActive: twoPageMode,
+                                onOpenNavigatorTap: widget.onOpenNavigatorTap,
+                                onOpenBookmarksTap: widget.onOpenBookmarksTap,
+                                onToggleKitabTap: openOrToggleKitabPanel,
+                              )
+                            : _MushafStudyHeaderBar(
+                                controller: widget.controller,
+                                fallbackPage: _currentPage,
+                                canToggleTwoPage:
+                                    layout.canToggleTwoPageMushaf,
+                                isTwoPageActive: twoPageMode,
+                                onOpenNavigatorTap: widget.onOpenNavigatorTap,
+                                onOpenBookmarksTap: widget.onOpenBookmarksTap,
+                                onToggleKitabTap: openOrToggleKitabPanel,
+                              ),
                       ),
                     ),
 
@@ -1840,7 +1862,7 @@ class _MushafViewState extends State<MushafView>
                       ),
                     ),
 
-                  if (widget.showBottomPageNumber && !isTraceMode)
+                  if (widget.showBottomPageNumber && !isTraceMode && !isKids)
                     ValueListenableBuilder<int>(
                       valueListenable: AppState.instance.currentMushafPage,
                       builder: (context, currentPage, _) {
@@ -1907,6 +1929,10 @@ class _MushafViewState extends State<MushafView>
                 ],
               ),
             );
+
+            return isKids && !isTraceMode
+                ? KidsToyboxBackdrop(child: mainStack)
+                : mainStack;
           },
         ),
       ),
@@ -2226,7 +2252,9 @@ class _MushafPageItemState extends State<_MushafPageItem> {
         );
       }
       return ColoredBox(
-        color: c.surface,
+        color: AppState.instance.isKidsMode && !widget.isTraceMode
+            ? KidsToyboxTheme.parchment
+            : c.surface,
         child: Center(
           child: SizedBox(
             width: 26,
@@ -2240,9 +2268,13 @@ class _MushafPageItemState extends State<_MushafPageItem> {
       );
     }
 
+    final bool isKidsParchment =
+        AppState.instance.isKidsMode && !widget.isTraceMode;
+    final Color baseInk =
+        isKidsParchment ? KidsToyboxTheme.inkDark : c.text;
     final Color effectiveInk = widget.isTraceMode
-        ? c.text.withValues(alpha: MushafTraceService.instance.mushafInkOpacity)
-        : c.text;
+        ? baseInk.withValues(alpha: MushafTraceService.instance.mushafInkOpacity)
+        : baseInk;
 
     final Widget qvpView = QvpPageView(
       page: page,
@@ -2937,6 +2969,43 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                     ),
                   ),
                 ],
+
+                // Chip 6: 1-Tap Kids Toybox Mode Switcher
+                const SizedBox(width: 5),
+                pillChip(
+                  key: const ValueKey('mushaf_header_kids_toggle_chip'),
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  customBg: const Color(0xFFFFF7ED)
+                      .withValues(alpha: isDark ? 0.16 : 0.96),
+                  customBorder: const Color(0xFFFB923C).withValues(alpha: 0.52),
+                  child: Tooltip(
+                    message: isId
+                        ? 'Beralih ke Mode Kids Toybox Glossy'
+                        : 'Switch to Kids Toybox Mode',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        KidsModeSwitchSheet.show(context);
+                      },
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('🎈', style: TextStyle(fontSize: 12)),
+                          SizedBox(width: 3),
+                          Text(
+                            'Kids',
+                            style: TextStyle(
+                              color: Color(0xFFEA580C),
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

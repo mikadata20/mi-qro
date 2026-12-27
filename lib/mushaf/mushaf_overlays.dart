@@ -209,13 +209,18 @@ class MushafOverlays {
 
     final double contentW = l.contentW;
 
-    _headerFillPaint.color = isDark
-        ? const Color(0xFF1E252D).withValues(alpha: 0.75)
-        : const Color(0xFFF7F4EB);
+    final bool isKids = AppState.instance.isKidsMode;
+    _headerFillPaint.color = isKids
+        ? const Color(0xFFFFF4D2)
+        : (isDark
+            ? const Color(0xFF1E252D).withValues(alpha: 0.75)
+            : const Color(0xFFF7F4EB));
 
-    _headerBorderPaint.color = isDark
-        ? colors.gold.withValues(alpha: 0.20)
-        : colors.gold.withValues(alpha: 0.30);
+    _headerBorderPaint.color = isKids
+        ? const Color(0xFFF59E0B).withValues(alpha: 0.45)
+        : (isDark
+            ? colors.gold.withValues(alpha: 0.20)
+            : colors.gold.withValues(alpha: 0.30));
 
     for (final h in headers) {
       final double top = h.y1 > h.y0 ? h.y0 : (h.titleY0 - 6.0);
@@ -314,13 +319,18 @@ class MushafOverlays {
     final lines = cache.lineGeometriesFor(page, activeSurah, activeAyah);
     if (lines.isEmpty) return;
 
-    final Color effectiveBandColor = isSpotlight
-        ? (isDark
-            ? const Color(0xFFF59E0B).withValues(alpha: 0.34 * glowBoost)
-            : const Color(0xFFFDE047).withValues(alpha: 0.50 * glowBoost))
-        : (isDark
-            ? const Color(0xFFFBBF24).withValues(alpha: 0.19)
-            : palette.activeAyahBand);
+    final bool isKids = app.isKidsMode;
+    final Color effectiveBandColor = isKids
+        ? (isSpotlight
+            ? const Color(0xFFFDE047).withValues(alpha: 0.62 * glowBoost)
+            : const Color(0xFFFDE68A).withValues(alpha: 0.56))
+        : (isSpotlight
+            ? (isDark
+                ? const Color(0xFFF59E0B).withValues(alpha: 0.34 * glowBoost)
+                : const Color(0xFFFDE047).withValues(alpha: 0.50 * glowBoost))
+            : (isDark
+                ? const Color(0xFFFBBF24).withValues(alpha: 0.19)
+                : palette.activeAyahBand));
 
     // Pre-configure luminous glow paints once per ayah
     if (isSpotlight) {
@@ -745,11 +755,27 @@ class MushafOverlays {
           _goldPaint,
         );
       } else if (paintNeutral) {
-        // Normal state: ring color stays strictly consistent and neutral.
-        // It NEVER changes color on completion or during recitation highlighting.
-        _ringPaint.color = ringColor;
-        _ringPaint.strokeWidth = 1.0;
-        canvas.drawCircle(center, customR, _ringPaint);
+        if (app.isKidsMode) {
+          // Toybox Glossy Kids Mode: cheerful pastel gold / mint / sky rosettes
+          const List<(Color, Color)> kidsRosettes = [
+            (Color(0xFFFDE68A), Color(0xFFF59E0B)), // Sunny Gold
+            (Color(0xFFA7F3D0), Color(0xFF10B981)), // Mint Green
+            (Color(0xFFBAE6FD), Color(0xFF38BDF8)), // Sky Blue
+          ];
+          final (Color fillCol, Color strokeCol) =
+              kidsRosettes[m.ayah % kidsRosettes.length];
+          _headerFillPaint.color = fillCol.withValues(alpha: 0.32);
+          canvas.drawCircle(center, customR + 0.5, _headerFillPaint);
+          _ringPaint.color = strokeCol.withValues(alpha: 0.82);
+          _ringPaint.strokeWidth = 1.45;
+          canvas.drawCircle(center, customR + 0.5, _ringPaint);
+        } else {
+          // Normal state: ring color stays strictly consistent and neutral.
+          // It NEVER changes color on completion or during recitation highlighting.
+          _ringPaint.color = ringColor;
+          _ringPaint.strokeWidth = 1.0;
+          canvas.drawCircle(center, customR, _ringPaint);
+        }
       }
     }
   }
