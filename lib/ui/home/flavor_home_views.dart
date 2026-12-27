@@ -414,143 +414,228 @@ class MiQroFlavorHomeView extends StatelessWidget {
     final String surahName = getSurahName(surah, isAr);
     final int juz = QuranJuzCatalog.juzForPage(page);
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        12,
-        16,
-        MediaQuery.paddingOf(context).bottom + 28,
-      ),
-      children: [
-        _FlavorTopBar(
-          config: AppFlavorConfig.miqroConfig,
-          p: p,
-          brandIcon: Icons.menu_book_rounded,
-          onOpenSettings: onOpenSettings,
-        ),
-        const SizedBox(height: 14),
-
-        // Hero Resume Card
-        _FlavorHeroBannerCard(
-          gradient: AppFlavorConfig.miqroConfig.heroGradient,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
+    return ValueListenableBuilder<bool>(
+      valueListenable: app.tahfizKidsModeNotifier,
+      builder: (context, isKids, _) {
+        return ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            MediaQuery.paddingOf(context).bottom + 28,
+          ),
+          children: [
+            _FlavorTopBar(
+              config: AppFlavorConfig.miqroConfig,
+              p: p,
+              brandIcon: Icons.menu_book_rounded,
+              onOpenSettings: onOpenSettings,
+              trailingExtra: Kids3DButton(
+                key: const ValueKey('miqro_kids_mode_switch_btn'),
+                palette: isKids ? KidsToyboxTheme.gold : KidsToyboxTheme.sky,
+                borderRadius: 999,
+                depth: 2.5,
+                showSparkle: isKids,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  if (!isKids) {
+                    app.mushafTranslationPinnedNotifier.value = true;
+                  }
+                  unawaited(KidsModeSwitchSheet.show(context));
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isKids
+                          ? Icons.sports_esports_rounded
+                          : Icons.workspace_premium_rounded,
+                      size: 14,
+                      color: isKids ? const Color(0xFF78350F) : Colors.white,
                     ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.20),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      pin != null
-                          ? (isId ? '📌 Batas Baca' : '📌 Primary Bookmark')
-                          : (isId ? '✨ Terakhir Dibaca' : '✨ Last Read'),
-                      style: const TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                    const SizedBox(width: 4),
+                    Text(
+                      isKids ? 'Kids' : 'Pro',
+                      style: TextStyle(
+                        color: isKids ? const Color(0xFF78350F) : Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
                       ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Hero Resume Card
+            _FlavorHeroBannerCard(
+              gradient: AppFlavorConfig.miqroConfig.heroGradient,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.20),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          pin != null
+                              ? (isId ? '📌 Batas Baca' : '📌 Primary Bookmark')
+                              : (isId ? '✨ Terakhir Dibaca' : '✨ Last Read'),
+                          style: const TextStyle(
+                            fontFamily: 'cairo',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Juz $juz • ${isId ? 'Hal' : 'P.'} $page',
+                        style: TextStyle(
+                          fontFamily: 'cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white.withValues(alpha: 0.90),
+                        ),
+                      ),
+                    ],
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 12),
                   Text(
-                    'Juz $juz • ${isId ? 'Hal' : 'P.'} $page',
+                    surahName.isEmpty ? 'Al-Fatihah' : surahName,
+                    style: const TextStyle(
+                      fontFamily: 'cairo',
+                      fontSize: 23,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      height: 1.1,
+                    ),
+                  ),
+                  Text(
+                    isId
+                        ? 'Surah $surah • Ayat $ayah — Siap lanjut tilawah'
+                        : 'Surah $surah • Ayah $ayah — Ready to resume',
                     style: TextStyle(
                       fontFamily: 'cairo',
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white.withValues(alpha: 0.90),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.88),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF065F46),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: () =>
+                              unawaited(onOpenQuranReading(mushafMode: true)),
+                          icon:
+                              const Icon(Icons.auto_stories_rounded, size: 18),
+                          label: Text(
+                            isId ? 'Buka Mushaf' : 'Open Mushaf',
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontWeight: FontWeight.w900,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.55),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onPressed: () =>
+                              unawaited(onOpenQuranReading(mushafMode: false)),
+                          icon: const Icon(Icons.translate_rounded, size: 18),
+                          label: Text(
+                            isId ? 'Terjemah' : 'Translation',
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 9),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Kids3DButton(
+                      key: const ValueKey('miqro_open_mushaf_kids_btn'),
+                      palette: KidsToyboxTheme.gold,
+                      borderRadius: 14,
+                      depth: 3.0,
+                      showSparkle: true,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        app.mushafTranslationPinnedNotifier.value = true;
+                        unawaited(app.setTahfizKidsMode(true));
+                        unawaited(onOpenQuranReading(mushafMode: true));
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text('🎈', style: TextStyle(fontSize: 15)),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              isId
+                                  ? 'Buka Mushaf Kids (Toybox Glossy)'
+                                  : 'Open Kids Mushaf (Toybox Glossy)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF78350F),
+                                fontSize: 12.8,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                surahName.isEmpty ? 'Al-Fatihah' : surahName,
-                style: const TextStyle(
-                  fontFamily: 'cairo',
-                  fontSize: 23,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white,
-                  height: 1.1,
-                ),
-              ),
-              Text(
-                isId
-                    ? 'Surah $surah • Ayat $ayah — Siap lanjut tilawah'
-                    : 'Surah $surah • Ayah $ayah — Ready to resume',
-                style: TextStyle(
-                  fontFamily: 'cairo',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.88),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF065F46),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      onPressed: () =>
-                          unawaited(onOpenQuranReading(mushafMode: true)),
-                      icon: const Icon(Icons.auto_stories_rounded, size: 18),
-                      label: Text(
-                        isId ? 'Buka Mushaf' : 'Open Mushaf',
-                        style: const TextStyle(
-                          fontFamily: 'cairo',
-                          fontWeight: FontWeight.w900,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.55),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      onPressed: () =>
-                          unawaited(onOpenQuranReading(mushafMode: false)),
-                      icon: const Icon(Icons.translate_rounded, size: 18),
-                      label: Text(
-                        isId ? 'Terjemah' : 'Translation',
-                        style: const TextStyle(
-                          fontFamily: 'cairo',
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
+            ),
+            const SizedBox(height: 16),
 
         // Core 2x2 Feature Grid: Murottal, Iqro, Ngaji Bareng, TV Mode
         GridView.count(
@@ -703,6 +788,8 @@ class MiQroFlavorHomeView extends StatelessWidget {
           ),
         ),
       ],
+    );
+      },
     );
   }
 }

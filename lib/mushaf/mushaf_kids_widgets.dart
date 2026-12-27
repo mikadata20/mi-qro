@@ -590,6 +590,20 @@ class MushafKidsHeaderBar extends StatelessWidget {
                         },
                       ),
                     ],
+                    const SizedBox(width: 6),
+                    _KidsMiniActionPill(
+                      key: const ValueKey('mushaf_kids_pro_pill'),
+                      icon: Icons.workspace_premium_rounded,
+                      label: 'Pro',
+                      bgTop: const Color(0xFFF1F5F9),
+                      bgBottom: const Color(0xFFE2E8F0),
+                      borderColor: const Color(0xFF94A3B8),
+                      fgColor: const Color(0xFF334155),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        unawaited(app.setTahfizKidsMode(false));
+                      },
+                    ),
                   ],
                 ),
               ),

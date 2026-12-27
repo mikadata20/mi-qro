@@ -1530,6 +1530,7 @@ class KidsModeSwitchSheet extends StatelessWidget {
                           : KidsToyboxTheme.sky,
                       showSparkle: isKids,
                       onTap: () {
+                        app.mushafTranslationPinnedNotifier.value = true;
                         unawaited(app.setTahfizKidsMode(true));
                         Navigator.of(context).pop();
                       },

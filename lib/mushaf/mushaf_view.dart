@@ -2629,7 +2629,47 @@ class _MushafStudyHeaderBar extends StatelessWidget {
 
                 const SizedBox(width: 5),
 
-                // Chip 2: Tandai | Selesai (Separated glass pill)
+                // Chip 2: 1-Tap Instant Kids Toybox Mode Switcher (front & center!)
+                pillChip(
+                  key: const ValueKey('mushaf_header_kids_toggle_chip'),
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  customBg: const Color(0xFFFFF7ED)
+                      .withValues(alpha: isDark ? 0.18 : 0.98),
+                  customBorder:
+                      const Color(0xFFFB923C).withValues(alpha: 0.65),
+                  child: Tooltip(
+                    message: isId
+                        ? 'Aktifkan Mode Mushaf Kids (Toybox Glossy)'
+                        : 'Switch to Kids Toybox Mushaf Mode',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        app.mushafTranslationPinnedNotifier.value = true;
+                        unawaited(app.setTahfizKidsMode(true));
+                      },
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('🎈', style: TextStyle(fontSize: 11.5)),
+                          SizedBox(width: 3),
+                          Text(
+                            'Kids',
+                            style: TextStyle(
+                              color: Color(0xFFEA580C),
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(width: 5),
+
+                // Chip 3: Tandai | Selesai (Separated glass pill)
                 pillChip(
                   key: const ValueKey('mushaf_header_action_chip'),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -2955,57 +2995,20 @@ class _MushafStudyHeaderBar extends StatelessWidget {
                               color: emerald,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              'Tafsir',
-                              style: TextStyle(
-                                color: emerald,
-                                fontSize: 10.8,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-
-                // Chip 6: 1-Tap Kids Toybox Mode Switcher
-                const SizedBox(width: 5),
-                pillChip(
-                  key: const ValueKey('mushaf_header_kids_toggle_chip'),
-                  padding: const EdgeInsets.symmetric(horizontal: 7),
-                  customBg: const Color(0xFFFFF7ED)
-                      .withValues(alpha: isDark ? 0.16 : 0.96),
-                  customBorder: const Color(0xFFFB923C).withValues(alpha: 0.52),
-                  child: Tooltip(
-                    message: isId
-                        ? 'Beralih ke Mode Kids Toybox Glossy'
-                        : 'Switch to Kids Toybox Mode',
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        KidsModeSwitchSheet.show(context);
-                      },
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('🎈', style: TextStyle(fontSize: 12)),
-                          SizedBox(width: 3),
-                          Text(
-                            'Kids',
-                            style: TextStyle(
-                              color: Color(0xFFEA580C),
-                              fontSize: 10.8,
-                              fontWeight: FontWeight.w900,
+                                Text(
+                                  'Tafsir',
+                                  style: TextStyle(
+                                    color: emerald,
+                                    fontSize: 10.8,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
+                    ],
               ],
             ),
           ),

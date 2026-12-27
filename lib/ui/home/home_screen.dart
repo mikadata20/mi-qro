@@ -36,6 +36,7 @@ import '../widgets/dialogs/quran_tafsir_chat_sheet.dart';
 import '../widgets/dialogs/subscription_paywall_sheet.dart';
 import '../widgets/dialogs/translation_language_sheet.dart';
 import '../widgets/dialogs/tv_cast_sheet.dart';
+import '../widgets/hafiz_kids_ui.dart';
 import '../widgets/hafiz_reminder_sheet.dart';
 import '../widgets/home_hafiz_mission_card.dart';
 import '../widgets/prayer_posture_widget.dart';
@@ -1663,6 +1664,53 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             const SizedBox(width: 8),
+
+            // 1-Tap Kids Toybox / Pro Mode Switcher (Mushaf + Mi-Hafiz + Kitabah)
+            ValueListenableBuilder<bool>(
+              valueListenable: app.tahfizKidsModeNotifier,
+              builder: (_, isKids, __) {
+                return Kids3DButton(
+                  key: const ValueKey('home_kids_mode_switch_btn'),
+                  palette: isKids ? KidsToyboxTheme.gold : KidsToyboxTheme.sky,
+                  borderRadius: 999,
+                  depth: 2.5,
+                  showSparkle: isKids,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 5,
+                  ),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    if (!isKids) {
+                      app.mushafTranslationPinnedNotifier.value = true;
+                    }
+                    unawaited(KidsModeSwitchSheet.show(context));
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        isKids ? '🎈' : '🎓',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        isKids ? 'Kids' : 'Pro',
+                        style: TextStyle(
+                          color: isKids
+                              ? const Color(0xFF78350F)
+                              : Colors.white,
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+
+            const SizedBox(width: 6),
 
             // Mi-Qro TV Cast (Smart TV / Projector Mirror)
             ValueListenableBuilder<bool>(
