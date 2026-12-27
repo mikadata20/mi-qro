@@ -72,6 +72,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -125,7 +126,14 @@ class MainActivity : FlutterFragmentActivity() {
     private var prayerRingCaptureEnabled: Boolean = false
     private var prayerRingBlockVolume: Boolean = true
     private var prayerRingBlockBack: Boolean = true
+    private var prayerRingCapturePointerSwipe: Boolean = true
     private var lastRingJoystickDir: String? = null
+    private var btPointerActive: Boolean = false
+    private var btPointerStartX: Float = 0f
+    private var btPointerStartY: Float = 0f
+    private var btPointerLastX: Float = 0f
+    private var btPointerLastY: Float = 0f
+    private var btPointerDeviceName: String = "Bluetooth TikTok Remote"
     private var pendingVoiceCommandUri: String? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechRecognizerActive: Boolean = false
@@ -1079,8 +1087,10 @@ class MainActivity : FlutterFragmentActivity() {
                     prayerRingCaptureEnabled = call.argument<Boolean>("enabled") ?: false
                     prayerRingBlockVolume = call.argument<Boolean>("blockVolume") ?: true
                     prayerRingBlockBack = call.argument<Boolean>("blockBack") ?: true
+                    prayerRingCapturePointerSwipe = call.argument<Boolean>("capturePointerSwipe") ?: true
                     if (!prayerRingCaptureEnabled) {
                         lastRingJoystickDir = null
+                        btPointerActive = false
                     }
                     result.success(true)
                 }
@@ -1607,9 +1617,24 @@ class MainActivity : FlutterFragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (prayerRingCaptureEnabled && handlePrayerRingJoystickMotion(event)) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (prayerRingCaptureEnabled &&
+            prayerRingCapturePointerSwipe &&
+            handlePrayerRingExternalPointerTouch(ev)
+        ) {
             return true
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (prayerRingCaptureEnabled) {
+            if (handlePrayerRingJoystickMotion(event)) {
+                return true
+            }
+            if (prayerRingCapturePointerSwipe && handlePrayerRingPointerScroll(event)) {
+                return true
+            }
         }
         return super.onGenericMotionEvent(event)
     }
@@ -1625,6 +1650,134 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Throwable) {
             !device.isVirtual
         }
+    }
+
+    /**
+     * Distinguishes synthetic swipe/tap events emitted by external Bluetooth HID
+     * TikTok / E-Book page-turner remotes (D01 / D07 / Y1 / B10 / J2) from the
+     * phone's built-in finger touchscreen so normal finger touch is NEVER blocked.
+     */
+    private fun isExternalBluetoothPointer(event: MotionEvent): Boolean {
+        val dev = event.device ?: return false
+        if (dev.isVirtual) return false
+        val src = event.source
+        val isMouse = (src and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
+            (src and InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE ||
+            (src and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD ||
+            (src and InputDevice.SOURCE_TRACKBALL) == InputDevice.SOURCE_TRACKBALL
+        val isToolMouse = event.pointerCount > 0 &&
+            event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+        val isTouch = (src and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN ||
+            (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Authoritative Linux BUS_BLUETOOTH/BUS_USB check on Android 10+:
+            // built-in touchscreen is ALWAYS isExternal == false.
+            return dev.isExternal && (isTouch || isMouse || isToolMouse)
+        }
+        // Android 9 and below fallback: never intercept built-in I2C touchscreen (vendorId == 0)
+        if (isMouse || isToolMouse) return true
+        if (isTouch && (dev.vendorId != 0 || dev.productId != 0)) {
+            val lower = (dev.name ?: "").lowercase(Locale.ROOT)
+            val looksBuiltIn = lower.contains("touchscreen") ||
+                lower.contains("goodix") ||
+                lower.contains("synaptics") ||
+                lower.contains("focaltech") ||
+                lower.contains("novatek") ||
+                lower.contains("himax") ||
+                lower.contains("ilitek") ||
+                lower.contains("mtk-tpd")
+            return !looksBuiltIn
+        }
+        return false
+    }
+
+    private fun handlePrayerRingExternalPointerTouch(event: MotionEvent): Boolean {
+        if (!btPointerActive && !isExternalBluetoothPointer(event)) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!isExternalBluetoothPointer(event)) return false
+                btPointerActive = true
+                btPointerStartX = event.rawX
+                btPointerStartY = event.rawY
+                btPointerLastX = event.rawX
+                btPointerLastY = event.rawY
+                btPointerDeviceName = event.device?.name ?: "Bluetooth TikTok Remote"
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!btPointerActive) return false
+                btPointerLastX = event.rawX
+                btPointerLastY = event.rawY
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!btPointerActive) return false
+                btPointerLastX = event.rawX
+                btPointerLastY = event.rawY
+                btPointerActive = false
+
+                val dx = btPointerLastX - btPointerStartX
+                val dy = btPointerLastY - btPointerStartY
+                val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                val swipeThresholdPx = 22f * resources.displayMetrics.density
+
+                if (dist >= swipeThresholdPx) {
+                    val keyId = if (abs(dx) >= abs(dy)) {
+                        if (dx > 0f) "SWIPE_RIGHT" else "SWIPE_LEFT"
+                    } else {
+                        if (dy < 0f) "SWIPE_UP" else "SWIPE_DOWN"
+                    }
+                    dispatchPrayerRingSignal(
+                        keyId = keyId,
+                        keyCode = 0,
+                        action = "down",
+                        deviceName = btPointerDeviceName,
+                        isExternal = true,
+                        source = "bt_swipe"
+                    )
+                } else {
+                    dispatchPrayerRingSignal(
+                        keyId = "BT_POINTER_TAP",
+                        keyCode = 0,
+                        action = "down",
+                        deviceName = btPointerDeviceName,
+                        isExternal = true,
+                        source = "bt_tap"
+                    )
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (!btPointerActive) return false
+                btPointerActive = false
+                return true
+            }
+            else -> return btPointerActive
+        }
+    }
+
+    private fun handlePrayerRingPointerScroll(event: MotionEvent): Boolean {
+        if (event.action != MotionEvent.ACTION_SCROLL) return false
+        if (!isExternalBluetoothPointer(event)) return false
+        val vscroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+        val hscroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+        val keyId = when {
+            abs(vscroll) >= abs(hscroll) && abs(vscroll) > 0.05f ->
+                if (vscroll < 0f) "SWIPE_UP" else "SWIPE_DOWN"
+            abs(hscroll) > 0.05f ->
+                if (hscroll > 0f) "SWIPE_RIGHT" else "SWIPE_LEFT"
+            else -> return false
+        }
+        dispatchPrayerRingSignal(
+            keyId = keyId,
+            keyCode = 0,
+            action = "down",
+            deviceName = event.device?.name ?: "Bluetooth Scroll Remote",
+            isExternal = true,
+            source = "bt_scroll"
+        )
+        return true
     }
 
     private fun handlePrayerRingKeyEvent(event: KeyEvent): Boolean {
@@ -1785,7 +1938,11 @@ class MainActivity : FlutterFragmentActivity() {
                 val hasDpad = (sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
                 val hasKeyboard = (sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD &&
                     dev.keyboardType != InputDevice.KEYBOARD_TYPE_NONE
-                val hasMouse = (sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                val hasMouse = (sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
+                    (sources and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD
+                val hasExternalTouch = external &&
+                    ((sources and InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN ||
+                        (sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS)
 
                 if (!external && !hasGamepad && !hasJoystick) continue
                 val name = dev.name ?: "Bluetooth HID"
@@ -1802,7 +1959,7 @@ class MainActivity : FlutterFragmentActivity() {
                 if (hasGamepad) tags.add("Gamepad")
                 if (hasDpad) tags.add("D-Pad")
                 if (hasKeyboard) tags.add("HID Key")
-                if (hasMouse) tags.add("Pointer")
+                if (hasExternalTouch || hasMouse) tags.add("TikTok Swipe")
                 if (tags.isEmpty()) tags.add("HID Remote")
 
                 result.add(
@@ -1814,7 +1971,8 @@ class MainActivity : FlutterFragmentActivity() {
                         "hasJoystick" to hasJoystick,
                         "hasGamepad" to hasGamepad,
                         "hasDpad" to hasDpad,
-                        "hasKeyboard" to hasKeyboard
+                        "hasKeyboard" to hasKeyboard,
+                        "hasPointerSwipe" to (hasExternalTouch || hasMouse)
                     )
                 )
             }

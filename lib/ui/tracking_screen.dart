@@ -1276,10 +1276,10 @@ class _TrackingScreenState extends State<TrackingScreen>
                             controller: widget.controller,
                             isRecording: widget.isRecording,
                             topInset: MediaQuery.of(context).padding.top +
-                                (app.isKidsMode ? 88.0 : 56.0),
+                                (app.isKidsMode ? 52.0 : 56.0),
                             bottomInset: widget.isRecording
-                                ? bottom + (app.isKidsMode ? 136.0 : 132.0)
-                                : bottom + (app.isKidsMode ? 120.0 : 82.0),
+                                ? bottom + 132.0
+                                : bottom + (app.isKidsMode ? 84.0 : 82.0),
                             c: c,
                             app: app,
                           ),

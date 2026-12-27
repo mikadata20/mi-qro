@@ -395,6 +395,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                 _ring.blockVolumeNotifier,
                 _ring.blockBackNotifier,
                 _ring.hapticFeedbackNotifier,
+                _ring.capturePointerSwipeNotifier,
+                _ring.invertDirectionNotifier,
                 _ring.connectedDevicesNotifier,
                 _ring.lastSignalNotifier,
                 _ring.recentSignalsNotifier,
@@ -605,8 +607,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                   Expanded(
                     child: Text(
                       _isId
-                          ? 'Cara Pairing R1 Ring: Hubungkan Bluetooth di Pengaturan HP → tekan tombol M + A/B (Mode Musik/Gamepad) → lalu klik tombol/joystick R1 sekarang untuk tes!'
-                          : 'Pairing R1 Ring: Connect in Phone Bluetooth Settings → press M + A/B (Music/Gamepad mode) → press any ring button/joystick now to test!',
+                          ? 'Cara Pairing: Hubungkan Bluetooth di Pengaturan HP (Remote TikTok ▲▼◄► / R1 Ring) → lalu tekan ▲/▼/◄/► atau joystick sekarang untuk tes pindah ayat live!'
+                          : 'Pairing: Connect in Phone Bluetooth Settings (TikTok ▲▼◄► Remote / R1 Ring) → press ▲/▼/◄/► or joystick now to test live ayah stepping!',
                       style: TextStyle(
                         color: _inkSub,
                         fontSize: 11,
@@ -770,7 +772,12 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                       icon: Icons.skip_previous_rounded,
                       label: _simPrevLabel(),
                       color: const Color(0xFF3B82F6),
-                      onTap: () => _ring.simulateSignal('KEYCODE_MEDIA_PREVIOUS'),
+                      onTap: () => _ring.simulateSignal(
+                        _ring.presetNotifier.value ==
+                                PrayerRingPreset.tiktokRing
+                            ? 'SWIPE_DOWN'
+                            : 'KEYCODE_MEDIA_PREVIOUS',
+                      ),
                     ),
                     _simTestButton(
                       icon: _testContext == PrayerRingTestContext.dzikir
@@ -778,14 +785,23 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                           : Icons.play_arrow_rounded,
                       label: _simNextLabel(),
                       color: const Color(0xFF10B981),
-                      onTap: () => _ring.simulateSignal('KEYCODE_MEDIA_NEXT'),
+                      onTap: () => _ring.simulateSignal(
+                        _ring.presetNotifier.value ==
+                                PrayerRingPreset.tiktokRing
+                            ? 'SWIPE_UP'
+                            : 'KEYCODE_MEDIA_NEXT',
+                      ),
                     ),
                     _simTestButton(
                       icon: Icons.fast_forward_rounded,
                       label: _simJumpLabel(),
                       color: const Color(0xFF8B5CF6),
-                      onTap: () =>
-                          _ring.simulateSignal('KEYCODE_MEDIA_PLAY_PAUSE'),
+                      onTap: () => _ring.simulateSignal(
+                        _ring.presetNotifier.value ==
+                                PrayerRingPreset.tiktokRing
+                            ? 'BT_POINTER_TAP'
+                            : 'KEYCODE_MEDIA_PLAY_PAUSE',
+                      ),
                     ),
                   ],
                 ),
@@ -1534,31 +1550,66 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
               ),
             ),
           ),
+          if (active != PrayerRingPreset.singleButton) ...[
+            const SizedBox(height: 8),
+            Material(
+              color: Colors.transparent,
+              child: SwitchListTile.adaptive(
+                key: const ValueKey('ring_invert_direction_switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                activeTrackColor: const Color(0xFF0EA5E9),
+                title: Text(
+                  _isId
+                      ? 'Balik Arah Tombol (Next ↔ Prev)'
+                      : 'Invert Direction (Next ↔ Prev)',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  _isId
+                      ? 'Aktifkan jika tombol ▲ / ▼ di remote TikTok Anda terasa terbalik'
+                      : 'Enable if ▲ / ▼ arrows on your TikTok remote feel reversed',
+                  style: TextStyle(color: _inkSub, fontSize: 10.6),
+                ),
+                value: _ring.invertDirectionNotifier.value,
+                onChanged: (v) => unawaited(_ring.setInvertDirection(v)),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
   String _presetMappingGuide(PrayerRingPreset preset) {
+    final bool inv = _ring.invertDirectionNotifier.value;
     switch (preset) {
       case PrayerRingPreset.r1Ring:
         return _isId
-            ? '• Joystick Bawah/Kanan atau Tombol A / Media Next / Vol+ → Ayat Berikutnya\n'
-                '• Joystick Atas/Kiri atau Tombol B / Media Prev / Vol- → Ayat Sebelumnya\n'
+            ? '• Joystick Bawah/Kanan atau Tombol A / Media Next / Vol+ → ${inv ? "Ayat Sebelumnya" : "Ayat Berikutnya"}\n'
+                '• Joystick Atas/Kiri atau Tombol B / Media Prev / Vol- → ${inv ? "Ayat Berikutnya" : "Ayat Sebelumnya"}\n'
                 '• Tombol C / X / Play-Pause / OK → Lanjut Rakaat Berikutnya\n'
                 '• Tombol Y → Toggle Mic Suara AI'
-            : '• Joystick Down/Right or Button A / Media Next / Vol+ → Next Ayah\n'
-                '• Joystick Up/Left or Button B / Media Prev / Vol- → Prev Ayah\n'
+            : '• Joystick Down/Right or Button A / Media Next / Vol+ → ${inv ? "Prev Ayah" : "Next Ayah"}\n'
+                '• Joystick Up/Left or Button B / Media Prev / Vol- → ${inv ? "Next Ayah" : "Prev Ayah"}\n'
                 '• Button C / X / Play-Pause / OK → Next Rakaat\n'
                 '• Button Y → Toggle Voice AI Mic';
       case PrayerRingPreset.tiktokRing:
         return _isId
-            ? '• Bawah / Kanan / Vol- / Page Down → Ayat Berikutnya\n'
-                '• Atas / Kiri / Vol+ / Page Up → Ayat Sebelumnya\n'
-                '• Tengah / OK / Play-Pause → Lanjut Rakaat Berikutnya'
-            : '• Down / Right / Vol- / Page Down → Next Ayah\n'
-                '• Up / Left / Vol+ / Page Up → Prev Ayah\n'
-                '• Center / OK / Play-Pause → Next Rakaat';
+            ? 'Cocok untuk Remote Bluetooth TikTok / E-Book (▲ ▼ ◄ ► + Tengah + Kamera):\n'
+                '• Tombol ▼ (Bawah) / ► (Kanan) / Vol- / Page Down → ${inv ? "Ayat Sebelumnya (Prev)" : "Ayat Berikutnya (Next)"}\n'
+                '• Tombol ▲ (Atas) / ◄ (Kiri) / Vol+ / Page Up → ${inv ? "Ayat Berikutnya (Next)" : "Ayat Sebelumnya (Prev)"}\n'
+                '• Tombol ● Tengah (Klik / Like / OK) → Lanjut Rakaat / Play-Stop\n'
+                '• Tombol ● Bawah (Kamera) → Toggle Mic Suara AI'
+            : 'Designed for Bluetooth TikTok / E-Book Remotes (▲ ▼ ◄ ► + Center + Camera):\n'
+                '• ▼ (Down) / ► (Right) / Vol- / Page Down → ${inv ? "Previous Ayah" : "Next Ayah"}\n'
+                '• ▲ (Up) / ◄ (Left) / Vol+ / Page Up → ${inv ? "Next Ayah" : "Previous Ayah"}\n'
+                '• ● Center (Tap / Like / OK) → Next Rakaat / Play-Stop\n'
+                '• ● Bottom (Camera) → Toggle Voice AI Mic';
       case PrayerRingPreset.singleButton:
         return _isId
             ? '• 1× Klik Halus → Ayat Berikutnya\n'
@@ -1569,8 +1620,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                 '• Hold ≥ 0.7s → Next Rakaat';
       case PrayerRingPreset.custom:
         return _isId
-            ? 'Menggunakan tombol hasil rekaman Auto-Learn di bawah (tombol yang belum direkam otomatis memakai standar R1).'
-            : 'Uses your Auto-Learn button bindings below (unbound keys fall back to R1 defaults).';
+            ? 'Menggunakan tombol hasil rekaman Auto-Learn di bawah (mendukung tombol fisik, joystick, & gestur geser remote TikTok).'
+            : 'Uses your Auto-Learn button bindings below (supports hardware keys, joystick & TikTok remote swipe gestures).';
     }
   }
 
@@ -1808,6 +1859,30 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             activeColor: const Color(0xFF10B981),
             value: debounce.toDouble().clamp(200, 800),
             onChanged: (v) => unawaited(_ring.setDebounceMs(v.round())),
+          ),
+          SwitchListTile.adaptive(
+            key: const ValueKey('ring_capture_pointer_swipe_switch'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            activeTrackColor: const Color(0xFF10B981),
+            title: Text(
+              _isId
+                  ? 'Tangkap Gestur Geser Remote TikTok/HP'
+                  : 'Capture Bluetooth TikTok Swipe Gestures',
+              style: TextStyle(
+                color: _ink,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            subtitle: Text(
+              _isId
+                  ? 'Ubah geseran otomatis tombol ▲▼◄► remote Bluetooth menjadi Next/Prev Ayat (sentuhan jari di layar tetap normal)'
+                  : 'Converts external Bluetooth ▲▼◄► swipe gestures into Next/Prev Ayah without blocking normal finger touch',
+              style: TextStyle(color: _inkSub, fontSize: 10.8),
+            ),
+            value: _ring.capturePointerSwipeNotifier.value,
+            onChanged: (v) => unawaited(_ring.setCapturePointerSwipe(v)),
           ),
           SwitchListTile.adaptive(
             dense: true,

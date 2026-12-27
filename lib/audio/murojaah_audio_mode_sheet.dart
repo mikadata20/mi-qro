@@ -7,6 +7,7 @@ import '../core/highlighting_controller.dart';
 import '../core/platform_utils.dart';
 import '../core/prayer_ring_remote_service.dart';
 import '../ui/widgets/dialogs/dialog_base.dart';
+import '../ui/widgets/dialogs/prayer_ring_remote_sheet.dart';
 import 'camcorder_sound_helper.dart';
 import 'quran_audio_service.dart';
 
@@ -347,30 +348,48 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
                       valueListenable:
                           PrayerRingRemoteService.instance.inputModeNotifier,
                       builder: (_, ringMode, __) {
-                        if (!ringMode.ringActive) {
-                          return const SizedBox.shrink();
-                        }
+                        final bool active = ringMode.ringActive;
                         return Padding(
                           padding: const EdgeInsets.only(left: 6),
                           child: Tooltip(
-                            message: isId
-                                ? 'Ring Remote Bluetooth Aktif'
-                                : 'Bluetooth Ring Remote Active',
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: emerald.withValues(
-                                  alpha: isDark ? 0.22 : 0.12,
-                                ),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: emerald.withValues(alpha: 0.4),
-                                ),
+                            message: active
+                                ? (isId
+                                    ? 'Pengaturan Remote Bluetooth (Aktif)'
+                                    : 'Bluetooth Remote Settings (Active)')
+                                : (isId
+                                    ? 'Atur Remote Bluetooth (Next/Prev Ayat)'
+                                    : 'Setup Bluetooth Remote (Next/Prev Ayah)'),
+                            child: InkWell(
+                              key: const ValueKey('murojaah_ring_remote_btn'),
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => showPrayerRingRemoteSheet(
+                                context,
+                                forceDark: isDark,
                               ),
-                              child: const Icon(
-                                Icons.bluetooth_connected_rounded,
-                                size: 16,
-                                color: emerald,
+                              child: Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? emerald.withValues(
+                                          alpha: isDark ? 0.22 : 0.12,
+                                        )
+                                      : (isDark
+                                          ? Colors.white.withValues(alpha: 0.06)
+                                          : const Color(0xFFF1F5F9)),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: active
+                                        ? emerald.withValues(alpha: 0.45)
+                                        : inkSecondary.withValues(alpha: 0.25),
+                                  ),
+                                ),
+                                child: Icon(
+                                  active
+                                      ? Icons.bluetooth_connected_rounded
+                                      : Icons.bluetooth_rounded,
+                                  size: 16,
+                                  color: active ? emerald : inkSecondary,
+                                ),
                               ),
                             ),
                           ),

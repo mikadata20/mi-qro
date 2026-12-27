@@ -1541,14 +1541,14 @@ class _MushafViewState extends State<MushafView>
     final bool isTraceMode = app.isMushafTraceMode;
     final double headerTop = safeTop > 0 ? safeTop + 2.0 : 4.0;
     final double topPadding = widget.showBottomPageNumber
-        ? (isKids && !isTraceMode ? (headerTop + 72.0) : (headerTop + 26.0))
+        ? (isKids && !isTraceMode ? (headerTop + 40.0) : (headerTop + 26.0))
         : (safeTop > 0 ? safeTop + 2.0 : 4.0);
     // Reserve tight bottom clearance just above the compact centered Mic dock
     // (or above the 2-row Mushaf Tulis calligraphy dock when Trace Mode is ON)
     final double bottomPadding = isTraceMode
         ? (safeBottom + 94.0)
         : (isKids
-            ? (widget.isRecording ? (safeBottom + 78.0) : (safeBottom + 114.0))
+            ? (safeBottom + 76.0)
             : (safeBottom + 54.0));
 
     return Directionality(

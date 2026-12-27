@@ -26,7 +26,7 @@ class MushafKidsParchmentFrame extends StatelessWidget {
   const MushafKidsParchmentFrame({
     super.key,
     required this.child,
-    this.margin = const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    this.margin = const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
   });
 
   @override
@@ -150,12 +150,12 @@ class _ParchmentCornerDecorPainter extends CustomPainter {
       false;
 }
 
-/// Toybox Glossy 2-row Top Bar for Mushaf Kids Mode.
+/// Toybox Glossy 1-row Top Bar for Mushaf Kids Mode.
 ///
-/// Row 1: Glossy Surah + Juz/Page selector pill on the left, live XP & Level
-/// badges on the right (tapping XP/Level opens [KidsModeSwitchSheet]).
-/// Row 2: Compact pastel quick-action pills: `Tandai`, `Selesai`, `Kitab`
-/// (plus optional 2-page toggle on tablets/foldables).
+/// Packs the glossy Surah + Juz/Page selector pill, compact live XP & Level
+/// badges (tapping opens [KidsModeSwitchSheet]), and icon-only pastel action
+/// buttons (`Tandai`, `Selesai`, `Kitab`, optional `2 Hal`, `Pro`) onto a
+/// single sleek row so the Mushaf page gets maximum vertical area.
 class MushafKidsHeaderBar extends StatelessWidget {
   final HighlightingController controller;
   final int fallbackPage;
@@ -216,239 +216,271 @@ class MushafKidsHeaderBar extends StatelessWidget {
             lens.showTajwidColors ||
             lens.penModeEnabled;
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Row 1: Surah Pill (left) + XP & Level Pills (right)
-            Row(
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final double maxW = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final bool compact = maxW < (canToggleTwoPage ? 440.0 : 375.0);
+            final double iconBtnSize = compact ? 28.0 : 31.0;
+            final double iconGap = compact ? 3.5 : 5.0;
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Flexible(
-                  child: GestureDetector(
-                    key: const ValueKey('mushaf_kids_surah_pill'),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      onOpenNavigatorTap?.call();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(7, 5, 10, 5),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.white, Color(0xFFF0F9FF)],
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: const Color(0xFFBAE6FD),
-                          width: 1.6,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF0284C7)
-                                .withValues(alpha: 0.14),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Mini green Mushaf book badge
-                          Container(
-                            width: 28,
-                            height: 28,
+                // Left group: Surah Pill + compact XP & Level pills
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: GestureDetector(
+                          key: const ValueKey('mushaf_kids_surah_pill'),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onOpenNavigatorTap?.call();
+                          },
+                          child: Container(
+                            padding: EdgeInsets.fromLTRB(
+                              compact ? 4 : 6,
+                              3,
+                              compact ? 5 : 8,
+                              3,
+                            ),
                             decoration: BoxDecoration(
                               gradient: const LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [Color(0xFF34D399), Color(0xFF047857)],
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.white, Color(0xFFF0F9FF)],
                               ),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: const Color(0xFFFDE68A),
-                                width: 1.2,
+                                color: const Color(0xFFBAE6FD),
+                                width: 1.5,
                               ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF0284C7)
+                                      .withValues(alpha: 0.14),
+                                  blurRadius: 6,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
                             ),
-                            child: const Icon(
-                              Icons.menu_book_rounded,
-                              size: 16,
-                              color: Color(0xFFFEF3C7),
-                            ),
-                          ),
-                          const SizedBox(width: 7),
-                          Flexible(
-                            child: Column(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  surahName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: KidsToyboxTheme.inkDark,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w900,
-                                    height: 1.1,
+                                // Mini green Mushaf book badge
+                                Container(
+                                  width: compact ? 22 : 25,
+                                  height: compact ? 22 : 25,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [
+                                        Color(0xFF34D399),
+                                        Color(0xFF047857),
+                                      ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: const Color(0xFFFDE68A),
+                                      width: 1.1,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.menu_book_rounded,
+                                    size: compact ? 13 : 14.5,
+                                    color: const Color(0xFFFEF3C7),
                                   ),
                                 ),
+                                SizedBox(width: compact ? 4 : 6),
+                                Flexible(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        surahName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: KidsToyboxTheme.inkDark,
+                                          fontSize: compact ? 11.0 : 12.0,
+                                          fontWeight: FontWeight.w900,
+                                          height: 1.08,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Juz $juz • $page/604',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: KidsToyboxTheme.inkMuted,
+                                          fontSize: compact ? 8.8 : 9.4,
+                                          fontWeight: FontWeight.w800,
+                                          height: 1.12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (onOpenNavigatorTap != null) ...[
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: compact ? 14 : 16,
+                                    color: const Color(0xFF0284C7),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: compact ? 4 : 5),
+                      // XP Pill
+                      Tooltip(
+                        message: '${app.kidsXp} XP',
+                        child: GestureDetector(
+                          key: const ValueKey('mushaf_kids_xp_pill'),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            KidsModeSwitchSheet.show(context);
+                          },
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 5.5 : 8,
+                              vertical: compact ? 4.5 : 5.5,
+                            ),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Color(0xFFFFFBEB), Color(0xFFFEF3C7)],
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: const Color(0xFFFBBF24),
+                                width: 1.4,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFFD97706)
+                                      .withValues(alpha: 0.16),
+                                  blurRadius: 5,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.star_rounded,
+                                  size: compact ? 12.5 : 14.0,
+                                  color: const Color(0xFFF59E0B),
+                                ),
+                                const SizedBox(width: 2),
                                 Text(
-                                  'Juz $juz • $page/604',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: KidsToyboxTheme.inkMuted,
-                                    fontSize: 10.0,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.15,
+                                  compact
+                                      ? '${app.kidsXp}'
+                                      : '${app.kidsXp} XP',
+                                  style: TextStyle(
+                                    color: const Color(0xFF92400E),
+                                    fontSize: compact ? 9.6 : 10.8,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.0,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          if (onOpenNavigatorTap != null) ...[
-                            const SizedBox(width: 3),
-                            const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 17,
-                              color: Color(0xFF0284C7),
+                        ),
+                      ),
+                      SizedBox(width: compact ? 3 : 4),
+                      // Level Pill (1-tap Kids/Pro Switcher)
+                      Tooltip(
+                        message: isId
+                            ? 'Level ${app.kidsLevel} • Ketuk untuk piala/ganti mode'
+                            : 'Level ${app.kidsLevel} • Tap for trophies or switch mode',
+                        child: GestureDetector(
+                          key: const ValueKey('mushaf_kids_level_pill'),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            KidsModeSwitchSheet.show(context);
+                          },
+                          child: Container(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 5.5 : 8,
+                              vertical: compact ? 4.5 : 5.5,
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                // XP Pill
-                GestureDetector(
-                  key: const ValueKey('mushaf_kids_xp_pill'),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    KidsModeSwitchSheet.show(context);
-                  },
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFFFFFBEB), Color(0xFFFEF3C7)],
-                      ),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: const Color(0xFFFBBF24),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color:
-                              const Color(0xFFD97706).withValues(alpha: 0.16),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 15,
-                          color: Color(0xFFF59E0B),
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          '${app.kidsXp} XP',
-                          style: const TextStyle(
-                            color: Color(0xFF92400E),
-                            fontSize: 11.2,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 5),
-                // Level Pill (1-tap Kids/Pro Switcher)
-                Tooltip(
-                  message: isId
-                      ? 'Ketuk untuk lihat piala atau ganti ke Mode Pro'
-                      : 'Tap for trophies or switch to Pro Mode',
-                  child: GestureDetector(
-                    key: const ValueKey('mushaf_kids_level_pill'),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      KidsModeSwitchSheet.show(context);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 6),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.white, Color(0xFFE0F2FE)],
-                        ),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: const Color(0xFF7DD3FC),
-                          width: 1.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF0284C7)
-                                .withValues(alpha: 0.14),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.emoji_events_rounded,
-                            size: 14.5,
-                            color: Color(0xFFD97706),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            'Lv ${app.kidsLevel}',
-                            style: const TextStyle(
-                              color: KidsToyboxTheme.inkDark,
-                              fontSize: 11.2,
-                              fontWeight: FontWeight.w900,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.white, Color(0xFFE0F2FE)],
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: const Color(0xFF7DD3FC),
+                                width: 1.4,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF0284C7)
+                                      .withValues(alpha: 0.14),
+                                  blurRadius: 5,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.emoji_events_rounded,
+                                  size: compact ? 12.5 : 14.0,
+                                  color: const Color(0xFFD97706),
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  compact
+                                      ? 'L${app.kidsLevel}'
+                                      : 'Lv ${app.kidsLevel}',
+                                  style: TextStyle(
+                                    color: KidsToyboxTheme.inkDark,
+                                    fontSize: compact ? 9.6 : 10.8,
+                                    fontWeight: FontWeight.w900,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-              ],
-            ),
 
-            const SizedBox(height: 5),
+                SizedBox(width: compact ? 4 : 8),
 
-            // Row 2: Compact pastel action pills (Tandai, Selesai, Kitab, 2-Hal)
-            Align(
-              alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Row(
+                // Right group: Icon-only glossy action buttons (1 single row!)
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     // Tandai (Bookmark pin)
-                    _KidsMiniActionPill(
+                    _KidsMiniIconActionButton(
                       key: const ValueKey('mushaf_kids_tandai_pill'),
+                      size: iconBtnSize,
                       icon: Icons.bookmark_rounded,
-                      label: isId ? 'Tandai' : 'Pin',
+                      tooltip: isPinnedHere
+                          ? (isId ? 'Hapus Tanda Halaman' : 'Unpin Page')
+                          : (isId ? 'Tandai Halaman' : 'Pin Page'),
                       bgTop: isPinnedHere
                           ? const Color(0xFFFEF3C7)
                           : const Color(0xFFF3E8FF),
@@ -498,14 +530,17 @@ class MushafKidsHeaderBar extends StatelessWidget {
                         }
                       },
                     ),
-                    const SizedBox(width: 6),
+                    SizedBox(width: iconGap),
                     // Selesai (Khatam + Kids XP reward!)
-                    _KidsMiniActionPill(
+                    _KidsMiniIconActionButton(
                       key: const ValueKey('mushaf_kids_selesai_pill'),
+                      size: iconBtnSize,
                       icon: isReadHere
                           ? Icons.check_circle_rounded
                           : Icons.check_circle_outline_rounded,
-                      label: isId ? 'Selesai' : 'Done',
+                      tooltip: isId
+                          ? 'Tandai Selesai (+25 XP)'
+                          : 'Mark Page Done (+25 XP)',
                       bgTop: isReadHere
                           ? const Color(0xFFBBF7D0)
                           : const Color(0xFFDCFCE7),
@@ -541,11 +576,12 @@ class MushafKidsHeaderBar extends StatelessWidget {
                       },
                     ),
                     if (onToggleKitabTap != null) ...[
-                      const SizedBox(width: 6),
-                      _KidsMiniActionPill(
+                      SizedBox(width: iconGap),
+                      _KidsMiniIconActionButton(
                         key: const ValueKey('mushaf_kids_kitab_pill'),
+                        size: iconBtnSize,
                         icon: Icons.menu_book_rounded,
-                        label: isId ? 'Kitab' : 'Study',
+                        tooltip: isId ? 'Kitab & Tajwid' : 'Study Panel',
                         bgTop: anyStudyActive
                             ? const Color(0xFFE0F2FE)
                             : const Color(0xFFFFEDD5),
@@ -565,15 +601,16 @@ class MushafKidsHeaderBar extends StatelessWidget {
                       ),
                     ],
                     if (canToggleTwoPage) ...[
-                      const SizedBox(width: 6),
-                      _KidsMiniActionPill(
+                      SizedBox(width: iconGap),
+                      _KidsMiniIconActionButton(
                         key: const ValueKey('mushaf_kids_spread_pill'),
+                        size: iconBtnSize,
                         icon: isTwoPageActive
                             ? Icons.auto_stories_rounded
                             : Icons.description_outlined,
-                        label: isTwoPageActive
-                            ? (isId ? '2 Hal' : '2P')
-                            : (isId ? '1 Hal' : '1P'),
+                        tooltip: isTwoPageActive
+                            ? (isId ? 'Mode 1 Halaman' : 'Single Page')
+                            : (isId ? 'Mode 2 Halaman' : 'Two-Page Spread'),
                         bgTop: const Color(0xFFE0F2FE),
                         bgBottom: const Color(0xFFBAE6FD),
                         borderColor: const Color(0xFF38BDF8),
@@ -590,11 +627,12 @@ class MushafKidsHeaderBar extends StatelessWidget {
                         },
                       ),
                     ],
-                    const SizedBox(width: 6),
-                    _KidsMiniActionPill(
+                    SizedBox(width: iconGap),
+                    _KidsMiniIconActionButton(
                       key: const ValueKey('mushaf_kids_pro_pill'),
+                      size: iconBtnSize,
                       icon: Icons.workspace_premium_rounded,
-                      label: 'Pro',
+                      tooltip: isId ? 'Ganti ke Mode Pro' : 'Switch to Pro Mode',
                       bgTop: const Color(0xFFF1F5F9),
                       bgBottom: const Color(0xFFE2E8F0),
                       borderColor: const Color(0xFF94A3B8),
@@ -606,28 +644,30 @@ class MushafKidsHeaderBar extends StatelessWidget {
                     ),
                   ],
                 ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         );
       },
     );
   }
 }
 
-class _KidsMiniActionPill extends StatelessWidget {
+class _KidsMiniIconActionButton extends StatelessWidget {
+  final double size;
   final IconData icon;
-  final String label;
+  final String tooltip;
   final Color bgTop;
   final Color bgBottom;
   final Color borderColor;
   final Color fgColor;
   final VoidCallback onTap;
 
-  const _KidsMiniActionPill({
+  const _KidsMiniIconActionButton({
     super.key,
+    required this.size,
     required this.icon,
-    required this.label,
+    required this.tooltip,
     required this.bgTop,
     required this.bgBottom,
     required this.borderColor,
@@ -637,44 +677,34 @@ class _KidsMiniActionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 27,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [bgTop, bgBottom],
-          ),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: borderColor.withValues(alpha: 0.75),
-            width: 1.3,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: borderColor.withValues(alpha: 0.22),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [bgTop, bgBottom],
             ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13.5, color: fgColor),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: fgColor,
-                fontSize: 10.8,
-                fontWeight: FontWeight.w900,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: borderColor.withValues(alpha: 0.78),
+              width: 1.35,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: borderColor.withValues(alpha: 0.22),
+                blurRadius: 4,
+                offset: const Offset(0, 2),
               ),
-            ),
-          ],
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Icon(icon, size: size * 0.54, color: fgColor),
         ),
       ),
     );
@@ -1120,9 +1150,9 @@ class _MushafKidsTranslationCardState extends State<MushafKidsTranslationCard> {
 /// Toybox Glossy Bottom Dock for Mushaf Kids Mode with raised central green
 /// AI Mic orb wired directly to the existing Sherpa-ONNX / Whisper AI engine.
 ///
-/// - **Idle state**: Displays a compact floating Toybox AI Pill Ribbon
-///   (`Talqin`, `Sambung`, `Tajwid`, `Sembunyi`) right above the 6-item Kids
-///   dock (`Home`, `Dengar`, `Warnai` | AI Mic | `Terjemah`, `Cari`, `Kuis`).
+/// - **Idle state**: Displays the clean single-tier 6-item Kids dock
+///   (`Home`, `Dengar`, `Warnai` | AI Mic | `Terjemah`, `Cari`, `Kuis`) so the
+///   Mushaf page stays as tall and unobstructed as possible.
 /// - **Recording state (AI Aktif)**: Smoothly morphs into the dedicated
 ///   5-button Toybox Glossy AI Recording Dock (`Sambung`, `Talqin` | AI Mic |
 ///   `Tajwid`, `Sembunyi`, `Arti`) mirroring the Pro recording bar 1-to-1.
@@ -1430,110 +1460,11 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
     );
   }
 
-  Widget _buildIdleAiPillRibbon(bool isId) {
-    return Container(
-      key: const ValueKey('mushaf_kids_ai_pill_ribbon'),
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xF5FFFFFF), Color(0xF0EBF8FF)],
-        ),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: const Color(0xFFBAE6FD),
-          width: 1.5,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0284C7).withValues(alpha: 0.14),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _KidsAiToolPill(
-              key: const ValueKey('mushaf_kids_pill_talqin'),
-              icon: Icons.hearing_rounded,
-              label: 'Talqin',
-              tooltip: isId
-                  ? 'Auto-Talqin (bantu saat lupa)'
-                  : 'Auto-Talqin',
-              isActive: widget.isAutoTalqin,
-              activeColors: const [Color(0xFFA855F7), Color(0xFF7C3AED)],
-              idleColors: const [Color(0xFFF3E8FF), Color(0xFFE9D5FF)],
-              idleFg: const Color(0xFF6D28D9),
-              borderColor: const Color(0xFFA855F7),
-              onTap: widget.onToggleAutoTalqin ?? () {},
-            ),
-            const SizedBox(width: 5),
-            _KidsAiToolPill(
-              key: const ValueKey('mushaf_kids_pill_sambung'),
-              icon: Icons.menu_book_rounded,
-              label: isId ? 'Sambung' : 'Relay',
-              tooltip: isId
-                  ? 'Sambung Ayat (AI lanjutkan bacaan)'
-                  : 'Verse Relay',
-              isActive: widget.isSambungAyat,
-              activeColors: const [Color(0xFF34D399), Color(0xFF059669)],
-              idleColors: const [Color(0xFFDCFCE7), Color(0xFFBBF7D0)],
-              idleFg: const Color(0xFF15803D),
-              borderColor: const Color(0xFF22C55E),
-              onTap: widget.onToggleSambungAyat ?? () {},
-            ),
-            const SizedBox(width: 5),
-            _KidsAiToolPill(
-              key: const ValueKey('mushaf_kids_pill_tajwid'),
-              icon: Icons.record_voice_over_rounded,
-              label: 'Tajwid',
-              tooltip: isId ? 'Pemeriksa Tajwid' : 'Tajweed Checker',
-              isActive: widget.isTajweed,
-              activeColors: const [Color(0xFFFBBF24), Color(0xFFD97706)],
-              idleColors: const [Color(0xFFFEF3C7), Color(0xFFFDE68A)],
-              idleFg: const Color(0xFFB45309),
-              borderColor: const Color(0xFFF59E0B),
-              onTap: widget.onToggleTajweed ?? () {},
-            ),
-            const SizedBox(width: 5),
-            _KidsAiToolPill(
-              key: const ValueKey('mushaf_kids_pill_blur'),
-              icon: widget.isBlur
-                  ? Icons.visibility_off_rounded
-                  : Icons.visibility_rounded,
-              label: isId ? 'Sembunyi' : 'Hide',
-              tooltip: isId
-                  ? 'Sembunyikan Ayat (Mode Hafalan)'
-                  : 'Hide Verses (Hifz)',
-              isActive: widget.isBlur,
-              activeColors: const [Color(0xFF14B8A6), Color(0xFF0F766E)],
-              idleColors: const [Color(0xFFCCFBF1), Color(0xFF99F6E4)],
-              idleFg: const Color(0xFF0F766E),
-              borderColor: const Color(0xFF14B8A6),
-              onTap: widget.onToggleBlur ?? () {},
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final double bottomSafe = MediaQuery.paddingOf(context).bottom;
     final bool isId = widget.isIndonesian;
-    final bool hasAiQuickPills = !widget.isRecording &&
-        (widget.onToggleAutoTalqin != null ||
-            widget.onToggleSambungAyat != null ||
-            widget.onToggleTajweed != null ||
-            widget.onToggleBlur != null);
-    final double totalHeight = (hasAiQuickPills ? 114.0 : 78.0) + bottomSafe;
+    final double totalHeight = 78.0 + bottomSafe;
 
     return ValueListenableBuilder<bool>(
       valueListenable: QuranAudioService.instance.isPlayingNotifier,
@@ -1544,17 +1475,6 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
             clipBehavior: Clip.none,
             alignment: Alignment.bottomCenter,
             children: [
-              // Floating compact Toybox AI Pill Ribbon (Idle state: 1-tap Talqin, Sambung, Tajwid, Sembunyi!)
-              if (hasAiQuickPills)
-                Positioned(
-                  bottom: bottomSafe + 78.0,
-                  left: 10,
-                  right: 10,
-                  child: Center(
-                    child: _buildIdleAiPillRibbon(isId),
-                  ),
-                ),
-
               // Glossy rounded ice-white dock surface
               Container(
                 height: 62.0 + bottomSafe,
@@ -1684,103 +1604,6 @@ class _MushafKidsBottomDockState extends State<MushafKidsBottomDock>
           ),
         );
       },
-    );
-  }
-}
-
-class _KidsAiToolPill extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String tooltip;
-  final bool isActive;
-  final List<Color> activeColors;
-  final List<Color> idleColors;
-  final Color idleFg;
-  final Color borderColor;
-  final VoidCallback onTap;
-
-  const _KidsAiToolPill({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.tooltip,
-    required this.isActive,
-    required this.activeColors,
-    required this.idleColors,
-    required this.idleFg,
-    required this.borderColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          height: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 8.5),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: isActive ? activeColors : idleColors,
-            ),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: isActive
-                  ? Colors.white
-                  : borderColor.withValues(alpha: 0.55),
-              width: 1.25,
-            ),
-            boxShadow: isActive
-                ? [
-                    BoxShadow(
-                      color: borderColor.withValues(alpha: 0.34),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 13.0,
-                color: isActive ? Colors.white : idleFg,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isActive ? Colors.white : idleFg,
-                  fontSize: 10.4,
-                  fontWeight: FontWeight.w900,
-                  height: 1.0,
-                ),
-              ),
-              if (isActive) ...[
-                const SizedBox(width: 3.5),
-                Container(
-                  width: 5,
-                  height: 5,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFEF08A),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

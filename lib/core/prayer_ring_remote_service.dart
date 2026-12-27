@@ -100,7 +100,7 @@ enum PrayerRingPreset {
       case PrayerRingPreset.r1Ring:
         return 'R1 Ring Remote';
       case PrayerRingPreset.tiktokRing:
-        return isId ? 'Ring TikTok / Scroll' : 'TikTok / Scroll Ring';
+        return isId ? 'Remote TikTok / Scroll HP' : 'TikTok / Scroll Remote';
       case PrayerRingPreset.singleButton:
         return isId ? 'Cincin 1 Tombol' : '1-Button Shutter';
       case PrayerRingPreset.custom:
@@ -116,8 +116,8 @@ enum PrayerRingPreset {
             : 'Joystick + A/B/C/D Buttons & Music Mode';
       case PrayerRingPreset.tiktokRing:
         return isId
-            ? 'Atas/Bawah, Volume +/-, Page Up/Down'
-            : 'Up/Down, Volume +/-, Page Up/Down';
+            ? 'Tombol ▲▼◄► (Geser/Vol) + Tengah + Kamera'
+            : '▲▼◄► Buttons (Swipe/Vol) + Center + Camera';
       case PrayerRingPreset.singleButton:
         return isId
             ? '1× Klik: Lanjut • 2× Klik: Mundur • Tahan: Rakaat'
@@ -247,6 +247,9 @@ class PrayerRingRemoteService {
   static const String _prefBlockBack = 'prayer_ring_block_back_v1';
   static const String _prefHaptic = 'prayer_ring_haptic_v1';
   static const String _prefCustomMap = 'prayer_ring_custom_map_v1';
+  static const String _prefCapturePointerSwipe =
+      'prayer_ring_capture_pointer_swipe_v1';
+  static const String _prefInvertDirection = 'prayer_ring_invert_direction_v1';
 
   // Reactive state notifiers for Mi-Pray & Connection Tester UI
   final ValueNotifier<PrayerRingInputMode> inputModeNotifier =
@@ -257,6 +260,10 @@ class PrayerRingRemoteService {
   final ValueNotifier<bool> blockVolumeNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> blockBackNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> hapticFeedbackNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> capturePointerSwipeNotifier =
+      ValueNotifier<bool>(true);
+  final ValueNotifier<bool> invertDirectionNotifier =
+      ValueNotifier<bool>(false);
 
   /// Map of `PrayerRingAction.id -> normalized keyId` for Custom Auto-Learn mode.
   final ValueNotifier<Map<PrayerRingAction, String>> customBindingsNotifier =
@@ -315,6 +322,8 @@ class PrayerRingRemoteService {
   bool get blockVolume => blockVolumeNotifier.value;
   bool get blockBack => blockBackNotifier.value;
   bool get hapticFeedback => hapticFeedbackNotifier.value;
+  bool get capturePointerSwipe => capturePointerSwipeNotifier.value;
+  bool get invertDirection => invertDirectionNotifier.value;
   bool get isRingEnabled => inputMode.ringActive;
 
   RingRemoteConsumer? get _activeConsumer {
@@ -352,6 +361,10 @@ class PrayerRingRemoteService {
       blockVolumeNotifier.value = prefs.getBool(_prefBlockVolume) ?? true;
       blockBackNotifier.value = prefs.getBool(_prefBlockBack) ?? true;
       hapticFeedbackNotifier.value = prefs.getBool(_prefHaptic) ?? true;
+      capturePointerSwipeNotifier.value =
+          prefs.getBool(_prefCapturePointerSwipe) ?? true;
+      invertDirectionNotifier.value =
+          prefs.getBool(_prefInvertDirection) ?? false;
 
       final rawMap = prefs.getString(_prefCustomMap);
       if (rawMap != null && rawMap.isNotEmpty) {
@@ -396,6 +409,8 @@ class PrayerRingRemoteService {
     blockVolumeNotifier.value = true;
     blockBackNotifier.value = true;
     hapticFeedbackNotifier.value = true;
+    capturePointerSwipeNotifier.value = true;
+    invertDirectionNotifier.value = false;
     customBindingsNotifier.value = {};
     learningTargetNotifier.value = null;
     connectedDevicesNotifier.value = [];
@@ -514,6 +529,23 @@ class PrayerRingRemoteService {
     } catch (_) {}
   }
 
+  Future<void> setCapturePointerSwipe(bool enabled) async {
+    capturePointerSwipeNotifier.value = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefCapturePointerSwipe, enabled);
+    } catch (_) {}
+    await _syncNativeCaptureState();
+  }
+
+  Future<void> setInvertDirection(bool inverted) async {
+    invertDirectionNotifier.value = inverted;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefInvertDirection, inverted);
+    } catch (_) {}
+  }
+
   // ── Auto-Learn Calibration ────────────────────────────────────────────────
 
   void startLearning(PrayerRingAction target) {
@@ -585,6 +617,7 @@ class PrayerRingRemoteService {
           'enabled': active,
           'blockVolume': blockVolumeNotifier.value,
           'blockBack': blockBackNotifier.value,
+          'capturePointerSwipe': capturePointerSwipeNotifier.value,
         });
       } catch (_) {}
       // Detach Flutter keyboard handler on Android when native handles it,
@@ -681,6 +714,16 @@ class PrayerRingRemoteService {
 
   static String humanizeKeyId(String keyId) {
     switch (keyId.toUpperCase()) {
+      case 'SWIPE_UP':
+        return 'Geser Atas / Tombol ▼';
+      case 'SWIPE_DOWN':
+        return 'Geser Bawah / Tombol ▲';
+      case 'SWIPE_LEFT':
+        return 'Geser Kiri / Tombol ►';
+      case 'SWIPE_RIGHT':
+        return 'Geser Kanan / Tombol ◄';
+      case 'BT_POINTER_TAP':
+        return 'Klik Tengah / Like';
       case 'JOY_DOWN':
         return 'Joystick Bawah ↓';
       case 'JOY_UP':
@@ -748,13 +791,20 @@ class PrayerRingRemoteService {
     final normalized = keyId.trim().toUpperCase();
     final activePreset = overridePreset ?? presetNotifier.value;
 
+    PrayerRingAction applyInvert(PrayerRingAction act) {
+      if (!invertDirectionNotifier.value) return act;
+      if (act == PrayerRingAction.nextAyah) return PrayerRingAction.prevAyah;
+      if (act == PrayerRingAction.prevAyah) return PrayerRingAction.nextAyah;
+      return act;
+    }
+
     if (activePreset == PrayerRingPreset.custom) {
       for (final entry in customBindingsNotifier.value.entries) {
         if (entry.value.toUpperCase() == normalized) {
-          return entry.key;
+          return applyInvert(entry.key);
         }
       }
-      // Graceful fallback to R1 mapping if user hasn't bound all 4 slots yet
+      // Graceful fallback to R1/TikTok mapping if user hasn't bound all 4 slots yet
     }
 
     switch (activePreset) {
@@ -763,6 +813,8 @@ class PrayerRingRemoteService {
         switch (normalized) {
           case 'JOY_DOWN':
           case 'JOY_RIGHT':
+          case 'SWIPE_UP':
+          case 'SWIPE_LEFT':
           case 'KEYCODE_DPAD_DOWN':
           case 'KEYCODE_DPAD_RIGHT':
           case 'KEYCODE_MEDIA_NEXT':
@@ -771,16 +823,18 @@ class PrayerRingRemoteService {
           case 'KEYCODE_PAGE_DOWN':
           case 'KEYCODE_SPACE':
           case 'KEYCODE_CAMERA':
-            return PrayerRingAction.nextAyah;
+            return applyInvert(PrayerRingAction.nextAyah);
           case 'JOY_UP':
           case 'JOY_LEFT':
+          case 'SWIPE_DOWN':
+          case 'SWIPE_RIGHT':
           case 'KEYCODE_DPAD_UP':
           case 'KEYCODE_DPAD_LEFT':
           case 'KEYCODE_MEDIA_PREVIOUS':
           case 'KEYCODE_VOLUME_DOWN':
           case 'KEYCODE_BUTTON_B':
           case 'KEYCODE_PAGE_UP':
-            return PrayerRingAction.prevAyah;
+            return applyInvert(PrayerRingAction.prevAyah);
           case 'KEYCODE_MEDIA_PLAY_PAUSE':
           case 'KEYCODE_MEDIA_PLAY':
           case 'KEYCODE_MEDIA_PAUSE':
@@ -790,6 +844,7 @@ class PrayerRingRemoteService {
           case 'KEYCODE_DPAD_CENTER':
           case 'KEYCODE_BUTTON_C':
           case 'KEYCODE_BUTTON_X':
+          case 'BT_POINTER_TAP':
             return PrayerRingAction.nextRakaat;
           case 'KEYCODE_BUTTON_Y':
           case 'KEYCODE_BUTTON_R1':
@@ -802,6 +857,10 @@ class PrayerRingRemoteService {
 
       case PrayerRingPreset.tiktokRing:
         switch (normalized) {
+          // On TikTok / E-Book BT remotes (D01/D07/Y1/B10), pressing ▼ sends
+          // SWIPE_UP (scroll to next video) & pressing ► sends SWIPE_LEFT.
+          case 'SWIPE_UP':
+          case 'SWIPE_LEFT':
           case 'KEYCODE_VOLUME_DOWN':
           case 'KEYCODE_DPAD_DOWN':
           case 'KEYCODE_DPAD_RIGHT':
@@ -809,7 +868,10 @@ class PrayerRingRemoteService {
           case 'KEYCODE_MEDIA_NEXT':
           case 'JOY_DOWN':
           case 'JOY_RIGHT':
-            return PrayerRingAction.nextAyah;
+            return applyInvert(PrayerRingAction.nextAyah);
+          // Pressing ▲ sends SWIPE_DOWN & pressing ◄ sends SWIPE_RIGHT.
+          case 'SWIPE_DOWN':
+          case 'SWIPE_RIGHT':
           case 'KEYCODE_VOLUME_UP':
           case 'KEYCODE_DPAD_UP':
           case 'KEYCODE_DPAD_LEFT':
@@ -817,10 +879,13 @@ class PrayerRingRemoteService {
           case 'KEYCODE_MEDIA_PREVIOUS':
           case 'JOY_UP':
           case 'JOY_LEFT':
-            return PrayerRingAction.prevAyah;
+            return applyInvert(PrayerRingAction.prevAyah);
+          case 'BT_POINTER_TAP':
           case 'KEYCODE_ENTER':
           case 'KEYCODE_DPAD_CENTER':
           case 'KEYCODE_MEDIA_PLAY_PAUSE':
+          case 'KEYCODE_MEDIA_PLAY':
+          case 'KEYCODE_MEDIA_PAUSE':
           case 'KEYCODE_HEADSETHOOK':
           case 'KEYCODE_SPACE':
             return PrayerRingAction.nextRakaat;
