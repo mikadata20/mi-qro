@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +31,7 @@ class PrayerRingVisualPairingCard extends StatefulWidget {
   final bool isConnected;
   final bool invertDirection;
   final VoidCallback? onOpenBluetoothSettings;
+  final VoidCallback? onScanWebDevices;
 
   const PrayerRingVisualPairingCard({
     super.key,
@@ -41,6 +43,7 @@ class PrayerRingVisualPairingCard extends StatefulWidget {
     required this.isConnected,
     required this.invertDirection,
     this.onOpenBluetoothSettings,
+    this.onScanWebDevices,
   });
 
   @override
@@ -427,6 +430,88 @@ class _PrayerRingVisualPairingCardState
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
                   ),
+                ),
+              ),
+            ],
+
+            // Web / Vercel Bluetooth Remote Guide & Gamepad Scan Button
+            if (kIsWeb) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('ring_web_remote_guide_box'),
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: sky.withValues(alpha: dark ? 0.12 : 0.08),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                    color: sky.withValues(alpha: dark ? 0.34 : 0.28),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.language_rounded, size: 16, color: sky),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            isId
+                                ? 'Mode Browser / Web Vercel Aktif'
+                                : 'Browser / Web Remote Mode Active',
+                            style: TextStyle(
+                              color: ink,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      isId
+                          ? '• Pair remote di Pengaturan Bluetooth HP dulu.\n'
+                              '• Magicsee R1: tekan M + C (Mode Game) → otomatis terdeteksi via Web Gamepad API tanpa mengubah volume HP.\n'
+                              '• Remote TikTok (▲▼◄►): langsung tekan tombol di layar ini (di iPhone aktifkan AssistiveTouch).'
+                          : '• Pair the remote in your phone Bluetooth settings first.\n'
+                              '• Magicsee R1: press M + C (Game Mode) → auto-detected via Web Gamepad API without changing volume.\n'
+                              '• TikTok Remote (▲▼◄►): press any direction on this screen (enable AssistiveTouch on iPhone).',
+                      style: TextStyle(
+                        color: inkSub,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (widget.onScanWebDevices != null) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('ring_scan_web_gamepad_btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: sky,
+                          side: BorderSide(color: sky.withValues(alpha: 0.55)),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          widget.onScanWebDevices?.call();
+                        },
+                        icon: const Icon(Icons.sports_esports_rounded, size: 17),
+                        label: Text(
+                          isId
+                              ? 'Scan Gamepad / Remote Web'
+                              : 'Scan Web Gamepad / Remote',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],

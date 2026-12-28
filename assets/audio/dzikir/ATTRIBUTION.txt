@@ -1,0 +1,4 @@
+Offline Tasbih Dhikr Qari Audio Clips
+Reciter: Sheikh Hamad Al-Durayhim (Hisn Al-Muslim / hisnmuslim.com)
+Format: 22.05 kHz, 16-bit mono PCM WAV (normalized & trimmed for instant playback)
+Clips: istighfar.wav, subhanallah.wav, alhamdulillah.wav, allahu_akbar.wav, tahlil.wav

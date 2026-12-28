@@ -88,10 +88,10 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   static const List<_TasbihPreset> _tasbihPresets = [
     _TasbihPreset(
       id: 'istighfar',
-      arabic: 'أَسْتَغْفِرُ اللَّهَ الْعَظِيمَ',
-      latin: 'Astaghfirullahal \'Azhim',
-      meaningId: 'Aku memohon ampun kepada Allah Yang Maha Agung',
-      meaningEn: 'I seek forgiveness from Allah the Almighty',
+      arabic: 'أَسْتَغْفِرُ اللَّهَ',
+      latin: 'Astaghfirullah',
+      meaningId: 'Aku memohon ampun kepada Allah',
+      meaningEn: 'I seek forgiveness from Allah',
       target: 3,
     ),
     _TasbihPreset(
@@ -381,6 +381,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       unawaited(HapticFeedback.heavyImpact());
       _playTasbihAudio(
         isTarget: true,
+        dzikirId: (!item.isQuranPassage && !item.isLongDua) ? item.id : null,
         speakArabic: (!item.isQuranPassage && !item.isLongDua)
             ? item.arabicFor(_alMatsuratTime)
             : null,
@@ -403,6 +404,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       unawaited(HapticFeedback.lightImpact());
       _playTasbihAudio(
         isNextSwitch: isMultiAyah,
+        dzikirId: (!item.isQuranPassage && !item.isLongDua) ? item.id : null,
         speakArabic: (!item.isQuranPassage && !item.isLongDua)
             ? item.arabicFor(_alMatsuratTime)
             : null,
@@ -466,29 +468,35 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     });
   }
 
-  /// Plays the Tasbih bead / next / undo / target sound and speaks the active
-  /// dhikr phrase (Subhanallah, Alhamdulillah, Allahu Akbar, etc.) when enabled.
+  /// Plays the Tasbih bead / next / undo / target sound and plays the authentic
+  /// offline Qari dhikr voice (Subhanallah, Alhamdulillah, Allahu Akbar, etc.)
+  /// when "Lafadz Qari" is enabled.
   ///
   /// When [fromVoice] is true (live AI microphone detected the user's own voice),
-  /// TTS playback is skipped so the speaker never triggers an echo loop, while
-  /// the crisp wooden bead click/chime still plays.
+  /// Qari voice playback is skipped so the speaker never triggers an echo loop,
+  /// while the crisp wooden bead click/chime still plays.
   void _playTasbihAudio({
     bool isTarget = false,
     bool isNextSwitch = false,
     bool isUndo = false,
+    String? dzikirId,
     String? speakArabic,
     String? speakLatin,
     bool fromVoice = false,
   }) {
     final sound = TasbihSoundHelper.instance;
     if (!sound.isEnabled) return;
-    final bool shouldSpeak = !fromVoice &&
-        sound.isVoiceEnabled &&
-        ((speakArabic != null && speakArabic.trim().isNotEmpty) ||
-            (speakLatin != null && speakLatin.trim().isNotEmpty));
+    final String? qariAsset = (!fromVoice && sound.isVoiceEnabled)
+        ? TasbihSoundHelper.resolveAssetForDzikir(
+            dzikirId: dzikirId,
+            arabic: speakArabic ?? '',
+            latin: speakLatin ?? '',
+          )
+        : null;
+    final bool shouldSpeak = qariAsset != null;
     if (_voiceDzikirActive) {
       final int guardMs = shouldSpeak
-          ? 1850
+          ? 2100
           : (isTarget ? 580 : (isNextSwitch ? 300 : 220));
       _voiceIgnoreAudioUntil =
           DateTime.now().add(Duration(milliseconds: guardMs));
@@ -496,14 +504,15 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     if (isTarget) {
       unawaited(sound.playTargetChime());
     } else if (isNextSwitch) {
-      unawaited(sound.playNextDzikir());
+      unawaited(sound.playNextDzikir(subtle: shouldSpeak));
     } else if (isUndo) {
       unawaited(sound.playBeadUndo());
     } else {
-      unawaited(sound.playBeadClick());
+      unawaited(sound.playBeadClick(subtle: shouldSpeak));
     }
     if (shouldSpeak) {
       unawaited(sound.speakDzikir(
+        dzikirId: dzikirId,
         arabic: speakArabic ?? '',
         latin: speakLatin ?? '',
       ));
@@ -521,6 +530,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       unawaited(HapticFeedback.heavyImpact());
       _playTasbihAudio(
         isTarget: true,
+        dzikirId: preset.id,
         speakArabic: preset.arabic,
         speakLatin: preset.latin,
         fromVoice: fromVoice,
@@ -538,6 +548,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             final nextPreset = _tasbihPresets[nextIdx];
             _playTasbihAudio(
               isNextSwitch: true,
+              dzikirId: nextPreset.id,
               speakArabic: nextPreset.arabic,
               speakLatin: nextPreset.latin,
               fromVoice: _voiceDzikirActive,
@@ -553,6 +564,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     } else {
       unawaited(HapticFeedback.lightImpact());
       _playTasbihAudio(
+        dzikirId: preset.id,
         speakArabic: preset.arabic,
         speakLatin: preset.latin,
         fromVoice: fromVoice,
@@ -827,6 +839,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             final nextPreset = _tasbihPresets[nextIdx];
             _playTasbihAudio(
               isNextSwitch: true,
+              dzikirId: nextPreset.id,
               speakArabic: nextPreset.arabic,
               speakLatin: nextPreset.latin,
             );
@@ -2543,7 +2556,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     _tasbihAutoNextTimer?.cancel();
                     if (i != _tasbihIndex) {
                       unawaited(HapticFeedback.selectionClick());
-                      _playTasbihAudio(isNextSwitch: true);
+                      _playTasbihAudio(
+                        isNextSwitch: true,
+                        dzikirId: item.id,
+                        speakArabic: item.arabic,
+                        speakLatin: item.latin,
+                      );
                     }
                     setState(() {
                       _tasbihIndex = i;
@@ -2850,6 +2868,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                         final nextPreset = _tasbihPresets[nextIdx];
                         _playTasbihAudio(
                           isNextSwitch: true,
+                          dzikirId: nextPreset.id,
                           speakArabic: nextPreset.arabic,
                           speakLatin: nextPreset.latin,
                         );
@@ -2987,7 +3006,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                             color: voiceOn ? sky : subCol,
                           ),
                           label: Text(
-                            isId ? 'Lafadz Dzikir' : 'Spoken Dhikr',
+                            isId ? 'Lafadz Qari' : 'Qari Voice',
                           ),
                           selected: voiceOn,
                           selectedColor: sky.withValues(alpha: 0.18),
@@ -3001,6 +3020,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                           onSelected: (v) => unawaited(
                             TasbihSoundHelper.instance.setVoiceEnabled(
                               v,
+                              previewId: preset.id,
                               previewArabic: preset.arabic,
                               previewLatin: preset.latin,
                             ),

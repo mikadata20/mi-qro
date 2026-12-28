@@ -119,6 +119,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
   @override
   void dispose() {
     _pulseTimer?.cancel();
+    TasbihSoundHelper.instance.stopSpeaking();
     if (identical(_ring.onTesterSignal, _handleLiveTesterSignal)) {
       _ring.onTesterSignal = null;
     }
@@ -253,7 +254,9 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
               ? '✨ 33× Selesai! Lanjut ${nextDzikir.$2}'
               : '✨ 33× Done! Next ${nextDzikir.$2}';
         } else {
-          unawaited(TasbihSoundHelper.instance.playBeadClick());
+          unawaited(TasbihSoundHelper.instance.playBeadClick(
+            subtle: TasbihSoundHelper.instance.isVoiceEnabled,
+          ));
           unawaited(TasbihSoundHelper.instance.speakDzikir(
             arabic: current.$1,
             latin: current.$2,
@@ -281,7 +284,9 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         }
         break;
       case PrayerRingAction.nextRakaat:
-        unawaited(TasbihSoundHelper.instance.playNextDzikir());
+        unawaited(TasbihSoundHelper.instance.playNextDzikir(
+          subtle: TasbihSoundHelper.instance.isVoiceEnabled,
+        ));
         _previewDzikirIndex =
             (_previewDzikirIndex + 1) % _previewDzikirs.length;
         _previewDzikirCount = 0;
@@ -442,6 +447,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                       invertDirection: _ring.invertDirectionNotifier.value,
                       onOpenBluetoothSettings: () =>
                           unawaited(_ring.openBluetoothSettings()),
+                      onScanWebDevices: () =>
+                          unawaited(_ring.refreshConnectedDevices()),
                     ),
                     const SizedBox(height: 14),
                     _buildInputModeSection(),

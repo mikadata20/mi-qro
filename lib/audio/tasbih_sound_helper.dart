@@ -9,23 +9,23 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../iqro/iqro_audio_service.dart';
 import 'maqam_tone_synthesizer.dart';
 
-/// Synthesized offline wooden-bead Tasbih + Spoken Dhikr Voice engine.
+/// Offline wooden-bead Tasbih + Authentic Human Qari Dhikr Voice engine.
 ///
 /// Features:
-/// - **Spoken Dhikr Voice ("Lafadz Dzikir")**: speaks *Subhanallah*,
-///   *Alhamdulillah*, *Allahu Akbar*, *Astaghfirullahal 'Azhim*, *Laa ilaaha
-///   illallah*, etc. via Arabic TTS (`ar-SA`) with automatic Indonesian/Latin
-///   TTS fallback (`id-ID`) when a device lacks an Arabic voice pack.
+/// - **Authentic Qari Dhikr Voice ("Lafadz Qari")**: plays studio-recorded
+///   offline human Qari audio clips (Sheikh Hamad Al-Durayhim — proper Quranic
+///   makharij, tafkhim & waqf) for *Astaghfirullah*, *Subhanallah*,
+///   *Alhamdulillah*, *Allahu Akbar*, *Laa ilaaha illallah*, *Ta'awwudz*, and
+///   *Basmalah* — NEVER robotic Arabic TTS.
 /// - **Authentic wooden Tasbih bead click** on every count (Tap, Bluetooth
 ///   Remote, or AI Voice Dzikir detection).
 /// - **Soft reverse bead knock** on Undo / Previous dzikir.
 /// - **Double-bead ascending pip** when advancing via Next Dzikir button /
 ///   Bluetooth Remote / Auto-Next.
 /// - **Warm 2-tone target chime (A5 → D6)** on reaching 33× / 99× / 100×.
-/// - Pure 16-bit PCM WAV synthesis (zero external assets, offline Android/iOS/Web).
+/// - Works 100% offline on Android, iOS, Desktop, and Web.
 /// - Uses `handleAudioSessionActivation: false` so it NEVER steals Android
 ///   audio focus from the live Voice Dzikir microphone.
 class TasbihSoundHelper {
@@ -34,6 +34,17 @@ class TasbihSoundHelper {
 
   static const String _prefSoundEnabled = 'sajadah_tasbih_sound_enabled_v1';
   static const String _prefVoiceEnabled = 'sajadah_tasbih_voice_enabled_v1';
+
+  /// Bundled offline human Qari audio assets (22.05 kHz mono WAV / MP3).
+  static const Map<String, String> dhikrAssetById = <String, String>{
+    'istighfar': 'assets/audio/dzikir/istighfar.wav',
+    'subhanallah': 'assets/audio/dzikir/subhanallah.wav',
+    'alhamdulillah': 'assets/audio/dzikir/alhamdulillah.wav',
+    'allahu_akbar': 'assets/audio/dzikir/allahu_akbar.wav',
+    'tahlil': 'assets/audio/dzikir/tahlil.wav',
+    'taawudz': 'assets/audio/taawudz.mp3',
+    'basmalah': 'assets/audio/basmalah.mp3',
+  };
 
   final ValueNotifier<bool> enabledNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> voiceEnabledNotifier = ValueNotifier<bool>(true);
@@ -53,6 +64,12 @@ class TasbihSoundHelper {
   AudioPlayer? _undoPlayer;
   AudioPlayer? _nextPlayer;
   AudioPlayer? _targetPlayer;
+
+  // Cached per-asset offline Qari voice players for zero-latency repeated taps.
+  final Map<String, AudioPlayer> _qariPlayers = <String, AudioPlayer>{};
+  final Map<String, Future<AudioPlayer?>> _qariPlayerLoads =
+      <String, Future<AudioPlayer?>>{};
+  AudioPlayer? _activeQariPlayer;
 
   static Uint8List? _beadWav;
   static Uint8List? _undoWav;
@@ -90,6 +107,7 @@ class TasbihSoundHelper {
 
   Future<void> setVoiceEnabled(
     bool enabled, {
+    String? previewId,
     String? previewArabic,
     String? previewLatin,
   }) async {
@@ -106,8 +124,11 @@ class TasbihSoundHelper {
     } catch (_) {}
     if (!enabled) {
       stopSpeaking();
-    } else if (previewArabic != null || previewLatin != null) {
+    } else if (previewId != null ||
+        previewArabic != null ||
+        previewLatin != null) {
       unawaited(speakDzikir(
+        dzikirId: previewId,
         arabic: previewArabic ?? '',
         latin: previewLatin ?? '',
         force: true,
@@ -178,15 +199,20 @@ class TasbihSoundHelper {
   }
 
   /// Plays a crisp warm wooden Tasbih bead knock (+1 count).
-  Future<void> playBeadClick({bool force = false}) async {
+  ///
+  /// When [subtle] is true (e.g. while an authentic Qari dhikr clip is also
+  /// playing on the same tap), the click is softened so it gives tactile
+  /// feedback without masking the Qari's initial consonant.
+  Future<void> playBeadClick({bool force = false, bool subtle = false}) async {
     if (!force && !enabledNotifier.value) return;
     await _ensureAudioReady();
     final AudioPlayer? player = _useBeadA ? _beadPlayerA : _beadPlayerB;
     _useBeadA = !_useBeadA;
+    final double vol = subtle ? 0.36 : 0.82;
     await _playPlayerOrFallback(
       player,
       wav: _beadWav ?? buildWoodBeadClickWav(),
-      volume: 0.82,
+      volume: vol,
       fallback: SystemSoundType.click,
     );
   }
@@ -204,13 +230,13 @@ class TasbihSoundHelper {
   }
 
   /// Plays an ascending double-bead pip when switching to the Next dzikir.
-  Future<void> playNextDzikir({bool force = false}) async {
+  Future<void> playNextDzikir({bool force = false, bool subtle = false}) async {
     if (!force && !enabledNotifier.value) return;
     await _ensureAudioReady();
     await _playPlayerOrFallback(
       _nextPlayer,
       wav: _nextWav ?? buildNextDzikirWav(),
-      volume: 0.80,
+      volume: subtle ? 0.44 : 0.80,
       fallback: SystemSoundType.click,
     );
   }
@@ -235,8 +261,9 @@ class TasbihSoundHelper {
   }) async {
     try {
       if (player != null) {
+        await player.setVolume(volume);
         await player.seek(Duration.zero);
-        await player.play();
+        unawaited(player.play());
         return;
       }
       await MaqamToneSynthesizer.instance.playWavBytes(wav, volume: volume);
@@ -247,68 +274,156 @@ class TasbihSoundHelper {
     }
   }
 
-  /// Speaks the active dhikr phrase (e.g. Subhanallah, Alhamdulillah, Allahu
-  /// Akbar, Astaghfirullahal 'Azhim, Laa ilaaha illallah) when "Suara Lafadz
-  /// Dzikir" is enabled.
+  /// Resolves the bundled authentic human Qari asset path for a given dhikr
+  /// ID, Arabic text, or Latin transliteration.
   ///
-  /// Tries native Arabic (`ar-SA`) TTS first for authentic pronunciation, and
-  /// automatically falls back to Indonesian/Latin (`id-ID`) TTS when a device
-  /// or browser does not have an Arabic TTS voice pack installed.
+  /// Returns `null` when no authentic human Qari recording is bundled for that
+  /// item (e.g. long Al-Ma'tsurat supplications) so the app never falls back to
+  /// stiff robotic Arabic TTS.
+  static String? resolveAssetForDzikir({
+    String? dzikirId,
+    String arabic = '',
+    String latin = '',
+  }) {
+    final String id = (dzikirId ?? '').trim().toLowerCase();
+    if (id.isNotEmpty) {
+      final String? direct = dhikrAssetById[id];
+      if (direct != null) return direct;
+    }
+
+    final String ar = _normalizeArabic(arabic);
+    final String lat = latin
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r"['’`\-]"), '')
+        .replaceAll(RegExp(r'\s+'), ' ');
+
+    if (ar.contains('سبحان الله') || lat.contains('subhanallah')) {
+      return dhikrAssetById['subhanallah'];
+    }
+    if (ar.contains('الحمد لله') || lat.contains('alhamdulillah')) {
+      return dhikrAssetById['alhamdulillah'];
+    }
+    if (ar.contains('الله اكبر') || lat.contains('allahu akbar')) {
+      return dhikrAssetById['allahu_akbar'];
+    }
+    if (ar.contains('استغفر الله') ||
+        lat.contains('astaghfirullah') ||
+        lat.contains('istighfar')) {
+      return dhikrAssetById['istighfar'];
+    }
+    if (ar.contains('لا اله الا الله') ||
+        lat.contains('laa ilaaha illallah') ||
+        lat.contains('la ilaha illallah') ||
+        lat.contains('tahlil')) {
+      return dhikrAssetById['tahlil'];
+    }
+    if (ar.contains('اعوذ بالله من الشيطان') ||
+        lat.contains('taawudz') ||
+        lat.contains('taawwudz')) {
+      return dhikrAssetById['taawudz'];
+    }
+    if (ar.contains('بسم الله الرحمن الرحيم') || lat.contains('basmalah')) {
+      return dhikrAssetById['basmalah'];
+    }
+    return null;
+  }
+
+  static String _normalizeArabic(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        // Strip harakat, tatweel, and Quranic annotation marks
+        .replaceAll(
+          RegExp(r'[\u064B-\u065F\u0670\u0640\u06D6-\u06ED\u0610-\u061A]'),
+          '',
+        )
+        // Normalize Alef variants
+        .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ة', 'ه')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  Future<AudioPlayer?> _ensureQariPlayer(String assetPath) async {
+    final AudioPlayer? existing = _qariPlayers[assetPath];
+    if (existing != null) return existing;
+    final Future<AudioPlayer?>? pending = _qariPlayerLoads[assetPath];
+    if (pending != null) return pending;
+
+    final Future<AudioPlayer?> loader = () async {
+      try {
+        final player = AudioPlayer(
+          handleInterruptions: false,
+          handleAudioSessionActivation: false,
+          androidApplyAudioAttributes: false,
+        );
+        await player.setAsset(assetPath);
+        await player.setVolume(0.96);
+        _qariPlayers[assetPath] = player;
+        return player;
+      } catch (e) {
+        debugPrint('[TasbihSoundHelper] load Qari asset $assetPath error: $e');
+        return null;
+      } finally {
+        _qariPlayerLoads.remove(assetPath);
+      }
+    }();
+    _qariPlayerLoads[assetPath] = loader;
+    return loader;
+  }
+
+  /// Plays the authentic offline human Qari dhikr recording (e.g. Subhanallah,
+  /// Alhamdulillah, Allahu Akbar, Astaghfirullah, Laa ilaaha illallah) when
+  /// "Lafadz Qari" is enabled.
+  ///
+  /// Interrupts any prior dhikr clip immediately so rapid 33× taps stay crisp
+  /// and never overlap. Returns `false` cleanly if the dhikr has no bundled
+  /// human Qari asset (never falls back to stiff robotic Arabic TTS).
   Future<bool> speakDzikir({
-    required String arabic,
-    required String latin,
+    String? dzikirId,
+    String arabic = '',
+    String latin = '',
     bool force = false,
-    double rateMultiplier = 1.12,
   }) async {
     if (!force && !isVoiceEnabled) return false;
-    final String cleanArabic = arabic.trim();
-    final String cleanLatin = _normalizeLatinForIdTts(latin);
-    if (cleanArabic.isEmpty && cleanLatin.isEmpty) return false;
+    final String? assetPath = resolveAssetForDzikir(
+      dzikirId: dzikirId,
+      arabic: arabic,
+      latin: latin,
+    );
+    if (assetPath == null) return false;
 
     final int epoch = ++_speakEpoch;
     try {
-      if (cleanArabic.isNotEmpty) {
-        final bool spokeAr = await IqroAudioService.instance.speakTtsPhrase(
-          text: cleanArabic,
-          lang: 'ar-SA',
-          rateMultiplier: rateMultiplier,
-          maxWaitMs: 3600,
-        );
-        if (spokeAr || epoch != _speakEpoch) return spokeAr;
+      final AudioPlayer? player = await _ensureQariPlayer(assetPath);
+      if (player == null || epoch != _speakEpoch) return false;
+
+      final AudioPlayer? previous = _activeQariPlayer;
+      if (previous != null && previous != player) {
+        try {
+          await previous.stop();
+        } catch (_) {}
       }
-      if (cleanLatin.isNotEmpty && epoch == _speakEpoch) {
-        return await IqroAudioService.instance.speakTtsPhrase(
-          text: cleanLatin,
-          lang: 'id-ID',
-          rateMultiplier: (rateMultiplier * 0.96).clamp(0.8, 1.35),
-          maxWaitMs: 3600,
-        );
-      }
+      _activeQariPlayer = player;
+      await player.seek(Duration.zero);
+      if (epoch != _speakEpoch) return false;
+      unawaited(player.play());
+      return true;
     } catch (e) {
       debugPrint('[TasbihSoundHelper] speakDzikir error: $e');
+      return false;
     }
-    return false;
   }
 
-  /// Immediately stops any ongoing spoken dhikr utterance.
+  /// Immediately stops any ongoing Qari dhikr playback.
   void stopSpeaking() {
     _speakEpoch++;
-    unawaited(IqroAudioService.instance.stop());
-  }
-
-  /// Normalizes Latin dhikr spellings so Indonesian TTS (`id-ID`) pronounces
-  /// them naturally and smoothly without awkward apostrophe pauses.
-  static String _normalizeLatinForIdTts(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '';
-    return trimmed
-        .replaceAll("'", '')
-        .replaceAll('’', '')
-        .replaceAll('Azhim', 'Azim')
-        .replaceAll('azhim', 'azim')
-        .replaceAll('Laa ilaaha', 'La ilaha')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final AudioPlayer? active = _activeQariPlayer;
+    _activeQariPlayer = null;
+    if (active != null) {
+      unawaited(active.stop().catchError((_) {}));
+    }
   }
 
   @visibleForTesting
@@ -317,6 +432,7 @@ class TasbihSoundHelper {
     voiceEnabledNotifier.value = true;
     _prefLoaded = false;
     _speakEpoch++;
+    _activeQariPlayer = null;
   }
 
   // ── Pure PCM 16-bit Offline Waveform Synthesizers ─────────────────────────

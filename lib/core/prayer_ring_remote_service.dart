@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'platform_utils.dart';
+import 'prayer_ring_web_bridge.dart';
 
 /// Input mode for Mi-Pray verse advancement.
 enum PrayerRingInputMode {
@@ -303,6 +304,7 @@ class PrayerRingRemoteService {
   bool _prayerScreenActive = false;
   bool _testerSheetActive = false;
   bool _hardwareKeyboardAttached = false;
+  RingInputDeviceInfo? _detectedWebDevice;
 
   // Anti-accidental press debounce tracking
   DateTime? _lastDispatchedAt;
@@ -402,7 +404,9 @@ class PrayerRingRemoteService {
     _prayerScreenActive = false;
     _testerSheetActive = false;
     _consumers.clear();
+    _detectedWebDevice = null;
     _detachHardwareKeyboard();
+    PrayerRingWebBridge.instance.detach();
     inputModeNotifier.value = PrayerRingInputMode.voiceOnly;
     presetNotifier.value = PrayerRingPreset.r1Ring;
     debounceMsNotifier.value = 420;
@@ -593,9 +597,14 @@ class PrayerRingRemoteService {
     } catch (_) {}
   }
 
-  // ── Connected Device Discovery (Android InputDevice API, Zero Permissions) ─
+  // ── Connected Device Discovery (Android InputDevice / Web Gamepad API) ────
 
   Future<List<RingInputDeviceInfo>> refreshConnectedDevices() async {
+    if (kIsWeb) {
+      final rawWeb = PrayerRingWebBridge.instance.scanConnectedDevices();
+      _applyWebConnectedDevices(rawWeb);
+      return connectedDevicesNotifier.value;
+    }
     if (!PlatformCapabilities.isAndroid) {
       return connectedDevicesNotifier.value;
     }
@@ -613,6 +622,15 @@ class PrayerRingRemoteService {
     }
   }
 
+  void _applyWebConnectedDevices(List<Map<String, dynamic>> rawWeb) {
+    final list = rawWeb.map(RingInputDeviceInfo.fromMap).toList();
+    if (_detectedWebDevice != null &&
+        !list.any((d) => d.name == _detectedWebDevice!.name)) {
+      list.add(_detectedWebDevice!);
+    }
+    connectedDevicesNotifier.value = list;
+  }
+
   /// Opens the Android system Bluetooth settings screen so the user can pair
   /// their remote (e.g. `Magicsee R1` or TikTok scroll remote) in 1 tap.
   Future<bool> openBluetoothSettings() async {
@@ -624,7 +642,7 @@ class PrayerRingRemoteService {
     }
   }
 
-  // ── Native & HardwareKeyboard Capture Coordination ────────────────────────
+  // ── Native & Web / HardwareKeyboard Capture Coordination ──────────────────
 
   Future<void> _syncNativeCaptureState() async {
     final active = isCaptureActive;
@@ -640,6 +658,33 @@ class PrayerRingRemoteService {
       // Detach Flutter keyboard handler on Android when native handles it,
       // preventing double-firing of the same physical key press.
       _detachHardwareKeyboard();
+    } else if (kIsWeb) {
+      // On Web (Vercel), PrayerRingWebBridge captures Web Gamepad API
+      // (Magicsee R1 Mode Game), global keydown/keyup, TikTok pointer swipes,
+      // and MediaSession without double-firing Flutter's HardwareKeyboard.
+      _detachHardwareKeyboard();
+      if (active) {
+        PrayerRingWebBridge.instance.attach(
+          onSignal: ({
+            required String keyId,
+            required String actionType,
+            required String deviceName,
+            required String source,
+          }) {
+            handleRawSignal(
+              keyId: keyId,
+              actionType: actionType,
+              deviceName: deviceName,
+              source: source,
+            );
+          },
+          onDevicesChanged: _applyWebConnectedDevices,
+          capturePointerSwipe: () => capturePointerSwipeNotifier.value,
+          blockBack: () => blockBackNotifier.value,
+        );
+      } else {
+        PrayerRingWebBridge.instance.detach();
+      }
     } else {
       if (active) {
         _attachHardwareKeyboard();
@@ -954,6 +999,33 @@ class PrayerRingRemoteService {
   }) {
     final normalized = keyId.trim().toUpperCase();
     if (normalized.isEmpty) return;
+
+    // On Web (Vercel), remember the active Bluetooth/HID/Gamepad remote as soon
+    // as its first live signal arrives so the UI badge flips to Connected.
+    if (source.startsWith('web_') && source != 'simulated') {
+      final bool isGamepad = source == 'web_gamepad';
+      final detected = RingInputDeviceInfo(
+        id: isGamepad ? 1000 : 1099,
+        name: deviceName.trim().isNotEmpty
+            ? deviceName.trim()
+            : 'Remote Bluetooth Web',
+        isExternal: true,
+        sourcesLabel: isGamepad
+            ? 'Web Gamepad / Joystick'
+            : (source == 'web_swipe'
+                ? 'Web Pointer Swipe'
+                : (source == 'web_media' ? 'Web MediaSession' : 'Web HID')),
+        hasJoystick: isGamepad,
+        hasGamepad: isGamepad,
+      );
+      if (_detectedWebDevice?.name != detected.name ||
+          connectedDevicesNotifier.value.isEmpty) {
+        _detectedWebDevice = detected;
+        _applyWebConnectedDevices(
+          PrayerRingWebBridge.instance.scanConnectedDevices(),
+        );
+      }
+    }
 
     // 1. Auto-Learn Calibration Mode intercepts the very first key DOWN
     final learnTarget = learningTargetNotifier.value;
