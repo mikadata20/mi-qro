@@ -1099,6 +1099,17 @@ class MainActivity : FlutterFragmentActivity() {
                 "listConnectedInputDevices" -> {
                     result.success(collectConnectedRingInputDevices())
                 }
+                "openBluetoothSettings" -> {
+                    try {
+                        val intent = Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

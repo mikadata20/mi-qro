@@ -379,7 +379,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
     if (next >= target) {
       unawaited(HapticFeedback.heavyImpact());
-      _playTasbihAudio(isTarget: true);
+      _playTasbihAudio(
+        isTarget: true,
+        speakArabic: (!item.isQuranPassage && !item.isLongDua)
+            ? item.arabicFor(_alMatsuratTime)
+            : null,
+        speakLatin: (!item.isQuranPassage && !item.isLongDua)
+            ? item.titleId
+            : null,
+        fromVoice: fromVoice,
+      );
       if (_tasbihAutoNext && _alMatsuratIndex + 1 < _alMatsuratItems.length) {
         _tasbihAutoNextTimer?.cancel();
         _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
@@ -392,7 +401,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       }
     } else {
       unawaited(HapticFeedback.lightImpact());
-      _playTasbihAudio(isNextSwitch: isMultiAyah);
+      _playTasbihAudio(
+        isNextSwitch: isMultiAyah,
+        speakArabic: (!item.isQuranPassage && !item.isLongDua)
+            ? item.arabicFor(_alMatsuratTime)
+            : null,
+        speakLatin: (!item.isQuranPassage && !item.isLongDua)
+            ? item.titleId
+            : null,
+        fromVoice: fromVoice,
+      );
       // For multi-repeat Quran passages (e.g. Al-Ikhlas / Al-Falaq / An-Nas 3x),
       // re-arm Mode Prayer HighlightingController cleanly for the next repetition!
       if (_voiceDzikirActive && item.isQuranPassage) {
@@ -448,18 +466,30 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     });
   }
 
-  /// Plays the Tasbih bead / next / undo / target sound when "Suara Tasbih" is
-  /// enabled, and briefly mutes the Voice Dzikir VAD window to prevent speaker
-  /// self-echo from double-counting.
+  /// Plays the Tasbih bead / next / undo / target sound and speaks the active
+  /// dhikr phrase (Subhanallah, Alhamdulillah, Allahu Akbar, etc.) when enabled.
+  ///
+  /// When [fromVoice] is true (live AI microphone detected the user's own voice),
+  /// TTS playback is skipped so the speaker never triggers an echo loop, while
+  /// the crisp wooden bead click/chime still plays.
   void _playTasbihAudio({
     bool isTarget = false,
     bool isNextSwitch = false,
     bool isUndo = false,
+    String? speakArabic,
+    String? speakLatin,
+    bool fromVoice = false,
   }) {
     final sound = TasbihSoundHelper.instance;
     if (!sound.isEnabled) return;
+    final bool shouldSpeak = !fromVoice &&
+        sound.isVoiceEnabled &&
+        ((speakArabic != null && speakArabic.trim().isNotEmpty) ||
+            (speakLatin != null && speakLatin.trim().isNotEmpty));
     if (_voiceDzikirActive) {
-      final int guardMs = isTarget ? 580 : (isNextSwitch ? 300 : 220);
+      final int guardMs = shouldSpeak
+          ? 1850
+          : (isTarget ? 580 : (isNextSwitch ? 300 : 220));
       _voiceIgnoreAudioUntil =
           DateTime.now().add(Duration(milliseconds: guardMs));
     }
@@ -472,6 +502,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     } else {
       unawaited(sound.playBeadClick());
     }
+    if (shouldSpeak) {
+      unawaited(sound.speakDzikir(
+        arabic: speakArabic ?? '',
+        latin: speakLatin ?? '',
+      ));
+    }
   }
 
   void _incrementTasbih({bool fromVoice = false}) {
@@ -483,7 +519,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
     if (next == target) {
       unawaited(HapticFeedback.heavyImpact());
-      _playTasbihAudio(isTarget: true);
+      _playTasbihAudio(
+        isTarget: true,
+        speakArabic: preset.arabic,
+        speakLatin: preset.latin,
+        fromVoice: fromVoice,
+      );
       if (AppState.instance.isKidsMode) {
         unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 5));
       }
@@ -493,9 +534,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           if (!mounted) return;
           final currentPreset = _tasbihPresets[_tasbihIndex];
           if (_tasbihCount >= _effectiveTasbihTarget(currentPreset)) {
-            _playTasbihAudio(isNextSwitch: true);
+            final int nextIdx = (_tasbihIndex + 1) % _tasbihPresets.length;
+            final nextPreset = _tasbihPresets[nextIdx];
+            _playTasbihAudio(
+              isNextSwitch: true,
+              speakArabic: nextPreset.arabic,
+              speakLatin: nextPreset.latin,
+              fromVoice: _voiceDzikirActive,
+            );
             setState(() {
-              _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
+              _tasbihIndex = nextIdx;
               _tasbihCount = 0;
               _customTasbihTarget = null;
             });
@@ -504,7 +552,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       }
     } else {
       unawaited(HapticFeedback.lightImpact());
-      _playTasbihAudio();
+      _playTasbihAudio(
+        speakArabic: preset.arabic,
+        speakLatin: preset.latin,
+        fromVoice: fromVoice,
+      );
     }
   }
 
@@ -771,9 +823,15 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             break;
           case PrayerRingAction.nextRakaat:
             _tasbihAutoNextTimer?.cancel();
-            _playTasbihAudio(isNextSwitch: true);
+            final int nextIdx = (_tasbihIndex + 1) % _tasbihPresets.length;
+            final nextPreset = _tasbihPresets[nextIdx];
+            _playTasbihAudio(
+              isNextSwitch: true,
+              speakArabic: nextPreset.arabic,
+              speakLatin: nextPreset.latin,
+            );
             setState(() {
-              _tasbihIndex = (_tasbihIndex + 1) % _tasbihPresets.length;
+              _tasbihIndex = nextIdx;
               _tasbihCount = 0;
               _customTasbihTarget = null;
             });
@@ -954,6 +1012,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _clockTimer?.cancel();
     _tasbihBlinkTimer?.cancel();
     _tasbihAutoNextTimer?.cancel();
+    TasbihSoundHelper.instance.stopSpeaking();
     unawaited(
       PrayerRingRemoteService.instance.unregisterConsumer('sajadah_smart'),
     );
@@ -2774,6 +2833,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       key: const ValueKey('sajadah_tasbih_reset_btn'),
                       onPressed: () {
                         _tasbihAutoNextTimer?.cancel();
+                        TasbihSoundHelper.instance.stopSpeaking();
                         setState(() => _tasbihCount = 0);
                       },
                       icon: const Icon(Icons.refresh_rounded, size: 17),
@@ -2785,10 +2845,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       onPressed: () {
                         _tasbihAutoNextTimer?.cancel();
                         unawaited(HapticFeedback.selectionClick());
-                        _playTasbihAudio(isNextSwitch: true);
+                        final int nextIdx =
+                            (_tasbihIndex + 1) % _tasbihPresets.length;
+                        final nextPreset = _tasbihPresets[nextIdx];
+                        _playTasbihAudio(
+                          isNextSwitch: true,
+                          speakArabic: nextPreset.arabic,
+                          speakLatin: nextPreset.latin,
+                        );
                         setState(() {
-                          _tasbihIndex =
-                              (_tasbihIndex + 1) % _tasbihPresets.length;
+                          _tasbihIndex = nextIdx;
                           _tasbihCount = 0;
                           _customTasbihTarget = null;
                         });
@@ -2898,6 +2964,46 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                           visualDensity: VisualDensity.compact,
                           onSelected: (v) => unawaited(
                             TasbihSoundHelper.instance.setEnabled(v),
+                          ),
+                        );
+                      },
+                    ),
+                    ListenableBuilder(
+                      listenable: Listenable.merge([
+                        TasbihSoundHelper.instance.enabledNotifier,
+                        TasbihSoundHelper.instance.voiceEnabledNotifier,
+                      ]),
+                      builder: (context, _) {
+                        final bool voiceOn =
+                            TasbihSoundHelper.instance.isVoiceEnabled;
+                        const Color sky = Color(0xFF0EA5E9);
+                        return FilterChip(
+                          key: const ValueKey('sajadah_tasbih_voice_chip'),
+                          avatar: Icon(
+                            voiceOn
+                                ? Icons.record_voice_over_rounded
+                                : Icons.voice_over_off_rounded,
+                            size: 15,
+                            color: voiceOn ? sky : subCol,
+                          ),
+                          label: Text(
+                            isId ? 'Lafadz Dzikir' : 'Spoken Dhikr',
+                          ),
+                          selected: voiceOn,
+                          selectedColor: sky.withValues(alpha: 0.18),
+                          showCheckmark: false,
+                          labelStyle: TextStyle(
+                            color: voiceOn ? sky : subCol,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (v) => unawaited(
+                            TasbihSoundHelper.instance.setVoiceEnabled(
+                              v,
+                              previewArabic: preset.arabic,
+                              previewLatin: preset.latin,
+                            ),
                           ),
                         );
                       },

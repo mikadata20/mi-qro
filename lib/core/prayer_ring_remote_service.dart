@@ -613,6 +613,17 @@ class PrayerRingRemoteService {
     }
   }
 
+  /// Opens the Android system Bluetooth settings screen so the user can pair
+  /// their remote (e.g. `Magicsee R1` or TikTok scroll remote) in 1 tap.
+  Future<bool> openBluetoothSettings() async {
+    if (!PlatformCapabilities.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openBluetoothSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ── Native & HardwareKeyboard Capture Coordination ────────────────────────
 
   Future<void> _syncNativeCaptureState() async {

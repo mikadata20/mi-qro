@@ -6,6 +6,7 @@ import '../../../audio/tasbih_sound_helper.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/prayer_ring_remote_service.dart';
+import 'prayer_ring_remote_visual_guide.dart';
 
 /// Live simulator target inside [PrayerRingRemoteSheet].
 enum PrayerRingTestContext {
@@ -240,6 +241,10 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         final next = _previewDzikirCount + 1;
         if (next >= current.$3) {
           unawaited(TasbihSoundHelper.instance.playTargetChime());
+          unawaited(TasbihSoundHelper.instance.speakDzikir(
+            arabic: current.$1,
+            latin: current.$2,
+          ));
           _previewDzikirCount = 0;
           _previewDzikirIndex =
               (_previewDzikirIndex + 1) % _previewDzikirs.length;
@@ -249,6 +254,10 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
               : '✨ 33× Done! Next ${nextDzikir.$2}';
         } else {
           unawaited(TasbihSoundHelper.instance.playBeadClick());
+          unawaited(TasbihSoundHelper.instance.speakDzikir(
+            arabic: current.$1,
+            latin: current.$2,
+          ));
           _previewDzikirCount = next;
           _lastActionFeedback = _isId
               ? '📿 ${current.$2} • $_previewDzikirCount/${current.$3}'
@@ -276,9 +285,14 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         _previewDzikirIndex =
             (_previewDzikirIndex + 1) % _previewDzikirs.length;
         _previewDzikirCount = 0;
+        final switched = _previewDzikirs[_previewDzikirIndex];
+        unawaited(TasbihSoundHelper.instance.speakDzikir(
+          arabic: switched.$1,
+          latin: switched.$2,
+        ));
         _lastActionFeedback = _isId
-            ? '⏭ Ganti Dzikir: ${_previewDzikirs[_previewDzikirIndex].$2}'
-            : '⏭ Switched to ${_previewDzikirs[_previewDzikirIndex].$2}';
+            ? '⏭ Ganti Dzikir: ${switched.$2}'
+            : '⏭ Switched to ${switched.$2}';
         break;
       case PrayerRingAction.toggleMic:
         _previewMicOn = !_previewMicOn;
@@ -415,6 +429,20 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                   padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
                   children: [
                     _buildLiveConnectionTesterCard(),
+                    const SizedBox(height: 14),
+                    PrayerRingVisualPairingCard(
+                      isDark: _dark,
+                      isId: _isId,
+                      activePreset: _ring.presetNotifier.value,
+                      lastSignal: _ring.lastSignalNotifier.value,
+                      pulseActive: _pulseActive,
+                      isConnected:
+                          _ring.connectedDevicesNotifier.value.isNotEmpty ||
+                              _ring.lastSignalNotifier.value != null,
+                      invertDirection: _ring.invertDirectionNotifier.value,
+                      onOpenBluetoothSettings: () =>
+                          unawaited(_ring.openBluetoothSettings()),
+                    ),
                     const SizedBox(height: 14),
                     _buildInputModeSection(),
                     const SizedBox(height: 14),

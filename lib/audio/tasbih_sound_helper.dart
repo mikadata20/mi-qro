@@ -9,11 +9,16 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../iqro/iqro_audio_service.dart';
 import 'maqam_tone_synthesizer.dart';
 
-/// Synthesized offline wooden-bead Tasbih & Dzikir sound engine.
+/// Synthesized offline wooden-bead Tasbih + Spoken Dhikr Voice engine.
 ///
 /// Features:
+/// - **Spoken Dhikr Voice ("Lafadz Dzikir")**: speaks *Subhanallah*,
+///   *Alhamdulillah*, *Allahu Akbar*, *Astaghfirullahal 'Azhim*, *Laa ilaaha
+///   illallah*, etc. via Arabic TTS (`ar-SA`) with automatic Indonesian/Latin
+///   TTS fallback (`id-ID`) when a device lacks an Arabic voice pack.
 /// - **Authentic wooden Tasbih bead click** on every count (Tap, Bluetooth
 ///   Remote, or AI Voice Dzikir detection).
 /// - **Soft reverse bead knock** on Undo / Previous dzikir.
@@ -28,13 +33,18 @@ class TasbihSoundHelper {
   static final TasbihSoundHelper instance = TasbihSoundHelper._();
 
   static const String _prefSoundEnabled = 'sajadah_tasbih_sound_enabled_v1';
+  static const String _prefVoiceEnabled = 'sajadah_tasbih_voice_enabled_v1';
 
   final ValueNotifier<bool> enabledNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> voiceEnabledNotifier = ValueNotifier<bool>(true);
 
   bool get isEnabled => enabledNotifier.value;
+  bool get isVoiceEnabled =>
+      enabledNotifier.value && voiceEnabledNotifier.value;
 
   bool _prefLoaded = false;
   bool _audioInit = false;
+  int _speakEpoch = 0;
 
   // Dual alternating bead players so rapid 33x clicks never clip each other.
   AudioPlayer? _beadPlayerA;
@@ -58,6 +68,10 @@ class TasbihSoundHelper {
       if (saved != null) {
         enabledNotifier.value = saved;
       }
+      final savedVoice = prefs.getBool(_prefVoiceEnabled);
+      if (savedVoice != null) {
+        voiceEnabledNotifier.value = savedVoice;
+      }
     } catch (_) {}
   }
 
@@ -67,8 +81,37 @@ class TasbihSoundHelper {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_prefSoundEnabled, enabled);
     } catch (_) {}
-    if (enabled && playPreview) {
+    if (!enabled) {
+      stopSpeaking();
+    } else if (playPreview) {
       unawaited(playBeadClick());
+    }
+  }
+
+  Future<void> setVoiceEnabled(
+    bool enabled, {
+    String? previewArabic,
+    String? previewLatin,
+  }) async {
+    voiceEnabledNotifier.value = enabled;
+    if (enabled && !enabledNotifier.value) {
+      enabledNotifier.value = true;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefVoiceEnabled, enabled);
+      if (enabled) {
+        await prefs.setBool(_prefSoundEnabled, true);
+      }
+    } catch (_) {}
+    if (!enabled) {
+      stopSpeaking();
+    } else if (previewArabic != null || previewLatin != null) {
+      unawaited(speakDzikir(
+        arabic: previewArabic ?? '',
+        latin: previewLatin ?? '',
+        force: true,
+      ));
     }
   }
 
@@ -204,10 +247,76 @@ class TasbihSoundHelper {
     }
   }
 
+  /// Speaks the active dhikr phrase (e.g. Subhanallah, Alhamdulillah, Allahu
+  /// Akbar, Astaghfirullahal 'Azhim, Laa ilaaha illallah) when "Suara Lafadz
+  /// Dzikir" is enabled.
+  ///
+  /// Tries native Arabic (`ar-SA`) TTS first for authentic pronunciation, and
+  /// automatically falls back to Indonesian/Latin (`id-ID`) TTS when a device
+  /// or browser does not have an Arabic TTS voice pack installed.
+  Future<bool> speakDzikir({
+    required String arabic,
+    required String latin,
+    bool force = false,
+    double rateMultiplier = 1.12,
+  }) async {
+    if (!force && !isVoiceEnabled) return false;
+    final String cleanArabic = arabic.trim();
+    final String cleanLatin = _normalizeLatinForIdTts(latin);
+    if (cleanArabic.isEmpty && cleanLatin.isEmpty) return false;
+
+    final int epoch = ++_speakEpoch;
+    try {
+      if (cleanArabic.isNotEmpty) {
+        final bool spokeAr = await IqroAudioService.instance.speakTtsPhrase(
+          text: cleanArabic,
+          lang: 'ar-SA',
+          rateMultiplier: rateMultiplier,
+          maxWaitMs: 3600,
+        );
+        if (spokeAr || epoch != _speakEpoch) return spokeAr;
+      }
+      if (cleanLatin.isNotEmpty && epoch == _speakEpoch) {
+        return await IqroAudioService.instance.speakTtsPhrase(
+          text: cleanLatin,
+          lang: 'id-ID',
+          rateMultiplier: (rateMultiplier * 0.96).clamp(0.8, 1.35),
+          maxWaitMs: 3600,
+        );
+      }
+    } catch (e) {
+      debugPrint('[TasbihSoundHelper] speakDzikir error: $e');
+    }
+    return false;
+  }
+
+  /// Immediately stops any ongoing spoken dhikr utterance.
+  void stopSpeaking() {
+    _speakEpoch++;
+    unawaited(IqroAudioService.instance.stop());
+  }
+
+  /// Normalizes Latin dhikr spellings so Indonesian TTS (`id-ID`) pronounces
+  /// them naturally and smoothly without awkward apostrophe pauses.
+  static String _normalizeLatinForIdTts(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .replaceAll("'", '')
+        .replaceAll('’', '')
+        .replaceAll('Azhim', 'Azim')
+        .replaceAll('azhim', 'azim')
+        .replaceAll('Laa ilaaha', 'La ilaha')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   @visibleForTesting
   void resetForTest() {
     enabledNotifier.value = true;
+    voiceEnabledNotifier.value = true;
     _prefLoaded = false;
+    _speakEpoch++;
   }
 
   // ── Pure PCM 16-bit Offline Waveform Synthesizers ─────────────────────────
