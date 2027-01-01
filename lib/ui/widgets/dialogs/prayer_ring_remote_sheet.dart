@@ -907,6 +907,46 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                             : 'KEYCODE_MEDIA_PLAY_PAUSE',
                       ),
                     ),
+                    if (_testContext == PrayerRingTestContext.prayer) ...[
+                      _simTestButton(
+                        icon: Icons.record_voice_over_rounded,
+                        label: 'Talqin',
+                        color: const Color(0xFF06B6D4),
+                        onTap: () => _ring.simulateSignal('KEYCODE_BUTTON_L1'),
+                      ),
+                      _simTestButton(
+                        icon: Icons.link_rounded,
+                        label: _isId ? 'Sambung' : 'Continue',
+                        color: const Color(0xFFEC4899),
+                        onTap: () => _ring.simulateSignal('KEYCODE_BUTTON_R1'),
+                      ),
+                      _simTestButton(
+                        icon: Icons.palette_rounded,
+                        label: _isId ? 'Tajwid' : 'Tajweed',
+                        color: const Color(0xFF14B8A6),
+                        onTap: () => _ring.simulateSignal('KEYCODE_BUTTON_L2'),
+                      ),
+                      _simTestButton(
+                        icon: Icons.visibility_off_rounded,
+                        label: _isId ? 'Hide Ayat' : 'Hide Ayah',
+                        color: const Color(0xFF6366F1),
+                        onTap: () => _ring.simulateSignal('KEYCODE_BUTTON_R2'),
+                      ),
+                      _simTestButton(
+                        icon: Icons.translate_rounded,
+                        label: _isId ? 'Terjemah' : 'Translate',
+                        color: const Color(0xFF0EA5E9),
+                        onTap: () =>
+                            _ring.simulateSignal('KEYCODE_BUTTON_THUMBL'),
+                      ),
+                      _simTestButton(
+                        icon: Icons.play_circle_filled_rounded,
+                        label: 'Player',
+                        color: const Color(0xFFF97316),
+                        onTap: () =>
+                            _ring.simulateSignal('KEYCODE_BUTTON_THUMBR'),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -1704,41 +1744,51 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
 
   String _presetMappingGuide(PrayerRingPreset preset) {
     final bool inv = _ring.invertDirectionNotifier.value;
+    final String extendedDefault = _isId
+        ? '\n• Tombol L1 / T → Auto-Talqin • R1 / S → Sambung Ayat\n'
+            '• Tombol L2 / Z / J → Mode Tajwid • R2 / Select / H → Hide Ayat\n'
+            '• Thumb-L / I → Terjemahan • Stop ⏹ / Thumb-R / P → Mode Player (Qari)'
+        : '\n• Button L1 / T → Auto-Talqin • R1 / S → Sambung Ayat\n'
+            '• Button L2 / Z / J → Tajweed • R2 / Select / H → Hide Ayah\n'
+            '• Thumb-L / I → Translation • Stop ⏹ / Thumb-R / P → Player Mode (Qari)';
     switch (preset) {
       case PrayerRingPreset.r1Ring:
-        return _isId
-            ? '• Joystick Bawah/Kanan atau Tombol A / Media Next / Vol+ → ${inv ? "Ayat Sebelumnya" : "Ayat Berikutnya"}\n'
-                '• Joystick Atas/Kiri atau Tombol B / Media Prev / Vol- → ${inv ? "Ayat Berikutnya" : "Ayat Sebelumnya"}\n'
-                '• Tombol C / X / Play-Pause / OK → Lanjut Rakaat Berikutnya\n'
-                '• Tombol Y → Toggle Mic Suara AI'
-            : '• Joystick Down/Right or Button A / Media Next / Vol+ → ${inv ? "Prev Ayah" : "Next Ayah"}\n'
-                '• Joystick Up/Left or Button B / Media Prev / Vol- → ${inv ? "Next Ayah" : "Prev Ayah"}\n'
-                '• Button C / X / Play-Pause / OK → Next Rakaat\n'
-                '• Button Y → Toggle Voice AI Mic';
+        return (_isId
+                ? '• Joystick Bawah/Kanan atau Tombol A / Media Next / Vol+ → ${inv ? "Ayat Sebelumnya" : "Ayat Berikutnya"}\n'
+                    '• Joystick Atas/Kiri atau Tombol B / Media Prev / Vol- → ${inv ? "Ayat Berikutnya" : "Ayat Sebelumnya"}\n'
+                    '• Tombol C / X / Play-Pause / OK → Lanjut Rakaat / Surah\n'
+                    '• Tombol Y / Start / M → Toggle Mic Suara AI'
+                : '• Joystick Down/Right or Button A / Media Next / Vol+ → ${inv ? "Prev Ayah" : "Next Ayah"}\n'
+                    '• Joystick Up/Left or Button B / Media Prev / Vol- → ${inv ? "Next Ayah" : "Prev Ayah"}\n'
+                    '• Button C / X / Play-Pause / OK → Next Rakaat / Surah\n'
+                    '• Button Y / Start / M → Toggle Voice AI Mic') +
+            extendedDefault;
       case PrayerRingPreset.tiktokRing:
-        return _isId
-            ? 'Cocok untuk Remote Bluetooth TikTok / E-Book (▲ ▼ ◄ ► + Tengah + Kamera):\n'
-                '• Tombol ▼ (Bawah) / ► (Kanan) / Vol- / Page Down → ${inv ? "Ayat Sebelumnya (Prev)" : "Ayat Berikutnya (Next)"}\n'
-                '• Tombol ▲ (Atas) / ◄ (Kiri) / Vol+ / Page Up → ${inv ? "Ayat Berikutnya (Next)" : "Ayat Sebelumnya (Prev)"}\n'
-                '• Tombol ● Tengah (Klik / Like / OK) → Lanjut Rakaat / Play-Stop\n'
-                '• Tombol ● Bawah (Kamera) → Toggle Mic Suara AI'
-            : 'Designed for Bluetooth TikTok / E-Book Remotes (▲ ▼ ◄ ► + Center + Camera):\n'
-                '• ▼ (Down) / ► (Right) / Vol- / Page Down → ${inv ? "Previous Ayah" : "Next Ayah"}\n'
-                '• ▲ (Up) / ◄ (Left) / Vol+ / Page Up → ${inv ? "Next Ayah" : "Previous Ayah"}\n'
-                '• ● Center (Tap / Like / OK) → Next Rakaat / Play-Stop\n'
-                '• ● Bottom (Camera) → Toggle Voice AI Mic';
+        return (_isId
+                ? 'Cocok untuk Remote Bluetooth TikTok / E-Book (▲ ▼ ◄ ► + Tengah + Kamera):\n'
+                    '• Tombol ▼ (Bawah) / ► (Kanan) / Vol- / Page Down → ${inv ? "Ayat Sebelumnya (Prev)" : "Ayat Berikutnya (Next)"}\n'
+                    '• Tombol ▲ (Atas) / ◄ (Kiri) / Vol+ / Page Up → ${inv ? "Ayat Berikutnya (Next)" : "Ayat Sebelumnya (Prev)"}\n'
+                    '• Tombol ● Tengah (Klik / Like / OK) → Lanjut Rakaat / Surah\n'
+                    '• Tombol ● Bawah (Kamera / Y / M) → Toggle Mic Suara AI'
+                : 'Designed for Bluetooth TikTok / E-Book Remotes (▲ ▼ ◄ ► + Center + Camera):\n'
+                    '• ▼ (Down) / ► (Right) / Vol- / Page Down → ${inv ? "Previous Ayah" : "Next Ayah"}\n'
+                    '• ▲ (Up) / ◄ (Left) / Vol+ / Page Up → ${inv ? "Next Ayah" : "Previous Ayah"}\n'
+                    '• ● Center (Tap / Like / OK) → Next Rakaat / Surah\n'
+                    '• ● Bottom (Camera / Y / M) → Toggle Voice AI Mic') +
+            extendedDefault;
       case PrayerRingPreset.singleButton:
         return _isId
             ? '• 1× Klik Halus → Ayat Berikutnya\n'
                 '• 2× Klik Cepat → Ayat Sebelumnya\n'
-                '• Tahan ≥ 0.7 detik → Lanjut Rakaat Berikutnya'
+                '• Tahan ≥ 0.7 detik → Lanjut Rakaat / Surah'
             : '• 1× Single Tap → Next Ayah\n'
                 '• 2× Double Tap → Previous Ayah\n'
-                '• Hold ≥ 0.7s → Next Rakaat';
+                '• Hold ≥ 0.7s → Next Rakaat / Surah';
       case PrayerRingPreset.custom:
-        return _isId
-            ? 'Menggunakan tombol hasil rekaman Auto-Learn di bawah (mendukung tombol fisik, joystick, & gestur geser remote TikTok).'
-            : 'Uses your Auto-Learn button bindings below (supports hardware keys, joystick & TikTok remote swipe gestures).';
+        return (_isId
+                ? 'Menggunakan tombol hasil rekaman Auto-Learn di bawah (tombol yang belum diubah otomatis memakai Default di bawah):'
+                : 'Uses your Auto-Learn button bindings below (unmodified actions automatically use Default keys):') +
+            extendedDefault;
     }
   }
 
@@ -1834,11 +1884,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             Builder(builder: (_) {
               final isLearningThis = learning == item.$1;
               final boundKey = customMap[item.$1];
-              final unboundLabel = item.$1.hasDefaultPresetBinding
-                  ? (_isId ? 'Default Preset' : 'Preset Default')
-                  : (_isId
-                      ? 'Belum Direkam (Ketuk Rekam)'
-                      : 'Not Recorded (Tap Learn)');
+              final unboundLabel = item.$1
+                  .defaultKeyLabel(_ring.presetNotifier.value, _isId);
               return Container(
                 margin: const EdgeInsets.only(bottom: 7),
                 padding:

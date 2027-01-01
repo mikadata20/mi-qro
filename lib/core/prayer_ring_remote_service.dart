@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'platform_utils.dart';
@@ -156,22 +157,76 @@ enum PrayerRingAction {
   }
 
   /// Whether this action has a default key mapping in built-in presets
-  /// (R1 Ring / TikTok Remote). Extended feature toggles are bound via Auto-Learn.
-  bool get hasDefaultPresetBinding {
+  /// (R1 Ring / TikTok Remote / Custom fallback). All 10 actions have defaults.
+  bool get hasDefaultPresetBinding => this != PrayerRingAction.none;
+
+  /// Primary default hardware key ID for this action under [preset].
+  String defaultKeyId(PrayerRingPreset preset) {
+    final bool isTikTok = preset == PrayerRingPreset.tiktokRing;
     switch (this) {
       case PrayerRingAction.nextAyah:
+        return isTikTok ? 'SWIPE_UP' : 'JOY_DOWN';
       case PrayerRingAction.prevAyah:
+        return isTikTok ? 'SWIPE_DOWN' : 'JOY_UP';
       case PrayerRingAction.nextRakaat:
+        return isTikTok ? 'BT_POINTER_TAP' : 'KEYCODE_BUTTON_C';
       case PrayerRingAction.toggleMic:
-        return true;
+        return isTikTok ? 'KEYCODE_CAMERA' : 'KEYCODE_BUTTON_Y';
       case PrayerRingAction.toggleTalqin:
+        return 'KEYCODE_BUTTON_L1';
       case PrayerRingAction.toggleSambungAyat:
+        return 'KEYCODE_BUTTON_R1';
       case PrayerRingAction.toggleTajwid:
+        return 'KEYCODE_BUTTON_L2';
       case PrayerRingAction.toggleHideAyat:
+        return 'KEYCODE_BUTTON_R2';
       case PrayerRingAction.toggleTranslation:
+        return 'KEYCODE_BUTTON_THUMBL';
       case PrayerRingAction.togglePlayerMode:
+        return 'KEYCODE_BUTTON_THUMBR';
       case PrayerRingAction.none:
-        return false;
+        return '';
+    }
+  }
+
+  /// Concise human-readable default key hint shown in Auto-Learn & Preset Guide.
+  String defaultKeyLabel(PrayerRingPreset preset, bool isId) {
+    final bool isTikTok = preset == PrayerRingPreset.tiktokRing;
+    switch (this) {
+      case PrayerRingAction.nextAyah:
+        return isTikTok
+            ? (isId ? 'Default: Tombol ▼ / Vol-' : 'Default: ▼ / Vol-')
+            : (isId ? 'Default: Joystick ↓ / A' : 'Default: Joystick ↓ / A');
+      case PrayerRingAction.prevAyah:
+        return isTikTok
+            ? (isId ? 'Default: Tombol ▲ / Vol+' : 'Default: ▲ / Vol+')
+            : (isId ? 'Default: Joystick ↑ / B' : 'Default: Joystick ↑ / B');
+      case PrayerRingAction.nextRakaat:
+        return isTikTok
+            ? (isId ? 'Default: Tengah ● / Enter' : 'Default: Center ● / Enter')
+            : (isId ? 'Default: Tombol C / ⏯' : 'Default: Button C / ⏯');
+      case PrayerRingAction.toggleMic:
+        return isTikTok
+            ? (isId ? 'Default: Kamera / Y / M' : 'Default: Camera / Y / M')
+            : (isId ? 'Default: Tombol Y / Start / M' : 'Default: Button Y / Start / M');
+      case PrayerRingAction.toggleTalqin:
+        return isId ? 'Default: Tombol L1 / T' : 'Default: Button L1 / T';
+      case PrayerRingAction.toggleSambungAyat:
+        return isId ? 'Default: Tombol R1 / S' : 'Default: Button R1 / S';
+      case PrayerRingAction.toggleTajwid:
+        return isId ? 'Default: Tombol L2 / Z / J' : 'Default: Button L2 / Z / J';
+      case PrayerRingAction.toggleHideAyat:
+        return isId
+            ? 'Default: Tombol R2 / Select / H'
+            : 'Default: Button R2 / Select / H';
+      case PrayerRingAction.toggleTranslation:
+        return isId ? 'Default: Thumb-L / I' : 'Default: Thumb-L / I';
+      case PrayerRingAction.togglePlayerMode:
+        return isId
+            ? 'Default: Stop ⏹ / Thumb-R / P'
+            : 'Default: Stop ⏹ / Thumb-R / P';
+      case PrayerRingAction.none:
+        return isId ? 'Belum Dipetakan' : 'Unmapped';
     }
   }
 
@@ -746,6 +801,13 @@ class PrayerRingRemoteService {
 
   bool _handleHardwareKeyEvent(KeyEvent event) {
     if (!isCaptureActive) return false;
+    final focusedWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (focusedWidget is EditableText) return false;
+    if (HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed ||
+        HardwareKeyboard.instance.isMetaPressed) {
+      return false;
+    }
     if (event is KeyRepeatEvent) return true;
     final String? keyId = logicalKeyToRingKeyId(event.logicalKey);
     if (keyId == null) return false;
@@ -794,6 +856,7 @@ class PrayerRingRemoteService {
         key == LogicalKeyboardKey.mediaPause) {
       return 'KEYCODE_MEDIA_PLAY_PAUSE';
     }
+    if (key == LogicalKeyboardKey.mediaStop) return 'KEYCODE_MEDIA_STOP';
     if (key == LogicalKeyboardKey.arrowDown) return 'KEYCODE_DPAD_DOWN';
     if (key == LogicalKeyboardKey.arrowUp) return 'KEYCODE_DPAD_UP';
     if (key == LogicalKeyboardKey.arrowRight) return 'KEYCODE_DPAD_RIGHT';
@@ -807,8 +870,33 @@ class PrayerRingRemoteService {
     if (key == LogicalKeyboardKey.space) return 'KEYCODE_SPACE';
     if (key == LogicalKeyboardKey.gameButtonA) return 'KEYCODE_BUTTON_A';
     if (key == LogicalKeyboardKey.gameButtonB) return 'KEYCODE_BUTTON_B';
+    if (key == LogicalKeyboardKey.gameButtonC) return 'KEYCODE_BUTTON_C';
     if (key == LogicalKeyboardKey.gameButtonX) return 'KEYCODE_BUTTON_X';
     if (key == LogicalKeyboardKey.gameButtonY) return 'KEYCODE_BUTTON_Y';
+    if (key == LogicalKeyboardKey.gameButtonZ) return 'KEYCODE_BUTTON_Z';
+    if (key == LogicalKeyboardKey.gameButtonLeft1) return 'KEYCODE_BUTTON_L1';
+    if (key == LogicalKeyboardKey.gameButtonRight1) return 'KEYCODE_BUTTON_R1';
+    if (key == LogicalKeyboardKey.gameButtonLeft2) return 'KEYCODE_BUTTON_L2';
+    if (key == LogicalKeyboardKey.gameButtonRight2) return 'KEYCODE_BUTTON_R2';
+    if (key == LogicalKeyboardKey.gameButtonStart) {
+      return 'KEYCODE_BUTTON_START';
+    }
+    if (key == LogicalKeyboardKey.gameButtonSelect) {
+      return 'KEYCODE_BUTTON_SELECT';
+    }
+    if (key == LogicalKeyboardKey.gameButtonThumbLeft) {
+      return 'KEYCODE_BUTTON_THUMBL';
+    }
+    if (key == LogicalKeyboardKey.gameButtonThumbRight) {
+      return 'KEYCODE_BUTTON_THUMBR';
+    }
+    if (key == LogicalKeyboardKey.keyM) return 'KEYCODE_M';
+    if (key == LogicalKeyboardKey.keyT) return 'KEYCODE_T';
+    if (key == LogicalKeyboardKey.keyS) return 'KEYCODE_S';
+    if (key == LogicalKeyboardKey.keyJ) return 'KEYCODE_J';
+    if (key == LogicalKeyboardKey.keyH) return 'KEYCODE_H';
+    if (key == LogicalKeyboardKey.keyI) return 'KEYCODE_I';
+    if (key == LogicalKeyboardKey.keyP) return 'KEYCODE_P';
     return null;
   }
 
@@ -873,6 +961,40 @@ class PrayerRingRemoteService {
         return 'Tombol X (R1)';
       case 'KEYCODE_BUTTON_Y':
         return 'Tombol Y (R1)';
+      case 'KEYCODE_BUTTON_Z':
+        return 'Tombol Z (R1)';
+      case 'KEYCODE_BUTTON_L1':
+        return 'Tombol L1';
+      case 'KEYCODE_BUTTON_R1':
+        return 'Tombol R1';
+      case 'KEYCODE_BUTTON_L2':
+        return 'Tombol L2';
+      case 'KEYCODE_BUTTON_R2':
+        return 'Tombol R2';
+      case 'KEYCODE_BUTTON_START':
+        return 'Tombol Start';
+      case 'KEYCODE_BUTTON_SELECT':
+        return 'Tombol Select';
+      case 'KEYCODE_BUTTON_THUMBL':
+        return 'Tombol Thumb-L';
+      case 'KEYCODE_BUTTON_THUMBR':
+        return 'Tombol Thumb-R';
+      case 'KEYCODE_MEDIA_STOP':
+        return 'Media Stop ⏹';
+      case 'KEYCODE_M':
+        return 'Tombol M (Mic)';
+      case 'KEYCODE_T':
+        return 'Tombol T (Talqin)';
+      case 'KEYCODE_S':
+        return 'Tombol S (Sambung)';
+      case 'KEYCODE_J':
+        return 'Tombol J (Tajwid)';
+      case 'KEYCODE_H':
+        return 'Tombol H (Hide Ayat)';
+      case 'KEYCODE_I':
+        return 'Tombol I (Terjemahan)';
+      case 'KEYCODE_P':
+        return 'Tombol P (Player)';
       case 'KEYCODE_CAMERA':
         return 'Camera Shutter';
       case 'KEYCODE_BACK':
@@ -947,10 +1069,30 @@ class PrayerRingRemoteService {
           case 'BT_POINTER_TAP':
             return PrayerRingAction.nextRakaat;
           case 'KEYCODE_BUTTON_Y':
-          case 'KEYCODE_BUTTON_R1':
-          case 'KEYCODE_BUTTON_L1':
           case 'KEYCODE_BUTTON_START':
+          case 'KEYCODE_M':
             return PrayerRingAction.toggleMic;
+          case 'KEYCODE_BUTTON_L1':
+          case 'KEYCODE_T':
+            return PrayerRingAction.toggleTalqin;
+          case 'KEYCODE_BUTTON_R1':
+          case 'KEYCODE_S':
+            return PrayerRingAction.toggleSambungAyat;
+          case 'KEYCODE_BUTTON_L2':
+          case 'KEYCODE_BUTTON_Z':
+          case 'KEYCODE_J':
+            return PrayerRingAction.toggleTajwid;
+          case 'KEYCODE_BUTTON_R2':
+          case 'KEYCODE_BUTTON_SELECT':
+          case 'KEYCODE_H':
+            return PrayerRingAction.toggleHideAyat;
+          case 'KEYCODE_BUTTON_THUMBL':
+          case 'KEYCODE_I':
+            return PrayerRingAction.toggleTranslation;
+          case 'KEYCODE_BUTTON_THUMBR':
+          case 'KEYCODE_MEDIA_STOP':
+          case 'KEYCODE_P':
+            return PrayerRingAction.togglePlayerMode;
           default:
             return PrayerRingAction.none;
         }
@@ -991,7 +1133,30 @@ class PrayerRingRemoteService {
             return PrayerRingAction.nextRakaat;
           case 'KEYCODE_CAMERA':
           case 'KEYCODE_BUTTON_Y':
+          case 'KEYCODE_BUTTON_START':
+          case 'KEYCODE_M':
             return PrayerRingAction.toggleMic;
+          case 'KEYCODE_BUTTON_L1':
+          case 'KEYCODE_T':
+            return PrayerRingAction.toggleTalqin;
+          case 'KEYCODE_BUTTON_R1':
+          case 'KEYCODE_S':
+            return PrayerRingAction.toggleSambungAyat;
+          case 'KEYCODE_BUTTON_L2':
+          case 'KEYCODE_BUTTON_Z':
+          case 'KEYCODE_J':
+            return PrayerRingAction.toggleTajwid;
+          case 'KEYCODE_BUTTON_R2':
+          case 'KEYCODE_BUTTON_SELECT':
+          case 'KEYCODE_H':
+            return PrayerRingAction.toggleHideAyat;
+          case 'KEYCODE_BUTTON_THUMBL':
+          case 'KEYCODE_I':
+            return PrayerRingAction.toggleTranslation;
+          case 'KEYCODE_BUTTON_THUMBR':
+          case 'KEYCODE_MEDIA_STOP':
+          case 'KEYCODE_P':
+            return PrayerRingAction.togglePlayerMode;
           default:
             return PrayerRingAction.none;
         }

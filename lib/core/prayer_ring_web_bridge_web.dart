@@ -217,6 +217,11 @@ class PrayerRingWebBridge {
   void _handleDomKey(JSObject evt, {required bool isUp}) {
     if (!_attached) return;
     if (_isTypingInTextField()) return;
+    if (_jsBool(evt.getProperty<JSAny?>('ctrlKey'.toJS)) ||
+        _jsBool(evt.getProperty<JSAny?>('altKey'.toJS)) ||
+        _jsBool(evt.getProperty<JSAny?>('metaKey'.toJS))) {
+      return;
+    }
 
     if (!isUp && _jsBool(evt.getProperty<JSAny?>('repeat'.toJS))) {
       _tryPreventDefault(evt);
@@ -262,6 +267,8 @@ class PrayerRingWebBridge {
       case 'MediaPlay':
       case 'MediaPause':
         return 'KEYCODE_MEDIA_PLAY_PAUSE';
+      case 'MediaStop':
+        return 'KEYCODE_MEDIA_STOP';
       case 'ArrowDown':
         return 'KEYCODE_DPAD_DOWN';
       case 'ArrowUp':
@@ -279,6 +286,27 @@ class PrayerRingWebBridge {
       case ' ':
       case 'Spacebar':
         return 'KEYCODE_SPACE';
+      case 'm':
+      case 'M':
+        return 'KEYCODE_M';
+      case 't':
+      case 'T':
+        return 'KEYCODE_T';
+      case 's':
+      case 'S':
+        return 'KEYCODE_S';
+      case 'j':
+      case 'J':
+        return 'KEYCODE_J';
+      case 'h':
+      case 'H':
+        return 'KEYCODE_H';
+      case 'i':
+      case 'I':
+        return 'KEYCODE_I';
+      case 'p':
+      case 'P':
+        return 'KEYCODE_P';
       case 'Escape':
       case 'GoBack':
       case 'BrowserBack':
@@ -297,6 +325,8 @@ class PrayerRingWebBridge {
         return 'KEYCODE_MEDIA_PREVIOUS';
       case 'MediaPlayPause':
         return 'KEYCODE_MEDIA_PLAY_PAUSE';
+      case 'MediaStop':
+        return 'KEYCODE_MEDIA_STOP';
       case 'NumpadEnter':
         return 'KEYCODE_ENTER';
     }
@@ -584,9 +614,18 @@ class PrayerRingWebBridge {
         return 'KEYCODE_BUTTON_L1';
       case 5:
         return 'KEYCODE_BUTTON_R1';
+      case 6:
+        return 'KEYCODE_BUTTON_L2';
+      case 7:
+        return 'KEYCODE_BUTTON_R2';
       case 8:
+        return 'KEYCODE_BUTTON_SELECT';
       case 9:
         return 'KEYCODE_BUTTON_START';
+      case 10:
+        return 'KEYCODE_BUTTON_THUMBL';
+      case 11:
+        return 'KEYCODE_BUTTON_THUMBR';
       case 12:
         return 'KEYCODE_DPAD_UP';
       case 13:
