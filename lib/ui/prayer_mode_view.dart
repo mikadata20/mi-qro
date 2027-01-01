@@ -7,6 +7,7 @@ import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/camcorder_sound_helper.dart';
+import '../audio/quran_audio_service.dart';
 import '../core/app_flavor.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
@@ -1506,6 +1507,47 @@ class _PrayerModeViewState extends State<PrayerModeView>
         widget.onToggleRecord();
         _showBriefRingToast(
             isId ? 'Ring • Toggle Mic AI' : 'Ring • Toggle Mic');
+        break;
+      case PrayerRingAction.toggleTalqin:
+        widget.onToggleAutoTalqin?.call();
+        _showBriefRingToast(
+            isId ? 'Ring • Auto-Talqin' : 'Ring • Auto-Talqin');
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        widget.onToggleSambungAyat?.call();
+        _showBriefRingToast(
+            isId ? 'Ring • Sambung Ayat' : 'Ring • Sambung Ayat');
+        break;
+      case PrayerRingAction.toggleTajwid:
+        widget.onToggleTajweed?.call();
+        _showBriefRingToast(
+            isId ? 'Ring • Mode Tajwid' : 'Ring • Tajweed Mode');
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        final app = AppState.instance;
+        app.toggleBlurMode();
+        CamcorderSoundHelper.instance.playToggleClick(isOn: app.isBlurMode);
+        _showBriefRingToast(app.isBlurMode
+            ? (isId ? 'Ring • Hide Ayat Aktif' : 'Ring • Hide Ayah On')
+            : (isId ? 'Ring • Ayat Ditampilkan' : 'Ring • Ayah Shown'));
+        break;
+      case PrayerRingAction.toggleTranslation:
+        unawaited(AppState.instance.toggleInlineTranslation());
+        _showBriefRingToast(
+            isId ? 'Ring • Terjemahan' : 'Ring • Translation');
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        final audio = QuranAudioService.instance;
+        if (audio.isPlaying) {
+          unawaited(audio.stop());
+          _showBriefRingToast(
+              isId ? 'Ring • Player Berhenti' : 'Ring • Player Stopped');
+        } else {
+          final (s, a) = _currentTarget();
+          unawaited(audio.play(surah: s, ayah: a, continuous: true));
+          _showBriefRingToast(
+              isId ? 'Ring • Mode Player Aktif' : 'Ring • Player Playing');
+        }
         break;
       case PrayerRingAction.none:
         break;

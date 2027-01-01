@@ -92,6 +92,12 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
   int _previewDzikirIndex = 0; // 0..2
   int _previewDzikirCount = 0; // 0..33
   bool _previewMicOn = true;
+  bool _previewTalqinOn = false;
+  bool _previewSambungOn = false;
+  bool _previewTajwidOn = false;
+  bool _previewHideAyatOn = false;
+  bool _previewTranslationOn = false;
+  bool _previewPlayerOn = false;
   bool _pulseActive = false;
   String? _lastActionFeedback;
   Timer? _pulseTimer;
@@ -185,6 +191,42 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             ? (_isId ? '🎙 Mic Suara AI: AKTIF' : '🎙 Voice AI Mic: ON')
             : (_isId ? '🔇 Mic Suara AI: MATI' : '🔇 Voice AI Mic: OFF');
         break;
+      case PrayerRingAction.toggleTalqin:
+        _previewTalqinOn = !_previewTalqinOn;
+        _lastActionFeedback = _previewTalqinOn
+            ? (_isId ? '🗣️ Auto-Talqin: AKTIF' : '🗣️ Auto-Talqin: ON')
+            : (_isId ? '🗣️ Auto-Talqin: MATI' : '🗣️ Auto-Talqin: OFF');
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        _previewSambungOn = !_previewSambungOn;
+        _lastActionFeedback = _previewSambungOn
+            ? (_isId ? '🔗 Sambung Ayat: AKTIF' : '🔗 Sambung Ayat: ON')
+            : (_isId ? '🔗 Sambung Ayat: MATI' : '🔗 Sambung Ayat: OFF');
+        break;
+      case PrayerRingAction.toggleTajwid:
+        _previewTajwidOn = !_previewTajwidOn;
+        _lastActionFeedback = _previewTajwidOn
+            ? (_isId ? '🎨 Mode Tajwid: AKTIF' : '🎨 Tajweed Mode: ON')
+            : (_isId ? '🎨 Mode Tajwid: MATI' : '🎨 Tajweed Mode: OFF');
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        _previewHideAyatOn = !_previewHideAyatOn;
+        _lastActionFeedback = _previewHideAyatOn
+            ? (_isId ? '🙈 Hide Ayat: AKTIF' : '🙈 Hide Ayah: ON')
+            : (_isId ? '👁️ Tampilkan Ayat: AKTIF' : '👁️ Show Ayah: ON');
+        break;
+      case PrayerRingAction.toggleTranslation:
+        _previewTranslationOn = !_previewTranslationOn;
+        _lastActionFeedback = _previewTranslationOn
+            ? (_isId ? '🌐 Terjemahan: AKTIF' : '🌐 Translation: ON')
+            : (_isId ? '🌐 Terjemahan: MATI' : '🌐 Translation: OFF');
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        _previewPlayerOn = !_previewPlayerOn;
+        _lastActionFeedback = _previewPlayerOn
+            ? (_isId ? '▶️ Mode Player: PUTAR' : '▶️ Player Mode: PLAYING')
+            : (_isId ? '⏹️ Mode Player: BERHENTI' : '⏹️ Player Mode: STOPPED');
+        break;
       case PrayerRingAction.none:
         _lastActionFeedback = null;
         break;
@@ -228,6 +270,14 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         _lastActionFeedback = _previewSajadahPaused
             ? (_isId ? '⏸ Live Sholat Dijeda' : '⏸ Live Sholat Paused')
             : (_isId ? '▶ Live Sholat Lanjut' : '▶ Live Sholat Resumed');
+        break;
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
+      case PrayerRingAction.togglePlayerMode:
+        _lastActionFeedback = '✨ ${action.label(_isId)}';
         break;
       case PrayerRingAction.none:
         _lastActionFeedback = null;
@@ -304,6 +354,19 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         _lastActionFeedback = _previewMicOn
             ? (_isId ? '🎙 Dzikir Suara: AKTIF' : '🎙 Voice Dzikir: ON')
             : (_isId ? '🔇 Dzikir Suara: MATI' : '🔇 Voice Dzikir: OFF');
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        _previewPlayerOn = !_previewPlayerOn;
+        _lastActionFeedback = _previewPlayerOn
+            ? (_isId ? '🔊 Lafadz Qari: AKTIF' : '🔊 Qari Audio: ON')
+            : (_isId ? '🔇 Lafadz Qari: MATI' : '🔇 Qari Audio: OFF');
+        break;
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
+        _lastActionFeedback = '✨ ${action.label(_isId)}';
         break;
       case PrayerRingAction.none:
         _lastActionFeedback = null;
@@ -390,8 +453,8 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                       const SizedBox(height: 2),
                       Text(
                         _isId
-                            ? 'Mi-Pray • Sajadah Pintar • Dzikir Tasbih 33×'
-                            : 'Mi-Pray • Smart Sajadah • 33× Tasbih Dzikir',
+                            ? 'Mi-Qro • Mi-Hafiz • Mi-Pray • Tasbih 33×'
+                            : 'Mi-Qro • Mi-Hafiz • Mi-Pray • 33× Tasbih',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: _inkSub, fontSize: 11.5),
@@ -1211,6 +1274,12 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
           return _isId ? 'Tambah Rakaat (+1)' : 'Adjust Rakaat (+1)';
         case PrayerRingAction.toggleMic:
           return _isId ? 'Jeda / Lanjut Sholat' : 'Pause / Resume';
+        case PrayerRingAction.toggleTalqin:
+        case PrayerRingAction.toggleSambungAyat:
+        case PrayerRingAction.toggleTajwid:
+        case PrayerRingAction.toggleHideAyat:
+        case PrayerRingAction.toggleTranslation:
+        case PrayerRingAction.togglePlayerMode:
         case PrayerRingAction.none:
           return action.label(_isId);
       }
@@ -1224,6 +1293,13 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
         return _isId ? 'Ganti Bacaan Dzikir' : 'Next Dzikir';
       case PrayerRingAction.toggleMic:
         return _isId ? 'Toggle Dzikir Suara' : 'Toggle Voice Dzikir';
+      case PrayerRingAction.togglePlayerMode:
+        return _isId ? 'Toggle Lafadz Qari' : 'Toggle Qari Audio';
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
       case PrayerRingAction.none:
         return action.label(_isId);
     }
@@ -1677,6 +1753,28 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
       (PrayerRingAction.prevAyah, Icons.arrow_back_rounded, Color(0xFF3B82F6)),
       (PrayerRingAction.nextRakaat, Icons.fast_forward_rounded, Color(0xFF8B5CF6)),
       (PrayerRingAction.toggleMic, Icons.mic_rounded, Color(0xFFF59E0B)),
+      (
+        PrayerRingAction.toggleTalqin,
+        Icons.record_voice_over_rounded,
+        Color(0xFF06B6D4)
+      ),
+      (PrayerRingAction.toggleSambungAyat, Icons.link_rounded, Color(0xFFEC4899)),
+      (PrayerRingAction.toggleTajwid, Icons.palette_rounded, Color(0xFF14B8A6)),
+      (
+        PrayerRingAction.toggleHideAyat,
+        Icons.visibility_off_rounded,
+        Color(0xFF6366F1)
+      ),
+      (
+        PrayerRingAction.toggleTranslation,
+        Icons.translate_rounded,
+        Color(0xFF0EA5E9)
+      ),
+      (
+        PrayerRingAction.togglePlayerMode,
+        Icons.play_circle_filled_rounded,
+        Color(0xFFF97316)
+      ),
     ];
 
     return Container(
@@ -1736,6 +1834,11 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
             Builder(builder: (_) {
               final isLearningThis = learning == item.$1;
               final boundKey = customMap[item.$1];
+              final unboundLabel = item.$1.hasDefaultPresetBinding
+                  ? (_isId ? 'Default Preset' : 'Preset Default')
+                  : (_isId
+                      ? 'Belum Direkam (Ketuk Rekam)'
+                      : 'Not Recorded (Tap Learn)');
               return Container(
                 margin: const EdgeInsets.only(bottom: 7),
                 padding:
@@ -1778,7 +1881,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                                 : (boundKey != null
                                     ? PrayerRingRemoteService.humanizeKeyId(
                                         boundKey)
-                                    : (_isId ? 'Default Preset' : 'Preset Default')),
+                                    : unboundLabel),
                             style: TextStyle(
                               color: isLearningThis
                                   ? const Color(0xFFD97706)
@@ -1793,6 +1896,7 @@ class _PrayerRingRemoteSheetState extends State<PrayerRingRemoteSheet> {
                       ),
                     ),
                     FilledButton.tonal(
+                      key: ValueKey('ring_learn_${item.$1.id}'),
                       style: FilledButton.styleFrom(
                         backgroundColor: isLearningThis
                             ? const Color(0xFFF59E0B)

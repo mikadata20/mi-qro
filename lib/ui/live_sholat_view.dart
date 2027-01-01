@@ -162,6 +162,12 @@ class _LiveSholatScreenState extends State<LiveSholatScreen> {
           );
         }
         break;
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
+      case PrayerRingAction.togglePlayerMode:
       case PrayerRingAction.none:
         break;
     }

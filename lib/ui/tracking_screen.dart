@@ -15,6 +15,7 @@ import '../audio/camcorder_sound_helper.dart';
 import '../audio/mad_duration_meter.dart';
 import '../audio/screen_recording_service.dart';
 import '../core/platform_utils.dart';
+import '../core/prayer_ring_remote_service.dart';
 import '../core/quran_translation_service.dart';
 import '../core/subscription_service.dart';
 import 'widgets/dialogs/ayah_detail_sheet.dart';
@@ -149,6 +150,9 @@ class _TrackingScreenState extends State<TrackingScreen>
     AppState.instance.isAudioPlaying.addListener(_onAudioPlayingChanged);
     AppState.instance.imamAutoSearchRequestedNotifier
         .addListener(_onImamAutoSearchRequested);
+    AppState.instance.prayerModeNotifier.addListener(_syncRingConsumer);
+    AppState.instance.homeModeNotifier.addListener(_syncRingConsumer);
+    _syncRingConsumer();
 
     // Warm up Surah timings and Ayah 1 audio in memory/disk in the background for zero-latency instant play
     unawaited(QuranTimingService.instance
@@ -239,6 +243,11 @@ class _TrackingScreenState extends State<TrackingScreen>
     AppState.instance.isAudioPlaying.removeListener(_onAudioPlayingChanged);
     AppState.instance.imamAutoSearchRequestedNotifier
         .removeListener(_onImamAutoSearchRequested);
+    AppState.instance.prayerModeNotifier.removeListener(_syncRingConsumer);
+    AppState.instance.homeModeNotifier.removeListener(_syncRingConsumer);
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('mushaf_tracking'),
+    );
     AppState.instance.stopVerseAudio();
     if (!PlatformCapabilities.isWeb) {
       WidgetsBinding.instance.removeObserver(this);
@@ -251,6 +260,138 @@ class _TrackingScreenState extends State<TrackingScreen>
     _isAutoScrolling.dispose();
     _surahNotifier.dispose();
     super.dispose();
+  }
+
+  void _syncRingConsumer() {
+    if (!mounted) return;
+    final app = AppState.instance;
+    final shouldListen = !app.isPrayerMode && !app.isHomeMode;
+    final ring = PrayerRingRemoteService.instance;
+    if (shouldListen) {
+      unawaited(ring.ensureLoaded().then((_) {
+        if (!mounted) return;
+        final a = AppState.instance;
+        if (!a.isPrayerMode && !a.isHomeMode) {
+          unawaited(ring.registerConsumer(
+            'mushaf_tracking',
+            onAction: _handleMushafRingAction,
+          ));
+        }
+      }));
+    } else {
+      unawaited(ring.unregisterConsumer('mushaf_tracking'));
+    }
+  }
+
+  void _stepMushafAyahByRing(int delta) {
+    final app = AppState.instance;
+    final curSurah = widget.controller.targetSurah > 0
+        ? widget.controller.targetSurah
+        : app.lastSurah;
+    final curAyah =
+        widget.controller.activeAyah.value ?? app.lastAyah.clamp(1, 286);
+    final target = delta > 0
+        ? QuranMetadata.getNextAyah(curSurah, curAyah)
+        : QuranMetadata.getPreviousAyah(curSurah, curAyah);
+    if (target == null) return;
+    HapticFeedback.selectionClick();
+    CamcorderSoundHelper.instance.playToggleClick(isOn: delta > 0);
+    unawaited(_jumpMushafToVerse(target.$1, target.$2));
+  }
+
+  Future<void> _jumpMushafToVerse(int surah, int ayah) async {
+    final app = AppState.instance;
+    if (widget.controller.targetSurah != surah) {
+      await widget.controller.setTargetSurah(
+        surah,
+        preserveOtherSurahStates: true,
+        clearTargetSurah: false,
+      );
+      if (!mounted) return;
+    }
+    widget.controller.setManualAyah(surah, ayah);
+    app.saveLastPosition(surah, ayah);
+    final mappedPage = MushafView.getPageForAyah(surah, ayah);
+    if (mappedPage != null) {
+      app.saveMushafPage(mappedPage);
+    }
+    app.triggerMushafAyahSpotlight(surah, ayah);
+  }
+
+  void _handleMushafRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    final app = AppState.instance;
+    if (app.isPrayerMode || app.isHomeMode) return;
+    final curSurah = widget.controller.targetSurah > 0
+        ? widget.controller.targetSurah
+        : app.lastSurah;
+    final curAyah =
+        widget.controller.activeAyah.value ?? app.lastAyah.clamp(1, 286);
+
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        _stepMushafAyahByRing(1);
+        break;
+      case PrayerRingAction.prevAyah:
+        _stepMushafAyahByRing(-1);
+        break;
+      case PrayerRingAction.nextRakaat:
+        final nextSurah = curSurah < 114 ? curSurah + 1 : 1;
+        HapticFeedback.selectionClick();
+        unawaited(_jumpMushafToVerse(nextSurah, 1));
+        break;
+      case PrayerRingAction.toggleMic:
+        widget.onToggleRecord();
+        break;
+      case PrayerRingAction.toggleTalqin:
+        _handleToggleAutoTalqin();
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        _handleToggleSambungAyat();
+        break;
+      case PrayerRingAction.toggleTajwid:
+        _handleToggleTajweed();
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        app.toggleBlurMode();
+        CamcorderSoundHelper.instance.playToggleClick(isOn: app.isBlurMode);
+        if (app.isBlurMode) {
+          app.showBlurBanner(true);
+        } else {
+          app.dismissBanner();
+        }
+        break;
+      case PrayerRingAction.toggleTranslation:
+        HapticFeedback.selectionClick();
+        if (app.isMushafMode) {
+          final next = !app.mushafTranslationPinnedNotifier.value;
+          app.mushafTranslationPinnedNotifier.value = next;
+          if (next && !app.mushafLiveSubtitleNotifier.value) {
+            unawaited(app.toggleMushafLiveSubtitle());
+          }
+        } else {
+          unawaited(app.toggleInlineTranslation());
+        }
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        HapticFeedback.selectionClick();
+        final audio = QuranAudioService.instance;
+        if (audio.isPlaying) {
+          unawaited(audio.stop());
+        } else {
+          if (widget.isRecording) {
+            widget.onToggleRecord();
+          }
+          unawaited(audio.play(
+            surah: curSurah,
+            ayah: curAyah,
+            continuous: true,
+          ));
+        }
+        break;
+      case PrayerRingAction.none:
+        break;
+    }
   }
 
   @override

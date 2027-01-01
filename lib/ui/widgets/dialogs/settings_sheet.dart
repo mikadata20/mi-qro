@@ -13,12 +13,14 @@ import '../../../core/dev_admin_service.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/platform_utils.dart';
 import '../../../core/subscription_service.dart';
+import '../../../core/prayer_ring_remote_service.dart';
 import '../../../core/quran_translation_service.dart';
 import '../../../core/tv_voice_remote_service.dart';
 import '../../../core/wearable_control_service.dart';
 import 'app_language_sheet.dart';
 import 'dev_admin_sheet.dart';
 import 'dialog_service.dart';
+import 'prayer_ring_remote_sheet.dart';
 import 'subscription_paywall_sheet.dart';
 import 'translation_language_sheet.dart';
 import '../quran_widget_setup_sheet.dart';
@@ -661,6 +663,54 @@ class SettingsSheet extends StatelessWidget {
                           onTap: () => QuranWidgetSetupSheet.show(context),
                         ),
                       ],
+                      // 2.0b Universal Bluetooth Ring Remote (Mi-Qro, Mi-Hafiz & Mi-Pray)
+                      SettingDivider(c: c),
+                      ValueListenableBuilder<PrayerRingInputMode>(
+                        valueListenable:
+                            PrayerRingRemoteService.instance.inputModeNotifier,
+                        builder: (context, ringMode, _) {
+                          final bool ringOn = ringMode.ringActive;
+                          final badgeColor = ringOn
+                              ? const Color(0xFF10B981)
+                              : c.textSecondary;
+                          return SettingTile(
+                            key: const ValueKey('settings_ring_remote_tile'),
+                            icon: Icons.bluetooth_connected_rounded,
+                            title: isId
+                                ? 'Ring Remote Bluetooth'
+                                : 'Bluetooth Ring Remote',
+                            subtitle: isId
+                                ? 'Kontrol Mi-Qro, Mi-Hafiz & Mi-Pray • Talqin, Tajwid, Hide Ayat, Terjemahan & Player'
+                                : 'Control Mi-Qro, Mi-Hafiz & Mi-Pray • Talqin, Tajweed, Hide Ayah, Translation & Player',
+                            c: c,
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: badgeColor.withValues(
+                                    alpha: isDark ? 0.18 : 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: badgeColor.withValues(
+                                      alpha: isDark ? 0.38 : 0.24),
+                                ),
+                              ),
+                              child: Text(
+                                ringMode.shortBadge(isId),
+                                style: TextStyle(
+                                  color: badgeColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            onTap: () => showPrayerRingRemoteSheet(
+                              context,
+                              forceDark: isDark,
+                            ),
+                          );
+                        },
+                      ),
                       if (!isMiPrayOnly && !isMiHafizOnly) ...[
                       SettingDivider(c: c),
 

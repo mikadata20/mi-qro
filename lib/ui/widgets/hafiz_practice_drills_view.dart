@@ -12,6 +12,7 @@ import '../../core/app_state.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/prayer_ring_remote_service.dart';
 import 'hafiz_celebration_widgets.dart';
 import 'hafiz_kids_ui.dart';
 
@@ -147,6 +148,111 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         }
       });
     }
+    unawaited(_initRingRemote());
+  }
+
+  Future<void> _initRingRemote() async {
+    final ring = PrayerRingRemoteService.instance;
+    await ring.ensureLoaded();
+    if (!mounted) return;
+    await ring.registerConsumer(
+      'hafiz_drills',
+      onAction: _handleRingAction,
+    );
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    final app = AppState.instance;
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+      case PrayerRingAction.nextRakaat:
+        if (widget.isRabtMode) {
+          if (_rabtSteps.isNotEmpty && !_rabtFinished) {
+            unawaited(_advanceRabtStep());
+          }
+        } else {
+          if (_clozeSteps.isNotEmpty && !_clozeFinished) {
+            _nextClozeStep();
+          }
+        }
+        break;
+      case PrayerRingAction.prevAyah:
+        if (widget.isRabtMode) {
+          if (_rabtIndex > 0) {
+            HapticFeedback.selectionClick();
+            setState(() {
+              _rabtIndex--;
+              _selectedRabtChoice = null;
+              _rabtWasCorrect = null;
+              _voiceMatchedWords.clear();
+              _voiceHintedWords.clear();
+              _voiceWrongWords.clear();
+              _talqinHintArabic = null;
+              _voiceStepUsedHint = false;
+              _voiceStepCompleted = false;
+            });
+          }
+        } else if (_clozeIndex > 0) {
+          HapticFeedback.selectionClick();
+          setState(() {
+            _clozeIndex--;
+            _selectedClozeChoice = null;
+            _clozeWasCorrect = null;
+          });
+        }
+        break;
+      case PrayerRingAction.toggleMic:
+        if (widget.isRabtMode && !_startingMic) {
+          unawaited(_toggleVoiceRabt());
+        }
+        break;
+      case PrayerRingAction.toggleTalqin:
+        _toggleAutoTalqin();
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        if (widget.isRabtMode) {
+          HapticFeedback.selectionClick();
+          final nextVoice = !_rabtVoiceMode;
+          setState(() => _rabtVoiceMode = nextVoice);
+          if (nextVoice) {
+            unawaited(_startVoiceRabt(autoStart: false));
+          } else {
+            unawaited(_stopVoiceRabt());
+          }
+        }
+        break;
+      case PrayerRingAction.toggleTajwid:
+        final nextTajwid = app.currentMode != AppMode.tajweed;
+        app.setMode(nextTajwid ? AppMode.tajweed : AppMode.wordChecker);
+        widget.controller.setTajweedMode(nextTajwid);
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        app.toggleBlurMode();
+        break;
+      case PrayerRingAction.toggleTranslation:
+        unawaited(app.toggleInlineTranslation());
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        HapticFeedback.selectionClick();
+        if (_audio.isPlaying) {
+          unawaited(_audio.stop());
+        } else {
+          final int targetAyah = widget.isRabtMode && _rabtIndex < _rabtSteps.length
+              ? _rabtSteps[_rabtIndex].promptAyah
+              : (!widget.isRabtMode && _clozeIndex < _clozeSteps.length
+                  ? _clozeSteps[_clozeIndex].ayah
+                  : widget.startAyah);
+          unawaited(_audio.play(
+            surah: widget.surah,
+            ayah: targetAyah,
+            continuous: false,
+          ));
+        }
+        break;
+      case PrayerRingAction.none:
+        break;
+    }
   }
 
   @override
@@ -170,6 +276,9 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
 
   @override
   void dispose() {
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('hafiz_drills'),
+    );
     _autoNextTimer?.cancel();
     _stallTimer?.cancel();
     unawaited(_stopVoiceRabt(disposeAudio: true));

@@ -13,6 +13,7 @@ import '../../core/hafiz_guided_session_store.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/prayer_ring_remote_service.dart';
 import '../kitabah_canvas_screen.dart';
 import 'hafiz_celebration_widgets.dart';
 import 'hafiz_guided_exam_screen.dart';
@@ -157,10 +158,81 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
         }
       });
     }
+    unawaited(_initRingRemote());
+  }
+
+  Future<void> _initRingRemote() async {
+    final ring = PrayerRingRemoteService.instance;
+    await ring.ensureLoaded();
+    if (!mounted) return;
+    await ring.registerConsumer(
+      'hafiz_practice',
+      onAction: _handleRingAction,
+    );
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    final app = AppState.instance;
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        if (_activeAyah < _endAyah) {
+          unawaited(_switchAyah(_activeAyah + 1));
+        }
+        break;
+      case PrayerRingAction.prevAyah:
+        if (_activeAyah > _startAyah) {
+          unawaited(_switchAyah(_activeAyah - 1));
+        }
+        break;
+      case PrayerRingAction.nextRakaat:
+        final next = _activeAyah < _endAyah ? _activeAyah + 1 : _startAyah;
+        unawaited(_switchAyah(next));
+        break;
+      case PrayerRingAction.toggleMic:
+        if (!_startingMic) {
+          unawaited(_toggleVoiceDrill());
+        }
+        break;
+      case PrayerRingAction.toggleTalqin:
+        _toggleAutoTalqin();
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        _peekNextWord();
+        break;
+      case PrayerRingAction.toggleTajwid:
+        final nextTajwid = app.currentMode != AppMode.tajweed;
+        app.setMode(nextTajwid ? AppMode.tajweed : AppMode.wordChecker);
+        widget.controller.setTajweedMode(nextTajwid);
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        app.toggleBlurMode();
+        break;
+      case PrayerRingAction.toggleTranslation:
+        unawaited(app.toggleInlineTranslation());
+        break;
+      case PrayerRingAction.togglePlayerMode:
+        HapticFeedback.selectionClick();
+        if (_audio.isPlaying) {
+          unawaited(_audio.stop());
+        } else {
+          unawaited(_audio.play(
+            surah: _surah,
+            ayah: _activeAyah,
+            continuous: false,
+          ));
+        }
+        break;
+      case PrayerRingAction.none:
+        break;
+    }
   }
 
   @override
   void dispose() {
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('hafiz_practice'),
+    );
     _celebrationDelayTimer?.cancel();
     _autoAdvanceTimer?.cancel();
     _mistakeFlashTimer?.cancel();

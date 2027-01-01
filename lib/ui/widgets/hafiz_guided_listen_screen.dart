@@ -11,6 +11,7 @@ import '../../core/hafiz_guided_session_store.dart';
 import '../../core/hafiz_program_service.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
+import '../../core/prayer_ring_remote_service.dart';
 import '../../core/quran_translation_service.dart';
 import 'hafiz_guided_practice_screen.dart';
 import 'hafiz_kids_ui.dart';
@@ -108,10 +109,66 @@ class _HafizGuidedListenScreenState extends State<HafizGuidedListenScreen> {
         stepMode: 'simak',
       ),
     );
+    unawaited(_initRingRemote());
+  }
+
+  Future<void> _initRingRemote() async {
+    final ring = PrayerRingRemoteService.instance;
+    await ring.ensureLoaded();
+    if (!mounted) return;
+    await ring.registerConsumer(
+      'hafiz_listen',
+      onAction: _handleRingAction,
+    );
+  }
+
+  void _handleRingAction(PrayerRingAction action, RingSignalEvent event) {
+    if (!mounted) return;
+    final app = AppState.instance;
+    switch (action) {
+      case PrayerRingAction.nextAyah:
+        _stepAyah(1);
+        break;
+      case PrayerRingAction.prevAyah:
+        _stepAyah(-1);
+        break;
+      case PrayerRingAction.nextRakaat:
+        HapticFeedback.selectionClick();
+        setState(() => _repeatMode = (_repeatMode + 1) % 3);
+        break;
+      case PrayerRingAction.toggleMic:
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.togglePlayerMode:
+        unawaited(_togglePlay());
+        break;
+      case PrayerRingAction.toggleSambungAyat:
+        _stepAyah(1);
+        break;
+      case PrayerRingAction.toggleTajwid:
+        final nextTajwid = app.currentMode != AppMode.tajweed;
+        app.setMode(nextTajwid ? AppMode.tajweed : AppMode.wordChecker);
+        widget.controller.setTajweedMode(nextTajwid);
+        break;
+      case PrayerRingAction.toggleHideAyat:
+        app.toggleBlurMode();
+        break;
+      case PrayerRingAction.toggleTranslation:
+        HapticFeedback.selectionClick();
+        setState(() => _showTranslation = !_showTranslation);
+        if (_showTranslation) {
+          unawaited(_fetchTranslationForActiveAyah());
+        }
+        break;
+      case PrayerRingAction.none:
+        break;
+    }
   }
 
   @override
   void dispose() {
+    unawaited(
+      PrayerRingRemoteService.instance.unregisterConsumer('hafiz_listen'),
+    );
     _loopSessionId++;
     unawaited(_audio.stop());
     super.dispose();

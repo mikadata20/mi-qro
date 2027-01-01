@@ -90,6 +90,18 @@ class _MurojaahAudioModeSheetState extends State<MurojaahAudioModeSheet> {
       case PrayerRingAction.toggleMic:
         setState(() => _repeatAyah = !_repeatAyah);
         break;
+      case PrayerRingAction.togglePlayerMode:
+        if (_isRunning) {
+          _stopLoop();
+        } else {
+          unawaited(_startLoop());
+        }
+        break;
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
       case PrayerRingAction.none:
         break;
     }

@@ -131,12 +131,18 @@ enum PrayerRingPreset {
   }
 }
 
-/// High-level actions dispatched to Mi-Pray (`PrayerModeView`).
+/// High-level actions dispatched to Mi-Qro, Mi-Hafiz, Mi-Pray, Sajadah & Tasbih.
 enum PrayerRingAction {
   nextAyah('next_ayah'),
   prevAyah('prev_ayah'),
   nextRakaat('next_rakaat'),
   toggleMic('toggle_mic'),
+  toggleTalqin('toggle_talqin'),
+  toggleSambungAyat('toggle_sambung_ayat'),
+  toggleTajwid('toggle_tajwid'),
+  toggleHideAyat('toggle_hide_ayat'),
+  toggleTranslation('toggle_translation'),
+  togglePlayerMode('toggle_player_mode'),
   none('none');
 
   final String id;
@@ -149,6 +155,26 @@ enum PrayerRingAction {
     return PrayerRingAction.none;
   }
 
+  /// Whether this action has a default key mapping in built-in presets
+  /// (R1 Ring / TikTok Remote). Extended feature toggles are bound via Auto-Learn.
+  bool get hasDefaultPresetBinding {
+    switch (this) {
+      case PrayerRingAction.nextAyah:
+      case PrayerRingAction.prevAyah:
+      case PrayerRingAction.nextRakaat:
+      case PrayerRingAction.toggleMic:
+        return true;
+      case PrayerRingAction.toggleTalqin:
+      case PrayerRingAction.toggleSambungAyat:
+      case PrayerRingAction.toggleTajwid:
+      case PrayerRingAction.toggleHideAyat:
+      case PrayerRingAction.toggleTranslation:
+      case PrayerRingAction.togglePlayerMode:
+      case PrayerRingAction.none:
+        return false;
+    }
+  }
+
   String label(bool isId) {
     switch (this) {
       case PrayerRingAction.nextAyah:
@@ -159,6 +185,18 @@ enum PrayerRingAction {
         return isId ? 'Lanjut Rakaat Berikutnya' : 'Next Rakaat';
       case PrayerRingAction.toggleMic:
         return isId ? 'Toggle Mic Suara AI' : 'Toggle Voice AI Mic';
+      case PrayerRingAction.toggleTalqin:
+        return isId ? 'Auto-Talqin' : 'Auto-Talqin';
+      case PrayerRingAction.toggleSambungAyat:
+        return isId ? 'Sambung Ayat' : 'Sambung Ayat';
+      case PrayerRingAction.toggleTajwid:
+        return isId ? 'Mode Tajwid' : 'Tajweed Mode';
+      case PrayerRingAction.toggleHideAyat:
+        return isId ? 'Hide Ayat (Sembunyikan)' : 'Hide Ayah (Blur)';
+      case PrayerRingAction.toggleTranslation:
+        return isId ? 'Terjemahan' : 'Translation';
+      case PrayerRingAction.togglePlayerMode:
+        return isId ? 'Mode Player (Audio Qari)' : 'Player Mode (Qari Audio)';
       case PrayerRingAction.none:
         return isId ? 'Belum Dipetakan' : 'Unmapped';
     }
@@ -860,13 +898,13 @@ class PrayerRingRemoteService {
       return act;
     }
 
-    if (activePreset == PrayerRingPreset.custom) {
+    if (activePreset != PrayerRingPreset.singleButton) {
       for (final entry in customBindingsNotifier.value.entries) {
         if (entry.value.toUpperCase() == normalized) {
           return applyInvert(entry.key);
         }
       }
-      // Graceful fallback to R1/TikTok mapping if user hasn't bound all 4 slots yet
+      // Graceful fallback to active preset mapping for any unbound slots
     }
 
     switch (activePreset) {

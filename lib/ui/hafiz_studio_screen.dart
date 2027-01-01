@@ -13,8 +13,10 @@ import '../core/hafiz_program_service.dart';
 import '../core/hafiz_srs_service.dart';
 import '../core/highlighting_controller.dart';
 import '../core/prayer_flow_models.dart';
+import '../core/prayer_ring_remote_service.dart';
 import '../core/quran_study_service.dart' show QuranJuzCatalog;
 import 'kitabah_canvas_screen.dart';
+import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
 import 'widgets/hafiz_adaptive_program_tab.dart';
 import 'widgets/hafiz_advanced_drills_view.dart';
 import 'widgets/hafiz_guided_hub_view.dart';
@@ -1051,6 +1053,58 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                 ),
               ),
               actions: [
+                IconButton(
+                  key: const ValueKey('hafiz_studio_ring_btn'),
+                  tooltip: _isId
+                      ? 'Ring Remote Bluetooth'
+                      : 'Bluetooth Ring Remote',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints:
+                      const BoxConstraints(minWidth: 34, minHeight: 34),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(showPrayerRingRemoteSheet(
+                      context,
+                      forceDark: isDark && !isKids,
+                    ));
+                  },
+                  icon: ValueListenableBuilder<PrayerRingInputMode>(
+                    valueListenable:
+                        PrayerRingRemoteService.instance.inputModeNotifier,
+                    builder: (_, ringMode, __) {
+                      final active = ringMode.ringActive;
+                      return Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0xFF10B981).withValues(alpha: 0.22)
+                              : (isKids
+                                  ? Colors.white.withValues(alpha: 0.72)
+                                  : c.surface),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: active
+                                ? const Color(0xFF10B981)
+                                : (isKids
+                                    ? KidsToyboxTheme.inkDark
+                                        .withValues(alpha: 0.25)
+                                    : c.border),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.bluetooth_connected_rounded,
+                          color: active
+                              ? const Color(0xFF10B981)
+                              : (isKids ? KidsToyboxTheme.inkDark : c.text),
+                          size: 16,
+                        ),
+                      );
+                    },
+                  ),
+                ),
                 Center(child: _buildKidsModeTogglePill(isKids)),
                 Center(child: _buildModeSwitcherPill(isDark: isDark && !isKids)),
               ],
@@ -1221,6 +1275,53 @@ class _HafizStudioScreenState extends State<HafizStudioScreen> {
                 ],
               ),
               actions: [
+                IconButton(
+                  key: const ValueKey('hafiz_studio_ring_btn'),
+                  tooltip: _isId
+                      ? 'Ring Remote Bluetooth'
+                      : 'Bluetooth Ring Remote',
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.all(4),
+                  constraints:
+                      const BoxConstraints(minWidth: 34, minHeight: 34),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(showPrayerRingRemoteSheet(
+                      context,
+                      forceDark: isDark && !isKids,
+                    ));
+                  },
+                  icon: ValueListenableBuilder<PrayerRingInputMode>(
+                    valueListenable:
+                        PrayerRingRemoteService.instance.inputModeNotifier,
+                    builder: (_, ringMode, __) {
+                      final active = ringMode.ringActive;
+                      return Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: active
+                              ? const Color(0xFF10B981).withValues(alpha: 0.30)
+                              : Colors.white.withValues(alpha: 0.16),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: active
+                                ? const Color(0xFF34D399)
+                                : Colors.white.withValues(alpha: 0.28),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          Icons.bluetooth_connected_rounded,
+                          color: active
+                              ? const Color(0xFF6EE7B7)
+                              : Colors.white,
+                          size: 16,
+                        ),
+                      );
+                    },
+                  ),
+                ),
                 _buildKidsModeTogglePill(isKids, compact: true),
                 if (AppFlavorConfig.current.flavor != AppFlavor.mihafiz)
                   Center(child: _buildModeSwitcherPill(isDark: true)),

@@ -1189,6 +1189,17 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           case PrayerRingAction.toggleMic:
             unawaited(_toggleVoiceDzikir());
             break;
+          case PrayerRingAction.togglePlayerMode:
+            unawaited(TasbihSoundHelper.instance.setVoiceEnabled(
+              !TasbihSoundHelper.instance.isVoiceEnabled,
+            ));
+            if (mounted) setState(() {});
+            break;
+          case PrayerRingAction.toggleTalqin:
+          case PrayerRingAction.toggleSambungAyat:
+          case PrayerRingAction.toggleTajwid:
+          case PrayerRingAction.toggleHideAyat:
+          case PrayerRingAction.toggleTranslation:
           case PrayerRingAction.none:
             break;
         }
@@ -1210,6 +1221,17 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           case PrayerRingAction.toggleMic:
             unawaited(_toggleVoiceDzikir());
             break;
+          case PrayerRingAction.togglePlayerMode:
+            unawaited(TasbihSoundHelper.instance.setVoiceEnabled(
+              !TasbihSoundHelper.instance.isVoiceEnabled,
+            ));
+            if (mounted) setState(() {});
+            break;
+          case PrayerRingAction.toggleTalqin:
+          case PrayerRingAction.toggleSambungAyat:
+          case PrayerRingAction.toggleTajwid:
+          case PrayerRingAction.toggleHideAyat:
+          case PrayerRingAction.toggleTranslation:
           case PrayerRingAction.none:
             break;
         }
