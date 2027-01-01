@@ -15,6 +15,7 @@ import '../../core/prayer_schedule_service.dart';
 import '../../core/qibla_math.dart';
 import '../../core/quran_study_service.dart';
 import '../../maglis/maglis_controller.dart';
+import '../adhan_clock_screen.dart';
 import '../murottal_video_studio_screen.dart';
 import '../sajadah_smart_view.dart';
 import '../sholat_tutor_view.dart';
@@ -1551,7 +1552,28 @@ class MiPrayFlavorHomeView extends StatelessWidget {
               // 4. Daily 5-Waktu Star Sticker Board (+25 XP / +75 XP bonus)
               MiPrayKidsStickerBoard(snapshot: snap, isId: isId),
 
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+
+              // 4b. Smart Adhan Clock (Jam Adzan Pintar)
+              MiPrayKidsFeatureCard(
+                key: const ValueKey('mipray_kids_card_adhan_clock'),
+                icon: Icons.access_time_filled_rounded,
+                palette: KidsToyboxTheme.gold,
+                title: isId ? 'Jam Adzan Pintar' : 'Smart Adhan Clock',
+                subtitle: isId
+                    ? 'Jam analog & digital bergaya langit sholat, suara adzan & hitung mundur iqomah!'
+                    : 'Analog & digital sky clock, melodious adhan voice & iqamah countdown!',
+                badge: isId ? 'Adzan' : 'Clock',
+                onTap: () => unawaited(
+                  AdhanClockScreen.show(
+                    context,
+                    onOpenPrayerMode: onOpenPrayerMode,
+                    onOpenImamSetup: onOpenImamSetup,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
 
               // 5. Primary Toybox Feature Card: Ayo Sholat! (Prayer Mode & Setup Anak)
               MiPrayKidsFeatureCard(
@@ -1967,7 +1989,7 @@ class MiPrayFlavorHomeView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Flexible(
+                  Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
@@ -1981,6 +2003,55 @@ class MiPrayFlavorHomeView extends StatelessWidget {
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           color: Colors.white.withValues(alpha: 0.92),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Material(
+                    color: const Color(0xFFFDE68A).withValues(alpha: 0.22),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: const Color(0xFFFDE68A).withValues(alpha: 0.65),
+                      ),
+                    ),
+                    child: InkWell(
+                      key: const ValueKey('mipray_hero_adhan_clock_btn'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        unawaited(
+                          AdhanClockScreen.show(
+                            context,
+                            onOpenPrayerMode: onOpenPrayerMode,
+                            onOpenImamSetup: onOpenImamSetup,
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.access_time_filled_rounded,
+                              size: 15,
+                              color: Color(0xFFFEF3C7),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              isId ? 'Jam Adzan' : 'Adhan Clock',
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFFFEF3C7),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -2063,6 +2134,28 @@ class MiPrayFlavorHomeView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
+
+        // 0. Jam Adzan Pintar (Original Mi-Pray Astrolabe & Digital Desk Clock)
+        _FlavorFeatureCard(
+          p: p,
+          icon: Icons.access_time_filled_rounded,
+          gradient: const [Color(0xFF0F766E), Color(0xFFD97706)],
+          title: isId
+              ? 'Jam Adzan Pintar & Mode Meja'
+              : 'Smart Adhan & Desk Clock',
+          subtitle: isId
+              ? 'Jam Astrolabe & Digital layar penuh, langit 5 waktu, suara Muadzin, jawab adzan & timer iqomah'
+              : 'Fullscreen Astrolabe & Digital clock, dynamic prayer sky, Muadzin voice & iqamah timer',
+          badge: isId ? 'Adzan Live' : 'Live Clock',
+          onTap: () => unawaited(
+            AdhanClockScreen.show(
+              context,
+              onOpenPrayerMode: onOpenPrayerMode,
+              onOpenImamSetup: onOpenImamSetup,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
 
         // 1. Prayer Mode / Mode Imam (Full-width featured card)
         _FlavorFeatureCard(
