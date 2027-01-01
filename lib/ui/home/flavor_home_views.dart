@@ -10,7 +10,6 @@ import '../../core/app_flavor.dart';
 import '../../core/app_state.dart';
 import '../../core/hafiz_srs_service.dart';
 import '../../core/highlighting_controller.dart';
-import '../../core/prayer_flow_models.dart';
 import '../../core/prayer_schedule_service.dart';
 import '../../core/qibla_math.dart';
 import '../../core/quran_study_service.dart';
@@ -1781,14 +1780,6 @@ class MiPrayFlavorHomeView extends StatelessWidget {
     required double qiblaDeg,
     required double qiblaKm,
   }) {
-    final slots = const [
-      PrayerSlotKind.subuh,
-      PrayerSlotKind.dzuhur,
-      PrayerSlotKind.ashar,
-      PrayerSlotKind.maghrib,
-      PrayerSlotKind.isya,
-    ];
-
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final Color pillBg =
         p.isDark ? const Color(0xF205271B) : const Color(0xFAFFFFFF);
@@ -1926,221 +1917,12 @@ class MiPrayFlavorHomeView extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
-        // Live Prayer Countdown + 5-Waktu Hero Card
-        _FlavorHeroBannerCard(
-          gradient: AppFlavorConfig.miprayConfig.heroGradient,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.20),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '🕌 ${isId ? 'Berikutnya' : 'Next'}: ${snap.nextSlot.label(isId: isId)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'cairo',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      '🧭 ${qiblaDeg.toStringAsFixed(0)}° • ${qiblaKm.toStringAsFixed(0)} km',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white.withValues(alpha: 0.90),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    PrayerScheduleSnapshot.formatHm(snap.nextSlotTime),
-                    style: const TextStyle(
-                      fontFamily: 'cairo',
-                      fontSize: 32,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                      height: 1.0,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text(
-                        isId
-                            ? 'dalam ${snap.formatCountdown(isId: true)}'
-                            : 'in ${snap.formatCountdown(isId: false)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'cairo',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white.withValues(alpha: 0.92),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Material(
-                    color: const Color(0xFFFDE68A).withValues(alpha: 0.22),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: const Color(0xFFFDE68A).withValues(alpha: 0.65),
-                      ),
-                    ),
-                    child: InkWell(
-                      key: const ValueKey('mipray_hero_adhan_clock_btn'),
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        unawaited(
-                          AdhanClockScreen.show(
-                            context,
-                            onOpenPrayerMode: onOpenPrayerMode,
-                            onOpenImamSetup: onOpenImamSetup,
-                          ),
-                        );
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.access_time_filled_rounded,
-                              size: 15,
-                              color: Color(0xFFFEF3C7),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              isId ? 'Jam Adzan' : 'Adhan Clock',
-                              style: const TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFFFEF3C7),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              ValueListenableBuilder<Set<PrayerSlotKind>>(
-                valueListenable: svc.completedTodayNotifier,
-                builder: (_, doneSet, __) {
-                  return Row(
-                    children: slots.map((slot) {
-                      final isNext = snap.nextSlot == slot;
-                      final isDone = doneSet.contains(slot);
-                      return Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            unawaited(svc.toggleSlotCompleted(slot));
-                          },
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            decoration: BoxDecoration(
-                              color: isNext
-                                  ? Colors.white.withValues(alpha: 0.28)
-                                  : Colors.black.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isNext
-                                    ? Colors.white.withValues(alpha: 0.7)
-                                    : Colors.white.withValues(alpha: 0.18),
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                Text(
-                                  slot.label(isId: isId),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  PrayerScheduleSnapshot.formatHm(
-                                    snap.timeForSlot(slot),
-                                  ),
-                                  style: const TextStyle(
-                                    fontFamily: 'cairo',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Icon(
-                                  isDone
-                                      ? Icons.check_circle_rounded
-                                      : Icons.radio_button_unchecked_rounded,
-                                  size: 13,
-                                  color: isDone
-                                      ? const Color(0xFFA7F3D0)
-                                      : Colors.white.withValues(alpha: 0.6),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // 0. Jam Adzan Pintar — Live Panoramic Desk Clock Preview Banner
+        // 0. Unified Single Jam Adzan Pintar — Live Panoramic Desk Clock Hero Card
         MiPrayAdhanClockPreviewBanner(
           onOpenPrayerMode: onOpenPrayerMode,
           onOpenImamSetup: onOpenImamSetup,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
 
         // 1. Prayer Mode / Mode Imam (Full-width featured card)
         _FlavorFeatureCard(
