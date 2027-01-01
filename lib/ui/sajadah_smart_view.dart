@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:recite_quran/recite_quran.dart' as rq;
-import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../audio/tasbih_sound_helper.dart';
@@ -239,6 +238,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           _tasbihCount = 0;
           _customTasbihTarget = null;
         });
+        _syncDzikirMatcherForActive(resetAsr: true);
         _scrollTasbihStripToPreset(idx);
         if (result.savedItem != null) {
           ScaffoldMessenger.of(context)
@@ -262,6 +262,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         _tasbihCount = 0;
         _customTasbihTarget = null;
       });
+      _syncDzikirMatcherForActive(resetAsr: true);
       _scrollTasbihStripToPreset(_tasbihIndex);
     }
   }
@@ -437,9 +438,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       _alMatsuratPassageCompletedGuard = false;
     });
     if (_voiceDzikirActive && nextItem.isQuranPassage) {
+      AppState.instance.isTasbihAsrListening = false;
+      AppState.instance.onTasbihAsrTranscript = null;
       unawaited(_bindAlMatsuratQuranEngine(nextItem));
     } else {
       _unbindAlMatsuratQuranEngine();
+      if (_voiceDzikirActive) {
+        AppState.instance.isTasbihAsrListening = true;
+        AppState.instance.onTasbihAsrTranscript = _onTasbihAsrTranscript;
+      }
+      _syncDzikirMatcherForActive(resetAsr: true);
     }
   }
 
@@ -573,17 +581,21 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     }
   }
 
-  // Hands-free Voice Dzikir (Low-latency AGC/AEC mic stream + TasbihVoiceDetector
-  // for Tasbih, and Mushaf AppAudioProcessor for Al-Ma'tsurat Quran ASR)
+  // Hands-free Voice Dzikir powered by on-device Sherpa-ONNX Arabic ASR +
+  // strict TasbihDzikirPhraseMatcher (verifies the actual spoken dhikr lafal
+  // so background noise, chatter, or wrong phrases are never counted).
   bool _voiceDzikirActive = false;
   bool _voiceDzikirStarting = false;
   bool _voiceSpeakingNow = false;
   double _voiceLiveLevel = 0.0;
   String? _voiceDzikirError;
+  String _tasbihAsrHeardText = '';
+  bool _tasbihAsrLastMatched = false;
+  DateTime _tasbihAsrMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _wasTasbihAsrMuted = false;
+  int _tasbihSilenceChunks = 0;
   final AppAudioProcessor _dzikirAudioProc = AppAudioProcessor();
-  final TasbihVoiceDetector _voiceDetector = TasbihVoiceDetector();
-  AudioRecorder? _tasbihVoiceRecorder;
-  StreamSubscription<Uint8List>? _tasbihVoiceSub;
+  final TasbihDzikirPhraseMatcher _dzikirMatcher = TasbihDzikirPhraseMatcher();
 
   bool _checkWudhu = false;
   bool _checkQiblaLocked = false;
@@ -640,11 +652,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           )
         : null;
     final bool shouldSpeak = qariAsset != null;
-    if (_voiceDzikirActive) {
+    if (_voiceDzikirActive && (isTarget || shouldSpeak)) {
+      // Mute Sherpa ASR while target chime or Qari voice plays from speaker,
+      // plus 520ms echo tail, so speaker audio never triggers a false count.
+      // Regular 35ms wooden bead clicks do NOT mute ASR so fast dhikr stays seamless.
       final int guardMs = isTarget
-          ? (shouldSpeak ? 2400 : 650)
-          : (shouldSpeak ? 1800 : (isNextSwitch ? 220 : 120));
-      _voiceDetector.suppressForMs(guardMs);
+          ? (shouldSpeak ? 2900 : 850)
+          : 2200;
+      final DateTime muteTarget =
+          DateTime.now().add(Duration(milliseconds: guardMs));
+      if (muteTarget.isAfter(_tasbihAsrMuteUntil)) {
+        _tasbihAsrMuteUntil = muteTarget;
+      }
     }
     _tasbihTargetVoiceTimer?.cancel();
     if (isTarget) {
@@ -801,6 +820,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               _tasbihCount = 0;
               _customTasbihTarget = null;
             });
+            _syncDzikirMatcherForActive(resetAsr: true);
             _scrollTasbihStripToPreset(nextIdx);
           }
         });
@@ -824,30 +844,75 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     }
   }
 
-  void _applyTasbihVoiceResult(TasbihVoiceFrameResult res) {
+  void _syncDzikirMatcherForActive({bool resetAsr = false}) {
+    if (_dzikirSubMode == 1) {
+      final item = _currentAlMatsuratItem;
+      _dzikirMatcher.configure(
+        dzikirId: 'almatsurat_${item.id}',
+        targetArabic: item.arabicFor(_alMatsuratTime),
+        targetLatin: item.titleId,
+      );
+    } else {
+      final preset = _activeTasbihPreset;
+      _dzikirMatcher.configure(
+        dzikirId: preset.id,
+        targetArabic: preset.arabic,
+        targetLatin: preset.latin,
+      );
+    }
+    _tasbihAsrHeardText = '';
+    _tasbihAsrLastMatched = false;
+    _tasbihSilenceChunks = 0;
+    if (resetAsr && _voiceDzikirActive) {
+      AppState.instance.onPracticeStudioAsrReset?.call();
+    }
+  }
+
+  void _onTasbihAsrTranscript(String text, bool isFinal) {
     if (!mounted || !_voiceDzikirActive) return;
-    if (res.detectedCount > 0) {
-      for (int c = 0; c < res.detectedCount; c++) {
+    if (_dzikirSubMode == 1 && _currentAlMatsuratItem.isQuranPassage) return;
+    if (DateTime.now().isBefore(_tasbihAsrMuteUntil)) return;
+
+    // Guarantee matcher is always synchronized to the currently selected dhikr.
+    final String expectedId = _dzikirSubMode == 1
+        ? 'almatsurat_${_currentAlMatsuratItem.id}'
+        : _activeTasbihPreset.id;
+    if (_dzikirMatcher.dzikirId != expectedId) {
+      _syncDzikirMatcherForActive(resetAsr: false);
+    }
+
+    final int matched = _dzikirMatcher.ingestTranscript(text, isFinal: isFinal);
+    final String heard = _dzikirMatcher.lastHeardArabic;
+
+    if (matched > 0) {
+      _tasbihAsrHeardText = heard;
+      _tasbihAsrLastMatched = true;
+      for (int i = 0; i < matched; i++) {
+        if (!mounted || !_voiceDzikirActive) break;
         if (_dzikirSubMode == 1) {
           _incrementAlMatsurat(fromVoice: true);
         } else {
+          final int beforeTarget = _effectiveTasbihTarget(_activeTasbihPreset);
           _incrementTasbih(fromVoice: true);
+          // Stop counting overflow repeats from the same transcript once target is hit
+          if (beforeTarget > 0 && _tasbihCount >= beforeTarget) {
+            _dzikirMatcher.resetStreamingState();
+            AppState.instance.onPracticeStudioAsrReset?.call();
+            break;
+          }
         }
       }
-      if (mounted) {
-        setState(() {
-          _voiceSpeakingNow = res.speakingNow;
-          _voiceLiveLevel = res.liveLevel;
-        });
-      }
+      if (mounted) setState(() {});
       return;
     }
-    if ((_voiceSpeakingNow != res.speakingNow) ||
-        (res.liveLevel - _voiceLiveLevel).abs() > 0.05) {
-      setState(() {
-        _voiceSpeakingNow = res.speakingNow;
-        _voiceLiveLevel = res.liveLevel;
-      });
+
+    if (heard != _tasbihAsrHeardText || _tasbihAsrLastMatched) {
+      if (mounted) {
+        setState(() {
+          _tasbihAsrHeardText = heard;
+          _tasbihAsrLastMatched = false;
+        });
+      }
     }
   }
 
@@ -856,155 +921,141 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     setState(() {
       _voiceDzikirStarting = true;
       _voiceDzikirError = null;
+      _tasbihAsrHeardText = '';
+      _tasbihAsrLastMatched = false;
     });
     final isId = AppState.instance.isIndonesian;
     try {
       final bool isQuranPassage =
           _dzikirSubMode == 1 && _currentAlMatsuratItem.isQuranPassage;
 
-      _voiceDetector.reset();
+      // 1. Check microphone permission first via Mushaf's AppAudioProcessor
+      //    (exact 16kHz 480ms Float32 PCM chunks + Android AudioSession protection).
+      final bool allowed = await _dzikirAudioProc.hasPermission();
+      if (!allowed) {
+        if (mounted) {
+          setState(() {
+            _voiceDzikirStarting = false;
+            _voiceDzikirError = isId
+                ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Dzikir Suara AI.'
+                : 'Microphone permission denied. Allow mic for Voice Dzikir AI.';
+          });
+        }
+        return;
+      }
 
-      if (isQuranPassage) {
-        final bool allowed = await _dzikirAudioProc.hasPermission();
-        if (!allowed) {
-          if (mounted) {
-            setState(() {
-              _voiceDzikirStarting = false;
-              _voiceDzikirError = isId
-                  ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Dzikir Suara.'
-                  : 'Microphone permission denied. Allow mic for Voice Dzikir.';
-            });
-          }
+      // 2. Ensure on-device Sherpa-ONNX Arabic ASR model is ready so AI strictly
+      //    verifies the spoken dhikr lafal (never counting random noise/chatter).
+      final ensureAi = AppState.instance.onPracticeStudioEnsureAiReady;
+      if (ensureAi != null) {
+        final bool aiReady = await ensureAi(context);
+        if (!mounted) return;
+        if (!aiReady) {
+          setState(() {
+            _voiceDzikirStarting = false;
+            _voiceDzikirError = isId
+                ? 'Model AI Lafal Arab belum siap. Ketuk lagi untuk mengaktifkan AI.'
+                : 'Arabic Speech AI model is not ready. Tap again to initialize AI.';
+          });
           return;
         }
+      }
 
-        final qItem = _currentAlMatsuratItem;
-        unawaited(_bindAlMatsuratQuranEngine(qItem));
-        unawaited(AppState.instance.onPracticeStudioEnsureAiReady
-            ?.call(context)
-            .then((ok) {
-          if (ok &&
-              mounted &&
-              _voiceDzikirActive &&
-              _dzikirSubMode == 1 &&
-              _currentAlMatsuratItem.id == qItem.id) {
-            unawaited(_bindAlMatsuratQuranEngine(qItem));
+      // 3. Configure strict lafal matcher (for Tasbih & non-Quran Al-Ma'tsurat)
+      _syncDzikirMatcherForActive(resetAsr: false);
+      if (!isQuranPassage && !_dzikirMatcher.hasArabicTarget) {
+        if (mounted) {
+          setState(() {
+            _voiceDzikirStarting = false;
+            _voiceDzikirError = isId
+                ? 'Tambahkan teks Arab pada dzikir custom agar AI bisa memverifikasi lafalnya.'
+                : 'Add Arabic text to this custom dhikr so AI can verify the spoken phrase.';
+          });
+        }
+        return;
+      }
+
+      _wasTasbihAsrMuted = false;
+      _tasbihAsrMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
+      _tasbihSilenceChunks = 0;
+
+      if (isQuranPassage) {
+        AppState.instance.isTasbihAsrListening = false;
+        AppState.instance.onTasbihAsrTranscript = null;
+        unawaited(_bindAlMatsuratQuranEngine(_currentAlMatsuratItem));
+      } else {
+        _unbindAlMatsuratQuranEngine();
+        AppState.instance.onPracticeStudioAsrReset?.call();
+        AppState.instance.onTasbihAsrTranscript = _onTasbihAsrTranscript;
+        AppState.instance.isTasbihAsrListening = true;
+      }
+
+      _voiceDzikirActive = true;
+      await _dzikirAudioProc.start(
+        onChunk: (Float32List chunk, bool isFinal) {
+          if (!mounted || !_voiceDzikirActive || chunk.isEmpty) return;
+
+          // Compute live mic meter (visual animation ONLY — never increments count!)
+          double sumSq = 0.0;
+          for (int i = 0; i < chunk.length; i++) {
+            final double s = chunk[i];
+            sumSq += s * s;
           }
-        }));
+          final double rms = math.sqrt(sumSq / math.max(1, chunk.length));
+          final double normLevel = (rms * 14.0).clamp(0.0, 1.0);
+          final bool speaking = rms >= 0.012;
+          if ((_voiceSpeakingNow != speaking) ||
+              (normLevel - _voiceLiveLevel).abs() > 0.05) {
+            setState(() {
+              _voiceSpeakingNow = speaking;
+              _voiceLiveLevel = normLevel;
+            });
+          }
 
-        _voiceDzikirActive = true;
-        await _dzikirAudioProc.start(
-          onChunk: (Float32List chunk, bool isFinal) {
-            if (!mounted || !_voiceDzikirActive || chunk.isEmpty) return;
+          final bool activeQuranPassage =
+              _dzikirSubMode == 1 && _currentAlMatsuratItem.isQuranPassage;
+          if (activeQuranPassage) {
             final ctrl = AppState.instance.highlightingController;
             if (ctrl != null) {
               if (ctrl.isAudioActive) ctrl.clearAudio();
               ctrl.feed(chunk, isFinal: isFinal);
             }
-            double sumSq = 0.0;
-            for (int i = 0; i < chunk.length; i++) {
-              final double s = chunk[i];
-              sumSq += s * s;
-            }
-            final double rms = math.sqrt(sumSq / math.max(1, chunk.length));
-            final double normLevel = (rms * 14.0).clamp(0.0, 1.0);
-            final bool speaking = rms >= 0.012;
-            if ((_voiceSpeakingNow != speaking) ||
-                (normLevel - _voiceLiveLevel).abs() > 0.05) {
-              setState(() {
-                _voiceSpeakingNow = speaking;
-                _voiceLiveLevel = normLevel;
-              });
-            }
-          },
-        );
-      } else {
-        // Low-latency AGC/AEC direct mic stream for Tasbih & non-Quran Duas
-        // so quiet phone & browser microphones detect dhikr accurately and
-        // immediately without 480ms lag or noise-floor poisoning.
-        final rec = AudioRecorder();
-        final bool allowed = await rec.hasPermission();
-        if (!allowed) {
-          try {
-            await rec.dispose();
-          } catch (_) {}
-          if (mounted) {
-            setState(() {
-              _voiceDzikirStarting = false;
-              _voiceDzikirError = isId
-                  ? 'Izin mikrofon ditolak. Aktifkan izin mic untuk Dzikir Suara.'
-                  : 'Microphone permission denied. Allow mic for Voice Dzikir.';
-            });
+            return;
           }
-          return;
-        }
 
-        const configs = <RecordConfig>[
-          RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: TasbihVoiceDetector.sampleRate,
-            numChannels: 1,
-            autoGain: true,
-            echoCancel: true,
-            noiseSuppress: true,
-          ),
-          RecordConfig(
-            encoder: AudioEncoder.pcm16bits,
-            sampleRate: TasbihVoiceDetector.sampleRate,
-            numChannels: 1,
-          ),
-        ];
+          // Speaker echo guard while target chime or Qari voice plays
+          final DateTime now = DateTime.now();
+          if (now.isBefore(_tasbihAsrMuteUntil)) {
+            _wasTasbihAsrMuted = true;
+            _dzikirAudioProc.clearBuffer();
+            return;
+          }
+          if (_wasTasbihAsrMuted) {
+            _wasTasbihAsrMuted = false;
+            _dzikirAudioProc.clearBuffer();
+            _dzikirMatcher.resetStreamingState();
+            AppState.instance.onPracticeStudioAsrReset?.call();
+            return;
+          }
 
-        Stream<Uint8List>? stream;
-        for (final cfg in configs) {
-          try {
-            stream = await rec.startStream(cfg);
-            break;
-          } catch (_) {}
-        }
+          // Keep Sherpa streaming decoder crisp on long 100x sessions during natural pauses
+          if (!speaking) {
+            _tasbihSilenceChunks++;
+            if (_tasbihSilenceChunks >= 2 &&
+                _dzikirMatcher.lastNormalizedLength >= 180) {
+              _tasbihSilenceChunks = 0;
+              _dzikirMatcher.resetStreamingState();
+              AppState.instance.onPracticeStudioAsrReset?.call();
+            }
+          } else {
+            _tasbihSilenceChunks = 0;
+          }
 
-        _voiceDzikirActive = true;
-        if (stream != null) {
-          _tasbihVoiceRecorder = rec;
-          _tasbihVoiceSub = stream.listen(
-            (Uint8List rawBytes) {
-              if (!mounted || !_voiceDzikirActive || rawBytes.isEmpty) return;
-              final bool longDua =
-                  _dzikirSubMode == 1 && _currentAlMatsuratItem.isLongDua;
-              final res = _voiceDetector.processPcm16Bytes(
-                rawBytes,
-                longDua: longDua,
-              );
-              _applyTasbihVoiceResult(res);
-            },
-            onError: (Object err) {
-              if (!mounted) return;
-              setState(() {
-                _voiceDzikirError = isId
-                    ? 'Stream mikrofon terputus: $err'
-                    : 'Mic stream error: $err';
-              });
-            },
-          );
-        } else {
-          // Graceful fallback to AppAudioProcessor if direct stream is unavailable
-          try {
-            await rec.dispose();
-          } catch (_) {}
-          await _dzikirAudioProc.start(
-            onChunk: (Float32List chunk, bool isFinal) {
-              if (!mounted || !_voiceDzikirActive || chunk.isEmpty) return;
-              final bool longDua =
-                  _dzikirSubMode == 1 && _currentAlMatsuratItem.isLongDua;
-              final res = _voiceDetector.processFloat32(
-                chunk,
-                longDua: longDua,
-              );
-              _applyTasbihVoiceResult(res);
-            },
-          );
-        }
-      }
+          // Stream live 16kHz PCM directly into Sherpa-ONNX Arabic ASR!
+          AppState.instance.onPracticeStudioAsrFeedChunk
+              ?.call(chunk, isFinal: isFinal);
+        },
+      );
 
       if (mounted) {
         setState(() {
@@ -1015,14 +1066,14 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         });
       }
     } catch (e) {
-      _voiceDzikirActive = false;
+      await _stopVoiceDzikir();
       if (mounted) {
         setState(() {
           _voiceDzikirActive = false;
           _voiceDzikirStarting = false;
           _voiceDzikirError = isId
-              ? 'Gagal mengaktifkan mikrofon: $e'
-              : 'Failed to start microphone: $e';
+              ? 'Gagal mengaktifkan mikrofon AI: $e'
+              : 'Failed to start AI microphone: $e';
         });
       }
     }
@@ -1030,25 +1081,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
   Future<void> _stopVoiceDzikir() async {
     _unbindAlMatsuratQuranEngine();
+    AppState.instance.isTasbihAsrListening = false;
+    AppState.instance.onTasbihAsrTranscript = null;
+    AppState.instance.onPracticeStudioAsrReset?.call();
     _voiceDzikirActive = false;
     _voiceDzikirStarting = false;
     _voiceSpeakingNow = false;
     _voiceLiveLevel = 0.0;
-    _voiceDetector.reset();
-    try {
-      await _tasbihVoiceSub?.cancel();
-    } catch (_) {}
-    _tasbihVoiceSub = null;
-    final rec = _tasbihVoiceRecorder;
-    _tasbihVoiceRecorder = null;
-    if (rec != null) {
-      try {
-        await rec.stop();
-      } catch (_) {}
-      try {
-        await rec.dispose();
-      } catch (_) {}
-    }
+    _tasbihAsrHeardText = '';
+    _tasbihAsrLastMatched = false;
+    _wasTasbihAsrMuted = false;
+    _tasbihSilenceChunks = 0;
+    _dzikirMatcher.resetStreamingState();
     try {
       await _dzikirAudioProc.stop();
     } catch (_) {}
@@ -1122,6 +1166,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                 _tasbihCount = 0;
                 _customTasbihTarget = null;
               });
+              _syncDzikirMatcherForActive(resetAsr: true);
             }
             break;
           case PrayerRingAction.nextRakaat:
@@ -1139,6 +1184,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               _tasbihCount = 0;
               _customTasbihTarget = null;
             });
+            _syncDzikirMatcherForActive(resetAsr: true);
             break;
           case PrayerRingAction.toggleMic:
             unawaited(_toggleVoiceDzikir());
@@ -3066,6 +3112,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     if (_dzikirSubMode == 0) return;
                     _unbindAlMatsuratQuranEngine();
                     setState(() => _dzikirSubMode = 0);
+                    if (_voiceDzikirActive) {
+                      AppState.instance.onTasbihAsrTranscript =
+                          _onTasbihAsrTranscript;
+                      AppState.instance.isTasbihAsrListening = true;
+                    }
+                    _syncDzikirMatcherForActive(resetAsr: true);
                   },
                 ),
                 if (!isKids) ...[
@@ -3112,9 +3164,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     setState(() => _dzikirSubMode = 1);
                     if (_voiceDzikirActive &&
                         _currentAlMatsuratItem.isQuranPassage) {
+                      AppState.instance.isTasbihAsrListening = false;
+                      AppState.instance.onTasbihAsrTranscript = null;
                       unawaited(
                         _bindAlMatsuratQuranEngine(_currentAlMatsuratItem),
                       );
+                    } else {
+                      if (_voiceDzikirActive) {
+                        AppState.instance.onTasbihAsrTranscript =
+                            _onTasbihAsrTranscript;
+                        AppState.instance.isTasbihAsrListening = true;
+                      }
+                      _syncDzikirMatcherForActive(resetAsr: true);
                     }
                   },
                 ),
@@ -3667,6 +3728,32 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _tasbihAsrHeardText.isNotEmpty
+                          ? (_tasbihAsrLastMatched
+                              ? (isId
+                                  ? '✅ Lafal cocok: $_tasbihAsrHeardText'
+                                  : '✅ Matched: $_tasbihAsrHeardText')
+                              : (isId
+                                  ? '🎙️ Terdengar: $_tasbihAsrHeardText (baca ${preset.latin})'
+                                  : '🎙️ Heard: $_tasbihAsrHeardText (say ${preset.latin})'))
+                          : (isId
+                              ? '🎙️ AI Lafal Aktif • Ucapkan "${preset.latin}"'
+                              : '🎙️ Speech AI Active • Recite "${preset.latin}"'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _tasbihAsrLastMatched
+                            ? const Color(0xFF34D399)
+                            : (isKids
+                                ? KidsToyboxTheme.inkMuted
+                                : const Color(0xFF94A3B8)),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
                   if (_voiceDzikirError != null) ...[
                     const SizedBox(height: 6),
@@ -4060,6 +4147,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       _tasbihCount = 0;
       _customTasbihTarget = null;
     });
+    _syncDzikirMatcherForActive(resetAsr: true);
     _scrollTasbihStripToPreset(clamped);
   }
 

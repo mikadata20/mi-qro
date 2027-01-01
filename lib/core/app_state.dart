@@ -865,6 +865,14 @@ class AppState extends ChangeNotifier {
   /// Sherpa-ONNX ASR for Arabic keyword spotting (Allahu Akbar, Sami'allahu, Aamiin, Salam).
   bool isLiveSholatAsrListening = false;
 
+  /// True while Tasbih / Al-Ma'tsurat Voice Dzikir streams live 16kHz mic chunks
+  /// through offline Sherpa-ONNX ASR for strict Arabic dhikr phrase verification.
+  bool isTasbihAsrListening = false;
+
+  /// Callback invoked by the ASR host whenever a partial or final Arabic transcript
+  /// arrives during an active Tasbih / Al-Ma'tsurat Voice Dzikir session.
+  void Function(String text, bool isFinal)? onTasbihAsrTranscript;
+
   /// Callback invoked by the ASR host whenever a partial or final transcript arrives
   /// during an active Live Sholat session.
   void Function(String text, bool isFinal)? onLiveSholatAsrTranscript;

@@ -631,6 +631,12 @@ class _OrchestratorState extends State<_Orchestrator>
         }
         return;
       }
+      if (AppState.instance.isTasbihAsrListening && mounted) {
+        if (res.text.isNotEmpty || res.isFinal) {
+          AppState.instance.onTasbihAsrTranscript?.call(res.text, res.isFinal);
+        }
+        return;
+      }
       if (AppState.instance.isLiveSholatAsrListening && _isRecording && mounted) {
         if (res.text.isNotEmpty || res.isFinal) {
           AppState.instance.onLiveSholatAsrTranscript?.call(res.text, res.isFinal);
@@ -1191,6 +1197,8 @@ class _OrchestratorState extends State<_Orchestrator>
     AppState.instance.onPracticeStudioAsrReset = null;
     AppState.instance.onPracticeStudioDetectAyah = null;
     AppState.instance.onPracticeStudioEnsureAiReady = null;
+    AppState.instance.isTasbihAsrListening = false;
+    AppState.instance.onTasbihAsrTranscript = null;
     AppState.instance.trackerConfigNotifier
         .removeListener(_onTrackerConfigChanged);
     _ctrl?.removeListener(_onControllerProgressTick);
