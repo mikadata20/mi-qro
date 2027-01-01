@@ -65,10 +65,15 @@ class TasbihSoundHelper {
   AudioPlayer? _nextPlayer;
   AudioPlayer? _targetPlayer;
 
-  // Cached per-asset offline Qari voice players for zero-latency repeated taps.
-  final Map<String, AudioPlayer> _qariPlayers = <String, AudioPlayer>{};
-  final Map<String, Future<AudioPlayer?>> _qariPlayerLoads =
-      <String, Future<AudioPlayer?>>{};
+  // Dual alternating per-asset Qari voice players ([slotA, slotB]) so rapid
+  // taps NEVER contend on a single playing/completed AudioPlayer, and NEVER
+  // call `.stop()` (which puts just_audio into ProcessingState.idle and causes
+  // intermittent silence on subsequent taps!).
+  final Map<String, List<AudioPlayer>> _qariPlayerPairs =
+      <String, List<AudioPlayer>>{};
+  final Map<String, int> _qariSlotCursor = <String, int>{};
+  final Map<String, Future<List<AudioPlayer>?>> _qariPlayerLoads =
+      <String, Future<List<AudioPlayer>?>>{};
   AudioPlayer? _activeQariPlayer;
 
   static Uint8List? _beadWav;
@@ -199,10 +204,6 @@ class TasbihSoundHelper {
   }
 
   /// Plays a crisp warm wooden Tasbih bead knock (+1 count).
-  ///
-  /// When [subtle] is true (e.g. while an authentic Qari dhikr clip is also
-  /// playing on the same tap), the click is softened so it gives tactile
-  /// feedback without masking the Qari's initial consonant.
   Future<void> playBeadClick({bool force = false, bool subtle = false}) async {
     if (!force && !enabledNotifier.value) return;
     await _ensureAudioReady();
@@ -261,9 +262,15 @@ class TasbihSoundHelper {
   }) async {
     try {
       if (player != null) {
+        if (player.processingState == ProcessingState.idle) {
+          await player.setAudioSource(_TasbihMemoryAudioSource(wav));
+        }
+        if (player.playing) {
+          await player.pause();
+        }
         await player.setVolume(volume);
         await player.seek(Duration.zero);
-        unawaited(player.play());
+        unawaited(player.play().catchError((_) {}));
         return;
       }
       await MaqamToneSynthesizer.instance.playWavBytes(wav, volume: volume);
@@ -345,23 +352,30 @@ class TasbihSoundHelper {
         .trim();
   }
 
-  Future<AudioPlayer?> _ensureQariPlayer(String assetPath) async {
-    final AudioPlayer? existing = _qariPlayers[assetPath];
-    if (existing != null) return existing;
-    final Future<AudioPlayer?>? pending = _qariPlayerLoads[assetPath];
+  Future<AudioPlayer> _buildQariSlotPlayer(String assetPath) async {
+    final player = AudioPlayer(
+      handleInterruptions: false,
+      handleAudioSessionActivation: false,
+      androidApplyAudioAttributes: false,
+    );
+    await player.setAsset(assetPath);
+    await player.setVolume(0.96);
+    return player;
+  }
+
+  Future<List<AudioPlayer>?> _ensureQariPair(String assetPath) async {
+    final List<AudioPlayer>? existing = _qariPlayerPairs[assetPath];
+    if (existing != null && existing.isNotEmpty) return existing;
+    final Future<List<AudioPlayer>?>? pending = _qariPlayerLoads[assetPath];
     if (pending != null) return pending;
 
-    final Future<AudioPlayer?> loader = () async {
+    final Future<List<AudioPlayer>?> loader = () async {
       try {
-        final player = AudioPlayer(
-          handleInterruptions: false,
-          handleAudioSessionActivation: false,
-          androidApplyAudioAttributes: false,
-        );
-        await player.setAsset(assetPath);
-        await player.setVolume(0.96);
-        _qariPlayers[assetPath] = player;
-        return player;
+        final slotA = await _buildQariSlotPlayer(assetPath);
+        final slotB = await _buildQariSlotPlayer(assetPath);
+        final pair = <AudioPlayer>[slotA, slotB];
+        _qariPlayerPairs[assetPath] = pair;
+        return pair;
       } catch (e) {
         debugPrint('[TasbihSoundHelper] load Qari asset $assetPath error: $e');
         return null;
@@ -373,8 +387,8 @@ class TasbihSoundHelper {
     return loader;
   }
 
-  /// Preloads the bundled human Qari audio player for the given dhikr so the
-  /// very first tap or target completion plays with zero latency (including Web).
+  /// Preloads the bundled human Qari audio player pair for the given dhikr so
+  /// the very first tap and rapid 33× taps play with zero latency or dropouts.
   Future<void> preloadDzikir({
     String? dzikirId,
     String arabic = '',
@@ -386,16 +400,17 @@ class TasbihSoundHelper {
       latin: latin,
     );
     if (assetPath == null) return;
-    await _ensureQariPlayer(assetPath);
+    await _ensureQariPair(assetPath);
   }
 
   /// Plays the authentic offline human Qari dhikr recording (e.g. Subhanallah,
   /// Alhamdulillah, Allahu Akbar, Astaghfirullah, Laa ilaaha illallah) when
   /// "Lafadz Qari" is enabled.
   ///
-  /// Interrupts any prior dhikr clip immediately so rapid 33× taps stay crisp
-  /// and never overlap. Returns `false` cleanly if the dhikr has no bundled
-  /// human Qari asset (never falls back to stiff robotic Arabic TTS).
+  /// Uses a dual-slot alternating player pool per asset and pauses (never
+  /// `.stop()`s!) previous playback so cached players never enter
+  /// `ProcessingState.idle` and rapid 33× taps play 100% consistently on both
+  /// Web and Android/iOS.
   Future<bool> speakDzikir({
     String? dzikirId,
     String arabic = '',
@@ -412,33 +427,77 @@ class TasbihSoundHelper {
 
     final int epoch = ++_speakEpoch;
     try {
-      final AudioPlayer? player = await _ensureQariPlayer(assetPath);
-      if (player == null || epoch != _speakEpoch) return false;
+      final List<AudioPlayer>? pair = await _ensureQariPair(assetPath);
+      if (pair == null || pair.isEmpty || epoch != _speakEpoch) return false;
 
+      final int idx = (_qariSlotCursor[assetPath] ?? 0) % pair.length;
+      _qariSlotCursor[assetPath] = idx + 1;
+      AudioPlayer player = pair[idx];
+
+      // Pause (NEVER stop!) any previously playing Qari slot so its loaded
+      // audio buffer stays hot and ready for instant reuse.
       final AudioPlayer? previous = _activeQariPlayer;
       if (previous != null && previous != player) {
         try {
-          await previous.stop();
+          if (previous.playing) {
+            await previous.pause();
+          }
+          await previous.seek(Duration.zero);
         } catch (_) {}
       }
-      _activeQariPlayer = player;
+
+      if (epoch != _speakEpoch) return false;
+
+      // Self-heal if this slot ever became idle (e.g. browser evicted media).
+      if (player.processingState == ProcessingState.idle) {
+        try {
+          await player.setAsset(assetPath);
+        } catch (_) {
+          // Recreate slot cleanly if the underlying player errored out.
+          try {
+            await player.dispose();
+          } catch (_) {}
+          player = await _buildQariSlotPlayer(assetPath);
+          pair[idx] = player;
+        }
+      }
+
+      if (player.playing) {
+        await player.pause();
+      }
+      await player.setVolume(0.96);
       await player.seek(Duration.zero);
       if (epoch != _speakEpoch) return false;
-      unawaited(player.play());
+
+      _activeQariPlayer = player;
+      unawaited(
+        player.play().catchError((Object e) {
+          debugPrint('[TasbihSoundHelper] Qari play error ($assetPath): $e');
+          // Evict broken pair so the next tap rebuilds cleanly.
+          _qariPlayerPairs.remove(assetPath);
+        }),
+      );
       return true;
     } catch (e) {
       debugPrint('[TasbihSoundHelper] speakDzikir error: $e');
+      _qariPlayerPairs.remove(assetPath);
       return false;
     }
   }
 
-  /// Immediately stops any ongoing Qari dhikr playback.
+  /// Immediately pauses & rewinds any ongoing Qari dhikr playback without
+  /// unloading its cached audio source.
   void stopSpeaking() {
     _speakEpoch++;
     final AudioPlayer? active = _activeQariPlayer;
     _activeQariPlayer = null;
     if (active != null) {
-      unawaited(active.stop().catchError((_) {}));
+      unawaited(
+        active
+            .pause()
+            .then((_) => active.seek(Duration.zero))
+            .catchError((_) {}),
+      );
     }
   }
 
