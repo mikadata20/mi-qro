@@ -2135,25 +2135,10 @@ class MiPrayFlavorHomeView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
-        // 0. Jam Adzan Pintar (Original Mi-Pray Astrolabe & Digital Desk Clock)
-        _FlavorFeatureCard(
-          p: p,
-          icon: Icons.access_time_filled_rounded,
-          gradient: const [Color(0xFF0F766E), Color(0xFFD97706)],
-          title: isId
-              ? 'Jam Adzan Pintar & Mode Meja'
-              : 'Smart Adhan & Desk Clock',
-          subtitle: isId
-              ? 'Jam Astrolabe & Digital layar penuh, langit 5 waktu, suara Muadzin, jawab adzan & timer iqomah'
-              : 'Fullscreen Astrolabe & Digital clock, dynamic prayer sky, Muadzin voice & iqamah timer',
-          badge: isId ? 'Adzan Live' : 'Live Clock',
-          onTap: () => unawaited(
-            AdhanClockScreen.show(
-              context,
-              onOpenPrayerMode: onOpenPrayerMode,
-              onOpenImamSetup: onOpenImamSetup,
-            ),
-          ),
+        // 0. Jam Adzan Pintar — Live Panoramic Desk Clock Preview Banner
+        MiPrayAdhanClockPreviewBanner(
+          onOpenPrayerMode: onOpenPrayerMode,
+          onOpenImamSetup: onOpenImamSetup,
         ),
         const SizedBox(height: 12),
 

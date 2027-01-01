@@ -23,6 +23,7 @@ import '../../iqro/iqro_progress_service.dart';
 import '../../maglis/maglis_controller.dart';
 import '../../maglis/maglis_core.dart';
 import '../../mushaf/mushaf_view.dart';
+import '../adhan_clock_screen.dart';
 import '../hafiz_studio_screen.dart';
 import '../kitabah_canvas_screen.dart';
 import '../murottal_video_studio_screen.dart';
@@ -2438,6 +2439,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
+
+          SizedBox(height: wideLandscape ? 12 : 8),
+          MiPrayAdhanClockPreviewBanner(
+            compact: !wideLandscape,
+            onOpenPrayerMode: () => unawaited(_openPrayerMode()),
+            onOpenImamSetup: () => unawaited(_openImamSetup()),
+          ),
 
           SizedBox(height: wideLandscape ? 16 : 8),
 
