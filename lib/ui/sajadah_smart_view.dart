@@ -2894,7 +2894,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             ),
           ),
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
           if (_dzikirSubMode == 1) ...[
             _buildAlMatsuratSection(
@@ -2906,13 +2906,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               emerald: emerald,
               gold: gold,
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
           ] else if (_dzikirSubMode == 2 && !isKids) ...[
             _buildTasbihProgressSubTab(isId: isId),
-            const SizedBox(height: 14),
           ] else if (_dzikirSubMode == 3 && !isKids) ...[
             _buildTasbihGoalsSubTab(isId: isId),
-            const SizedBox(height: 14),
           ] else ...[
             // 3 Compact Stat Chips Row (Today | Streak | All Time)
             if (!isKids) ...[
@@ -2925,7 +2923,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       label: isId ? 'hari ini' : 'today',
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: _tasbihStatChip(
                       icon: Icons.local_fire_department_rounded,
@@ -2933,7 +2931,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       label: isId ? 'beruntun' : 'streak',
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: _tasbihStatChip(
                       icon: Icons.all_inclusive_rounded,
@@ -2943,16 +2941,16 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
             ],
 
             // Horizontal Scrollable Gold-Arabic Dhikr Selector Cards
             SizedBox(
-              height: isKids ? 42 : 76,
+              height: isKids ? 42 : 60,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _tasbihPresets.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 9),
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
                 itemBuilder: (context, i) {
                   final item = _tasbihPresets[i];
                   final bool sel = i == _tasbihIndex;
@@ -2974,31 +2972,22 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     onTap: () => _selectTasbihPreset(i),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      width: 116,
+                      width: 110,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+                        horizontal: 8,
+                        vertical: 5,
                       ),
                       decoration: BoxDecoration(
                         color: sel
                             ? const Color(0xFF1A2C58)
                             : const Color(0xFF0E1833),
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: sel
                               ? const Color(0xFFFDE68A).withValues(alpha: 0.65)
                               : const Color(0xFF283A6B).withValues(alpha: 0.55),
-                          width: sel ? 1.35 : 1.0,
+                          width: sel ? 1.3 : 1.0,
                         ),
-                        boxShadow: sel
-                            ? [
-                                BoxShadow(
-                                  color: const Color(0xFF1E3A8A)
-                                      .withValues(alpha: 0.45),
-                                  blurRadius: 12,
-                                ),
-                              ]
-                            : const [],
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -3013,11 +3002,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                               color: sel
                                   ? const Color(0xFFFDE68A)
                                   : const Color(0xFFD4A34A),
-                              fontSize: 16,
-                              height: 1.25,
+                              fontSize: 14.5,
+                              height: 1.2,
                             ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
                           Text(
                             item.latin,
                             maxLines: 1,
@@ -3027,7 +3016,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                               color: sel
                                   ? Colors.white
                                   : Colors.white.withValues(alpha: 0.62),
-                              fontSize: 11,
+                              fontSize: 10.5,
                               fontWeight:
                                   sel ? FontWeight.w800 : FontWeight.w600,
                             ),
@@ -3040,19 +3029,19 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               ),
             ),
 
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
 
-            // Active Dhikr Display + 33-Bead Luxury Tasbih Ring (or Kids Orb)
+            // Active Dhikr Display + 33-Bead Luxury Tasbih Ring (Fits 1 Screen!)
             Container(
               padding: EdgeInsets.fromLTRB(
-                14,
-                isKids ? 16 : 16,
-                14,
-                16,
+                12,
+                isKids ? 14 : 10,
+                12,
+                isKids ? 14 : 12,
               ),
               decoration: BoxDecoration(
                 color: isKids ? surface : const Color(0xFF0A1228),
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(
                   color: isKids
                       ? (doneTarget ? gold : emerald.withValues(alpha: 0.20))
@@ -3072,49 +3061,50 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       color: isKids
                           ? (doneTarget ? gold : textCol)
                           : Colors.white,
-                      fontSize: isKids ? 28 : 30,
-                      height: 1.4,
+                      fontSize: isKids ? 28 : 26,
+                      height: 1.3,
                     ),
                   ),
-                  if (!isKids) ...[
-                    const SizedBox(height: 2),
+                  if (!isKids)
                     Text(
                       preset.latin,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontFamily: 'cairo',
                         color: Color(0xFFFBBF24),
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
+                        height: 1.15,
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 1),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Flexible(
                         child: Text(
                           isId ? preset.meaningId : preset.meaningEn,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: subCol,
-                            fontSize: 11.5,
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                       if (!isKids) ...[
-                        const SizedBox(width: 5),
+                        const SizedBox(width: 4),
                         Icon(
                           Icons.info_outline_rounded,
-                          size: 14,
+                          size: 13,
                           color: const Color(0xFFFBBF24).withValues(alpha: 0.8),
                         ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                   if (isKids) ...[
                     Wrap(
                       spacing: 8,
@@ -3162,7 +3152,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final double ringSize =
-                            (constraints.maxWidth - 12).clamp(220.0, 276.0);
+                            (constraints.maxWidth - 20).clamp(192.0, 228.0);
                         return MiPrayTasbihBeadsRing(
                           count: _tasbihCount,
                           target: target,
@@ -3176,28 +3166,28 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                         );
                       },
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      isId
-                          ? 'Set $setNumber dari 3 • ${_tasbihTodayCount > 0 ? _tasbihTodayCount : 99} total'
-                          : 'Set $setNumber of 3 • ${_tasbihTodayCount > 0 ? _tasbihTodayCount : 99} total',
-                      style: TextStyle(
-                        fontFamily: 'cairo',
-                        color: Colors.white.withValues(alpha: 0.62),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
+                        Text(
+                          isId
+                              ? 'Set $setNumber dari 3 • ${_tasbihTodayCount > 0 ? _tasbihTodayCount : 99} total'
+                              : 'Set $setNumber of 3 • ${_tasbihTodayCount > 0 ? _tasbihTodayCount : 99} total',
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            color: Colors.white.withValues(alpha: 0.62),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         for (int d = 1; d <= 3; d++)
                           AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            width: d == setNumber ? 16 : 6,
-                            height: 6,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            width: d == setNumber ? 14 : 5,
+                            height: 5,
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(999),
                               color: d == setNumber
@@ -3210,14 +3200,14 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                   ],
 
                   if (_voiceDzikirActive) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     SizedBox(
-                      width: 180,
+                      width: 160,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(4),
                         child: LinearProgressIndicator(
                           value: _voiceLiveLevel.clamp(0.04, 1.0),
-                          minHeight: 5,
+                          minHeight: 4,
                           backgroundColor: emerald.withValues(alpha: 0.14),
                           valueColor: AlwaysStoppedAnimation<Color>(
                             _voiceSpeakingNow
@@ -3229,7 +3219,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     ),
                   ],
                   if (_voiceDzikirError != null) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
                       _voiceDzikirError!,
                       textAlign: TextAlign.center,
@@ -3240,293 +3230,254 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 14),
-
-                  // Action Buttons Row (Voice AI, Reset, Next Dzikir, BT Ring)
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        key: const ValueKey('sajadah_tasbih_voice_btn'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _voiceDzikirActive
-                              ? const Color(0xFFEF4444)
-                              : const Color(0xFF1A2E5C),
-                          foregroundColor: Colors.white,
-                          side: BorderSide(
-                            color: _voiceDzikirActive
-                                ? const Color(0xFFFCA5A5)
-                                : const Color(0xFF38BDF8)
-                                    .withValues(alpha: 0.55),
-                          ),
-                        ),
-                        onPressed: _voiceDzikirStarting
-                            ? null
-                            : () => unawaited(_toggleVoiceDzikir()),
-                        icon: Icon(
-                          _voiceDzikirActive
-                              ? Icons.mic_off_rounded
-                              : Icons.mic_rounded,
-                          size: 16,
-                          color: _voiceDzikirActive
-                              ? Colors.white
-                              : const Color(0xFF38BDF8),
-                        ),
-                        label: Text(
-                          _voiceDzikirActive
-                              ? (isId ? 'Stop Suara' : 'Stop Voice')
-                              : (isId ? 'Dzikir Suara' : 'Voice Dzikir'),
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        key: const ValueKey('sajadah_tasbih_reset_btn'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: isKids ? textCol : Colors.white,
-                          side: BorderSide(
-                            color: isKids
-                                ? Colors.black26
-                                : const Color(0xFF334778),
-                          ),
-                        ),
-                        onPressed: () {
-                          _tasbihAutoNextTimer?.cancel();
-                          TasbihSoundHelper.instance.stopSpeaking();
-                          setState(() => _tasbihCount = 0);
-                        },
-                        icon: const Icon(Icons.refresh_rounded, size: 16),
-                        label: Text(isId ? 'Reset' : 'Reset'),
-                      ),
-                      FilledButton.icon(
-                        key: const ValueKey('sajadah_tasbih_next_btn'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: isKids
-                              ? emerald
-                              : const Color(0xFFD97706),
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: () {
-                          final int nextIdx =
-                              (_tasbihIndex + 1) % _tasbihPresets.length;
-                          _selectTasbihPreset(nextIdx);
-                        },
-                        icon: const Icon(Icons.skip_next_rounded, size: 17),
-                        label: Text(isId ? 'Dzikir Berikut' : 'Next Dzikir'),
-                      ),
-                      ValueListenableBuilder<PrayerRingInputMode>(
-                        valueListenable:
-                            PrayerRingRemoteService.instance.inputModeNotifier,
-                        builder: (context, ringMode, _) {
-                          final bool active = ringMode.ringActive;
-                          final Color rc = active
-                              ? const Color(0xFF34D399)
-                              : const Color(0xFFFBBF24);
-                          return OutlinedButton.icon(
-                            key: const ValueKey('sajadah_tasbih_ring_btn'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: rc,
-                              side: BorderSide(
-                                color: rc.withValues(alpha: 0.55),
-                              ),
-                            ),
-                            onPressed: () => unawaited(
-                              showPrayerRingRemoteSheet(
-                                context,
-                                forceDark: isDark,
-                                initialTestContext: PrayerRingTestContext.dzikir,
-                              ),
-                            ),
-                            icon: Icon(
-                              active
-                                  ? Icons.bluetooth_connected_rounded
-                                  : Icons.bluetooth_rounded,
-                              size: 16,
-                            ),
-                            label: Text(
-                              active
-                                  ? (isId ? 'Ring Aktif' : 'Ring Active')
-                                  : (isId ? 'Ring Tasbih' : 'BT Ring'),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
                   const SizedBox(height: 10),
 
-                  // Target & Audio Toggle Chips
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final t in const [33, 99, 100])
-                        ChoiceChip(
-                          label: Text('$t×'),
-                          selected: target == t,
-                          selectedColor: gold.withValues(alpha: 0.24),
-                          backgroundColor: isKids
-                              ? Colors.black.withValues(alpha: 0.04)
-                              : const Color(0xFF132042),
-                          labelStyle: TextStyle(
-                            color: target == t ? const Color(0xFFFDE68A) : subCol,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) {
-                            setState(() => _customTasbihTarget = t);
-                          },
-                        ),
-                      FilterChip(
-                        label: Text(isId ? 'Auto-Lanjut' : 'Auto-Next'),
-                        selected: _tasbihAutoNext,
-                        selectedColor: emerald.withValues(alpha: 0.20),
-                        backgroundColor: isKids
-                            ? Colors.black.withValues(alpha: 0.04)
-                            : const Color(0xFF132042),
-                        checkmarkColor: const Color(0xFF34D399),
-                        labelStyle: TextStyle(
-                          color: _tasbihAutoNext
-                              ? const Color(0xFF34D399)
-                              : subCol,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (v) => setState(() => _tasbihAutoNext = v),
+                  // Single-Row Compact Icon-Only Action Dock (Fits 1 Row cleanly!)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: isKids
+                          ? Colors.black.withValues(alpha: 0.04)
+                          : const Color(0xFF0E1833),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: isKids
+                            ? emerald.withValues(alpha: 0.20)
+                            : const Color(0xFF283A6B).withValues(alpha: 0.65),
                       ),
-                      ValueListenableBuilder<bool>(
-                        valueListenable:
-                            TasbihSoundHelper.instance.enabledNotifier,
-                        builder: (context, soundOn, _) {
-                          return FilterChip(
-                            key: const ValueKey('sajadah_tasbih_sound_chip'),
-                            avatar: Icon(
-                              soundOn
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        // 1. Voice Dzikir AI Mic
+                        _tasbihIconButton(
+                          key: const ValueKey('sajadah_tasbih_voice_btn'),
+                          tooltip: _voiceDzikirActive
+                              ? (isId ? 'Stop Dzikir Suara' : 'Stop Voice AI')
+                              : (isId ? 'Dzikir Suara AI' : 'Voice Dzikir AI'),
+                          icon: _voiceDzikirActive
+                              ? Icons.mic_off_rounded
+                              : Icons.mic_rounded,
+                          active: _voiceDzikirActive,
+                          activeColor: const Color(0xFFEF4444),
+                          idleColor: const Color(0xFF38BDF8),
+                          isKids: isKids,
+                          onTap: _voiceDzikirStarting
+                              ? null
+                              : () => unawaited(_toggleVoiceDzikir()),
+                        ),
+
+                        // 2. Suara Klik Tasbih
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              TasbihSoundHelper.instance.enabledNotifier,
+                          builder: (context, soundOn, _) {
+                            return _tasbihIconButton(
+                              key: const ValueKey('sajadah_tasbih_sound_chip'),
+                              tooltip:
+                                  isId ? 'Suara Tasbih' : 'Tasbih Click Sound',
+                              icon: soundOn
                                   ? Icons.volume_up_rounded
                                   : Icons.volume_off_rounded,
-                              size: 15,
-                              color: soundOn
-                                  ? const Color(0xFFFBBF24)
-                                  : subCol,
-                            ),
-                            label: Text(
-                              isId ? 'Suara Tasbih' : 'Tasbih Sound',
-                            ),
-                            selected: soundOn,
-                            selectedColor: gold.withValues(alpha: 0.20),
-                            backgroundColor: isKids
-                                ? Colors.black.withValues(alpha: 0.04)
-                                : const Color(0xFF132042),
-                            showCheckmark: false,
-                            labelStyle: TextStyle(
-                              color: soundOn
-                                  ? const Color(0xFFFDE68A)
-                                  : subCol,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (v) => unawaited(
-                              TasbihSoundHelper.instance.setEnabled(v),
-                            ),
-                          );
-                        },
-                      ),
-                      ListenableBuilder(
-                        listenable: Listenable.merge([
-                          TasbihSoundHelper.instance.enabledNotifier,
-                          TasbihSoundHelper.instance.voiceEnabledNotifier,
-                        ]),
-                        builder: (context, _) {
-                          final bool voiceOn =
-                              TasbihSoundHelper.instance.isVoiceEnabled;
-                          const Color sky = Color(0xFF38BDF8);
-                          return FilterChip(
-                            key: const ValueKey('sajadah_tasbih_voice_chip'),
-                            avatar: Icon(
-                              voiceOn
+                              active: soundOn,
+                              activeColor: const Color(0xFFFBBF24),
+                              idleColor: subCol,
+                              isKids: isKids,
+                              onTap: () => unawaited(
+                                TasbihSoundHelper.instance.setEnabled(!soundOn),
+                              ),
+                            );
+                          },
+                        ),
+
+                        // 3. Lafadz Qari Voice
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            TasbihSoundHelper.instance.enabledNotifier,
+                            TasbihSoundHelper.instance.voiceEnabledNotifier,
+                          ]),
+                          builder: (context, _) {
+                            final bool voiceOn =
+                                TasbihSoundHelper.instance.isVoiceEnabled;
+                            return _tasbihIconButton(
+                              key: const ValueKey('sajadah_tasbih_voice_chip'),
+                              tooltip: isId ? 'Lafadz Qari' : 'Qari Voice',
+                              icon: voiceOn
                                   ? Icons.record_voice_over_rounded
                                   : Icons.voice_over_off_rounded,
-                              size: 15,
-                              color: voiceOn ? sky : subCol,
-                            ),
-                            label: Text(
-                              isId ? 'Lafadz Qari' : 'Qari Voice',
-                            ),
-                            selected: voiceOn,
-                            selectedColor: sky.withValues(alpha: 0.20),
-                            backgroundColor: isKids
-                                ? Colors.black.withValues(alpha: 0.04)
-                                : const Color(0xFF132042),
-                            showCheckmark: false,
-                            labelStyle: TextStyle(
-                              color: voiceOn ? sky : subCol,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (v) => unawaited(
-                              TasbihSoundHelper.instance.setVoiceEnabled(
-                                v,
-                                previewId: preset.id,
-                                previewArabic: preset.arabic,
-                                previewLatin: preset.latin,
+                              active: voiceOn,
+                              activeColor: const Color(0xFF38BDF8),
+                              idleColor: subCol,
+                              isKids: isKids,
+                              onTap: () => unawaited(
+                                TasbihSoundHelper.instance.setVoiceEnabled(
+                                  !voiceOn,
+                                  previewId: preset.id,
+                                  previewArabic: preset.arabic,
+                                  previewLatin: preset.latin,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+
+                        // 4. Bluetooth Ring Tasbih
+                        ValueListenableBuilder<PrayerRingInputMode>(
+                          valueListenable: PrayerRingRemoteService
+                              .instance.inputModeNotifier,
+                          builder: (context, ringMode, _) {
+                            final bool active = ringMode.ringActive;
+                            return _tasbihIconButton(
+                              key: const ValueKey('sajadah_tasbih_ring_btn'),
+                              tooltip: active
+                                  ? (isId
+                                      ? 'Ring Bluetooth Aktif'
+                                      : 'Bluetooth Ring Active')
+                                  : (isId ? 'Ring Tasbih' : 'BT Ring'),
+                              icon: active
+                                  ? Icons.bluetooth_connected_rounded
+                                  : Icons.bluetooth_rounded,
+                              active: active,
+                              activeColor: const Color(0xFF34D399),
+                              idleColor: const Color(0xFFFBBF24),
+                              isKids: isKids,
+                              onTap: () => unawaited(
+                                showPrayerRingRemoteSheet(
+                                  context,
+                                  forceDark: isDark,
+                                  initialTestContext:
+                                      PrayerRingTestContext.dzikir,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+
+                        // 5. Target Cycle (33x -> 99x -> 100x)
+                        Tooltip(
+                          message: isId
+                              ? 'Ubah Target ($target×)'
+                              : 'Cycle Target ($target×)',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              const cycle = [33, 99, 100];
+                              final idx = cycle.indexOf(target);
+                              final nextT = cycle[(idx + 1) % cycle.length];
+                              setState(() => _customTasbihTarget = nextT);
+                            },
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isKids
+                                    ? const Color(0xFFFEF3C7)
+                                    : const Color(0xFF172549),
+                                border: Border.all(
+                                  color: const Color(0xFFFDE68A)
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Text(
+                                '$target×',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w900,
+                                  color: isKids
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFFFDE68A),
+                                ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ],
+                          ),
+                        ),
+
+                        // 6. Reset Counter
+                        _tasbihIconButton(
+                          key: const ValueKey('sajadah_tasbih_reset_btn'),
+                          tooltip: 'Reset',
+                          icon: Icons.refresh_rounded,
+                          active: false,
+                          activeColor: Colors.white,
+                          idleColor: isKids ? textCol : Colors.white70,
+                          isKids: isKids,
+                          onTap: () {
+                            _tasbihAutoNextTimer?.cancel();
+                            TasbihSoundHelper.instance.stopSpeaking();
+                            setState(() => _tasbihCount = 0);
+                          },
+                        ),
+
+                        // 7. Next Dzikir
+                        _tasbihIconButton(
+                          key: const ValueKey('sajadah_tasbih_next_btn'),
+                          tooltip: isId ? 'Dzikir Berikut' : 'Next Dhikr',
+                          icon: Icons.skip_next_rounded,
+                          active: true,
+                          filled: true,
+                          activeColor: isKids
+                              ? emerald
+                              : const Color(0xFFD97706),
+                          idleColor: Colors.white,
+                          isKids: isKids,
+                          onTap: () {
+                            final int nextIdx =
+                                (_tasbihIndex + 1) % _tasbihPresets.length;
+                            _selectTasbihPreset(nextIdx);
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
           ],
-          const SizedBox(height: 14),
 
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  isKids
-                      ? (isId
-                          ? '🌟 Misi Siap Sholat (+20 XP)'
-                          : '🌟 Ready-to-Pray Mission (+20 XP)')
-                      : (isId
-                          ? 'Checklist Persiapan Khusyuk'
-                          : 'Prayer Preparation Checklist'),
-                  style: TextStyle(
-                    color: textCol,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              if (isKids && _kidsChecklistXpAwarded)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDCFCE7),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Text(
-                    '+20 XP ✓',
+          // Keep Kids Mission Checklist only in Kids Mode (hidden in Pro Tasbih so zero scrolling!)
+          if (isKids) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    isId
+                        ? '🌟 Misi Siap Sholat (+20 XP)'
+                        : '🌟 Ready-to-Pray Mission (+20 XP)',
                     style: TextStyle(
-                      color: Color(0xFF15803D),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
+                      color: textCol,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          if (isKids)
+                if (_kidsChecklistXpAwarded)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCFCE7),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      '+20 XP ✓',
+                      style: TextStyle(
+                        color: Color(0xFF15803D),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
             Column(
               children: [
                 MiPrayKidsChecklistCard(
@@ -3576,67 +3527,60 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                   },
                 ),
               ],
-            )
-          else
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.06),
-              ),
             ),
-            child: Column(
-              children: [
-                _checkItemTile(
-                  icon: Icons.water_drop_rounded,
-                  title: isId ? 'Sudah Berwudhu Sempurna' : 'Wudhu Completed',
-                  checked: _checkWudhu,
-                  emerald: emerald,
-                  textCol: textCol,
-                  subCol: subCol,
-                  onTap: () => setState(() => _checkWudhu = !_checkWudhu),
-                ),
-                _checkItemTile(
-                  icon: Icons.explore_rounded,
-                  title: isId ? 'Arah Kiblat Sudah Tepat' : 'Qibla Direction Aligned',
-                  checked: _checkQiblaLocked,
-                  emerald: emerald,
-                  textCol: textCol,
-                  subCol: subCol,
-                  onTap: () =>
-                      setState(() => _checkQiblaLocked = !_checkQiblaLocked),
-                ),
-                _checkItemTile(
-                  icon: Icons.do_not_disturb_on_rounded,
-                  title: isId
-                      ? 'Aktifkan Mode Hening / Jangan Ganggu'
-                      : 'Enable Silent / Do Not Disturb Mode',
-                  checked: _checkDnd,
-                  emerald: emerald,
-                  textCol: textCol,
-                  subCol: subCol,
-                  onTap: () => setState(() => _checkDnd = !_checkDnd),
-                ),
-                _checkItemTile(
-                  icon: Icons.smartphone_rounded,
-                  title: isId
-                      ? 'Posisi HP di Ujung Depan Sajadah'
-                      : 'Phone Placed at Front of Prayer Mat',
-                  checked: _checkPlacement,
-                  emerald: emerald,
-                  textCol: textCol,
-                  subCol: subCol,
-                  onTap: () =>
-                      setState(() => _checkPlacement = !_checkPlacement),
-                ),
-              ],
-            ),
-          ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _tasbihIconButton({
+    Key? key,
+    required String tooltip,
+    required IconData icon,
+    required bool active,
+    required Color activeColor,
+    required Color idleColor,
+    required bool isKids,
+    bool filled = false,
+    required VoidCallback? onTap,
+  }) {
+    final Color bg = filled
+        ? activeColor
+        : (active
+            ? activeColor.withValues(alpha: 0.22)
+            : (isKids
+                ? Colors.white.withValues(alpha: 0.90)
+                : const Color(0xFF152245)));
+    final Color borderCol = filled
+        ? const Color(0xFFFDE68A).withValues(alpha: 0.60)
+        : (active
+            ? activeColor.withValues(alpha: 0.72)
+            : (isKids
+                ? Colors.black12
+                : const Color(0xFF2B3E70).withValues(alpha: 0.70)));
+    final Color fg = filled ? Colors.white : (active ? activeColor : idleColor);
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: bg,
+              border: Border.all(color: borderCol, width: active ? 1.3 : 1.0),
+            ),
+            child: Icon(icon, size: 18.5, color: fg),
+          ),
+        ),
       ),
     );
   }
@@ -4774,48 +4718,6 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _checkItemTile({
-    required IconData icon,
-    required String title,
-    required bool checked,
-    required Color emerald,
-    required Color textCol,
-    required Color subCol,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: checked ? emerald : subCol),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  color: textCol,
-                  fontSize: 12.8,
-                  fontWeight: FontWeight.w700,
-                  decoration: checked ? TextDecoration.lineThrough : null,
-                ),
-              ),
-            ),
-            Icon(
-              checked
-                  ? Icons.check_box_rounded
-                  : Icons.check_box_outline_blank_rounded,
-              size: 21,
-              color: checked ? emerald : subCol.withValues(alpha: 0.6),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
