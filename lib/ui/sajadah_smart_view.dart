@@ -12,6 +12,7 @@ import '../core/adhan_clock_service.dart';
 import '../core/almatsurat_catalog.dart';
 import '../core/app_audio_processor.dart';
 import '../core/app_state.dart';
+import '../core/custom_dzikir_service.dart';
 import '../core/hijri_calendar_helper.dart';
 import '../core/live_sholat_engine.dart';
 import '../core/live_sholat_sensors.dart';
@@ -23,6 +24,7 @@ import '../core/qibla_math.dart';
 import 'live_sholat_view.dart';
 import 'sholat_tutor_view.dart';
 import 'widgets/adhan_clock_painters.dart';
+import 'widgets/dialogs/custom_dzikir_program_sheet.dart';
 import 'widgets/dialogs/prayer_ring_remote_sheet.dart';
 import 'widgets/hafiz_kids_ui.dart';
 import 'widgets/mipray_kids_widgets.dart';
@@ -37,6 +39,7 @@ class _TasbihPreset {
   final String meaningId;
   final String meaningEn;
   final int target;
+  final CustomDzikirItem? customItem;
 
   const _TasbihPreset({
     required this.id,
@@ -45,7 +48,10 @@ class _TasbihPreset {
     required this.meaningId,
     required this.meaningEn,
     required this.target,
+    this.customItem,
   });
+
+  bool get isCustom => customItem != null;
 }
 
 /// Flagship dedicated **Sajadah Smart** hub combining:
@@ -132,6 +138,76 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
       target: 100,
     ),
   ];
+
+  List<_TasbihPreset> get _allTasbihPresets {
+    final custom = CustomDzikirService.instance.itemsNotifier.value;
+    if (custom.isEmpty) return _tasbihPresets;
+    return <_TasbihPreset>[
+      ..._tasbihPresets,
+      ...custom.map(
+        (c) => _TasbihPreset(
+          id: c.id,
+          arabic: c.displayArabic,
+          latin: c.latin,
+          meaningId: c.meaning,
+          meaningEn: c.meaning,
+          target: c.target,
+          customItem: c,
+        ),
+      ),
+    ];
+  }
+
+  _TasbihPreset get _activeTasbihPreset {
+    final all = _allTasbihPresets;
+    return all[_tasbihIndex.clamp(0, all.length - 1)];
+  }
+
+  void _onCustomDzikirChanged() {
+    if (!mounted) return;
+    final all = _allTasbihPresets;
+    setState(() {
+      if (_tasbihIndex >= all.length) {
+        _tasbihIndex = all.length - 1;
+        _tasbihCount = 0;
+        _customTasbihTarget = null;
+      }
+    });
+  }
+
+  Future<void> _openCustomDzikirProgram({CustomDzikirItem? editItem}) async {
+    final result = await showCustomDzikirProgramSheet(
+      context,
+      initialItem: editItem,
+    );
+    if (!mounted || result == null) return;
+    final all = _allTasbihPresets;
+    if (result.savedItem != null) {
+      final int idx = all.indexWhere((p) => p.id == result.savedItem!.id);
+      if (idx >= 0) {
+        _tasbihAutoNextTimer?.cancel();
+        _tasbihTargetVoiceTimer?.cancel();
+        final item = all[idx];
+        unawaited(TasbihSoundHelper.instance.preloadDzikir(
+          dzikirId: item.id,
+          arabic: item.arabic,
+          latin: item.latin,
+        ));
+        setState(() {
+          _dzikirSubMode = 0;
+          _tasbihIndex = idx;
+          _tasbihCount = 0;
+          _customTasbihTarget = null;
+        });
+      }
+    } else if (result.deletedId != null) {
+      setState(() {
+        _tasbihIndex = _tasbihIndex.clamp(0, all.length - 1);
+        _tasbihCount = 0;
+        _customTasbihTarget = null;
+      });
+    }
+  }
 
   late int _tabIndex;
   late PrayerSlotKind _selectedSlot;
@@ -596,7 +672,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   }
 
   void _incrementTasbih({bool fromVoice = false}) {
-    final preset = _tasbihPresets[_tasbihIndex];
+    final all = _allTasbihPresets;
+    final preset = all[_tasbihIndex.clamp(0, all.length - 1)];
     final int target = _effectiveTasbihTarget(preset);
     final int next = _tasbihCount + 1;
     final bool reachedTarget = target > 0 && next == target;
@@ -638,10 +715,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             : const Duration(milliseconds: 3600);
         _tasbihAutoNextTimer = Timer(delay, () {
           if (!mounted) return;
-          final currentPreset = _tasbihPresets[_tasbihIndex];
+          final currentAll = _allTasbihPresets;
+          final currentPreset =
+              currentAll[_tasbihIndex.clamp(0, currentAll.length - 1)];
           if (_tasbihCount >= _effectiveTasbihTarget(currentPreset)) {
-            final int nextIdx = (_tasbihIndex + 1) % _tasbihPresets.length;
-            final nextPreset = _tasbihPresets[nextIdx];
+            final int nextIdx = (_tasbihIndex + 1) % currentAll.length;
+            final nextPreset = currentAll[nextIdx];
             _playTasbihAudio(
               isNextSwitch: true,
               dzikirId: nextPreset.id,
@@ -888,8 +967,11 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _headingDeg = _manualHeadingDeg;
 
     unawaited(scheduleSvc.ensureLoaded());
+    CustomDzikirService.instance.itemsNotifier
+        .addListener(_onCustomDzikirChanged);
+    unawaited(CustomDzikirService.instance.ensureLoaded());
     unawaited(TasbihSoundHelper.instance.ensureLoaded().then((_) {
-      final preset = _tasbihPresets[_tasbihIndex];
+      final preset = _activeTasbihPreset;
       return TasbihSoundHelper.instance.preloadDzikir(
         dzikirId: preset.id,
         arabic: preset.arabic,
@@ -919,6 +1001,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     if (!mounted) return;
     if (_tabIndex == 2) {
       if (_dzikirSubMode == 0) {
+        final all = _allTasbihPresets;
         switch (action) {
           case PrayerRingAction.nextAyah:
             _incrementTasbih(fromVoice: false);
@@ -930,8 +1013,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               setState(() => _tasbihCount--);
             } else {
               setState(() {
-                _tasbihIndex = (_tasbihIndex - 1 + _tasbihPresets.length) %
-                    _tasbihPresets.length;
+                _tasbihIndex = (_tasbihIndex - 1 + all.length) % all.length;
                 _tasbihCount = 0;
                 _customTasbihTarget = null;
               });
@@ -939,8 +1021,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             break;
           case PrayerRingAction.nextRakaat:
             _tasbihAutoNextTimer?.cancel();
-            final int nextIdx = (_tasbihIndex + 1) % _tasbihPresets.length;
-            final nextPreset = _tasbihPresets[nextIdx];
+            final int nextIdx = (_tasbihIndex + 1) % all.length;
+            final nextPreset = all[nextIdx];
             _playTasbihAudio(
               isNextSwitch: true,
               dzikirId: nextPreset.id,
@@ -1130,6 +1212,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _tasbihBlinkTimer?.cancel();
     _tasbihAutoNextTimer?.cancel();
     _tasbihTargetVoiceTimer?.cancel();
+    CustomDzikirService.instance.itemsNotifier
+        .removeListener(_onCustomDzikirChanged);
     TasbihSoundHelper.instance.stopSpeaking();
     unawaited(
       PrayerRingRemoteService.instance.unregisterConsumer('sajadah_smart'),
@@ -2837,10 +2921,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     required Color emerald,
     required Color gold,
   }) {
-    final preset = _tasbihPresets[_tasbihIndex];
+    final allPresets = _allTasbihPresets;
+    final int safeIndex = _tasbihIndex.clamp(0, allPresets.length - 1);
+    final preset = allPresets[safeIndex];
     final int target = _effectiveTasbihTarget(preset);
     final bool doneTarget = _tasbihCount >= target;
-    final int setNumber = ((_tasbihIndex - 1).clamp(0, 2)) + 1;
+    final int setNumber = ((safeIndex - 1).clamp(0, 2)) + 1;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
@@ -2980,88 +3066,178 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               const SizedBox(height: 8),
             ],
 
-            // Horizontal Scrollable Gold-Arabic Dhikr Selector Cards
+            // Horizontal Scrollable Gold-Arabic Dhikr Selector Cards + Pinned "+ Program" Button
             SizedBox(
               height: isKids ? 42 : 60,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _tasbihPresets.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, i) {
-                  final item = _tasbihPresets[i];
-                  final bool sel = i == _tasbihIndex;
-                  if (isKids) {
-                    return ChoiceChip(
-                      label: Text('${item.latin} (${item.target}×)'),
-                      selected: sel,
-                      selectedColor: emerald,
-                      backgroundColor: surface,
-                      labelStyle: TextStyle(
-                        color: sel ? Colors.white : textCol,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                      onSelected: (_) => _selectTasbihPreset(i),
-                    );
-                  }
-                  return GestureDetector(
-                    onTap: () => _selectTasbihPreset(i),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 110,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: sel
-                            ? const Color(0xFF1A2C58)
-                            : const Color(0xFF0E1833),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: allPresets.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, i) {
+                        final item = allPresets[i];
+                        final bool sel = i == safeIndex;
+                        if (isKids) {
+                          return ChoiceChip(
+                            label: Text('${item.latin} (${item.target}×)'),
+                            selected: sel,
+                            selectedColor: emerald,
+                            backgroundColor: surface,
+                            labelStyle: TextStyle(
+                              color: sel ? Colors.white : textCol,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            onSelected: (_) => _selectTasbihPreset(i),
+                          );
+                        }
+                        return GestureDetector(
+                          onTap: () => _selectTasbihPreset(i),
+                          onLongPress: item.isCustom
+                              ? () => _openCustomDzikirProgram(
+                                    editItem: item.customItem,
+                                  )
+                              : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            width: 110,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: sel
+                                  ? (item.isCustom
+                                      ? const Color(0xFF2B122C)
+                                      : const Color(0xFF1A2C58))
+                                  : const Color(0xFF0E1833),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: sel
+                                    ? (item.isCustom
+                                        ? const Color(0xFFF43F5E)
+                                        : const Color(0xFFFDE68A)
+                                            .withValues(alpha: 0.65))
+                                    : (item.isCustom
+                                        ? const Color(0xFF9F1239)
+                                            .withValues(alpha: 0.60)
+                                        : const Color(0xFF283A6B)
+                                            .withValues(alpha: 0.55)),
+                                width: sel ? 1.35 : 1.0,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  item.arabic,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: TextDirection.rtl,
+                                  style: TextStyle(
+                                    fontFamily: 'HafsSmart',
+                                    color: sel
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFFD4A34A),
+                                    fontSize: 14.5,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    if (item.isCustom) ...[
+                                      Container(
+                                        width: 5,
+                                        height: 5,
+                                        margin: const EdgeInsets.only(right: 4),
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Color(0xFFF43F5E),
+                                        ),
+                                      ),
+                                    ],
+                                    Flexible(
+                                      child: Text(
+                                        item.latin,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'cairo',
+                                          color: sel
+                                              ? Colors.white
+                                              : Colors.white
+                                                  .withValues(alpha: 0.62),
+                                          fontSize: 10.5,
+                                          fontWeight: sel
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (!isKids) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: isId
+                          ? 'Program Dzikir Sendiri (Ayat, Sholawat, Custom)'
+                          : 'Program Custom Dhikr (Quran, Salawat, Custom)',
+                      child: InkWell(
+                        key: const ValueKey('sajadah_tasbih_add_custom_btn'),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: sel
-                              ? const Color(0xFFFDE68A).withValues(alpha: 0.65)
-                              : const Color(0xFF283A6B).withValues(alpha: 0.55),
-                          width: sel ? 1.3 : 1.0,
+                        onTap: () => unawaited(_openCustomDzikirProgram()),
+                        child: Container(
+                          width: 58,
+                          height: 60,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF331126), Color(0xFF171C3B)],
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: const Color(0xFFFBBF24)
+                                  .withValues(alpha: 0.62),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.add_rounded,
+                                color: Color(0xFFFEF08A),
+                                size: 20,
+                              ),
+                              Text(
+                                isId ? 'Program' : 'Custom',
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  fontFamily: 'cairo',
+                                  color: Color(0xFFFDE68A),
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            item.arabic,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textDirection: TextDirection.rtl,
-                            style: TextStyle(
-                              fontFamily: 'HafsSmart',
-                              color: sel
-                                  ? const Color(0xFFFDE68A)
-                                  : const Color(0xFFD4A34A),
-                              fontSize: 14.5,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            item.latin,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'cairo',
-                              color: sel
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.62),
-                              fontSize: 10.5,
-                              fontWeight:
-                                  sel ? FontWeight.w800 : FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
-                  );
-                },
+                  ],
+                ],
               ),
             ),
 
@@ -3088,30 +3264,95 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
               ),
               child: Column(
                 children: [
-                  Text(
-                    preset.arabic,
-                    textDirection: TextDirection.rtl,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'HafsSmart',
-                      color: isKids
-                          ? (doneTarget ? gold : textCol)
-                          : Colors.white,
-                      fontSize: isKids ? 28 : 26,
-                      height: 1.3,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: preset.arabic.length > 48 ? 72 : 96,
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        preset.arabic,
+                        textDirection: TextDirection.rtl,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'HafsSmart',
+                          color: isKids
+                              ? (doneTarget ? gold : textCol)
+                              : Colors.white,
+                          fontSize: isKids
+                              ? 28
+                              : (preset.arabic.length > 75
+                                  ? 17.5
+                                  : (preset.arabic.length > 42 ? 21 : 26)),
+                          height: 1.32,
+                        ),
+                      ),
                     ),
                   ),
                   if (!isKids)
-                    Text(
-                      preset.latin,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontFamily: 'cairo',
-                        color: Color(0xFFFBBF24),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        height: 1.15,
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (preset.isCustom) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF9F1239)
+                                  .withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              preset.customItem!.category.label(isId),
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                color: Color(0xFFFEF08A),
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                        Flexible(
+                          child: Text(
+                            preset.latin,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFamily: 'cairo',
+                              color: Color(0xFFFBBF24),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              height: 1.15,
+                            ),
+                          ),
+                        ),
+                        if (preset.isCustom) ...[
+                          const SizedBox(width: 4),
+                          InkWell(
+                            key: const ValueKey(
+                              'sajadah_tasbih_edit_custom_btn',
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => unawaited(
+                              _openCustomDzikirProgram(
+                                editItem: preset.customItem,
+                              ),
+                            ),
+                            child: const Padding(
+                              padding: EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.edit_rounded,
+                                size: 14,
+                                color: Color(0xFFFDE68A),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   const SizedBox(height: 1),
                   Row(
@@ -3466,7 +3707,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                           isKids: isKids,
                           onTap: () {
                             final int nextIdx =
-                                (_tasbihIndex + 1) % _tasbihPresets.length;
+                                (_tasbihIndex + 1) % allPresets.length;
                             _selectTasbihPreset(nextIdx);
                           },
                         ),
@@ -3625,8 +3866,9 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   void _selectTasbihPreset(int index) {
     _tasbihAutoNextTimer?.cancel();
     _tasbihTargetVoiceTimer?.cancel();
-    final int clamped = index.clamp(0, _tasbihPresets.length - 1);
-    final item = _tasbihPresets[clamped];
+    final all = _allTasbihPresets;
+    final int clamped = index.clamp(0, all.length - 1);
+    final item = all[clamped];
     unawaited(TasbihSoundHelper.instance.preloadDzikir(
       dzikirId: item.id,
       arabic: item.arabic,
@@ -3853,7 +4095,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          ..._tasbihPresets.map((p) {
+          ..._allTasbihPresets.map((p) {
             final int c = _tasbihSessionById[p.id] ?? 0;
             return Padding(
               padding: const EdgeInsets.only(bottom: 7),
@@ -4010,6 +4252,137 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                 ),
             ],
           ),
+          const SizedBox(height: 18),
+          Divider(color: Colors.white.withValues(alpha: 0.12), height: 1),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded,
+                  color: Color(0xFFF43F5E), size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isId ? 'Program Dzikir Saya' : 'My Custom Dhikr Programs',
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF9F1239),
+                  foregroundColor: const Color(0xFFFEF08A),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => unawaited(_openCustomDzikirProgram()),
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: Text(
+                  isId ? 'Buat Baru' : 'New',
+                  style: const TextStyle(
+                    fontFamily: 'cairo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (CustomDzikirService.instance.items.isEmpty)
+            Text(
+              isId
+                  ? 'Belum ada program dzikir custom. Tambahkan ayat Al-Qur\'an, sholawat, atau wirid pilihan Anda dengan jumlah hitungan bebas.'
+                  : 'No custom dhikr yet. Add any Quran verse, Salawat, or custom wirid with your own repetition count.',
+              style: TextStyle(
+                fontFamily: 'cairo',
+                color: Colors.white.withValues(alpha: 0.62),
+                fontSize: 11.5,
+              ),
+            )
+          else
+            ...CustomDzikirService.instance.items.map((item) {
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF142144),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFF9F1239).withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          final idx = _allTasbihPresets
+                              .indexWhere((p) => p.id == item.id);
+                          if (idx >= 0) {
+                            setState(() => _dzikirSubMode = 0);
+                            _selectTasbihPreset(idx);
+                          }
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.displayArabic,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.rtl,
+                              style: const TextStyle(
+                                fontFamily: 'HafsSmart',
+                                color: Color(0xFFFDE68A),
+                                fontSize: 15,
+                              ),
+                            ),
+                            Text(
+                              '${item.latin} • ${item.target}×',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: isId ? 'Edit' : 'Edit',
+                      icon: const Icon(
+                        Icons.edit_rounded,
+                        size: 17,
+                        color: Color(0xFFFDE68A),
+                      ),
+                      onPressed: () =>
+                          unawaited(_openCustomDzikirProgram(editItem: item)),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: isId ? 'Hapus' : 'Delete',
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 18,
+                        color: Color(0xFFFB7185),
+                      ),
+                      onPressed: () => unawaited(
+                        CustomDzikirService.instance.deleteItem(item.id),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
         ],
       ),
     );
