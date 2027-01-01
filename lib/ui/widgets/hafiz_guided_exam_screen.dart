@@ -85,8 +85,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
   int? _celebrationAyahScore;
   bool _playedResultsFanfare = false;
 
-  // Auto-Talqin active by default (matches Gambar 2)
-  bool _autoTalqin = true;
+  // Auto-Talqin defaults to OFF so it never interrupts live voice detection unless toggled ON
+  bool _autoTalqin = false;
 
   // Per-ayah hints used during current ayah
   // 0 = hidden, 1 = opening (2 words), 2 = full ayah
@@ -121,6 +121,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
   DateTime _lastWordProgressAt = DateTime.now();
   DateTime _lastTalqinWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastMismatchBeepAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _wasAudioSpeaking = false;
+  DateTime _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
   String _lastCheckedAsrText = '';
   int _sessionPoints = 0;
   int _ayahMistakeCount = 0;
@@ -369,6 +371,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       _recordedPcm.clear();
       _isRecording = true;
       _isStartingMic = false;
+      _wasAudioSpeaking = false;
+      _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
       _recStartedAt = DateTime.now();
       _lastWordProgressAt = DateTime.now();
 
@@ -376,8 +380,26 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       await _audioProc.start(
         onChunk: (Float32List chunk, bool isFinal) {
           if (!mounted || !_isRecording || chunk.isEmpty) return;
-          // Software mute while Qari / Auto-Talqin is speaking so AI never hears phone speaker
-          if (_audio.isPlaying || _synth.isPlaying) {
+          // Software mute while Qari / Auto-Talqin is buffering or speaking, plus
+          // a 520ms post-playback acoustic echo guard so speaker audio never leaks into AI!
+          final bool audioBusy =
+              _audio.isPlaying || _audio.isBuffering || _synth.isPlaying;
+          if (audioBusy) {
+            _wasAudioSpeaking = true;
+            return;
+          }
+          final DateTime now = DateTime.now();
+          if (_wasAudioSpeaking) {
+            _wasAudioSpeaking = false;
+            _micEchoMuteUntil = now.add(const Duration(milliseconds: 520));
+            _audioProc.clearBuffer();
+            _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
+            _lastWordProgressAt = now;
+            return;
+          }
+          if (now.isBefore(_micEchoMuteUntil)) {
+            _audioProc.clearBuffer();
+            _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
             return;
           }
           if (widget.controller.isAudioActive) {
@@ -438,11 +460,27 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     }
   }
 
+  void _toggleAutoTalqin() {
+    HapticFeedback.selectionClick();
+    final bool next = !_autoTalqin;
+    setState(() {
+      _autoTalqin = next;
+      if (!next) {
+        _talqinHintArabic = null;
+      } else {
+        _lastWordProgressAt = DateTime.now();
+      }
+    });
+    if (!next) {
+      unawaited(_audio.stop());
+    }
+  }
+
   void _checkAutoTalqin() {
     if (!mounted || !_isRecording || !_autoTalqin || _ayahCompletedInLive) {
       return;
     }
-    if (_audio.isPlaying || _synth.isPlaying) return;
+    if (_audio.isPlaying || _audio.isBuffering || _synth.isPlaying) return;
     final words = _wordsFor(_surah, _activeAyah);
     if (words.isEmpty || _liveAiMatchedWords.length >= words.length) return;
 
@@ -507,8 +545,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
       _mistakeFlashActive = true;
       _talqinHintArabic = null;
       _bannerNotice = _isId
-          ? '🔴 Beep! Bacaan salah di kata ke-${wordIdx + 1} (Skor -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — ulangi atau dengar Auto-Talqin.'
-          : '🔴 Beep! Mistake on word ${wordIdx + 1} (Score -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — retry or listen to Auto-Talqin.';
+          ? (_autoTalqin
+              ? '🔴 Beep! Bacaan salah di kata ke-${wordIdx + 1} (Skor -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — ulangi atau dengar Auto-Talqin.'
+              : '🔴 Beep! Bacaan salah di kata ke-${wordIdx + 1} (Skor -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — ulangi bacaan.')
+          : (_autoTalqin
+              ? '🔴 Beep! Mistake on word ${wordIdx + 1} (Score -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — retry or listen to Auto-Talqin.'
+              : '🔴 Beep! Mistake on word ${wordIdx + 1} (Score -${GuidedAyahTestResult.penaltyPerMistakePercent}% → $liveScore%) — try again.');
     });
   }
 
@@ -518,7 +560,13 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     if (!mounted || !_isRecording || !_aiEngineActive || _ayahCompletedInLive) {
       return;
     }
-    if (_audio.isPlaying || _synth.isPlaying) return;
+    if (_audio.isPlaying ||
+        _audio.isBuffering ||
+        _synth.isPlaying ||
+        _wasAudioSpeaking ||
+        DateTime.now().isBefore(_micEchoMuteUntil)) {
+      return;
+    }
 
     final String current = widget.controller.debugRecognizedText.value;
     if (current.isEmpty || current == _lastCheckedAsrText) return;
@@ -758,6 +806,8 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
     final wasRecording = _isRecording;
     _isRecording = false;
     _isStartingMic = false;
+    _wasAudioSpeaking = false;
+    _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     _liveLevel = 0.0;
     _talqinWatchdog?.cancel();
     _talqinWatchdog = null;
@@ -1182,6 +1232,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Kids3DButton(
+                key: const ValueKey('kids_exam_talqin_btn'),
                 palette: _autoTalqin
                     ? KidsToyboxTheme.purple
                     : KidsToyboxTheme.white,
@@ -1189,10 +1240,7 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                 depth: 2.5,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _autoTalqin = !_autoTalqin);
-                },
+                onTap: _toggleAutoTalqin,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -1279,8 +1327,12 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
                         ),
                         child: Text(
                           _isId
-                              ? 'Bacakan langsung dari ingatan! Kata benar otomatis terbuka (klink + poin), salah berwarna merah & bunyi. Auto-Talqin siap membantu.'
-                              : 'Recite from memory! Correct words pop open (+XP), mistakes beep & flash red. Auto-Talqin is ready!',
+                              ? (_autoTalqin
+                                  ? 'Bacakan langsung dari ingatan! Kata benar otomatis terbuka (klink + poin), salah berwarna merah & bunyi. Auto-Talqin aktif membantu.'
+                                  : 'Bacakan langsung dari ingatan! Kata benar otomatis terbuka (klink + poin), salah berwarna merah & bunyi. Tekan tombol Talqin jika butuh bantuan.')
+                              : (_autoTalqin
+                                  ? 'Recite from memory! Correct words pop open (+XP), mistakes beep & flash red. Auto-Talqin is active.'
+                                  : 'Recite from memory! Correct words pop open (+XP), mistakes beep & flash red. Tap Talqin if you need a hint.'),
                           style: const TextStyle(
                             color: KidsToyboxTheme.inkDark,
                             fontSize: 11.8,
@@ -2270,13 +2322,11 @@ class _HafizGuidedExamScreenState extends State<HafizGuidedExamScreen>
               ],
               _sfxToggleBtn(c, isDark),
               const SizedBox(width: 6),
-              // Active Auto-Talqin Toggle Pill (matching Gambar 2)
+              // Optional Auto-Talqin Toggle Pill (OFF by default)
               InkWell(
+                key: const ValueKey('pro_exam_talqin_btn'),
                 borderRadius: BorderRadius.circular(16),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _autoTalqin = !_autoTalqin);
-                },
+                onTap: _toggleAutoTalqin,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   padding:

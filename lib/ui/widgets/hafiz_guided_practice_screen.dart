@@ -102,7 +102,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
 
   // Mask level: 0 = full mask (words reveal as spoken), 1 = first word visible, 2 = full text
   int _maskLevel = 0;
-  bool _autoTalqin = true;
+  // Default OFF: Auto-Talqin only activates when user presses the Talqin button
+  bool _autoTalqin = false;
   final bool _autoAdvance = true;
   bool _showAyahCelebration = false;
   String? _celebratedAyahKey;
@@ -126,6 +127,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   bool _mistakeFlashActive = false;
   int _ayahMistakeCount = 0;
   String _lastCheckedAsrText = '';
+  bool _wasAudioSpeaking = false;
+  DateTime _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastProgressAt = DateTime.now();
   DateTime _lastWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastMismatchBeepAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -312,12 +315,32 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
 
       _listening = true;
       _startingMic = false;
+      _wasAudioSpeaking = false;
+      _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
       _lastProgressAt = DateTime.now();
 
       await _audioProc.start(
         onChunk: (Float32List chunk, bool isFinal) {
           if (!mounted || !_listening || chunk.isEmpty) return;
-          if (_audio.isPlaying) return;
+          final bool audioBusy = _audio.isPlaying || _audio.isBuffering;
+          if (audioBusy) {
+            _wasAudioSpeaking = true;
+            return;
+          }
+          final DateTime now = DateTime.now();
+          if (_wasAudioSpeaking) {
+            _wasAudioSpeaking = false;
+            _micEchoMuteUntil = now.add(const Duration(milliseconds: 520));
+            _audioProc.clearBuffer();
+            _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
+            _lastProgressAt = now;
+            return;
+          }
+          if (now.isBefore(_micEchoMuteUntil)) {
+            _audioProc.clearBuffer();
+            _lastCheckedAsrText = widget.controller.debugRecognizedText.value;
+            return;
+          }
           if (widget.controller.isAudioActive) {
             widget.controller.clearAudio();
           }
@@ -392,7 +415,14 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   }
 
   void _onAsrTranscriptCheck() {
-    if (!mounted || !_listening || _audio.isPlaying) return;
+    if (!mounted ||
+        !_listening ||
+        _audio.isPlaying ||
+        _audio.isBuffering ||
+        _wasAudioSpeaking ||
+        DateTime.now().isBefore(_micEchoMuteUntil)) {
+      return;
+    }
     final current = widget.controller.debugRecognizedText.value;
     if (current.isEmpty || current == _lastCheckedAsrText) return;
     final suffix = current.startsWith(_lastCheckedAsrText)
@@ -526,9 +556,25 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
     }
   }
 
+  void _toggleAutoTalqin() {
+    HapticFeedback.selectionClick();
+    final bool next = !_autoTalqin;
+    setState(() {
+      _autoTalqin = next;
+      if (!next) {
+        _talqinHintArabic = null;
+      } else {
+        _lastProgressAt = DateTime.now();
+      }
+    });
+    if (!next) {
+      unawaited(_audio.stop());
+    }
+  }
+
   void _checkAutoTalqin() {
     if (!mounted || !_listening || !_autoTalqin) return;
-    if (_audio.isPlaying) return;
+    if (_audio.isPlaying || _audio.isBuffering) return;
     final words = _wordsFor(_surah, _activeAyah);
     if (words.isEmpty || _aiMatchedWords.length >= words.length) return;
     final now = DateTime.now();
@@ -563,6 +609,8 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
   Future<void> _stopVoiceDrill({bool disposeAudio = false}) async {
     _listening = false;
     _startingMic = false;
+    _wasAudioSpeaking = false;
+    _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     _liveMicLevel = 0.0;
     _stallTimer?.cancel();
     _stallTimer = null;
@@ -2029,6 +2077,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
               ),
               const SizedBox(width: 6),
               Kids3DButton(
+                key: const ValueKey('kids_practice_talqin_btn'),
                 palette: _autoTalqin
                     ? KidsToyboxTheme.purple
                     : KidsToyboxTheme.white,
@@ -2036,10 +2085,7 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                 depth: 2.5,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _autoTalqin = !_autoTalqin);
-                },
+                onTap: _toggleAutoTalqin,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2502,13 +2548,11 @@ class _HafizGuidedPracticeScreenState extends State<HafizGuidedPracticeScreen> {
                 },
               ),
               const SizedBox(width: 6),
-              // Auto-Talqin Toggle Chip
+              // Auto-Talqin Toggle Chip (OFF by default)
               InkWell(
+                key: const ValueKey('pro_practice_talqin_btn'),
                 borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _autoTalqin = !_autoTalqin);
-                },
+                onTap: _toggleAutoTalqin,
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 9, vertical: 6),

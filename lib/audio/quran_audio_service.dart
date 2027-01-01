@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/app_audio_processor.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
 import 'quran_audio_handler.dart';
@@ -986,9 +987,12 @@ class VerseAudioPlayer {
   /// Explicitly configures and activates the native media audio session (STREAM_MUSIC)
   /// so recitation plays through high-fidelity media speakers at full volume.
   static Future<void> ensureMediaAudioSession() async {
-    // NEVER hijack or reconfigure the AudioSession while the microphone is actively recording,
-    // otherwise the hardware recording session gets interrupted and permanently silenced!
-    if (AppState.instance.isRecording) return;
+    // NEVER hijack or reconfigure the AudioSession while ANY microphone (Mushaf,
+    // Mi-Hafiz, Sajadah, etc.) is actively recording, otherwise Android's hardware
+    // AudioRecord session gets interrupted and permanently silenced!
+    if (AppState.instance.isRecording || AppAudioProcessor.isAnyMicActive) {
+      return;
+    }
     if (!kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS)) {
@@ -1030,6 +1034,7 @@ class VerseAudioPlayer {
       final p = AudioPlayer(
         handleInterruptions: false,
         handleAudioSessionActivation: false,
+        androidApplyAudioAttributes: false,
       );
       unawaited(p.setVolume(_volume));
       _player = p;

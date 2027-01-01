@@ -26,6 +26,13 @@ class AppAudioProcessor {
   static const int recordChunkBytes =
       (recordSampleRate * numChannels * bytesPerSample * chunkMs) ~/ 1000;
 
+  static int _activeMicSessions = 0;
+
+  /// True while ANY [AppAudioProcessor] instance (Mushaf, Mi-Hafiz, Sajadah, etc.)
+  /// is actively capturing microphone audio. Used by [VerseAudioPlayer] to avoid
+  /// reconfiguring Android AudioSession into playback-only mode mid-recording.
+  static bool get isAnyMicActive => _activeMicSessions > 0;
+
   final rq.AudioProcessor _soloAudio = rq.AudioProcessor();
 
   // Direct recorder state (used in Maglis Mode & Smart TV Remote Mode)
@@ -33,7 +40,22 @@ class AppAudioProcessor {
   StreamSubscription<Uint8List>? _directSubscription;
   Uint8List _pcmBuffer = Uint8List(0);
   bool _isDirectRecording = false;
+  bool _hasClaimedMicSession = false;
   Future<void>? _activeOp;
+
+  void _claimMicSession() {
+    if (_hasClaimedMicSession) return;
+    _hasClaimedMicSession = true;
+    _activeMicSessions++;
+  }
+
+  void _releaseMicSession() {
+    if (!_hasClaimedMicSession) return;
+    _hasClaimedMicSession = false;
+    if (_activeMicSessions > 0) {
+      _activeMicSessions--;
+    }
+  }
 
   Future<bool> hasPermission() async {
     return _soloAudio.hasPermission();
@@ -61,6 +83,7 @@ class AppAudioProcessor {
       if (!inMaglis && !isTvVoiceEnabled) {
         // Pure recite_quran package audio processor in Phone/Tablet/Desktop Solo Mode
         await _soloAudio.start(onChunk: onChunk);
+        _claimMicSession();
         return;
       }
 
@@ -134,6 +157,7 @@ class AppAudioProcessor {
             },
           );
         }
+        _claimMicSession();
         return;
       }
 
@@ -186,6 +210,7 @@ class AppAudioProcessor {
       if (!started) {
         throw StateError('Unable to start Maglis audio capture stream');
       }
+      _claimMicSession();
     } finally {
       completer.complete();
       _activeOp = null;
@@ -268,9 +293,11 @@ class AppAudioProcessor {
       },
       onError: (_) {
         _isDirectRecording = false;
+        _releaseMicSession();
       },
       onDone: () {
         _isDirectRecording = false;
+        _releaseMicSession();
       },
       cancelOnError: true,
     );
@@ -298,6 +325,7 @@ class AppAudioProcessor {
   }
 
   Future<void> _stopInternal() async {
+    _releaseMicSession();
     // 1. Stop solo audio processor
     try {
       await _soloAudio.stop();

@@ -32,7 +32,8 @@ class HafizLiveTasmiBar extends StatefulWidget {
 class _HafizLiveTasmiBarState extends State<HafizLiveTasmiBar> {
   bool _dismissed = false;
   bool _submitting = false;
-  bool _autoTalqinEnabled = true;
+  // Default OFF: Auto-Talqin only runs when user explicitly enables it
+  bool _autoTalqinEnabled = false;
   String? _whisperedSnippet;
 
   int _lastObservedReadWords = -1;
@@ -80,6 +81,10 @@ class _HafizLiveTasmiBarState extends State<HafizLiveTasmiBar> {
 
   void _checkAutoTalqinSilence() {
     if (!mounted || _dismissed || !_autoTalqinEnabled) return;
+    if (QuranAudioService.instance.isPlaying ||
+        QuranAudioService.instance.isBuffering) {
+      return;
+    }
     final prog = HafizProgramService.instance;
     if (!prog.isEnrolled) return;
     final mission = prog.todayMission;
@@ -302,8 +307,20 @@ class _HafizLiveTasmiBarState extends State<HafizLiveTasmiBar> {
                             borderRadius: BorderRadius.circular(8),
                             onTap: () =>
                                 unawaited(_whisperNextTwoWords(mission)),
-                            onLongPress: () => setState(() =>
-                                _autoTalqinEnabled = !_autoTalqinEnabled),
+                            onLongPress: () {
+                              final bool next = !_autoTalqinEnabled;
+                              setState(() {
+                                _autoTalqinEnabled = next;
+                                if (!next) {
+                                  _whisperedSnippet = null;
+                                } else {
+                                  _lastProgressAt = DateTime.now();
+                                }
+                              });
+                              if (!next) {
+                                unawaited(QuranAudioService.instance.stop());
+                              }
+                            },
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 7, vertical: 5),

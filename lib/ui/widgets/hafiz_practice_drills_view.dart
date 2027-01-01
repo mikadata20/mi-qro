@@ -108,7 +108,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   // Rabt AI Voice Continuation state
   bool _rabtVoiceMode = true; // Default ON: AI Voice Sambung Ayat
   bool _rabtFullAyahTarget = false; // false = 3 kata awal, true = 1 ayat penuh
-  bool _autoTalqin = true;
+  // Default OFF: Auto-Talqin only activates when user presses the Talqin button
+  bool _autoTalqin = false;
   bool _autoPancingQari = false;
   final Set<int> _voiceMatchedWords = <int>{};
   final Set<int> _voiceHintedWords = <int>{};
@@ -126,6 +127,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   String? _talqinHintArabic;
   Timer? _stallTimer;
   Timer? _autoNextTimer;
+  bool _wasAudioSpeaking = false;
+  DateTime _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastProgressAt = DateTime.now();
   DateTime _lastWhisperAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -440,12 +443,30 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
 
       _listening = true;
       _startingMic = false;
+      _wasAudioSpeaking = false;
+      _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
       _lastProgressAt = DateTime.now();
 
       await _audioProc.start(
         onChunk: (Float32List chunk, bool isFinal) {
           if (!mounted || !_listening || chunk.isEmpty) return;
-          if (_audio.isPlaying) return;
+          final bool audioBusy = _audio.isPlaying || _audio.isBuffering;
+          if (audioBusy) {
+            _wasAudioSpeaking = true;
+            return;
+          }
+          final DateTime now = DateTime.now();
+          if (_wasAudioSpeaking) {
+            _wasAudioSpeaking = false;
+            _micEchoMuteUntil = now.add(const Duration(milliseconds: 520));
+            _audioProc.clearBuffer();
+            _lastProgressAt = now;
+            return;
+          }
+          if (now.isBefore(_micEchoMuteUntil)) {
+            _audioProc.clearBuffer();
+            return;
+          }
           if (widget.controller.isAudioActive) {
             widget.controller.clearAudio();
           }
@@ -593,6 +614,22 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
     });
   }
 
+  void _toggleAutoTalqin() {
+    HapticFeedback.selectionClick();
+    final bool next = !_autoTalqin;
+    setState(() {
+      _autoTalqin = next;
+      if (!next) {
+        _talqinHintArabic = null;
+      } else {
+        _lastProgressAt = DateTime.now();
+      }
+    });
+    if (!next) {
+      unawaited(_audio.stop());
+    }
+  }
+
   void _checkRabtAutoTalqin() {
     if (!mounted ||
         !_listening ||
@@ -601,7 +638,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
         _rabtIndex >= _rabtSteps.length) {
       return;
     }
-    if (_audio.isPlaying) return;
+    if (_audio.isPlaying || _audio.isBuffering) return;
     final step = _rabtSteps[_rabtIndex];
     final targetCount = _targetWordCountFor(step);
     if (targetCount == 0 || _voiceMatchedWords.length >= targetCount) return;
@@ -670,6 +707,8 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
   Future<void> _stopVoiceRabt({bool disposeAudio = false}) async {
     _listening = false;
     _startingMic = false;
+    _wasAudioSpeaking = false;
+    _micEchoMuteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     _liveMicLevel = 0.0;
     _stallTimer?.cancel();
     _stallTimer = null;
@@ -1443,10 +1482,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                 palette: KidsToyboxTheme.teal,
                 icon: Icons.record_voice_over_rounded,
                 label: 'Talqin',
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _autoTalqin = !_autoTalqin);
-                },
+                onTap: _toggleAutoTalqin,
               ),
               _kidsRabtOptionBtn(
                 active: _autoPancingQari,
@@ -2413,10 +2449,7 @@ class _HafizPracticeDrillsViewState extends State<HafizPracticeDrillsView> {
                   icon: Icons.record_voice_over_rounded,
                   label: 'Talqin',
                   color: emerald,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _autoTalqin = !_autoTalqin);
-                  },
+                  onTap: _toggleAutoTalqin,
                 ),
                 const SizedBox(width: 6),
                 _miniPill(
