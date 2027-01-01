@@ -12,9 +12,14 @@ import '../../../core/quran_translation_service.dart';
 /// Result returned when the user saves or deletes a custom dhikr program item.
 class CustomDzikirSheetResult {
   final CustomDzikirItem? savedItem;
+  final CustomDzikirItem? selectedItem;
   final String? deletedId;
 
-  const CustomDzikirSheetResult({this.savedItem, this.deletedId});
+  const CustomDzikirSheetResult({
+    this.savedItem,
+    this.selectedItem,
+    this.deletedId,
+  });
 }
 
 /// Opens the luxury Midnight-Navy & Ruby/Gold bottom sheet allowing the user to
@@ -68,13 +73,15 @@ class _CustomDzikirProgramSheetState extends State<_CustomDzikirProgramSheet> {
   int? _linkedEndAyah;
 
   rq.QuranRepository? _fallbackRepo;
+  CustomDzikirItem? _editingItem;
 
-  bool get _isEditing => widget.initialItem != null;
+  bool get _isEditing => _editingItem != null;
 
   @override
   void initState() {
     super.initState();
-    final item = widget.initialItem;
+    _editingItem = widget.initialItem;
+    final item = _editingItem;
     _latinCtrl = TextEditingController(text: item?.latin ?? '');
     _arabicCtrl = TextEditingController(text: item?.arabic ?? '');
     _meaningCtrl = TextEditingController(text: item?.meaning ?? '');
@@ -82,25 +89,52 @@ class _CustomDzikirProgramSheetState extends State<_CustomDzikirProgramSheet> {
     _targetCtrl = TextEditingController(text: '$_target');
     _category = item?.category ?? CustomDzikirCategory.custom;
 
+    unawaited(CustomDzikirService.instance.ensureLoaded());
     if (item != null) {
-      if (item.hasQuranRef) {
-        _sourceTab = 0;
-        _qSurah = item.quranSurah!.clamp(1, 114);
-        final maxA = QuranMetadata.getAyahCount(_qSurah);
-        _qStartAyah = item.quranStartAyah!.clamp(1, maxA);
-        _qEndAyah = (item.quranEndAyah ?? _qStartAyah).clamp(_qStartAyah, maxA);
-        _linkedSurah = _qSurah;
-        _linkedStartAyah = _qStartAyah;
-        _linkedEndAyah = _qEndAyah;
-      } else if (item.category == CustomDzikirCategory.sholawat ||
-          item.category == CustomDzikirCategory.wirid) {
-        _sourceTab = 1;
-      } else {
-        _sourceTab = 2;
-      }
+      _applyEditingSource(item);
     }
 
     unawaited(_loadQuranPreview());
+  }
+
+  void _applyEditingSource(CustomDzikirItem item) {
+    if (item.hasQuranRef) {
+      _sourceTab = 0;
+      _qSurah = item.quranSurah!.clamp(1, 114);
+      final maxA = QuranMetadata.getAyahCount(_qSurah);
+      _qStartAyah = item.quranStartAyah!.clamp(1, maxA);
+      _qEndAyah = (item.quranEndAyah ?? _qStartAyah).clamp(_qStartAyah, maxA);
+      _linkedSurah = _qSurah;
+      _linkedStartAyah = _qStartAyah;
+      _linkedEndAyah = _qEndAyah;
+    } else if (item.category == CustomDzikirCategory.sholawat ||
+        item.category == CustomDzikirCategory.wirid) {
+      _sourceTab = 1;
+      _linkedSurah = null;
+      _linkedStartAyah = null;
+      _linkedEndAyah = null;
+    } else {
+      _sourceTab = 2;
+      _linkedSurah = null;
+      _linkedStartAyah = null;
+      _linkedEndAyah = null;
+    }
+  }
+
+  void _startEditingSavedItem(CustomDzikirItem item) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _editingItem = item;
+      _latinCtrl.text = item.latin;
+      _arabicCtrl.text = item.arabic;
+      _meaningCtrl.text = item.meaning;
+      _category = item.category;
+      _setTarget(item.target);
+      _applyEditingSource(item);
+    });
+    if (item.hasQuranRef) {
+      unawaited(_loadQuranPreview());
+    }
   }
 
   @override
@@ -270,7 +304,7 @@ class _CustomDzikirProgramSheetState extends State<_CustomDzikirProgramSheet> {
         : (isId ? 'Dzikir Custom' : 'Custom Dhikr');
 
     final item = CustomDzikirItem(
-      id: widget.initialItem?.id ??
+      id: _editingItem?.id ??
           'custom_${DateTime.now().microsecondsSinceEpoch}',
       arabic: arabic.isNotEmpty ? arabic : safeLatin,
       latin: safeLatin,
@@ -296,7 +330,7 @@ class _CustomDzikirProgramSheetState extends State<_CustomDzikirProgramSheet> {
   }
 
   Future<void> _delete() async {
-    final existing = widget.initialItem;
+    final existing = _editingItem;
     if (existing == null) return;
     await CustomDzikirService.instance.deleteItem(existing.id);
     if (!mounted) return;
@@ -411,6 +445,137 @@ class _CustomDzikirProgramSheetState extends State<_CustomDzikirProgramSheet> {
               ],
             ),
             const SizedBox(height: 10),
+
+            // Saved Custom Programs Quick Strip (always visible when user has saved items!)
+            ValueListenableBuilder<List<CustomDzikirItem>>(
+              valueListenable: CustomDzikirService.instance.itemsNotifier,
+              builder: (context, savedItems, _) {
+                if (savedItems.isEmpty) return const SizedBox.shrink();
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF171333),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFFF43F5E).withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.bookmarks_rounded,
+                            size: 14,
+                            color: Color(0xFFFBBF24),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              isId
+                                  ? 'Program Saya (${savedItems.length}) • ketuk untuk mulai'
+                                  : 'My Programs (${savedItems.length}) • tap to start',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'cairo',
+                                color: Color(0xFFFDE68A),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: savedItems.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (ctx, idx) {
+                            final saved = savedItems[savedItems.length - 1 - idx];
+                            final bool isCurrentEdit =
+                                _editingItem?.id == saved.id;
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: isCurrentEdit
+                                    ? const Color(0xFF9F1239)
+                                    : const Color(0xFF1E2A52),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: isCurrentEdit
+                                      ? const Color(0xFFFDE68A)
+                                      : const Color(0xFFF43F5E)
+                                          .withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
+                                    borderRadius: const BorderRadius.horizontal(
+                                      left: Radius.circular(999),
+                                    ),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      Navigator.of(context).pop(
+                                        CustomDzikirSheetResult(
+                                          selectedItem: saved,
+                                        ),
+                                      );
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: 10,
+                                        right: 6,
+                                        top: 6,
+                                        bottom: 6,
+                                      ),
+                                      child: Text(
+                                        '${saved.latin} • ${saved.target}×',
+                                        style: const TextStyle(
+                                          fontFamily: 'cairo',
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    borderRadius: const BorderRadius.horizontal(
+                                      right: Radius.circular(999),
+                                    ),
+                                    onTap: () => _startEditingSavedItem(saved),
+                                    child: const Padding(
+                                      padding: EdgeInsets.only(
+                                        left: 2,
+                                        right: 8,
+                                        top: 6,
+                                        bottom: 6,
+                                      ),
+                                      child: Icon(
+                                        Icons.edit_rounded,
+                                        size: 13.5,
+                                        color: Color(0xFFFDE68A),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
 
             // 3 Source Mode Tabs: Al-Qur'an | Sholawat & Wirid | Custom Bebas
             Container(
