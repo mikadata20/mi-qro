@@ -373,6 +373,22 @@ class TasbihSoundHelper {
     return loader;
   }
 
+  /// Preloads the bundled human Qari audio player for the given dhikr so the
+  /// very first tap or target completion plays with zero latency (including Web).
+  Future<void> preloadDzikir({
+    String? dzikirId,
+    String arabic = '',
+    String latin = '',
+  }) async {
+    final String? assetPath = resolveAssetForDzikir(
+      dzikirId: dzikirId,
+      arabic: arabic,
+      latin: latin,
+    );
+    if (assetPath == null) return;
+    await _ensureQariPlayer(assetPath);
+  }
+
   /// Plays the authentic offline human Qari dhikr recording (e.g. Subhanallah,
   /// Alhamdulillah, Allahu Akbar, Astaghfirullah, Laa ilaaha illallah) when
   /// "Lafadz Qari" is enabled.

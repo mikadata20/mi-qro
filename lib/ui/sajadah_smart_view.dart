@@ -166,8 +166,10 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   int? _customTasbihTarget; // null = use preset.target (e.g. 3/33/100)
   bool _tasbihAutoNext = true;
   bool _tasbihBlink = false;
+  int _tasbihGemPulseEpoch = 0;
   Timer? _tasbihBlinkTimer;
   Timer? _tasbihAutoNextTimer;
+  Timer? _tasbihTargetVoiceTimer;
 
   // Persisted Tasbih stats (today / streak / all-time / daily goal)
   int _tasbihTodayCount = 0;
@@ -498,7 +500,8 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
   }) {
     final sound = TasbihSoundHelper.instance;
     if (!sound.isEnabled) return;
-    final String? qariAsset = (!fromVoice && sound.isVoiceEnabled)
+    final bool allowQariForEvent = isTarget ? true : !fromVoice;
+    final String? qariAsset = (allowQariForEvent && sound.isVoiceEnabled)
         ? TasbihSoundHelper.resolveAssetForDzikir(
             dzikirId: dzikirId,
             arabic: speakArabic ?? '',
@@ -507,14 +510,29 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         : null;
     final bool shouldSpeak = qariAsset != null;
     if (_voiceDzikirActive) {
-      final int guardMs = shouldSpeak
-          ? 2100
-          : (isTarget ? 580 : (isNextSwitch ? 300 : 220));
+      final int guardMs = isTarget
+          ? (shouldSpeak ? 2800 : 700)
+          : (shouldSpeak ? 2100 : (isNextSwitch ? 300 : 220));
       _voiceIgnoreAudioUntil =
           DateTime.now().add(Duration(milliseconds: guardMs));
     }
+    _tasbihTargetVoiceTimer?.cancel();
     if (isTarget) {
       unawaited(sound.playTargetChime());
+      if (shouldSpeak) {
+        // Brief 200ms beat after the chime starts so both target chime and
+        // authentic Qari dzikir recitation ring out clearly while the center
+        // ruby gemstone blazes.
+        _tasbihTargetVoiceTimer = Timer(const Duration(milliseconds: 200), () {
+          if (!mounted) return;
+          unawaited(sound.speakDzikir(
+            dzikirId: dzikirId,
+            arabic: speakArabic ?? '',
+            latin: speakLatin ?? '',
+          ));
+        });
+      }
+      return;
     } else if (isNextSwitch) {
       unawaited(sound.playNextDzikir(subtle: shouldSpeak));
     } else if (isUndo) {
@@ -581,8 +599,12 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     final preset = _tasbihPresets[_tasbihIndex];
     final int target = _effectiveTasbihTarget(preset);
     final int next = _tasbihCount + 1;
+    final bool reachedTarget = target > 0 && next == target;
     setState(() {
       _tasbihCount = next;
+      if (reachedTarget) {
+        _tasbihGemPulseEpoch++;
+      }
       if (_tasbihTodayCount == 0 && _tasbihStreakDays == 0) {
         _tasbihStreakDays = 1;
       }
@@ -594,7 +616,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     unawaited(_persistTasbihStats());
     _triggerTasbihBlink();
 
-    if (next == target) {
+    if (reachedTarget) {
       unawaited(HapticFeedback.heavyImpact());
       _playTasbihAudio(
         isTarget: true,
@@ -603,12 +625,18 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
         speakLatin: preset.latin,
         fromVoice: fromVoice,
       );
-      if (AppState.instance.isKidsMode) {
+      final bool isKids = AppState.instance.isKidsMode;
+      if (isKids) {
         unawaited(AppState.instance.awardKidsProgress(xp: 15, coins: 5));
       }
       if (_tasbihAutoNext) {
         _tasbihAutoNextTimer?.cancel();
-        _tasbihAutoNextTimer = Timer(const Duration(milliseconds: 1600), () {
+        // Let the center ruby gemstone blaze for ~3.6 seconds in Pro mode
+        // before auto-advancing to the next dzikir.
+        final Duration delay = isKids
+            ? const Duration(milliseconds: 1600)
+            : const Duration(milliseconds: 3600);
+        _tasbihAutoNextTimer = Timer(delay, () {
           if (!mounted) return;
           final currentPreset = _tasbihPresets[_tasbihIndex];
           if (_tasbihCount >= _effectiveTasbihTarget(currentPreset)) {
@@ -860,7 +888,14 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _headingDeg = _manualHeadingDeg;
 
     unawaited(scheduleSvc.ensureLoaded());
-    unawaited(TasbihSoundHelper.instance.ensureLoaded());
+    unawaited(TasbihSoundHelper.instance.ensureLoaded().then((_) {
+      final preset = _tasbihPresets[_tasbihIndex];
+      return TasbihSoundHelper.instance.preloadDzikir(
+        dzikirId: preset.id,
+        arabic: preset.arabic,
+        latin: preset.latin,
+      );
+    }));
     unawaited(_loadTasbihStats());
     unawaited(_initSensors());
     unawaited(_initRingRemote());
@@ -1094,6 +1129,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
     _clockTimer?.cancel();
     _tasbihBlinkTimer?.cancel();
     _tasbihAutoNextTimer?.cancel();
+    _tasbihTargetVoiceTimer?.cancel();
     TasbihSoundHelper.instance.stopSpeaking();
     unawaited(
       PrayerRingRemoteService.instance.unregisterConsumer('sajadah_smart'),
@@ -3152,7 +3188,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final double ringSize =
-                            (constraints.maxWidth - 20).clamp(192.0, 228.0);
+                            (constraints.maxWidth - 16).clamp(202.0, 236.0);
                         return MiPrayTasbihBeadsRing(
                           count: _tasbihCount,
                           target: target,
@@ -3162,6 +3198,7 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
                           voiceSpeaking: _voiceSpeakingNow,
                           isId: isId,
                           size: ringSize,
+                          targetPulseEpoch: _tasbihGemPulseEpoch,
                           onTap: () => _incrementTasbih(fromVoice: false),
                         );
                       },
@@ -3587,8 +3624,14 @@ class _SajadahSmartScreenState extends State<SajadahSmartScreen> {
 
   void _selectTasbihPreset(int index) {
     _tasbihAutoNextTimer?.cancel();
+    _tasbihTargetVoiceTimer?.cancel();
     final int clamped = index.clamp(0, _tasbihPresets.length - 1);
     final item = _tasbihPresets[clamped];
+    unawaited(TasbihSoundHelper.instance.preloadDzikir(
+      dzikirId: item.id,
+      arabic: item.arabic,
+      latin: item.latin,
+    ));
     if (clamped != _tasbihIndex) {
       unawaited(HapticFeedback.selectionClick());
       _playTasbihAudio(
