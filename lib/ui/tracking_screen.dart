@@ -2195,13 +2195,16 @@ class _TrackingScreenState extends State<TrackingScreen>
               : (sleepRem != null
                   ? '${sleepRem.inMinutes + 1}m'
                   : '${speed}x');
+          final String langBadge =
+              QuranTranslationAudioCatalog.activeLanguageBadge;
           final String sourceLabel = isTransNow
-              ? 'Arti ID'
+              ? 'Arti $langBadge'
               : switch (mode) {
                   QuranAudioPlaybackMode.arabicOnly => qari.shortName,
-                  QuranAudioPlaybackMode.indonesianTranslationOnly => 'Arti ID',
+                  QuranAudioPlaybackMode.indonesianTranslationOnly =>
+                    'Arti $langBadge',
                   QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
-                    '${qari.shortName}+Arti',
+                    '${qari.shortName}+$langBadge',
                 };
           audioControlWidget = Material(
             color: Colors.transparent,
@@ -2353,7 +2356,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                         pkg == AudioDownloadPackage.indonesianTranslation
                             ? (isAr
                                 ? 'تحميل الترجمة الصوتية: ${QuranTypography.toArabicDigits(percent)}٪'
-                                : 'Unduh Arti ID: $percent%')
+                                : 'Unduh Arti ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.shortBadge}: $percent%')
                             : (isAr
                                 ? 'جاري تحميل التلاوة: ${QuranTypography.toArabicDigits(percent)}٪'
                                 : 'Downloading Audio: $percent%'),

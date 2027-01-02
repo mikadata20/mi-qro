@@ -4,8 +4,10 @@ import '../../../audio/quran_audio_service.dart';
 import '../../../audio/quran_download_service.dart';
 import '../../../core/app_state.dart';
 import '../../../core/highlighting_controller.dart';
+import '../../../core/quran_translation_service.dart';
 import 'audio_download_dialog.dart';
 import 'dialog_base.dart';
+import 'translation_language_sheet.dart';
 
 /// Full Murottal player controls: Qari picker, playback speed, A-B Ayah loop,
 /// and sleep timer — usable while reading Mushaf, Daftar Ayat, or on Home.
@@ -99,6 +101,7 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
           audio.loopConfigNotifier,
           audio.sleepTimerRemainingNotifier,
           audio.stopAfterSurahNotifier,
+          QuranTranslationService.instance.currentEditionNotifier,
         ]),
         builder: (context, _) {
           final bool playing = audio.isPlayingNotifier.value;
@@ -111,6 +114,12 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
           final AudioLoopConfig loop = audio.loopConfigNotifier.value;
           final Duration? sleepRem = audio.sleepTimerRemainingNotifier.value;
           final bool stopAfterSurah = audio.stopAfterSurahNotifier.value;
+          final activeEdition =
+              QuranTranslationService.instance.currentEditionNotifier.value;
+          final studioPack = QuranTranslationAudioCatalog.packForLanguage(
+            activeEdition.languageCode,
+          );
+          final String langCode = activeEdition.languageCode.toUpperCase();
           final int activeSurah = audio.activeSurah ?? widget.initialSurah;
           final int activeAyah = audio.activeAyah ?? widget.initialAyah;
           final String playBtnLabel = playing
@@ -119,9 +128,9 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                   QuranAudioPlaybackMode.arabicOnly =>
                     isId ? 'Putar Murottal' : 'Play Murottal',
                   QuranAudioPlaybackMode.indonesianTranslationOnly =>
-                    isId ? 'Putar Arti ID' : 'Play ID Translation',
+                    isId ? 'Putar Arti $langCode' : 'Play $langCode Voice',
                   QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
-                    isId ? 'Putar Murottal + Arti' : 'Play Arab + ID',
+                    isId ? 'Putar Arab + Arti' : 'Play Arab + $langCode',
                 };
 
           return ListView(
@@ -203,9 +212,7 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          isId
-                              ? '🔊 Memutar Terjemahan Indonesia (Kemenag/LPMQ)'
-                              : '🔊 Playing Indonesian Translation (Kemenag)',
+                          '🔊 ${isId ? 'Memutar Arti' : 'Playing'}: ${QuranTranslationAudioCatalog.activeVoiceSourceLabel(isIndonesianUi: isId)}',
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -282,7 +289,9 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                     ),
                   ),
                   ChoiceChip(
-                    label: Text(isId ? 'Murottal + Arti ID' : 'Arabic + ID'),
+                    label: Text(
+                      isId ? 'Murottal + Arti $langCode' : 'Arabic + $langCode',
+                    ),
                     selected: playbackMode ==
                         QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
                     onSelected: (_) => unawaited(
@@ -295,7 +304,7 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                     label: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(isId ? 'Arti ID Saja' : 'ID Only'),
+                        Text(isId ? 'Arti $langCode Saja' : '$langCode Only'),
                         const SizedBox(width: 5),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -303,15 +312,20 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF10B981).withValues(alpha: 0.16),
+                            color: (studioPack != null
+                                    ? const Color(0xFF10B981)
+                                    : const Color(0xFF0EA5E9))
+                                .withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(5),
                           ),
                           child: Text(
-                            isId ? 'Gratis' : 'Free',
-                            style: const TextStyle(
+                            studioPack != null ? 'Studio' : 'TTS',
+                            style: TextStyle(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10B981),
+                              color: studioPack != null
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFF0EA5E9),
                             ),
                           ),
                         ),
@@ -326,6 +340,99 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              // Multi-language translation voice picker pill
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => TranslationLanguageSheet.show(context),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.05)
+                          : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: (studioPack != null
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFF0EA5E9))
+                            .withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          activeEdition.flag,
+                          style: const TextStyle(fontSize: 20),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isId
+                                    ? 'Bahasa Suara Arti: ${activeEdition.languageName}'
+                                    : 'Translation Voice: ${activeEdition.englishLanguageName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c.text,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                studioPack != null
+                                    ? (isId
+                                        ? '🎙️ Studio Audio Asli • ${studioPack.narrator}'
+                                        : '🎙️ Human Studio Audio • ${studioPack.narrator}')
+                                    : (isId
+                                        ? '🔊 Suara AI Multi-Bahasa (20+ bahasa dunia)'
+                                        : '🔊 Multi-Language AI Voice TTS (20+ languages)'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: studioPack != null
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFF0EA5E9),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            isId ? 'Ganti' : 'Change',
+                            style: TextStyle(
+                              color: c.primary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
               Container(
@@ -347,11 +454,15 @@ class _MurottalControlSheetState extends State<MurottalControlSheet> {
                         : 'Flow: Qari (${activeQari.shortName}) recites verse by verse.',
                     QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
                       isId
-                          ? 'Urutan: Qari (${activeQari.shortName}) baca ayat → dilanjutkan suara Arti Indonesia → otomatis lanjut ayat berikutnya (Kemenag/LPMQ gratis).'
-                          : 'Flow: Qari (${activeQari.shortName}) recites → Indonesian audio translation → next verse (Kemenag/LPMQ free).',
+                          ? 'Urutan: Qari (${activeQari.shortName}) baca ayat → dilanjutkan suara Arti ${activeEdition.languageName} → otomatis lanjut ayat berikutnya.'
+                          : 'Flow: Qari (${activeQari.shortName}) recites → ${activeEdition.englishLanguageName} voice translation → next verse.',
                     QuranAudioPlaybackMode.indonesianTranslationOnly => isId
-                        ? 'Urutan: Memutar suara Arti Indonesia (Kemenag/LPMQ M4A • ~101 KB/ayat, gratis non-komersial).'
-                        : 'Flow: Indonesian audio translation (Kemenag/LPMQ M4A • ~101 KB/ayah, free non-commercial).',
+                        ? (studioPack != null
+                            ? 'Urutan: Memutar suara Arti ${activeEdition.languageName} (Studio ${studioPack.narrator} • gratis).'
+                            : 'Urutan: Memutar suara Arti ${activeEdition.languageName} menggunakan AI Voice TTS multi-bahasa.')
+                        : (studioPack != null
+                            ? 'Flow: ${activeEdition.englishLanguageName} translation studio audio (${studioPack.narrator} • free).'
+                            : 'Flow: ${activeEdition.englishLanguageName} translation spoken via multi-language AI Voice TTS.'),
                   },
                   style: TextStyle(
                     color: c.textSecondary,

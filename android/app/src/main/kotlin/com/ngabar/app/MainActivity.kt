@@ -84,6 +84,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val LIFECYCLE_CHANNEL = "com.ngabar.app/audio_lifecycle"
     private val SCREEN_RECORD_CHANNEL = "com.ngabar.app/screen_record"
     private val IQRO_TTS_CHANNEL = "com.ngabar.app/iqro_tts"
+    private val TRANSLATION_TTS_CHANNEL = "com.ngabar.app/translation_tts"
     private val TV_REMOTE_CHANNEL = "com.ngabar.app/tv_remote"
     private val PROXIMITY_CHANNEL = "com.ngabar.app/proximity"
     private val PROXIMITY_EVENTS_CHANNEL = "com.ngabar.app/proximity_events"
@@ -116,6 +117,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var screenRecordChannel: MethodChannel? = null
     private var iqroTtsChannel: MethodChannel? = null
+    private var translationTtsChannel: MethodChannel? = null
     private var tvRemoteChannel: MethodChannel? = null
     private var speechCommandChannel: MethodChannel? = null
     private var voiceAssistantChannel: MethodChannel? = null
@@ -894,6 +896,50 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
+        val transTtsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TRANSLATION_TTS_CHANNEL)
+        translationTtsChannel = transTtsChannel
+        transTtsChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "speak" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val utteranceId = call.argument<String>("utteranceId") ?: "trans_tts"
+                    val rate = (call.argument<Double>("rate") ?: 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                    val lang = call.argument<String>("lang") ?: "en-US"
+                    if (text.isBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    ensureIqroTtsReady(lang) { available ->
+                        if (!available) {
+                            result.success(false)
+                            return@ensureIqroTtsReady
+                        }
+                        try {
+                            val tts = iqroTts ?: run {
+                                result.success(false)
+                                return@ensureIqroTtsReady
+                            }
+                            applyBestTtsLocale(tts, lang)
+                            tts.setSpeechRate(rate)
+                            tts.setPitch(1.0f)
+                            val params = Bundle()
+                            val status = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                            result.success(status == TextToSpeech.SUCCESS)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                }
+                "stop" -> {
+                    try {
+                        iqroTts?.stop()
+                    } catch (_: Throwable) {}
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         // Program Hafiz Smart Reminder Channel (Android AlarmManager + NotificationCompat)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HAFIZ_REMINDER_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -1324,14 +1370,47 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun applyBestTtsLocale(tts: TextToSpeech, lang: String): Int {
+        val cleaned = lang.trim().replace('_', '-')
+        if (cleaned.isNotEmpty()) {
+            val tagLocale = Locale.forLanguageTag(cleaned)
+            var res = tts.setLanguage(tagLocale)
+            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                return res
+            }
+            val baseLang = cleaned.substringBefore('-')
+            if (baseLang.isNotEmpty()) {
+                res = tts.setLanguage(Locale(baseLang))
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    return res
+                }
+            }
+            // Malay fallback to Indonesian if ms-MY voice data is not installed
+            if (baseLang.equals("ms", ignoreCase = true)) {
+                res = tts.setLanguage(Locale("id", "ID"))
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    return res
+                }
+            }
+        }
+        return tts.setLanguage(Locale.getDefault())
+    }
+
+    private fun dispatchTtsFinished(utteranceId: String?) {
+        val id = utteranceId ?: ""
+        runOnUiThread {
+            if (id.startsWith("trans_tts_")) {
+                translationTtsChannel?.invokeMethod("onTtsFinished", mapOf("utteranceId" to id))
+            } else {
+                iqroTtsChannel?.invokeMethod("onTtsFinished", mapOf("utteranceId" to id))
+            }
+        }
+    }
+
     private fun ensureIqroTtsReady(lang: String = "ar", callback: (Boolean) -> Unit) {
         if (iqroTtsReady && iqroTts != null) {
-            val locale = if (lang.startsWith("id")) Locale("id", "ID") else Locale("ar", "SA")
             try {
-                var langRes = iqroTts?.setLanguage(locale)
-                if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    iqroTts?.setLanguage(Locale("ar"))
-                }
+                iqroTts?.let { applyBestTtsLocale(it, lang) }
             } catch (_: Throwable) {}
             callback(true)
             return
@@ -1349,73 +1428,35 @@ class MainActivity : FlutterFragmentActivity() {
                     var ok = false
                     if (status == TextToSpeech.SUCCESS && ttsEngine != null) {
                         try {
-                            val arLocale = Locale("ar", "SA")
-                            var langRes = ttsEngine.setLanguage(arLocale)
-                            if (langRes == TextToSpeech.LANG_MISSING_DATA ||
-                                langRes == TextToSpeech.LANG_NOT_SUPPORTED
-                            ) {
-                                langRes = ttsEngine.setLanguage(Locale("ar"))
-                            }
-                            if (langRes == TextToSpeech.LANG_MISSING_DATA ||
-                                langRes == TextToSpeech.LANG_NOT_SUPPORTED
-                            ) {
-                                langRes = ttsEngine.setLanguage(Locale("id", "ID"))
-                            }
-                            ok = langRes != TextToSpeech.LANG_MISSING_DATA &&
-                                langRes != TextToSpeech.LANG_NOT_SUPPORTED
-                            if (ok) {
-                                ttsEngine.setAudioAttributes(
-                                    android.media.AudioAttributes.Builder()
-                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                                        .build()
-                                )
-                                ttsEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                    override fun onStart(utteranceId: String?) {}
-                                    override fun onDone(utteranceId: String?) {
-                                        runOnUiThread {
-                                            iqroTtsChannel?.invokeMethod(
-                                                "onTtsFinished",
-                                                mapOf("utteranceId" to (utteranceId ?: ""))
-                                            )
-                                        }
-                                    }
+                            applyBestTtsLocale(ttsEngine, lang)
+                            ttsEngine.setAudioAttributes(
+                                android.media.AudioAttributes.Builder()
+                                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            ttsEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {}
+                                override fun onDone(utteranceId: String?) {
+                                    dispatchTtsFinished(utteranceId)
+                                }
 
-                                    @Deprecated("Deprecated in Java")
-                                    override fun onError(utteranceId: String?) {
-                                        runOnUiThread {
-                                            iqroTtsChannel?.invokeMethod(
-                                                "onTtsFinished",
-                                                mapOf("utteranceId" to (utteranceId ?: ""))
-                                            )
-                                        }
-                                    }
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    dispatchTtsFinished(utteranceId)
+                                }
 
-                                    override fun onError(utteranceId: String?, errorCode: Int) {
-                                        runOnUiThread {
-                                            iqroTtsChannel?.invokeMethod(
-                                                "onTtsFinished",
-                                                mapOf("utteranceId" to (utteranceId ?: ""))
-                                            )
-                                        }
-                                    }
+                                override fun onError(utteranceId: String?, errorCode: Int) {
+                                    dispatchTtsFinished(utteranceId)
+                                }
 
-                                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                                        runOnUiThread {
-                                            iqroTtsChannel?.invokeMethod(
-                                                "onTtsFinished",
-                                                mapOf("utteranceId" to (utteranceId ?: ""))
-                                            )
-                                        }
-                                    }
-                                })
-                                iqroTts = ttsEngine
-                                iqroTtsReady = true
-                            } else {
-                                ttsEngine.shutdown()
-                                iqroTts = null
-                                iqroTtsReady = false
-                            }
+                                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                                    dispatchTtsFinished(utteranceId)
+                                }
+                            })
+                            iqroTts = ttsEngine
+                            iqroTtsReady = true
+                            ok = true
                         } catch (_: Throwable) {
                             iqroTts = null
                             iqroTtsReady = false

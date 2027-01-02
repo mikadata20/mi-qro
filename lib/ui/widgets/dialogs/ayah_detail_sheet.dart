@@ -1115,6 +1115,7 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                   QuranAudioService.instance.isPlayingNotifier,
                   QuranAudioService
                       .instance.isPlayingTranslationSegmentNotifier,
+                  QuranTranslationService.instance.currentEditionNotifier,
                 ]),
                 builder: (context, _) {
                   final audio = QuranAudioService.instance;
@@ -1165,8 +1166,8 @@ class _AyahDetailSheetState extends State<AyahDetailSheet>
                                     ? 'Stop Arti'
                                     : 'Stop')
                                 : (AppState.instance.isIndonesian
-                                    ? 'Dengar Arti'
-                                    : 'Listen ID'),
+                                    ? 'Dengar ${QuranTranslationAudioCatalog.activeLanguageBadge}'
+                                    : 'Listen ${QuranTranslationAudioCatalog.activeLanguageBadge}'),
                             style: TextStyle(
                               fontFamily: 'cairo',
                               fontSize: 11,

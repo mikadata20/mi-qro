@@ -10,26 +10,26 @@ import '../core/highlighting_controller.dart';
 import 'quran_audio_service.dart';
 
 enum AudioDownloadPackage {
-  murottal(
-    fileExtension: '.mp3',
-    avgAyahSizeKb: 95.0,
-    dnsHost: 'everyayah.com',
-  ),
-  indonesianTranslation(
-    fileExtension: '.m4a',
-    avgAyahSizeKb: QuranTranslationAudioCatalog.avgAyahSizeKb,
-    dnsHost: 'huggingface.co',
-  );
+  murottal,
+  indonesianTranslation;
 
-  final String fileExtension;
-  final double avgAyahSizeKb;
-  final String dnsHost;
+  String get fileExtension => switch (this) {
+        AudioDownloadPackage.murottal => '.mp3',
+        AudioDownloadPackage.indonesianTranslation =>
+          QuranTranslationAudioCatalog.activeDownloadableStudioPack.fileExtension,
+      };
 
-  const AudioDownloadPackage({
-    required this.fileExtension,
-    required this.avgAyahSizeKb,
-    required this.dnsHost,
-  });
+  double get avgAyahSizeKb => switch (this) {
+        AudioDownloadPackage.murottal => 95.0,
+        AudioDownloadPackage.indonesianTranslation =>
+          QuranTranslationAudioCatalog.activeDownloadableStudioPack.avgAyahSizeKb,
+      };
+
+  String get dnsHost => switch (this) {
+        AudioDownloadPackage.murottal => 'everyayah.com',
+        AudioDownloadPackage.indonesianTranslation =>
+          QuranTranslationAudioCatalog.activeDownloadableStudioPack.dnsHost,
+      };
 
   Future<File> resolveLocalFile(int surah, int ayah) => switch (this) {
         AudioDownloadPackage.murottal =>

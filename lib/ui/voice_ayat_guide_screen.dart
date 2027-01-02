@@ -2472,7 +2472,9 @@ class _VoiceAyatGuideScreenState extends State<VoiceAyatGuideScreen> {
                       ),
                       label: Text(
                         _readTranslationAfterAyah
-                            ? (isId ? 'Arti ID: ON' : 'Trans ID: ON')
+                            ? (isId
+                                ? 'Arti ${QuranTranslationAudioCatalog.activeLanguageBadge}: ON'
+                                : 'Trans ${QuranTranslationAudioCatalog.activeLanguageBadge}: ON')
                             : (isId ? 'Bacakan Arti' : 'Read Trans'),
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

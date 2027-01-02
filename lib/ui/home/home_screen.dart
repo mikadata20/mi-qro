@@ -17,6 +17,7 @@ import '../../core/platform_utils.dart';
 import '../../core/prayer_schedule_service.dart';
 import '../../core/qibla_math.dart';
 import '../../core/quran_study_service.dart';
+import '../../core/quran_translation_service.dart';
 import '../../core/subscription_service.dart';
 import '../../core/tv_cast_service.dart';
 import '../../iqro/iqro_progress_service.dart';
@@ -479,26 +480,33 @@ class _HomeScreenState extends State<HomeScreen> {
       p: p,
       title: isId ? 'Murottal & Audio Tilawah' : 'Murottal & Recitation Audio',
       subtitle: isId
-          ? 'Pilih Murottal Qari saja atau Qari disambung Arti Audio Indonesia per ayat'
-          : 'Choose Qari recitation only or Qari followed by Indonesian audio per ayah',
+          ? 'Pilih Murottal Qari saja atau disambung Suara Arti Multi-Bahasa per ayat'
+          : 'Choose Qari recitation only or Qari followed by Multi-Language voice per ayah',
       headerContent: ListenableBuilder(
         listenable: Listenable.merge([
           player.playbackModeNotifier,
           player.selectedQariNotifier,
+          QuranTranslationService.instance.currentEditionNotifier,
         ]),
         builder: (context, _) {
           final mode = player.playbackModeNotifier.value;
           final qariName = player.selectedQariNotifier.value.shortName;
+          final activeEd =
+              QuranTranslationService.instance.currentEditionNotifier.value;
+          final studioPack = QuranTranslationAudioCatalog.packForLanguage(
+            activeEd.languageCode,
+          );
+          final langCode = activeEd.languageCode.toUpperCase();
           final String flowDesc = switch (mode) {
             QuranAudioPlaybackMode.arabicOnly => isId
                 ? 'Urutan: Qari ($qariName) membaca ayat demi ayat.'
                 : 'Flow: Qari ($qariName) recites verse by verse.',
             QuranAudioPlaybackMode.arabicThenIndonesianTranslation => isId
-                ? 'Urutan: Qari ($qariName) baca ayat → lanjut Arti Audio Indonesia → ayat berikutnya.'
-                : 'Flow: Qari ($qariName) recites → Indonesian audio translation → next verse.',
+                ? 'Urutan: Qari ($qariName) baca ayat → lanjut Arti ${activeEd.languageName} → ayat berikutnya.'
+                : 'Flow: Qari ($qariName) recites → ${activeEd.englishLanguageName} voice → next verse.',
             QuranAudioPlaybackMode.indonesianTranslationOnly => isId
-                ? 'Urutan: Memutar suara Arti Indonesia (Kemenag/LPMQ) per ayat • Gratis.'
-                : 'Flow: Indonesian translation audio (Kemenag/LPMQ) verse by verse • Free.',
+                ? 'Urutan: Memutar suara Arti ${activeEd.languageName} (${studioPack != null ? 'Studio ${studioPack.narrator}' : 'AI Voice TTS'}).'
+                : 'Flow: ${activeEd.englishLanguageName} translation voice (${studioPack != null ? 'Studio ${studioPack.narrator}' : 'AI Voice TTS'}).',
           };
           Widget modeBtn(
             QuranAudioPlaybackMode target,
@@ -566,24 +574,56 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 6),
                     modeBtn(
                       QuranAudioPlaybackMode.arabicThenIndonesianTranslation,
-                      isId ? 'Murottal + Arti' : 'Arab + ID',
+                      isId ? 'Arab + Arti $langCode' : 'Arab + $langCode',
                     ),
                     const SizedBox(width: 6),
                     modeBtn(
                       QuranAudioPlaybackMode.indonesianTranslationOnly,
-                      isId ? 'Arti ID Saja' : 'ID Only',
+                      isId ? 'Arti $langCode Saja' : '$langCode Only',
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  flowDesc,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        flowDesc,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => TranslationLanguageSheet.show(context),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          '${activeEd.flag} $langCode ▾',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

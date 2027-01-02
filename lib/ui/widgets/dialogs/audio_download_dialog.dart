@@ -157,7 +157,9 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
             ),
             title: isDownloading
                 ? (activePkg == AudioDownloadPackage.indonesianTranslation
-                    ? (isId ? 'Mengunduh Arti ID' : 'Downloading ID Translation')
+                    ? (isId
+                        ? 'Mengunduh Arti ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.shortBadge}'
+                        : 'Downloading ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.shortBadge} Translation')
                     : (isId ? 'Mengunduh Murottal' : 'Downloading'))
                 : (isId ? 'Unduh Audio Offline' : 'Download Offline Audio'),
             content: isDownloading
@@ -212,7 +214,9 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
               const SizedBox(width: 4),
               Expanded(
                 child: _PackageTabButton(
-                  label: isId ? 'Arti ID (Gratis)' : 'ID Translation (Free)',
+                  label: isId
+                      ? 'Arti ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.shortBadge} (Studio)'
+                      : '${QuranTranslationAudioCatalog.activeDownloadableStudioPack.shortBadge} Voice (Studio)',
                   selected:
                       _package == AudioDownloadPackage.indonesianTranslation,
                   c: c,
@@ -227,8 +231,8 @@ class _AudioDownloadDialogState extends State<AudioDownloadDialog> {
           const SizedBox(height: 6),
           Text(
             isId
-                ? 'Audio Terjemahan Kemenag/LPMQ (M4A • Non-komersial gratis).'
-                : 'Kemenag/LPMQ Indonesian translation audio (M4A • Free non-commercial).',
+                ? 'Studio Audio: ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.languageLabel} (${QuranTranslationAudioCatalog.activeDownloadableStudioPack.narrator} • Gratis).'
+                : 'Studio Audio: ${QuranTranslationAudioCatalog.activeDownloadableStudioPack.languageLabel} (${QuranTranslationAudioCatalog.activeDownloadableStudioPack.narrator} • Free).',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'cairo',

@@ -3687,9 +3687,13 @@ class _MurottalVideoStudioScreenState extends State<MurottalVideoStudioScreen>
                     QuranAudioPlaybackMode.arabicOnly =>
                       isId ? 'Audio: Arab' : 'Audio: Arabic',
                     QuranAudioPlaybackMode.arabicThenIndonesianTranslation =>
-                      isId ? 'Arab + Arti ID' : 'Arab + ID Voice',
+                      isId
+                          ? 'Arab + Arti ${QuranTranslationAudioCatalog.activeLanguageBadge}'
+                          : 'Arab + ${QuranTranslationAudioCatalog.activeLanguageBadge} Voice',
                     QuranAudioPlaybackMode.indonesianTranslationOnly =>
-                      isId ? 'Suara Arti ID' : 'ID Voice Only',
+                      isId
+                          ? 'Suara Arti ${QuranTranslationAudioCatalog.activeLanguageBadge}'
+                          : '${QuranTranslationAudioCatalog.activeLanguageBadge} Voice Only',
                   },
                   color: emerald,
                   active: _qoriPlaybackMode != QuranAudioPlaybackMode.arabicOnly,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../audio/quran_audio_service.dart';
 import '../../../core/app_state.dart';
 import '../../../core/quran_translation_service.dart';
 import 'dialog_base.dart';
@@ -140,13 +141,13 @@ class _TranslationLanguageSheetState extends State<TranslationLanguageSheet> {
                       ),
                       Text(
                         app.isArabic
-                            ? 'أكثر من 80 لغة عالمية مدعومة'
+                            ? 'ترجمة نصية وصوتية متعددة اللغات (استوديو + TTS)'
                             : (app.isIndonesian
-                                ? '80+ Bahasa internasional resmi'
-                                : '80+ Official international languages'),
+                                ? 'Teks & Suara Multi-Bahasa (🎙️ Studio + 🔊 TTS)'
+                                : 'Multi-Language Text & Voice (🎙️ Studio + 🔊 TTS)'),
                         style: TextStyle(
                           fontFamily: 'cairo',
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: c.textSecondary,
                         ),
                       ),
@@ -293,12 +294,48 @@ class _TranslationLanguageSheetState extends State<TranslationLanguageSheet> {
                             ],
                           ),
                         ),
-                        if (isSelected)
+                        const SizedBox(width: 8),
+                        Builder(
+                          builder: (_) {
+                            final hasStudio =
+                                QuranTranslationAudioCatalog.hasStudioAudio(
+                              edition.languageCode,
+                            );
+                            final badgeColor = hasStudio
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFF0EA5E9);
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: badgeColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: badgeColor.withValues(alpha: 0.32),
+                                ),
+                              ),
+                              child: Text(
+                                hasStudio ? '🎙️ Studio' : '🔊 TTS',
+                                style: TextStyle(
+                                  fontFamily: 'cairo',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: badgeColor,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        if (isSelected) ...[
+                          const SizedBox(width: 6),
                           const Icon(
                             Icons.check_circle_rounded,
                             color: Color(0xFF10B981),
                             size: 20,
                           ),
+                        ],
                       ],
                     ),
                   ),
